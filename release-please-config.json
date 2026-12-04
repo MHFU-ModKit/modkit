@@ -161,6 +161,30 @@
             "corpus": [
               "ports/*.toml"
             ]
+          },
+          {
+            "name": "port-scorecard",
+            "load": "mhfu_port.rating.model:load_scorecard",
+            "dump": "mhfu_port.rating.model:dumps_scorecard",
+            "corpus": [
+              "packages/mhfu-port/tests/rating/corpus/scorecard*.json"
+            ]
+          },
+          {
+            "name": "port-judgement",
+            "load": "mhfu_port.rating.model:load_judgement",
+            "dump": "mhfu_port.rating.model:dumps_judgement",
+            "corpus": [
+              "packages/mhfu-port/tests/rating/corpus/judgement*.json"
+            ]
+          },
+          {
+            "name": "owner-rating",
+            "load": "mhfu_port.rating.model:load_owner_rating",
+            "dump": "mhfu_port.rating.model:dumps_owner_rating",
+            "corpus": [
+              "packages/mhfu-port/tests/rating/corpus/owner_rating*.toml"
+            ]
           }
         ]
       }

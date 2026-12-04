@@ -1,0 +1,332 @@
+# The port rating rubric, version 1: every metric, mark, criterion and weight the scorer applies.
+# A change to a number here is a new rubric version and a reviewed change.
+version = 1
+
+# Points a metric verdict earns; `n/a` is left out and `absent` makes its part incomplete.
+[points]
+pass = 1.0
+warn = 0.5
+undecided = 0.5
+fail = 0.0
+
+# Part score at or above `pass_at` passes, at or above `warn_at` warns, below fails.
+[verdicts]
+pass_at = 80.0
+warn_at = 60.0
+
+# Weight of each part in the overall score.
+[parts]
+static = 0.3
+render = 0.3
+live = 0.4
+
+# A finding code takes the metric of its longest matching prefix; a code no prefix matches
+# lands in `default_metric`. Each prefix is listed once.
+[findings]
+default_metric = "clip_health"
+
+[findings.prefixes]
+SCALE_CHANNEL = "crash_rules"
+PARTITION = "crash_rules"
+STREAM_RUNS = "crash_rules"
+STREAM_SUBTREE = "crash_rules"
+ANIMATED_COUNT = "crash_rules"
+PARENT_ORDER = "crash_rules"
+PALETTE_JOINT = "crash_rules"
+NO_TRACKS = "crash_rules"
+DUPLICATE_CHANNEL = "crash_rules"
+NEGATIVE_FRAME = "crash_rules"
+TEMPLATE = "crash_rules"
+BEHAVIOUR_ = "behaviour"
+P3_ = "brain_splice"
+OWN_MOVE_REFUSED = "own_moves"
+P3_OWN_MOTION = "own_motion"
+HITBOX_ = "hitbox_sync"
+HURTBOX_ = "hitbox_sync"
+ATTACK_ = "hitbox_sync"
+OWN_ = "hitbox_sync"
+
+# Static metrics. better: lower or higher (against `pass` and `warn`), bool, findings (the worst
+# finding level decides), report (never scored).
+[[static]]
+id = "crash_rules"
+definition = "constraint errors that crash the game: scale channel, partition, stream runs and subtree, animated count, parent order, palette joint, no tracks, duplicate channel, negative frame, template"
+unit = "count"
+better = "lower"
+pass = 0
+gate = true
+source = "constraints.validate"
+
+[[static]]
+id = "verify"
+definition = "failed checks of the structural audit"
+unit = "count"
+better = "lower"
+pass = 0
+gate = true
+source = "verify.audit"
+
+[[static]]
+id = "fork_tear"
+definition = "worst edge across the body fork over every clip sample"
+unit = "units"
+better = "lower"
+pass = 40
+warn = 120
+source = "verify.tear"
+
+[[static]]
+id = "skin"
+definition = "vertices on other joints than the donor's, and the worst weight error (at most 1/128)"
+unit = "count"
+better = "lower"
+pass = 0
+source = "fidelity.of_build"
+applies = "skin = source"
+
+[[static]]
+id = "pose"
+definition = "worst joint error against the donor over every clip"
+unit = "units"
+better = "lower"
+pass = 1.0
+warn = 5
+source = "pose.compare"
+
+[[static]]
+id = "tip"
+definition = "the host's dropped tail finds the port's tip (mesh record 1 and its map)"
+unit = "bool"
+better = "bool"
+gate = true
+source = "verify tip check"
+
+[[static]]
+id = "clip_coverage"
+definition = "donor clip ids in the build's layout over the donor's clips"
+unit = "%"
+better = "higher"
+pass = 100
+warn = 90
+source = "layout against the donor's anim pack"
+
+[[static]]
+id = "behaviour"
+definition = "blocks on no complete path, refused paths, and compiled rules against the cap of 48"
+unit = "count"
+better = "findings"
+source = "behaviour.loose, behaviour.refused, behaviour.compile"
+applies = "a [behaviour] table"
+
+[[static]]
+id = "brain_splice"
+definition = "splice findings, and the worst routine run against 999"
+unit = "count"
+better = "findings"
+source = "splice"
+applies = "a [brain] table"
+
+[[static]]
+id = "own_moves"
+definition = "own moves refused or past 160"
+unit = "count"
+better = "lower"
+pass = 0
+source = "own.expand, moves.problems"
+
+[[static]]
+id = "own_motion"
+definition = "own moves whose motion the builder followed (no P3_OWN_MOTION finding)"
+unit = "%"
+better = "higher"
+pass = 80
+warn = 40
+source = "build findings"
+
+[[static]]
+id = "hitbox_sync"
+definition = "align findings over host-riding moves, hitbox, hurtbox, attack and own findings, and a source skeleton without own hit tables"
+unit = "count"
+better = "findings"
+source = "align.align, validate.validate, [build]"
+
+[[static]]
+id = "clip_health"
+definition = "every other check finding: clip, label, move, parts and settings"
+unit = "count"
+better = "findings"
+source = "validate.validate"
+
+# Render: a judge scores each sheet 1 to 5 on every criterion; a weight of 0 reports a criterion
+# without scoring it.
+[render]
+iou_warn = 0.95
+fail_at = 1
+defect_at = 2
+fail_share = 0.10
+
+[render.anchors]
+5 = "no defect"
+4 = "a minor defect in one frame"
+3 = "a clear defect in some frames; the move still reads"
+2 = "a defect in most frames, or one that breaks the read"
+1 = "broken: torn, collapsed or missing"
+
+[[render.criteria]]
+id = "deformation"
+judged = "torn or stretched faces, collapsed or inverted parts, spikes, a joint bending the wrong way"
+weight = 0.30
+
+[[render.criteria]]
+id = "ground"
+judged = "standing frames: feet on the grid, no sinking, no floating"
+weight = 0.20
+
+[[render.criteria]]
+id = "tail"
+judged = "the tail continuous with the body, the tip attached and following; on the severed sheet a closed stump and no tip"
+weight = 0.20
+
+[[render.criteria]]
+id = "silhouette"
+judged = "port row against donor row: pose, proportions, facing"
+weight = 0.0
+
+[[render.criteria]]
+id = "surface"
+judged = "textures on the right parts, no UV garbage, no holes"
+weight = 0.10
+
+# Live metrics, per run and then the median over the runs. scale: absolute marks, ratio (a
+# multiple of the native baseline's median) or offset (the native median plus the mark).
+[[live]]
+id = "no_crash"
+definition = "runs ending in error, or tripping the crash guards, over all runs"
+unit = "count"
+better = "lower"
+pass = 0
+gate = true
+source = "verdicts, guards"
+
+[[live]]
+id = "valid_runs"
+definition = "runs invalid after the retry; a fail above half the runs"
+unit = "count"
+better = "lower"
+pass = 0
+warn_share = 0.5
+source = "verdicts"
+
+[[live]]
+id = "drawn"
+definition = "seconds until the port is drawn, in every run"
+unit = "s"
+better = "lower"
+pass = 20
+source = "first_true"
+
+[[live]]
+id = "moves_rate"
+definition = "changes of slot_actions per minute"
+unit = "/min"
+better = "higher"
+scale = "ratio"
+pass = 0.5
+source = "metric"
+
+[[live]]
+id = "pairs_held"
+definition = "host pair entries held 1.5 s or more over all entries"
+unit = "%"
+better = "higher"
+scale = "offset"
+pass = -10
+source = "census"
+
+[[live]]
+id = "own_played"
+definition = "own moves that ended on clip or back over own moves started"
+unit = "%"
+better = "higher"
+pass = 80
+warn = 50
+source = "moves.end_counts"
+
+[[live]]
+id = "own_variety"
+definition = "distinct own moves played over all runs over own moves"
+unit = "%"
+better = "report"
+weight = 0.0
+source = "series of own.tag_slot"
+
+[[live]]
+id = "clip_playthrough"
+definition = "part 0 clip runs whose last sample is within one sample of the end over clip runs"
+unit = "%"
+better = "higher"
+pass = 80
+warn = 60
+source = "series of clip"
+
+[[live]]
+id = "clip_provenance"
+definition = "clip runs whose node lies in the injected PAC over clip runs"
+unit = "%"
+better = "higher"
+pass = 100
+warn = 95
+source = "series of clip"
+
+[[live]]
+id = "hits_rate"
+definition = "hits on the pinned hunter per minute"
+unit = "/min"
+better = "higher"
+scale = "ratio"
+pass = 0.5
+source = "census"
+
+[[live]]
+id = "damage_rate"
+definition = "HP the hunter lost per minute"
+unit = "HP/min"
+better = "higher"
+scale = "ratio"
+pass = 0.5
+source = "census"
+
+[[live]]
+id = "hit_share"
+definition = "hits over attack spawns: hitbox sync, live"
+unit = "%"
+better = "higher"
+scale = "ratio"
+pass = 0.5
+source = "census"
+
+[[live]]
+id = "sink"
+definition = "5th percentile of the lowest joint's clearance over the ground"
+unit = "units"
+better = "higher"
+scale = "offset"
+pass = -10
+warn = -30
+source = "series"
+
+[[live]]
+id = "stand"
+definition = "median clearance over the ground"
+unit = "units"
+better = "band"
+scale = "offset"
+pass = 15
+source = "series"
+
+[[live]]
+id = "sever"
+definition = "each step of the tail sever held, in every run"
+unit = "bool"
+better = "bool"
+source = "sever file"

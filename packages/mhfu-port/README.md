@@ -85,6 +85,21 @@ donor routine maps onto the host's brain is in the
 [fatigue](../../docs/formats/p3rd_ai_script.md#fatigue) and
 [charge](../../docs/formats/p3rd_ai_script.md#charge).
 
+## Ratings
+
+`mhfu_port.rating` holds the documents of a port's quality rating: a scorecard (`port-scorecard`)
+and a render judge's judgement (`port-judgement`), both JSON, and the owner's calibration
+ratings (`owner-rating`, TOML). Each carries a `version`; a file of another one is refused. The
+rubric, version 1, is data in `rating/rubric.toml`: every metric with its marks, the render
+criteria and weights, the part weights and the map from finding-code prefixes to metrics.
+
+| Command | What it does |
+|---|---|
+| `mhfu-port scorecard show CARD` | A scorecard as Markdown (`rating.markdown`) |
+| `mhfu-port scorecard check CARD...` | Each file against the schema |
+
+A card is made by the studio's `port rate`; reading one needs no studio.
+
 ## Licence
 
 GPL-3.0-or-later: it is built on `mhp-formats`, which contains code derived from

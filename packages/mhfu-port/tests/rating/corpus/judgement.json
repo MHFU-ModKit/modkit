@@ -1,0 +1,44 @@
+{
+  "judge": {
+    "definition_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "model": "model-x"
+  },
+  "rubric": {
+    "version": 1,
+    "sha256": "50632bab2c65e006559b4c568bc2c7ee8358f0317bfac4d89788ea9cee166c5f"
+  },
+  "created": "2026-01-01T00:00:00Z",
+  "sheets": [
+    {
+      "clip": "idle",
+      "sheet_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "scores": {
+        "deformation": 5,
+        "ground": 5,
+        "tail": 5,
+        "silhouette": 5,
+        "surface": 5
+      },
+      "reasons": {}
+    },
+    {
+      "clip": "roar",
+      "sheet_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "scores": {
+        "deformation": 4,
+        "ground": 4,
+        "tail": 4,
+        "silhouette": 4,
+        "surface": 4
+      },
+      "reasons": {
+        "deformation": "a reason",
+        "ground": "a reason",
+        "tail": "a reason",
+        "silhouette": "a reason",
+        "surface": "a reason"
+      }
+    }
+  ],
+  "version": 1
+}

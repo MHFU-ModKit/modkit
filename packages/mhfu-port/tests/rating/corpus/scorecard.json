@@ -1,0 +1,597 @@
+{
+  "port": "synthetic",
+  "build": {
+    "id": "synthetic@01234567",
+    "manifest_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "pac_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "lua_sha256": {
+      "clips": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "builder_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "data": {
+      "file_00001": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "modkit": "0123456789ab",
+    "prx_sha256": "",
+    "emulator": "",
+    "save_sha256": ""
+  },
+  "rubric": {
+    "version": 1,
+    "sha256": "50632bab2c65e006559b4c568bc2c7ee8358f0317bfac4d89788ea9cee166c5f"
+  },
+  "judge": {
+    "definition_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "model": "model-x"
+  },
+  "created": "2026-01-01T00:00:00Z",
+  "parts": [
+    {
+      "name": "static",
+      "verdict": "pass",
+      "score": 87.5,
+      "weight": 0.3,
+      "metrics": [
+        {
+          "id": "crash_rules",
+          "verdict": "pass",
+          "value": null,
+          "unit": "count",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "verify",
+          "verdict": "pass",
+          "value": null,
+          "unit": "count",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "fork_tear",
+          "verdict": "warn",
+          "value": 94,
+          "unit": "units",
+          "rule": "pass <= 40, warn <= 120, else fail",
+          "source": "verify.tear",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "slot 54 frame 18",
+          "findings": []
+        },
+        {
+          "id": "skin",
+          "verdict": "n/a",
+          "value": null,
+          "unit": "count",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "pose",
+          "verdict": "pass",
+          "value": null,
+          "unit": "units",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "tip",
+          "verdict": "pass",
+          "value": true,
+          "unit": "bool",
+          "rule": "pass when true, else fail (gate)",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "clip_coverage",
+          "verdict": "pass",
+          "value": null,
+          "unit": "%",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "behaviour",
+          "verdict": "pass",
+          "value": null,
+          "unit": "count",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "brain_splice",
+          "verdict": "pass",
+          "value": null,
+          "unit": "count",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "own_moves",
+          "verdict": "pass",
+          "value": null,
+          "unit": "count",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "own_motion",
+          "verdict": "warn",
+          "value": 50.4,
+          "unit": "%",
+          "rule": "pass >= 80, warn >= 40, else fail",
+          "source": "build findings",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": [
+            "warning 137 own moves: motion not followed [P3_OWN_MOTION]"
+          ]
+        },
+        {
+          "id": "hitbox_sync",
+          "verdict": "warn",
+          "value": 1,
+          "unit": "count",
+          "rule": "pass: no warning or error finding; warn: a warning; fail: an error",
+          "source": "align.align",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "unsynced by build mode",
+          "findings": []
+        },
+        {
+          "id": "clip_health",
+          "verdict": "pass",
+          "value": null,
+          "unit": "count",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        }
+      ],
+      "clips": []
+    },
+    {
+      "name": "render",
+      "verdict": "fail",
+      "score": 82.0312,
+      "weight": 0.3,
+      "metrics": [
+        {
+          "id": "deformation",
+          "verdict": "pass",
+          "value": 4.0,
+          "unit": "1-5",
+          "rule": "pass: no clip at 2 or less; warn: any; fail: a clip at 1 or over 10% of clips at 2 or less",
+          "source": "judge",
+          "runs": [],
+          "interval": null,
+          "samples": 3,
+          "detail": "0 of 3 clips at 2 or less",
+          "findings": []
+        },
+        {
+          "id": "ground",
+          "verdict": "fail",
+          "value": 3.667,
+          "unit": "1-5",
+          "rule": "pass: no clip at 2 or less; warn: any; fail: a clip at 1 or over 10% of clips at 2 or less",
+          "source": "judge",
+          "runs": [],
+          "interval": null,
+          "samples": 3,
+          "detail": "1 of 3 clips at 2 or less",
+          "findings": []
+        },
+        {
+          "id": "tail",
+          "verdict": "pass",
+          "value": 4.5,
+          "unit": "1-5",
+          "rule": "pass: no clip at 2 or less; warn: any; fail: a clip at 1 or over 10% of clips at 2 or less",
+          "source": "judge",
+          "runs": [],
+          "interval": null,
+          "samples": 4,
+          "detail": "0 of 4 clips at 2 or less",
+          "findings": []
+        },
+        {
+          "id": "silhouette",
+          "verdict": "n/a",
+          "value": 4.5,
+          "unit": "1-5",
+          "rule": "pass: no clip at 2 or less; warn: any; fail: a clip at 1 or over 10% of clips at 2 or less",
+          "source": "judge",
+          "runs": [],
+          "interval": null,
+          "samples": 2,
+          "detail": "0 of 2 clips at 2 or less; reported, not scored",
+          "findings": []
+        },
+        {
+          "id": "surface",
+          "verdict": "pass",
+          "value": 4.333,
+          "unit": "1-5",
+          "rule": "pass: no clip at 2 or less; warn: any; fail: a clip at 1 or over 10% of clips at 2 or less",
+          "source": "judge",
+          "runs": [],
+          "interval": null,
+          "samples": 3,
+          "detail": "0 of 3 clips at 2 or less",
+          "findings": []
+        },
+        {
+          "id": "silhouette_iou",
+          "verdict": "warn",
+          "value": 0.91,
+          "unit": "IoU",
+          "rule": "pass: every clip at 0.95 or more; warn: a clip below",
+          "source": "sheets",
+          "runs": [],
+          "interval": null,
+          "samples": 3,
+          "detail": "1 of 3 clips below 0.95",
+          "findings": []
+        }
+      ],
+      "clips": [
+        {
+          "clip": "idle",
+          "sheet": "sheets/idle.png",
+          "scores": {
+            "deformation": 5,
+            "ground": 5,
+            "tail": 5,
+            "silhouette": 5,
+            "surface": 5
+          },
+          "score": 5.0,
+          "slot": null,
+          "iou": 0.99
+        },
+        {
+          "clip": "roar",
+          "sheet": "sheets/roar.png",
+          "scores": {
+            "deformation": 4,
+            "ground": 4,
+            "tail": 4,
+            "silhouette": null,
+            "surface": 4
+          },
+          "score": 4.0,
+          "slot": null,
+          "iou": 0.97
+        },
+        {
+          "clip": "stamp_right_claw",
+          "sheet": "sheets/stamp_right_claw.png",
+          "scores": {
+            "deformation": 3,
+            "ground": 2,
+            "tail": 4,
+            "silhouette": 4,
+            "surface": 4
+          },
+          "score": 3.1249999999999996,
+          "slot": null,
+          "iou": 0.91
+        },
+        {
+          "clip": "severed",
+          "sheet": "sheets/severed.png",
+          "scores": {
+            "deformation": null,
+            "ground": null,
+            "tail": 5,
+            "silhouette": null,
+            "surface": null
+          },
+          "score": 5.0,
+          "slot": null,
+          "iou": null
+        }
+      ]
+    },
+    {
+      "name": "live",
+      "verdict": "pass",
+      "score": 96.4286,
+      "weight": 0.4,
+      "metrics": [
+        {
+          "id": "no_crash",
+          "verdict": "pass",
+          "value": 0,
+          "unit": "count",
+          "rule": "pass <= 0, else fail (gate)",
+          "source": "verdicts, guards",
+          "runs": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "interval": null,
+          "samples": 5,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "valid_runs",
+          "verdict": "pass",
+          "value": null,
+          "unit": "count",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "drawn",
+          "verdict": "pass",
+          "value": null,
+          "unit": "s",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "moves_rate",
+          "verdict": "undecided",
+          "value": 3.2,
+          "unit": "/min",
+          "rule": "pass >= 0.5 x native, else fail",
+          "source": "metric",
+          "runs": [
+            1.6,
+            2.4,
+            3.2,
+            4.4,
+            6.8
+          ],
+          "interval": [
+            1.6,
+            6.8
+          ],
+          "samples": 5,
+          "detail": "against native median 8",
+          "findings": []
+        },
+        {
+          "id": "pairs_held",
+          "verdict": "pass",
+          "value": null,
+          "unit": "%",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "own_played",
+          "verdict": "pass",
+          "value": null,
+          "unit": "%",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "own_variety",
+          "verdict": "n/a",
+          "value": null,
+          "unit": "%",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "clip_playthrough",
+          "verdict": "pass",
+          "value": null,
+          "unit": "%",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "clip_provenance",
+          "verdict": "pass",
+          "value": null,
+          "unit": "%",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "hits_rate",
+          "verdict": "pass",
+          "value": null,
+          "unit": "/min",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "damage_rate",
+          "verdict": "pass",
+          "value": null,
+          "unit": "HP/min",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "hit_share",
+          "verdict": "pass",
+          "value": null,
+          "unit": "%",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "sink",
+          "verdict": "pass",
+          "value": null,
+          "unit": "units",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "stand",
+          "verdict": "pass",
+          "value": null,
+          "unit": "units",
+          "rule": "",
+          "source": "",
+          "runs": [],
+          "interval": null,
+          "samples": 0,
+          "detail": "",
+          "findings": []
+        },
+        {
+          "id": "sever",
+          "verdict": "pass",
+          "value": true,
+          "unit": "bool",
+          "rule": "",
+          "source": "sever file",
+          "runs": [
+            true,
+            true,
+            true
+          ],
+          "interval": null,
+          "samples": 3,
+          "detail": "",
+          "findings": []
+        }
+      ],
+      "clips": []
+    }
+  ],
+  "overall": {
+    "verdict": "pass",
+    "score": 89.4308,
+    "gates": []
+  },
+  "regressions": [
+    {
+      "metric": "moves_rate",
+      "before": 16,
+      "now": 8,
+      "test": "mann-whitney p=0.012",
+      "rule": "p < 0.05 and median down 25 %"
+    }
+  ],
+  "against": "synthetic@89abcdef",
+  "artifacts": [
+    "sheets/idle.png",
+    "scorecard.json"
+  ],
+  "version": 1
+}
