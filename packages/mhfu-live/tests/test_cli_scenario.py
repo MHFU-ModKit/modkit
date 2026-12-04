@@ -50,6 +50,15 @@ def test_check_passes_good_files_and_names_the_bad(files, capsys):
     assert "bad.toml: start.rank 99" in error and "broken.toml" in error
 
 
+def test_check_names_the_tiers(files, capsys):
+    (files / "sim.toml").write_text(GOOD.replace('prx = "none"', 'prx = "checkout"'))
+    paths = [str(files / "good.toml"), str(files / "sim.toml")]
+    assert main(["scenario", "check", *paths, "--root", str(files)]) == 0
+    out = capsys.readouterr().out
+    assert "good.toml: tier B; not in the simulator: build.prx" in out
+    assert "sim.toml: tiers A and B" in out
+
+
 class Ran:
     def __init__(self, files, monkeypatch, verdict_name="pass"):
         self.calls = []
