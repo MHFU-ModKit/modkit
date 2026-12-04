@@ -118,6 +118,7 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
         "mods": build_spec.mods,
         "libs": build_spec.libs,
         "ports": build_spec.ports,
+        "port_assets": build_spec.port_assets,
         "brains": build_spec.brains,
     }
     if build_spec.prx not in ("checkout", "none"):
@@ -242,12 +243,15 @@ def _built_port(manifest: Path) -> Path:
     return built
 
 
-def _stage_port(manifest: Path, top: Path) -> dict[str, bytes]:
-    """Put a built port into the staged `top`; the bridge, runtime and rider that ride it."""
+def _stage_port(manifest: Path, top: Path, *, rider: bool) -> dict[str, bytes]:
+    """Put a built port into the staged `top`; the bridge, runtime and rider that ride it, or
+    without `rider` the runtime alone."""
     built = _built_port(manifest)
     shutil.copytree(built / INJECT_DIR, top / INJECT_DIR, dirs_exist_ok=True)
     lib = Path(stick_module.MODS_DIR) / inject.LIB
     shutil.copytree(built / lib, top / lib, dirs_exist_ok=True)
+    if not rider:
+        return clips.runtime_file()
     problems: list[str] = []
     facts = codec.from_json(
         inject.PortFacts, (built / PORT_REPORT).read_text(encoding="utf-8"), "port report", problems
@@ -302,7 +306,9 @@ def stage(scenario: model.Scenario, root: Path, work: Path) -> dict[str, bytes]:
         if spec.bridge:
             tree |= clips.bridge_file()
         for manifest in map(lambda name: resolve(name, root), spec.ports):
-            tree.update(_stage_port(manifest, top))
+            tree.update(_stage_port(manifest, top, rider=True))
+        for manifest in map(lambda name: resolve(name, root), spec.port_assets):
+            tree.update(_stage_port(manifest, top, rider=False))
         for name in spec.brains:
             _ship_brain(resolve(name, root), stick_root)
     except FileNotFoundError as error:

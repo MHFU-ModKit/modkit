@@ -13,7 +13,7 @@ expect = [
 mods = [
     "framework/lua/examples/village_follower.lua",
 ]
-ports = [
+port_assets = [
     "ports/zinogre.toml",
 ]
 

@@ -142,6 +142,13 @@ def test_a_port_rides_on_the_facts_the_builder_reports(root, tmp_path, ports):
     assert {"mods/cli_bridge.lua", "mods/lib/mhfu_port.lua"} <= set(tree)
 
 
+def test_port_assets_come_without_a_rider_or_bridge(root, tmp_path, ports):
+    text = SCENARIO.replace("[build]", '[build]\nport_assets = ["ports/zin.toml"]')
+    tree = run.stage(model.loads(text), root, tmp_path / "work")
+    assert tree["inject/zin.bin"] == b"pac" and "mods/lib/mhfu_port.lua" in tree
+    assert not {"mods/zin_rig.lua", "mods/cli_bridge.lua"} & set(tree)
+
+
 def test_a_port_without_moves_rides_brainless(root, tmp_path, ports):
     ports.facts = dataclasses.replace(ports.facts, moves=False)
     tree = run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")

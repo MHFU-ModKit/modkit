@@ -70,6 +70,11 @@ class Build:
     mods: list[str] = field(default_factory=list)
     libs: list[str] = field(default_factory=list)
     ports: list[str] = field(default_factory=list)
+    """Port manifests, each built and placed with the port runtime, the bridge and a rider mod
+    that defines the port."""
+    port_assets: list[str] = field(default_factory=list)
+    """Port manifests built and placed with the runtime alone, for a mod of `mods` that defines
+    the port itself: a rider would replace its `port.define`."""
     brains: list[str] = field(default_factory=list)
     bridge: bool = False
 
@@ -355,6 +360,8 @@ def _header(scenario: Scenario, found: list[str]) -> None:
         found.append(f"name {scenario.name!r}: lower case letters, digits and _ only")
     if not scenario.build.prx.strip():
         found.append('build.prx: "checkout", "none" or a path')
+    for manifest in sorted(set(scenario.build.ports) & set(scenario.build.port_assets)):
+        found.append(f"build: {manifest} in ports and in port_assets: with a rider or without")
     if not scenario.expect:
         found.append("no [[expect]]: a run that checks nothing measures nothing")
 

@@ -34,6 +34,7 @@ def test_load_names_the_file(tmp_path):
         ({"name": "Bad Name"}, "lower case"),
         ({"expect": []}, "no [[expect]]"),
         ({"build": {"prx": " "}}, "build.prx"),
+        ({"build": {"ports": ["p.toml"], "port_assets": ["p.toml"]}}, "with a rider or without"),
         ({"start": {"rank": -1, "quest": "x"}}, "rank"),
         ({"start": {}}, "start.quest"),
         ({"start": {"state": "s.ppst"}}, "framework-free"),

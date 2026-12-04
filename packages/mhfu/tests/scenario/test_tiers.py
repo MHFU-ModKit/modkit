@@ -25,6 +25,7 @@ def test_the_tiers_name_real_things():
         ({"build": {"prx": "none"}}, "build.prx = 'none'"),
         ({"build": {"prx": "build/x.prx"}}, "build.prx = 'build/x.prx'"),
         ({"build": {"ports": ["ports/a.toml"]}}, "build.ports"),
+        ({"build": {"port_assets": ["ports/a.toml"]}}, "build.port_assets"),
         ({"build": {"brains": ["brains/em75.toml"]}}, "build.brains"),
         ({"build": {"bridge": True}}, "build.bridge"),
         ({"build": {"prx": "none"}, "start": {"state": "s.ppst"}}, "start.state"),
