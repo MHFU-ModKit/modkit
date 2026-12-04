@@ -1,6 +1,6 @@
 schema = 1
 name = "em_vhook_rule"
-doc = "The Tigrex brain of brains/em75.toml is deployed and a brain rule fires within 60 s."
+doc = "Two Tigrexes run the brain of brains/em75.toml, each with its own dwell: a brain rule fires within 60 s."
 suites = [
     "smoke",
 ]
@@ -13,7 +13,7 @@ expect = [
 
 [build]
 mods = [
-    "scenarios/mods/tigrex_quest.lua",
+    "framework/lua/examples/second_monster.lua",
     "scenarios/mods/probe_rule.lua",
 ]
 libs = [

@@ -96,8 +96,9 @@ typedef struct {
 
 typedef struct {
     uint32_t installed;
-    uint32_t ai_ticks, act_enters, last_pair, frames;
-    float    dist;               /* the target's XZ distance at the last measurement */
+    uint32_t ai_ticks, act_enters, last_pair;
+    uint32_t frames;             /* AI frames the board's monster's pair has stood */
+    float    dist;               /* the board's monster's XZ distance to its target */
     uint32_t sub_hits, sub_landed, sub_last_in;
     uint32_t brain_fires;
     uint32_t req_pending, req_done, req_result;

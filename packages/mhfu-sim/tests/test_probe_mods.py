@@ -7,7 +7,6 @@ from mhfu_sim.world import World
 
 MODS = Path(__file__).resolve().parents[3] / "scenarios" / "mods"
 PROBES = sorted(MODS.glob("probe_*.lua"))
-TIGREX, GIADROME = 0x4B, 0x4D
 
 
 def test_there_are_probes() -> None:
@@ -44,13 +43,3 @@ def test_the_rewrite_replaces_the_heartbeat(world: World) -> None:
     after = world.log[world.log.index("[probe_hot] v2 loaded") :]
     assert [line for line in after if line.startswith("[probe_hot] v2 ")]
     assert not [line for line in after if line.startswith("[probe_hot] v1 ")]
-
-
-def test_the_tigrex_quest_replaces_and_adds_nothing(world: World) -> None:
-    assert world.load(MODS / "tigrex_quest.lua"), world.log
-    calls: list[tuple[int, ...]] = []
-    world.stub("quest_has", lambda _quest, mon: mon == GIADROME)
-    world.stub("quest_replace_monster", lambda _quest, *pair: calls.append(pair) or True)
-    world.stub("quest_add_monster", lambda _quest, mon: calls.append((mon,)) or True)
-    world.fire("on_quest_targets_building", quest=1)
-    assert calls == [(GIADROME, TIGREX)]

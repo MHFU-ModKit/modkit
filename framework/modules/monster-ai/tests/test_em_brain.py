@@ -1799,6 +1799,19 @@ def test_the_board_belongs_to_one_monster(game: Game) -> None:
     assert game.board("ENTITY", "I") == ENT2 and game.board("RNG", "I") != 0
 
 
+def test_each_monster_of_the_species_keeps_its_own_dwell(game: Game) -> None:
+    """Two monsters in different pairs, their AI frames taking turns; the status shows the
+    board's."""
+    game.rule(0, from_mask=1 << 1, min_frames=3, to_main=3, to_sub=6, count=1)
+    struct.pack_into("<BB", game.mem, ENT2 - BASE + addresses.ENTITY.MAIN_STATE, 2, 0)
+    for _ in range(3):
+        game.frame()
+        game.lib.mhfu_em_host_frame(ENT2)
+    assert game.entered() == [] and game.status().frames == 2
+    game.frame()
+    assert game.entered() == [(3, 6)]
+
+
 def test_the_first_monster_seen_owns_an_unclaimed_board(game: Game) -> None:
     game.lib.mhfu_em_host_quest()  # no monster owns it
     game.var(3, 7)

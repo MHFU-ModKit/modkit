@@ -98,8 +98,8 @@
  * A slot's code is valid only while that species' overlay is resident, so we latch
  * onto the vtable of a big monster of the quest the engine spawned (latches()) and restore
  * on quest exit, dropping every rule, substitution and request with it. One config block per
- * latched vtable, not per entity: two live monsters of that species would share
- * the dwell counter and the distance.
+ * latched vtable, not per entity; each monster of the species keeps its own dwell and distance
+ * (dwell_of).
  */
 #include "mhfu/call.h"
 #include "mhfu/charge.h"
@@ -145,9 +145,9 @@ typedef struct {
     uint32_t ai_ticks, act_enters, last_pair;       /* +0x10 */
     uint32_t canary;                                /* +0x1C */
     uint32_t prev_pair, prev2_pair;                 /* +0x20 */
-    uint32_t frames;                                /* +0x28 */
+    uint32_t spare_28;                              /* +0x28 */
     uint32_t ra_spill, a_spill[4];                  /* +0x2C */
-    uint32_t distance_squared, previous_distance_squared, brain_fires, own_enters;  /* +0x40 */
+    uint32_t spare_40[2], brain_fires, own_enters;  /* +0x40 */
     uint32_t req_pending;                           /* +0x50 */
     uint8_t  req_main, req_sub, req_mode, own_last; /* +0x54 */
     uint32_t req_done, req_result;                  /* +0x58 */
@@ -165,10 +165,9 @@ typedef struct {
 } em_vhook_cfg_t;
 
 static_assert(offsetof(em_vhook_cfg_t, prev_pair)   == CFG_PREV,        "cfg layout");
-static_assert(offsetof(em_vhook_cfg_t, frames)      == CFG_FRAMES,      "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, ra_spill)    == CFG_RA_SPILL,    "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, a_spill)     == CFG_A0_SPILL,    "cfg layout");
-static_assert(offsetof(em_vhook_cfg_t, distance_squared)          == CFG_D2,          "cfg layout");
+static_assert(offsetof(em_vhook_cfg_t, brain_fires) == CFG_BRAIN_FIRES, "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, own_enters)  == CFG_OWN_ENTERS,  "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, own_last)    == CFG_OWN_LAST,    "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, req_pending) == CFG_REQ_PENDING, "cfg layout");
@@ -305,6 +304,39 @@ static volatile mhfu_fatigue_t *g_fatigue;      /* after the board: the fatigue 
 static volatile mhfu_charge_t *g_charge;       /* after the fatigue block: the charge helper's */
 static volatile mhfu_em_moves_t *g_moves;   /* the own-move registry */
 
+/* A monster's dwell and distance, which the rules gate on; one per monster the registry holds */
+typedef struct {
+    uint32_t entity, seen;                  /* seen: AI_TICKS at its last AI frame */
+    uint32_t pair, frames;                  /* its pair then, and the AI frames that pair stood */
+    uint32_t distance_squared, previous_distance_squared;   /* to its target, f32 bits */
+} dwell_t;
+static dwell_t g_dwells[MHFU_ENTITY_REGISTRY_COUNT];
+static dwell_t *g_dwell_last;               /* the last one dwell_find answered */
+
+/* ent's entry, 0 for none; the status asks from another thread, so the cache is read once */
+static dwell_t *dwell_find(uint32_t ent)
+{
+    if (!ent) return 0;
+    dwell_t *last = g_dwell_last;
+    if (last && last->entity == ent) return last;
+    for (unsigned index = 0; index < MHFU_ENTITY_REGISTRY_COUNT; index++)
+        if (g_dwells[index].entity == ent) return g_dwell_last = &g_dwells[index];
+    return 0;
+}
+
+/* ent's entry; a monster without one takes a free one, else the one seen longest ago, afresh */
+static dwell_t *dwell_of(uint32_t ent)
+{
+    if (dwell_t *own = dwell_find(ent)) return own;
+    dwell_t *pick = &g_dwells[0];
+    for (unsigned index = 1; index < MHFU_ENTITY_REGISTRY_COUNT && pick->entity; index++)
+        if (!g_dwells[index].entity || g_dwells[index].seen < pick->seen) pick = &g_dwells[index];
+    *pick = dwell_t{};
+    pick->entity = ent;
+    pick->pair = 0xFFFFFFFFu;   /* no pair yet, so its first AI frame dwells 0 */
+    return g_dwell_last = pick;
+}
+
 #define MOVES_MAGIC 0x564F4D45u        /* 'EMOV' */
 
 static_assert(sizeof(mhfu_em_own_t) == MHFU_EM_OWN_SIZE, "EM_OWN layout");
@@ -352,8 +384,8 @@ static void cfg_reset_live(void)
     /* everything the stubs derive from the running monster; (0,0) packs to 0, so
      * a zeroed history would read as two ticks in (0,0) and fire the one-shot */
     g_config->prev_pair = g_config->prev2_pair = 0xFFFFFFFFu;
-    g_config->frames = 0;
-    g_config->distance_squared = g_config->previous_distance_squared = 0;
+    for (unsigned index = 0; index < MHFU_ENTITY_REGISTRY_COUNT; index++) g_dwells[index] = dwell_t{};
+    g_dwell_last = 0;
     g_config->sub_pending = g_config->sub_to_pending = 0;
     g_config->skip = 0;
     g_config->mute_ent = 0;
@@ -651,7 +683,8 @@ extern "C" int mhfu_em_chain(uint32_t ent, mhfu_move_t *move, const mhfu_steer_s
 /* rule r's pair or own move, dwell, distance and cooldown hold on ent this frame */
 static int gates(const cfg_rule_t *rule, uint32_t ent, const volatile mhfu_move_state_t *move_state)
 {
-    uint32_t dwell = g_config->frames;
+    const dwell_t *own = dwell_of(ent);
+    uint32_t dwell = own->frames;
     if (rule->from_move) {
         if (ours(move_state) != rule->from_move - 1 || move_state->state != MHFU_MOVE_PLAYING || move_state->entity != ent)
             return 0;
@@ -662,7 +695,7 @@ static int gates(const cfg_rule_t *rule, uint32_t ent, const volatile mhfu_move_
         if (rule->from_sub != MHFU_EM_SUB_ANY && rule->from_sub != (pair & 0xFF)) return 0;
     }
     /* distances squared as f32 bits: non-negative floats order like unsigned ints */
-    uint32_t distance_squared = g_config->distance_squared, prev = g_config->previous_distance_squared;
+    uint32_t distance_squared = own->distance_squared, prev = own->previous_distance_squared;
     if (dwell < rule->min_frames || distance_squared < rule->min_distance_squared || distance_squared >= rule->max_distance_squared) return 0;
     if ((rule->flags & MHFU_EM_RULE_RECEDING) && !(prev < distance_squared)) return 0;
     if ((rule->flags & MHFU_EM_RULE_CLOSING) && !(distance_squared < prev)) return 0;
@@ -1077,7 +1110,7 @@ static void count_fire(cfg_rule_t *rule, uint32_t ent)
     rule->fired++;
     rule->last_fire = g_config->ai_ticks;
     g_config->brain_fires++;
-    if (!quiet(rule)) g_config->frames = 0;
+    if (!quiet(rule)) dwell_of(ent)->frames = 0;
     apply(rule, ent);
 }
 
@@ -1240,7 +1273,7 @@ static void request(uint32_t ent)
     config->req_done++;
     enter(ent, main_state, sub_state, mode);
     config->req_result = pair_of(ent);
-    config->frames = 0;   /* the pair just changed: its dwell restarts */
+    dwell_of(ent)->frames = 0;   /* the pair just changed: its dwell restarts */
 }
 
 /* The events of the AI frames the cut waited reach the rules in the first one after it; the
@@ -1273,7 +1306,6 @@ static void held(uint32_t ent, seen_t *seen)
 
 static uint32_t brain(uint32_t ent)
 {
-    em_vhook_cfg_t *config = g_config;
     if (!g_board->entity) board_reset(ent);   /* unclaimed: the first monster seen owns it */
     if (g_threshold_pending && ent == g_board->entity) {
         g_threshold_pending = 0;
@@ -1283,12 +1315,15 @@ static uint32_t brain(uint32_t ent)
     if (waits) g_tail->waits++;
     else request(ent);
     uint32_t pair = pair_of(ent);
-    config->frames = pair == config->prev_pair ? config->frames + 1 : 0;
+    dwell_t *own = dwell_of(ent);
+    own->seen = g_config->ai_ticks;
+    own->frames = pair == own->pair ? own->frames + 1 : 0;
+    own->pair = pair;
     const uint32_t address = mhfu_move_target_pos(ent);
     float delta_x = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION) - mhfu_mem_read_f32(address);
     float delta_z = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION + 8) - mhfu_mem_read_f32(address + 8);
-    config->previous_distance_squared = config->distance_squared;
-    config->distance_squared = f32_bits(delta_x * delta_x + delta_z * delta_z);
+    own->previous_distance_squared = own->distance_squared;
+    own->distance_squared = f32_bits(delta_x * delta_x + delta_z * delta_z);
     fat_frame(ent, pair);
     const volatile mhfu_move_state_t *move_state = mhfu_move_state();
     if (!move_state || !g_moves) return 0;
@@ -1681,8 +1716,10 @@ extern "C" void mhfu_em_status(mhfu_em_status_t *out)
     out->ai_ticks    = g_config->ai_ticks;
     out->act_enters  = g_config->act_enters;
     out->last_pair   = g_config->last_pair;
-    out->frames      = g_config->frames;
-    out->dist        = sqrt_approx(bits_f32(g_config->distance_squared));
+    if (const dwell_t *own = dwell_find(g_board->entity)) {
+        out->frames = own->frames;
+        out->dist   = sqrt_approx(bits_f32(own->distance_squared));
+    }
     out->sub_hits    = g_config->sub_hits;
     out->sub_landed  = g_config->sub_landed;
     out->sub_last_in = g_config->sub_last_in;
@@ -2059,9 +2096,11 @@ static void on_spawn(const mhfu_monster_spawn_ctx_t *ctx)
     if (!ctx) return;
     install_for(ctx->entity_ptr);
     /* the board is the spawned monster's from now, so a spawn handler that runs after this one
-     * can set its counters; two monsters of the species share it, as they share the dwell */
-    if (g_installed && mhfu_mem_read_u32(ctx->entity_ptr) == g_vtable)
+     * can set its counters; two monsters of the species share it, each keeps its own dwell */
+    if (g_installed && mhfu_mem_read_u32(ctx->entity_ptr) == g_vtable) {
         board_reset(ctx->entity_ptr);
+        if (dwell_t *own = dwell_find(ctx->entity_ptr)) *own = dwell_t{};   /* a reused address */
+    }
 }
 
 static void on_quest(const mhfu_event_ctx_t *ctx)
