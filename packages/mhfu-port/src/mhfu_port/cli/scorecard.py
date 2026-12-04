@@ -20,6 +20,7 @@ __all__ = ["register", "run_check", "run_show"]
 
 
 def register(sub: Subparsers) -> None:
+    """Adds `scorecard show` and `scorecard check`."""
     parser = sub.add_parser("scorecard", help="read a port scorecard")
     commands = parser.add_subparsers(dest="scorecard_command", required=True, metavar="COMMAND")
     show = commands.add_parser("show", help="print a scorecard as Markdown")
@@ -31,11 +32,13 @@ def register(sub: Subparsers) -> None:
 
 
 def run_show(args: argparse.Namespace) -> int:
+    """Prints the card as Markdown."""
     print(markdown(load_scorecard(args.card)), end="")
     return 0
 
 
 def run_check(args: argparse.Namespace) -> int:
+    """Loads every card; 1 when one does not load, each problem on stderr."""
     failed = 0
     for path in args.cards:
         try:
