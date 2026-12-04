@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ui_driver import server
 from ui_driver.client import Client
 from ui_driver.protocol import DriverError, encode, request
 from ui_driver.qt.serve import Driven, serve
@@ -54,7 +55,8 @@ def test_a_slow_job_is_named_while_it_runs(driven: Driven) -> None:
     assert busy == ["slow job"] and waited["idle"]["ok"]
 
 
-def test_a_busy_gui_thread_times_out(qtbot: Any, driven: Driven) -> None:
+def click_while_blocked(driven: Driven, qtbot: Any) -> dict[str, Any]:
+    """A click with timeout 0.1 while the GUI thread runs no loop for 0.5 s; its reply."""
     client = Client(driven.handle)
     box: dict[str, Any] = {}
 
@@ -63,10 +65,22 @@ def test_a_busy_gui_thread_times_out(qtbot: Any, driven: Driven) -> None:
 
     thread = threading.Thread(target=body)
     thread.start()
-    time.sleep(0.5)  # the GUI thread runs no loop meanwhile
+    time.sleep(0.5)
+    qtbot.waitUntil(lambda: "reply" in box, timeout=5000)
     thread.join(5.0)
-    qtbot.wait(10)
-    assert box["reply"]["error"]["code"] == "timeout"
+    return box["reply"]
+
+
+def test_a_briefly_busy_gui_thread_answers_late(qtbot: Any, driven: Driven) -> None:
+    reply = click_while_blocked(driven, qtbot)
+    assert "error" not in reply and reply["idle"]["ok"]
+
+
+def test_a_gui_thread_busy_past_the_answer_limit_times_out(
+    qtbot: Any, driven: Driven, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "TIMEOUT", 0.2)
+    assert click_while_blocked(driven, qtbot)["error"]["code"] == "timeout"
 
 
 def test_on_the_gui_thread_it_answers_in_place(driven: Driven) -> None:
