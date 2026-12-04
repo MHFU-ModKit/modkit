@@ -31,6 +31,7 @@ class Driven:
         return self.dispatcher.handle
 
     def close(self) -> None:
+        """Stops the backend and the GUI pump."""
         self.pump.stop()
         self.backend.close()
 

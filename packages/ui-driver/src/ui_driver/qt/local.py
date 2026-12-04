@@ -51,6 +51,7 @@ class LocalDriver:
         self._watchdog.timeout.connect(self._reject)
 
     def close(self) -> None:
+        """Stops the watchdog and the backend."""
         self._watchdog.stop()
         self.backend.close()
 

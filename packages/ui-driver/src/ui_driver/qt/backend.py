@@ -89,12 +89,14 @@ class Recorder:
     _hooks: tuple[Any, ...] | None = None
 
     def install(self) -> None:
+        """Starts recording: Python's, threads' and Qt's hooks point here."""
         previous_qt = qInstallMessageHandler(self._qt)
         self._hooks = (sys.excepthook, threading.excepthook, previous_qt)
         sys.excepthook = self._python
         threading.excepthook = self._thread
 
     def uninstall(self) -> None:
+        """Puts the replaced hooks back."""
         if self._hooks is None:
             return
         sys.excepthook, threading.excepthook, previous_qt = self._hooks
@@ -174,20 +176,25 @@ class QtBackend:
         return self
 
     def close(self) -> None:
+        """Stops recording."""
         self.recorder.uninstall()
 
     def walk(self) -> Walk:
+        """A fresh walk of every window, with the app's roles and items."""
         return Walk(self.refs, self.app.role, self.app.items)
 
     # ---- Backend ----------------------------------------------------------------------- #
 
     def info(self) -> dict[str, Any]:
+        """`hello`'s app, version, platform and GL, from the app's `info`."""
         return {"platform": QGuiApplication.platformName(), **self.app.info()}
 
     def methods(self) -> Sequence[str]:
+        """Every method this backend answers."""
         return list(METHODS)
 
     def query(self, method: str, params: Mapping[str, Any]) -> Any:
+        """Answers a method that changes nothing."""
         if method == "state":
             return self.state()
         if method == "tree":
@@ -201,6 +208,7 @@ class QtBackend:
         raise DriverError("unsupported", f"{method} is no lookup")
 
     def act(self, method: str, params: Mapping[str, Any]) -> Any:
+        """Posts an action's input steps; the dispatcher then waits for idle."""
         if method == "reset":
             args = params.get("args", [])
             if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
@@ -226,6 +234,7 @@ class QtBackend:
         return {"target": describe(node)}
 
     def mark(self) -> Mark:
+        """What is true before an action, for its `events`."""
         modal, popup = QApplication.activeModalWidget(), QApplication.activePopupWidget()
         return Mark(
             self.app.failures(),
@@ -239,6 +248,7 @@ class QtBackend:
         )
 
     def settle(self, mark: Mark) -> Settle:
+        """Idle or not, what keeps it busy, and a modal or popup new since `mark`."""
         busy = [*self.app.busy(), *timers()]
         if self.steps.busy():
             busy.append("input")
@@ -253,6 +263,7 @@ class QtBackend:
         )
 
     def events(self, mark: Mark) -> dict[str, Any]:
+        """Errors, warnings, modal, popup, message and changed paths since `mark`."""
         out: dict[str, Any] = {}
         errors = [*self.recorder.errors[mark.errors :]]
         errors += [
@@ -282,6 +293,7 @@ class QtBackend:
         return out
 
     def holds(self, condition: Mapping[str, Any]) -> bool:
+        """Whether `wait`'s node condition holds: {"target": T, "state": {...}}."""
         if set(condition) - {"target", "state"} or "target" not in condition:
             raise DriverError("bad_params", 'a node state is {"target": T, "state": {...}}')
         wanted = condition.get("state", {})
@@ -305,6 +317,7 @@ class QtBackend:
         return path_of(control) or self.refs.handle(control)
 
     def state(self) -> dict[str, Any]:
+        """The app's state with busy, modal, popup and focus."""
         focus = QApplication.focusWidget()
         modal, popup = QApplication.activeModalWidget(), QApplication.activePopupWidget()
         return {
@@ -316,6 +329,7 @@ class QtBackend:
         }
 
     def tree(self, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The visible nodes (`all`: hidden ones too) from the roots or `root`."""
         all_nodes = bool(params.get("all", False))
         depth = params.get("depth")
         if depth is not None and (isinstance(depth, bool) or not isinstance(depth, int)):
@@ -329,6 +343,7 @@ class QtBackend:
         ]
 
     def find(self, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Nodes matching text, role and name, in tree order, at most `FIND_LIMIT`."""
         text = params.get("text")
         walk = self.walk()
         scope = resolve(walk, params["within"]) if params.get("within") is not None else None
@@ -352,6 +367,7 @@ class QtBackend:
         return out
 
     def items(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        """A view's rows, a combo's entries, a tab bar's tabs or a canvas's items."""
         walk = self.walk()
         node = resolve(walk, params.get("target"))
         found = walk.items_of(node)
@@ -373,6 +389,7 @@ class QtBackend:
         }
 
     def shot(self, target: Any) -> str:
+        """A PNG of the window or a node under `shots/`; its path."""
         self.shots.mkdir(parents=True, exist_ok=True)
         self._shot_count += 1
         if target in (None, "window", "screen"):

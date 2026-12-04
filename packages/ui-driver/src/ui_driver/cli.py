@@ -36,6 +36,7 @@ def epilog() -> str:
 
 
 def parser() -> argparse.ArgumentParser:
+    """The `ui-driver` command line: `call` and `tree`, with every method in its help."""
     top = argparse.ArgumentParser(
         prog="ui-driver",
         description="Drive an app that serves a session directory (studio open --agent DIR).",
@@ -110,6 +111,7 @@ def _tree(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Runs one `ui-driver` command; 1 on an error reply, 2 when the app cannot be reached."""
     args = parser().parse_args(argv)
     try:
         return int(args.run(args))

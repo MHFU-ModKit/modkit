@@ -99,6 +99,7 @@ class Item:
     index: QModelIndex | None = None
 
     def json(self, number: int) -> dict[str, Any]:
+        """The item as `items` lists it, `number` its row."""
         out: dict[str, Any] = {"index": number, "text": self.text}
         if self.name and self.name != self.text:
             out["name"] = self.name
@@ -133,6 +134,7 @@ def same(left: str | None, right: str | None) -> bool:
 
 
 def address(obj: Any) -> int:
+    """The C++ object's address: one id for every wrapper of it."""
     return int(getCppPointer(obj)[0])
 
 
@@ -172,12 +174,14 @@ class Node:
         return self.obj if isinstance(self.obj, QWidget) else None
 
     def ancestors(self) -> Iterator[Node]:
+        """Its parent, the parent's parent, up to the root."""
         node = self.parent
         while node is not None:
             yield node
             node = node.parent
 
     def within(self, other: Node) -> bool:
+        """Whether `other` is one of its ancestors."""
         return other is self or any(node is other for node in self.ancestors())
 
 
@@ -381,6 +385,7 @@ class Walk:
     # ---- the node's facts -------------------------------------------------------------- #
 
     def json(self, node: Node, *, all_nodes: bool, depth: int | None) -> dict[str, Any]:
+        """The node as `tree` gives it, children `depth` levels down."""
         out: dict[str, Any] = {
             "path": node.path,
             "ref": node.ref,
@@ -520,6 +525,7 @@ def _bar_shown(menu: QMenu) -> bool:
 
 
 def enabled(node: Node) -> bool:
+    """Whether a user could use it; an action needs its menu enabled too."""
     obj = node.obj
     if isinstance(obj, QAction):
         return bool(obj.isEnabled()) and (node.menu is None or node.menu.isEnabled())
@@ -527,6 +533,7 @@ def enabled(node: Node) -> bool:
 
 
 def state_of(node: Node) -> dict[str, Any]:
+    """Enabled, visible, and checked, focused, value or range where they apply."""
     obj = node.obj
     out: dict[str, Any] = {"enabled": enabled(node), "visible": visible(node)}
     if isinstance(obj, QAction | QAbstractButton) and obj.isCheckable():
@@ -566,6 +573,7 @@ def geometry_of(node: Node) -> list[int] | None:
 
 
 def combo_items(combo: QComboBox) -> list[Item]:
+    """A combo's entries."""
     model, column = combo.model(), combo.modelColumn()
     out = []
     for row in range(model.rowCount()):
@@ -618,6 +626,7 @@ def _row_hidden(view: QAbstractItemView, row: int, parent: QModelIndex) -> bool:
 
 
 def current_item(widget: Any, found: Sequence[Item]) -> str | None:
+    """The current entry's text of a combo, tab bar or view."""
     if isinstance(widget, QComboBox):
         return plain(widget.currentText()) or None
     if isinstance(widget, QTabBar):
@@ -688,6 +697,7 @@ def describe(node: Node) -> dict[str, Any]:
 
 
 def matches(node: Node, query: Mapping[str, Any]) -> bool:
+    """Whether the node fits a query's role, name and text."""
     role, text, name = query.get("role"), query.get("text"), query.get("name")
     if role is not None and node.role != role:
         return False

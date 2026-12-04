@@ -49,6 +49,7 @@ class GuiPump(QObject):
             future.set_exception(error)
 
     def run(self, call: Callable[[], Result], timeout: float) -> Result:
+        """`call()` on the GUI thread, waited for up to `timeout` seconds."""
         if QThread.currentThread() is self._thread:
             return call()
         if self._gone.is_set():
@@ -71,6 +72,7 @@ class GuiPump(QObject):
                     ) from None
 
     def pause(self, seconds: float) -> None:
+        """Waits; on the GUI thread its event loop runs meanwhile."""
         if QThread.currentThread() is self._thread:
             QTest.qWait(round(seconds * 1000))
         else:
@@ -82,7 +84,9 @@ class LocalPump:
     the event loop."""
 
     def run(self, call: Callable[[], Result], timeout: float) -> Result:
+        """`call()` in place."""
         return call()
 
     def pause(self, seconds: float) -> None:
+        """Runs the event loop for `seconds`."""
         QTest.qWait(max(1, round(seconds * 1000)))

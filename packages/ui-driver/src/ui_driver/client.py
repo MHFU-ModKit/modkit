@@ -72,6 +72,7 @@ class Client:
         return reply_of(self.raw(method, {**(params or {}), **more}))
 
     def close(self) -> None:
+        """Closes the connection; the app goes on serving the next client."""
         if self._close is not None:
             self._close()
 

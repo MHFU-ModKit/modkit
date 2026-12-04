@@ -50,6 +50,7 @@ MODIFIERS = {
 
 
 def button_of(name: Any) -> Qt.MouseButton:
+    """A mouse button by name, left when None."""
     if name is None:
         return Qt.MouseButton.LeftButton
     if name not in BUTTONS:
@@ -103,6 +104,7 @@ class Steps:
         QTimer.singleShot(0, lambda: self._run(list(steps), 0, 0))
 
     def busy(self) -> bool:
+        """Whether input is queued, or runs with no modal or popup holding it."""
         blocked = QApplication.activeModalWidget() or QApplication.activePopupWidget()
         return self.queued > 0 or (self.running > 0 and blocked is None)
 
@@ -334,6 +336,7 @@ def focus(widget: QWidget) -> Step:
 
 
 def typed(widget: QWidget, text: str, replace: bool, submit: bool) -> list[Step]:
+    """Steps typing `text`: select-all first when `replace`, Return after when `submit`."""
     inner = widget.lineEdit() if isinstance(widget, QAbstractSpinBox | QComboBox) else None
     receiver = inner if inner is not None else widget
 

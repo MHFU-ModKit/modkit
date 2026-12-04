@@ -111,6 +111,7 @@ class Transcript:
     def write(
         self, *, request: dict[str, Any] | None = None, reply: dict[str, Any] | None = None
     ) -> None:
+        """Appends a request or a reply line."""
         line = Entry(self.clock(), request, reply).line()
         with self._lock, self.path.open("a", encoding="utf-8") as out:
             out.write(line + "\n")

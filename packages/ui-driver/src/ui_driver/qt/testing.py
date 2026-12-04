@@ -187,15 +187,19 @@ class Plain:
         self.reset_args: list[str] = []
 
     def busy(self) -> list[str]:
+        """The slow job while it runs."""
         return ["slow job"] if time.monotonic() < self.window.slow_until else []
 
     def failures(self) -> int:
+        """How many slots raised."""
         return self.caught
 
     def state(self) -> Mapping[str, object]:
+        """The status line and the log."""
         return {"message": self.window.status.text(), "log": list(self.window.log)}
 
     def reset(self, args: Sequence[str] = ()) -> None:
+        """A new window; `args` are kept in `reset_args`."""
         self.resets += 1
         self.reset_args = list(args)
         old = self.window
@@ -205,12 +209,15 @@ class Plain:
         old.deleteLater()
 
     def info(self) -> Mapping[str, object]:
+        """The app's name and version."""
         return {"app": "plain", "version": "0", "gl": None}
 
     def role(self, widget: QWidget) -> str | None:
+        """None: the toolkit's own roles."""
         return None
 
     def items(self, widget: QWidget) -> Sequence[Item] | None:
+        """The canvas's `NODES`; None for any other widget."""
         if widget is not self.window.canvas:
             return None
         viewport = self.window.canvas.viewport()
