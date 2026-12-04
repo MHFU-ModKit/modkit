@@ -1,0 +1,18 @@
+rater = "owner"
+date = "1999-01-01"
+rubric_version = 1
+version = 1
+
+[[port]]
+name = "synthetic"
+build = "synthetic@01234567"
+overall = 4
+
+[port.parts]
+static = 4
+render = 3
+live = 4
+
+[port.clips]
+idle = 5
+roar = 3
