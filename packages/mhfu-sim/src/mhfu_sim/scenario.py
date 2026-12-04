@@ -46,7 +46,7 @@ from mhfu.scenario.result import (
     StartRef,
 )
 from mhfu.scenario.tiers import sim_problems
-from mhfu.scenario.verdict import changes, count_log
+from mhfu.scenario.verdict import changes, count_log, series_sha256
 from mhfu.structs import BigMonster, Entity, Game, Player, Screen
 
 from mhfu_sim.world import SimCrash, SimError, World
@@ -300,4 +300,5 @@ def run_file(path: str | Path, *, root: Path | None = None) -> Result:
         metrics=metrics,
         counts=counts,
         log=log,
+        series_sha256=series_sha256(samples),
     )

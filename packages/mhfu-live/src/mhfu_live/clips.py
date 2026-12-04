@@ -25,7 +25,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from mhfu import addresses, checkout, files, inject
 from mhfu.entries import ACTION_INPUT_STEP, ENTRY_BANK, entry_clip, input_action
@@ -33,6 +33,7 @@ from mhfu.memory import Memory
 from mhfu.structs import BigMonster, ClipBlock
 from ppsspp_debug import Lane
 
+from mhfu_live import stick as stick_module
 from mhfu_live.quests import Log
 from mhfu_live.rig import Rig, big_monsters
 from mhfu_live.session import Launcher, Session
@@ -47,9 +48,11 @@ __all__ = [
     "Played",
     "TIGREX",
     "bridge",
+    "bridge_file",
     "deploy",
     "monster",
     "play",
+    "port_files",
     "read_expect",
     "release",
     "ride",
@@ -393,6 +396,25 @@ def rider(
     )
 
 
+def bridge_file() -> dict[str, bytes]:
+    """The debug bridge as a stick tree (`mhfu_live.stick`): `mods/cli_bridge.lua`."""
+    bridge = checkout.cli_bridge()
+    return {f"{stick_module.MODS_DIR}/{bridge.name}": bridge.read_bytes()}
+
+
+def port_files(
+    name: str, pac: str, host: int, replace: Iterable[int], brain: bool
+) -> dict[str, bytes]:
+    """What riding port `name` puts on the stick besides the port itself: the bridge, the port
+    runtime and a rider mod (see `rider`), as a stick tree."""
+    mods_dir = PurePosixPath(stick_module.MODS_DIR)
+    runtime = checkout.port_runtime()
+    return bridge_file() | {
+        str(mods_dir / LIB / runtime.name): runtime.read_bytes(),
+        str(mods_dir / f"{name}{RIDER}"): rider(name, pac, host, replace, brain).encode(),
+    }
+
+
 def deploy(
     name: str,
     pac: str | None = None,
@@ -415,24 +437,19 @@ def deploy(
     for need in needed:
         if not need.is_file():
             raise FileNotFoundError(f"no {need}: run `mhfu-port inject ports/{name}.toml` first")
-    bridge, runtime = checkout.cli_bridge(), checkout.port_runtime()
-    out = {
-        mods / bridge.name: bridge.read_text(encoding="utf-8"),
-        mods / LIB / runtime.name: runtime.read_text(encoding="utf-8"),
-        mods / f"{name}{RIDER}": rider(name, pac, host, replace, brain),
-    }
-    for old in mods.glob(f"*{RIDER}"):
-        if old not in out and GENERATED in old.read_text(encoding="utf-8", errors="replace"):
-            old.unlink()  # one port rides at a time
-    for path, text in out.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    wrote = list(out)
+    files = port_files(name, pac, host, replace, brain)
+    mods_dir = PurePosixPath(stick_module.MODS_DIR)
     if prx is not None:
-        destination = mods.parent / checkout.PRX_NAME
-        destination.write_bytes(prx.read_bytes())
-        wrote.append(destination)
-    return wrote
+        files[checkout.PRX_NAME] = prx.read_bytes()
+    old_riders = [
+        f"{mods_dir}/{old.name}"
+        for old in mods.glob(f"*{RIDER}")
+        if f"{mods_dir}/{old.name}" not in files
+        and GENERATED in old.read_text(encoding="utf-8", errors="replace")
+    ]
+    stick_module.retire(root, old_riders)  # one port rides at a time
+    stick_module.install(root, files, exclusive=False)
+    return [stick_module.framework_dir(root) / relative for relative in files]
 
 
 def ride(

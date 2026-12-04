@@ -14,6 +14,8 @@ to say, or whose evidence cannot show what it claims, is `inconclusive`, never `
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -35,6 +37,7 @@ __all__ = [
     "count_log",
     "evaluate",
     "run_verdict",
+    "series_sha256",
 ]
 
 Outcome = Literal["pass", "fail", "inconclusive"]
@@ -121,6 +124,13 @@ def _window(
         and (start is None or sample.time >= start)
         and (stop is None or sample.time <= stop)
     ]
+
+
+def series_sha256(samples: Sequence[Sample]) -> str:
+    """The sha256 of the samples' times and values: two runs of a lockstep file that agree have
+    the same series."""
+    series = [[sample.time, sample.values] for sample in samples]
+    return hashlib.sha256(json.dumps(series, sort_keys=True, default=repr).encode()).hexdigest()
 
 
 def changes(values: Sequence[Any]) -> int:

@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from hypothesis import given
 from hypothesis import strategies as st
-from mhfu.codec import Codec, decode, encode, key_of, keyed
+from mhfu.codec import Codec, decode, encode, from_json, key_of, keyed, to_json
 
 
 @dataclass(frozen=True)
@@ -169,3 +169,14 @@ def test_a_union_names_generic_members_whole():
     problems: list[str] = []
     decode(Either, {"value": 3}, "x", problems)
     assert problems == ["x.value: 3 fits none of tuple[int, int], list[str]"]
+
+
+def test_json_round_trip_and_its_problems():
+    text = to_json(Inner(3.0))
+    assert text.endswith("\n") and text.startswith('{\n  "size": 3.0')
+    problems: list[str] = []
+    assert from_json(Inner, text, "x", problems) == Inner(3.0) and not problems
+    assert from_json(Inner, "{", "x", problems) is None
+    assert problems[0].startswith("x: not JSON: ")
+    assert from_json(Inner, '{"size": "big"}', "y", problems) is None
+    assert len(problems) == 2 and problems[1].startswith("y.size")

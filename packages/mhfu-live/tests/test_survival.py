@@ -85,3 +85,17 @@ def test_guard(live_session, fake):
         f"guard: hp pinned at 100 ({guard.hp_writes} writes), clock held, 1 big monster(s) calmed"
     )
     assert lines == [f"guard: big monsters ['{hex(TIGREX)}']"]
+
+
+def test_sharpness_is_topped_up_to_its_ceiling(live_session, fake):
+    fake.poke("H", addresses.SHARPNESS_MAX, 400)
+    fake.poke("H", addresses.SHARPNESS, 12)
+    survival.top_up_sharpness(live_session)
+    assert fake.peek("H", addresses.SHARPNESS) == (400,)
+    fake.poke("H", addresses.SHARPNESS, 12)
+    with survival.Guard(live_session, tick=0.01, health=None, sharpness=True) as guard:
+        deadline = time.monotonic() + 5
+        while fake.peek("H", addresses.SHARPNESS) != (400,) and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert fake.peek("H", addresses.SHARPNESS) == (400,)
+    assert "sharpness held" in guard.report()

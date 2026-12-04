@@ -83,8 +83,8 @@ def test_refusals(tmp_path):
     data = json.loads(dumps_result(synthetic()))
     with pytest.raises(ResultError, match="not JSON"):
         result_from_text("{")
-    with pytest.raises(ResultError, match="version 2"):
-        result_from_text(json.dumps(data | {"version": 2}))
+    with pytest.raises(ResultError, match="version 3"):
+        result_from_text(json.dumps(data | {"version": 3}))
     with pytest.raises(ResultError, match="verdict: 'maybe'"):
         result_from_text(json.dumps(data | {"verdict": "maybe"}))
     with pytest.raises(ResultError, match="unknown key 'extra'"):

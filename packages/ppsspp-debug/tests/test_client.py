@@ -80,6 +80,35 @@ async def test_pause_and_resume(client, fake):
     await client.resume()
 
 
+async def test_a_swallowed_stop_is_asked_for_again(client, fake, monkeypatch):
+    """A memory request on another thread can stop and resume the CPU between pause's status
+    read and its command, and PPSSPP answers cpu.stepping on a stopped CPU with nothing."""
+    monkeypatch.setattr(_client, "PAUSE_SLICE", 0.05)
+    real, asked = fake._table["cpu.stepping"], []
+
+    async def swallow_first(websocket, msg):
+        asked.append(msg)
+        if len(asked) > 1:
+            await real(websocket, msg)
+
+    fake._table["cpu.stepping"] = swallow_first
+    assert (await client.pause()).pc == fake.pc
+    assert len(asked) == 2 and fake.stepping
+
+
+async def test_pause_gives_up_at_the_clients_timeout(client, fake, monkeypatch):
+    monkeypatch.setattr(_client, "PAUSE_SLICE", 0.05)
+    client.timeout = 0.3
+
+    async def swallow(websocket, msg):
+        return None
+
+    fake._table["cpu.stepping"] = swallow
+    with pytest.raises(TimeoutError, match="no cpu.stepping within 0.3s"):
+        await client.pause()
+    assert not fake.stepping
+
+
 async def test_paused_block(client, fake):
     async with client.paused():
         assert fake.stepping

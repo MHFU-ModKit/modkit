@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import math
+import types
 
 import pytest
 from mhfu import addresses
@@ -115,6 +116,56 @@ def test_pin_hp(live_session, game):
     guard = rig.pin_hp(live_session, tick=0.01)
     assert guard.health == 150 and not guard.calm_monsters and not guard.cull_small
     assert rig.pin_hp(live_session, cull=True).cull_small
+
+
+def test_pin_holds_what_it_is_asked_to(live_session, game):
+    with rig.Rig(live_session, rig.Launcher()) as stand:
+        guard = stand.pin(("health", "sharpness"), cull=True, tick=0.01)
+        assert (guard.health, guard.timer, guard.sharpness, guard.cull_small) == (
+            150,
+            False,
+            True,
+            True,
+        )
+        assert stand.pin(("clock",)).health is None and stand.guards[-1].timer
+        assert stand.pin().health == 150 and stand.guards[-1].timer
+
+
+def test_rewrite_mod_replaces_the_staged_file_with_its_own_mtime(
+    live_session, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MHFU_MEMSTICK", str(tmp_path))
+    replacement = tmp_path / "v2.lua"
+    replacement.write_text("-- v2")
+    mods = tmp_path / "PLUGINS/mhfu_framework/mods"
+    mods.mkdir(parents=True)
+    (mods / "probe.lua").write_text("-- v1")
+    with rig.Rig(live_session, rig.Launcher(docker=True)) as stand:
+        assert stand.rewrite_mod("probe.lua", replacement) == mods / "probe.lua"
+    assert (mods / "probe.lua").read_text() == "-- v2"
+    assert int((mods / "probe.lua").stat().st_mtime) != int(replacement.stat().st_mtime)
+
+
+def test_push_brain_builds_the_row_and_pushes_it(live_session, monkeypatch, tmp_path):
+    seen = []
+    document = types.SimpleNamespace(overlay=75)
+    built = types.SimpleNamespace(program="program", image="image")
+    monkeypatch.setattr(rig.brainfile, "load", lambda path: seen.append(path) or document)
+    monkeypatch.setattr(rig.Extracted, "find", staticmethod(lambda path: "game"))
+    monkeypatch.setattr(
+        rig.build, "compile", lambda file, game, row: seen.append((file, game, row)) or built
+    )
+    monkeypatch.setattr(
+        rig.script_push,
+        "push",
+        lambda session, program, image, *, timeout: (program, image, timeout),
+    )
+    with rig.Rig(live_session, rig.Launcher()) as stand:
+        assert stand.push_brain(tmp_path / "em75.toml", timeout=2.0) == ("program", "image", 2.0)
+        built.image = None
+        with pytest.raises(ValueError, match="nothing to push"):
+            stand.push_brain(tmp_path / "em75.toml")
+    assert seen[1] == (document, "game", 75)
 
 
 def test_hold(live_session, game):

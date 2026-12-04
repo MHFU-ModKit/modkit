@@ -32,6 +32,7 @@ from mhfu.scenario.verdict import (
     compute_metrics,
     evaluate,
     run_verdict,
+    series_sha256,
 )
 
 __all__ = [
@@ -62,4 +63,5 @@ __all__ = [
     "problems",
     "result_from_text",
     "run_verdict",
+    "series_sha256",
 ]

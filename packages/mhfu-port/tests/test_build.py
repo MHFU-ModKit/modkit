@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import hashlib
+import json
 
 import pytest
-from mhfu import checkout
+from mhfu import checkout, codec, inject
 from mhfu_port import build, constraints, layout, manifest, moves, verify
 from mhfu_port.cli import main
 from mhfu_port.manifest import Build
@@ -197,4 +198,19 @@ def test_cli(data, tmp_path):
     assert main(["inject", str(toml), "--dir", str(tmp_path), "--lib", str(lib), *games]) == 0
     assert (lib / moves.module_name(port_manifest)).stat().st_mtime_ns == stamp, (
         "unchanged, not rewritten"
+    )
+
+
+def test_inject_reports_the_manifests_facts(data, tmp_path):
+    toml = PORTS / "brute_tigrex.toml"
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    report = tmp_path / "port.json"
+    args = ["inject", str(toml), "--dir", str(tmp_path), "--lib", str(tmp_path / "lib")]
+    assert main([*args, "--report", str(report), *games]) == 0
+    problems: list[str] = []
+    facts = codec.decode(inject.PortFacts, json.loads(report.read_text()), "report", problems)
+    port = manifest.load(toml).port
+    assert not problems
+    assert facts == inject.PortFacts(
+        port.name, port.pac, port.host_species, list(port.replace), moves=True
     )

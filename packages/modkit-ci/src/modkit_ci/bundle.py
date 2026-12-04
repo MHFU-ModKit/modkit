@@ -28,6 +28,7 @@ from modkit_ci.registry import Module, Registry
 FRAMEWORK: Final = luals.FRAMEWORK
 BLENDER: Final = "blender"
 PRXS: Final = ("mhfu_framework.prx", "mhfu_boot.prx")
+PLUGIN_INI: Final = "plugin.ini"
 PLUGIN_DIR: Final = "PSP/PLUGINS/mhfu_framework"
 MODULES_FILE: Final = "sdk/modules.json"
 NOTICE_FILE: Final = "THIRD_PARTY_NOTICES.txt"
@@ -165,6 +166,10 @@ def framework_files(root: Path, build: Path) -> dict[str, Path]:
         if not (build / prx).is_file():
             raise BundleError(f"{build / prx} is missing: run `make -C framework`")
         files[f"{PLUGIN_DIR}/{prx}"] = build / prx
+    plugin_ini = root / FRAMEWORK / PLUGIN_INI
+    if not plugin_ini.is_file():
+        raise BundleError(f"{plugin_ini} is missing")
+    files[f"{PLUGIN_DIR}/{PLUGIN_INI}"] = plugin_ini
     files.update(_family_lua(registry.load(root)))
     files.update(_globbed(root / FRAMEWORK / "lua" / "examples", "*.lua", "sdk/examples"))
     for spdx in licences.licence_ids(licences.components(root)):

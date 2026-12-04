@@ -12,7 +12,6 @@ than read wrongly.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -29,7 +28,7 @@ __all__ = [
     "result_from_text",
 ]
 
-RESULT_VERSION = 1
+RESULT_VERSION = 2
 
 
 class ResultError(ValueError):
@@ -110,6 +109,8 @@ class Result:
     artifacts: list[str] = field(default_factory=list)
     """Paths relative to the out directory."""
     version: int = RESULT_VERSION
+    series_sha256: str = ""
+    """`verdict.series_sha256` of the run's samples; empty for a result without one."""
 
     @property
     def exit_code(self) -> int:
@@ -119,12 +120,8 @@ class Result:
 
 def result_from_text(text: str) -> Result:
     """A result from JSON text; raises ResultError listing every problem."""
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as error:
-        raise ResultError(f"not JSON: {error}") from error
     found: list[str] = []
-    result = codec.decode(Result, data, "result", found)
+    result = codec.from_json(Result, text, "result", found)
     if result is not None and result.version != RESULT_VERSION:
         found.append(f"version {result.version}: this reader knows {RESULT_VERSION}")
     if found or result is None:
@@ -142,4 +139,4 @@ def load_result(path: str | Path) -> Result:
 
 def dumps_result(result: Result) -> str:
     """The JSON text: every field, in declaration order, two-space indent, a final newline."""
-    return json.dumps(codec.encode(result, defaults=True), indent=2) + "\n"
+    return codec.to_json(result)

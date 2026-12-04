@@ -46,6 +46,8 @@ def _build(scenario: Scenario, found: list[str]) -> None:
         found.append("build.bridge: the simulator has no command bridge")
     if scenario.start.state is not None:
         found.append("start.state: the simulator starts from nothing, not a savestate")
+    if scenario.start.point is not None:
+        found.append("start.point: the simulator has no stages to take the hunter to")
 
 
 def _setup(scenario: Scenario, found: list[str]) -> None:

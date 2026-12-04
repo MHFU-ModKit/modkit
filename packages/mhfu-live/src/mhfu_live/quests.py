@@ -22,7 +22,7 @@ from mhfu import addresses
 from mhfu.structs import Screen
 from ppsspp_debug import Button
 
-from mhfu_live import dialog, hall, village
+from mhfu_live import boot, dialog, hall, village
 from mhfu_live.menus import QUEST_RANK_MENU
 from mhfu_live.session import Session
 
@@ -33,7 +33,9 @@ __all__ = [
     "NoContractError",
     "RANKS",
     "Taken",
+    "UNTIL",
     "accept",
+    "go_on_quest",
     "in_quest_list",
     "list_quests",
     "open_board",
@@ -43,6 +45,8 @@ __all__ = [
 ]
 
 Board = Literal["elder", "hall"]
+UNTIL = ("village", "board", "accepted", "quest")
+"""The steps `go_on_quest` can stop after."""
 Log = Callable[[str], None]
 
 RANKS = QUEST_RANK_MENU.rows
@@ -316,3 +320,41 @@ def take(
     raise NoContractError(
         f"could not get {name!r} under contract in {attempts} attempts"
     ) from failure
+
+
+def go_on_quest(
+    session: Session,
+    *,
+    until: str = "quest",
+    board: Board = "elder",
+    counter: str = "counter_low",
+    rank: int | str = 0,
+    quest: str | None = None,
+    language: str = "english",
+    log: Log | None = None,
+) -> Taken | None:
+    """Boot into the village and carry on up to the step `until` (UNTIL); what `take` returned.
+
+    None before a quest is taken ("village", "board", where the board is open at `rank`).
+    """
+    say = log or (lambda _: None)
+    boot.to_village(session, language)
+    say("village")
+    if until == "village":
+        return None
+    if board == "hall":
+        if not hall.in_hall(session) and not hall.enter(session):
+            raise RuntimeError("could not get into the gathering hall")
+        say("gathering hall")
+    if until == "board":
+        open_board(session, rank, board=board, counter=counter)
+        say(f"{board} board, rank {RANKS[QUEST_RANK_MENU.index(rank)]}")
+        return None
+    if not quest:
+        raise ValueError(f"until {until!r} needs a quest name")
+    taken = take(
+        session, rank, quest, board=board, counter=counter, leave=until == "quest", log=log
+    )
+    if taken.area is not None:
+        say(f"in the quest, area index {taken.area}")
+    return taken

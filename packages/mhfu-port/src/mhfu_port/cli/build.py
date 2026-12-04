@@ -9,7 +9,7 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu import inject
+from mhfu import codec, inject
 
 from .. import data, layout, lua_modules, manifest
 from ..brain import own
@@ -36,6 +36,9 @@ def register(sub: Subparsers) -> None:
     parser.add_argument("--dir", type=Path, help="inject directory (default: the memory stick's)")
     parser.add_argument(
         "--lib", type=Path, help="where the Lua modules go (default: the stick's mods/lib)"
+    )
+    parser.add_argument(
+        "--report", type=Path, help="write the port's facts (mhfu.inject.PortFacts) as JSON here"
     )
     data.add_arguments(parser)
     parser.set_defaults(run=run_inject)
@@ -64,6 +67,16 @@ def run_inject(args: argparse.Namespace) -> int:
     path = inject.write_relocate_bytes(
         built.pac, host, args.dir, orig=games.mhfu.read(host), name=port_manifest.port.pac
     )
+    if args.report is not None:
+        port = port_manifest.port
+        facts = inject.PortFacts(
+            port.name,
+            port.pac,
+            port.host_species,
+            list(port.replace),
+            (lib / inject.port_module(port.name, "moves")).is_file(),
+        )
+        args.report.write_text(codec.to_json(facts), encoding="utf-8")
     print(f"wrote {path}, {_listed(written)}\n{built.summary.text()}")
     return 0
 

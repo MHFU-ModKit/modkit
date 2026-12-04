@@ -17,7 +17,7 @@ Every write to a monster here is one-shot: a big monster maintained per tick sto
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,13 +25,18 @@ from types import TracebackType
 from typing import TYPE_CHECKING
 
 from mhfu import addresses
+from mhfu.files import Extracted
 from mhfu.memory import Unmapped
 from mhfu.points import Vec3
+from mhfu.scenario.names import SUMMON_DISTANCE
 from mhfu.structs import DRAW_GATE, BigMonster
+from mhfu.writes import Pushed
+from mhfu_ai_script import brainfile, build
 from PIL import Image, ImageDraw, ImageFont
 from ppsspp_debug import DebuggerError, Disconnected, Lane, find_debuggers
 
-from mhfu_live import boot, quests, route, survival
+from mhfu_live import boot, quests, route, script_push, survival
+from mhfu_live import stick as stick_module
 from mhfu_live.session import Launcher, Session
 from mhfu_live.teleport import OffFloor, floor, loaded_player, teleport
 
@@ -62,8 +67,6 @@ GAME_VERSION = "1.01"
 """The disc version PPSSPP puts in a savestate's name, after GAME_ID."""
 TURN = 0x10000
 """ENTITY.YAW units in a full turn."""
-SUMMON_DISTANCE = 600.0
-"""Inside a Tigrex's charge reach (645), outside its body."""
 AIM_DISTANCE = 170.0
 """From the player to the bone `aim` puts ahead: a weapon's first swing reaches it."""
 HOLD = 0x7FFF
@@ -379,6 +382,45 @@ class Rig:
         guard = pin_hp(self.session, health, tick=tick, cull=cull)
         self.guards.append(guard)
         return guard
+
+    def pin(
+        self,
+        what: Collection[str] = ("health", "clock"),
+        *,
+        cull: bool = False,
+        tick: float = 0.5,
+    ) -> survival.Guard:
+        """A Guard to enter, holding `what` ("health" at the maximum, "clock", "sharpness") and
+        with `cull` no small monster; stopped with the rig."""
+        held = set(what)
+        guard = survival.Guard(
+            self.session,
+            health=loaded_player(self.session).max_hp if "health" in held else None,
+            timer="clock" in held,
+            sharpness="sharpness" in held,
+            calm_monsters=False,
+            cull_small=cull,
+            tick=tick,
+        )
+        self.guards.append(guard)
+        return guard
+
+    def rewrite_mod(self, name: str, replacement: str | Path) -> Path:
+        """Copy the file `replacement` over the mod `name` (relative to the mods directory) on
+        this launcher's stick: new content and its own modification time, so the framework's
+        hot reload picks it up."""
+        relative = f"{stick_module.MODS_DIR}/{name}"
+        data = Path(replacement).read_bytes()
+        stick_module.install(self.launcher.stick(), {relative: data}, exclusive=False)
+        return stick_module.framework_dir(self.launcher.stick()) / relative
+
+    def push_brain(self, brain_file: str | Path, *, timeout: float = script_push.TIMEOUT) -> Pushed:
+        """`mhfu brain push --doc`: the brain file's row built and put into the running game."""
+        document = brainfile.load(Path(brain_file))
+        built = build.compile(document, Extracted.find(None), document.overlay)
+        if built.image is None:
+            raise ValueError(f"{brain_file}: the build has errors, so there is nothing to push")
+        return script_push.push(self.session, built.program, built.image, timeout=timeout)
 
     def close(self) -> None:
         for guard in self.guards:
