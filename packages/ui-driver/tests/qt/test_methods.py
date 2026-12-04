@@ -52,6 +52,12 @@ def test_tree_all_and_root(driver: LocalDriver) -> None:
     assert root["children"][1]["children"] == []
 
 
+def test_a_menu_bar_overflow_is_no_menu_of_its_own(driver: LocalDriver, plain: Plain) -> None:
+    plain.window.menuBar().resize(10, 20)  # File no longer fits: Qt files it under ">>"
+    listed = [node["path"] for node in walk(driver.call("tree", all=True).result)]
+    assert listed.count("plain/menu_file") == 1
+
+
 def test_find(driver: LocalDriver) -> None:
     found = driver.call("find", text="row").result
     assert [node["path"] for node in found] == ["plain/panel/rows"]

@@ -317,6 +317,7 @@ class Walk:
                 and isValid(menu)
                 and address(menu) not in known
                 and _owner(menu) is None
+                and not isinstance(menu.parentWidget(), QMenuBar)  # its overflow: the bar again
             ):
                 self.roots.append(self._node(menu, None))
 
