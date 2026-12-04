@@ -134,6 +134,7 @@ typedef struct {
     uint32_t react_pair;                  /* the replaced enter-action: (mode<<16)|(main<<8)|sub */
     uint32_t waited;                      /* AI frames NEXT waited for the notice */
     uint32_t events;                      /* the monster-event block (MONSTER_EVENTS) */
+    uint32_t end_counts[MHFU_MOVE_END_COUNT];  /* moves ended, END_COUNTS[reason - 1] */
 } mhfu_move_state_t;
 
 /* em75's alert hub, the carrier a move rides unless it names one (moves.HUBS in mhfu-port) */
