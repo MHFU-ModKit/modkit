@@ -8,6 +8,9 @@ fit and never shrinks below them.
 
 from __future__ import annotations
 
+import traceback
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pygame
@@ -18,6 +21,7 @@ from .calibration import Calibration
 from .layouts import AIModLayout, QuestLayout, QuestPrepLayout, VillageLayout
 from .layouts.base import Layout, Reader, Writer
 from .reader import QUEST_MAP
+from .regions import Region
 from .state import Context, GameSnapshot
 from .theme import CANVAS_HEIGHT, CANVAS_WIDTH, STATUS_HEIGHT, Palette, font
 
@@ -88,12 +92,7 @@ class HUDApp:
         self.clock = pygame.time.Clock()
         self.assets = AssetLibrary(assets)
         self.calib = calib or Calibration()
-        self.layouts: dict[Context, Layout] = {
-            Context.VILLAGE: VillageLayout(self.assets, self.calib),
-            Context.QUEST: QuestLayout(self.assets, self.calib, reader=reader),
-        }
-        self.quest_prep = QuestPrepLayout(self.assets, self.calib, writer=writer)
-        self.ai_mod = AIModLayout(self.assets, self.calib)
+        self._build_layouts()
         self.forced: Context | None = None
         self.tab = TAB_LIVE
         self._tab_user_pinned = False
@@ -102,6 +101,26 @@ class HUDApp:
         self.running = True
         self._blit_off = (0, 0)
         self._blit_scale = 1.0
+        self.failures: list[str] = []
+        """Frames that raised, when `run` was told to go on (`hud --agent`)."""
+        self._drawn: Layout | None = None
+        self._chrome: list[Region] = []
+
+    def _build_layouts(self) -> None:
+        self.layouts: dict[Context, Layout] = {
+            Context.VILLAGE: VillageLayout(self.assets, self.calib),
+            Context.QUEST: QuestLayout(self.assets, self.calib, reader=self.reader),
+        }
+        self.quest_prep = QuestPrepLayout(self.assets, self.calib, writer=self.writer)
+        self.ai_mod = AIModLayout(self.assets, self.calib)
+
+    def reset(self) -> None:
+        """The window as at start: LIVE, fresh layouts, nothing staged, help closed."""
+        self._build_layouts()
+        self.forced, self.tab, self._tab_user_pinned = None, TAB_LIVE, False
+        self.show_help = False
+        while self.writer is not None and self.writer.status.staged:
+            self.writer.change(0, None)
 
     # --- window ---
 
@@ -117,16 +136,22 @@ class HUDApp:
 
     # --- loop ---
 
-    def run(self) -> None:
-        try:
-            while self.running:
+    def run(self, before_frame: Callable[[], None] | None = None, keep_going: bool = False) -> None:
+        """Frames until `running` ends; `before_frame` runs first in each (the driver's
+        queue). With `keep_going` a frame that raises is recorded in `failures`, not fatal."""
+        while self.running:
+            try:
+                if before_frame is not None:
+                    before_frame()
                 snap = self.reader.snapshot
                 self._absorb(snap)
                 self._handle_events(snap)
                 self._render(snap)
-                self.clock.tick(60)
-        finally:
-            pygame.quit()
+            except Exception:
+                if not keep_going:
+                    raise
+                self.failures.append(traceback.format_exc().splitlines()[-1])
+            self.clock.tick(60)
 
     def shoot(self, out: Path) -> list[Path]:
         """Render every tab once to `out/<tab>.png`."""
@@ -219,22 +244,65 @@ class HUDApp:
 
     def _render(self, snap: GameSnapshot) -> None:
         ctx = self._context(snap)
+        self._drawn = None
         if self.tab == TAB_AI_MOD:
-            self.ai_mod.render(self.body, snap)
+            self._drawn = self.ai_mod
         elif self.tab == TAB_QUEST_PREP:
-            self.quest_prep.render(self.body, snap)
+            self._drawn = self.quest_prep
         else:
             layout = self.layouts.get(ctx)
             if layout is not None and (
                 self.forced is not None or (snap.connected and ctx in GAMEPLAY)
             ):
-                layout.render(self.body, snap)
-            else:
-                panels.draw_status_screen(self.body, snap)
+                self._drawn = layout
+        if self._drawn is not None:
+            self._drawn.render(self.body, snap)
+        else:
+            panels.draw_status_screen(self.body, snap)
         self._status_row(snap, ctx)
         if self.show_help:
             self._draw_help()
+        self._chrome = self._mark_chrome(snap, ctx)
         self._present()
+
+    def _mark_chrome(self, snap: GameSnapshot, ctx: Context) -> list[Region]:
+        """The regions the window itself draws, in canvas coordinates."""
+        row = pygame.Rect(0, 0, CANVAS_WIDTH, STATUS_HEIGHT)
+        chrome = [
+            Region(
+                "status/row",
+                row,
+                "panel",
+                f"{ctx.value} {self.tab}",
+                state={
+                    "connected": snap.connected,
+                    "forced": self.forced is not None,
+                    "writing": bool(self.writer and self.writer.status.active),
+                },
+            )
+        ]
+        if self._drawn is None:
+            body = self.body.get_rect().move(0, STATUS_HEIGHT)
+            chrome.append(Region("screen/panel", body, "panel", snap.status_text))
+        if self.show_help:
+            box = pygame.Rect(CANVAS_WIDTH // 2 - 300, STATUS_HEIGHT + 40, 600, 464)
+            chrome.append(Region("help/page", box, "page", "CONTROLS"))
+        return chrome
+
+    def regions(self) -> list[Region]:
+        """What the last frame drew that can be addressed, named `<tab>/<panel>/<kind>` and
+        placed on the canvas; the window's own regions (`status`, `screen`, `help`) too."""
+        out = [replace(region, name=f"{self.tab}/{region.name}") for region in self._chrome]
+        if self._drawn is not None:
+            for region in self._drawn.regions:
+                out.append(
+                    replace(
+                        region,
+                        name=f"{self.tab}/{region.name}",
+                        rect=region.rect.move(0, STATUS_HEIGHT),
+                    )
+                )
+        return out
 
     def _status_row(self, snap: GameSnapshot, ctx: Context) -> None:
         """Connection, context, tab and rates; a badge while edits would be written."""
@@ -315,6 +383,21 @@ class HUDApp:
             pygame.transform.smoothscale(self.canvas, (scaled_width, scaled_height)), self._blit_off
         )
         pygame.display.flip()
+
+    def landing(self, path: str) -> tuple[int, int] | None:
+        """A canvas point where a click lands on the clickable region `path` (see `regions`),
+        else None: nothing there, or another region covers it."""
+        _, _, name = path.partition("/")
+        if self._drawn is None or (region := self._drawn.regions.get(name)) is None:
+            return None
+        point = self._drawn.regions.landing(region)
+        return None if point is None else (point[0], point[1] + STATUS_HEIGHT)
+
+    def to_window(self, point: tuple[float, float]) -> tuple[int, int]:
+        """A canvas point in window pixels: `_to_canvas` undone, for input posted as events."""
+        offset_x, offset_y = self._blit_off
+        scale = self._blit_scale or 1.0
+        return round(offset_x + point[0] * scale), round(offset_y + point[1] * scale)
 
     def _to_canvas(self, pos: tuple[int, int]) -> tuple[float, float]:
         """A window position in the layouts' coordinates."""
