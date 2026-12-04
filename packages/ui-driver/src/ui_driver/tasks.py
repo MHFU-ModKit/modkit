@@ -7,8 +7,9 @@
 
 A task names paths, species and stage numbers, never a widget's coordinates. `goal` is all a
 reviewer is told; `[[step]]` is the reference path (driver requests) that `ui-driver run` replays
-and counts. `{session}`, `{lane}` and `{root}` in a file, command or argument stand for the
-session directory, the lane number and the modkit checkout.
+and counts. `{session}`, `{lane}`, `{root}` and `{port}` in a file, command or argument stand for
+the session directory, the lane number, the modkit checkout and the port a `game.serve` helper
+printed.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from ui_driver.protocol import DriverError, check_request
 SCHEMA: Final = 1
 APPS: Final = ("studio", "hud")
 NEEDS: Final = ("mhfu_data", "mhp3rd_data", "lane")
-PLACEHOLDERS: Final = frozenset({"session", "lane", "root"})
+PLACEHOLDERS: Final = frozenset({"session", "lane", "root", "port"})
 REF: Final = re.compile(r"w\d+")
 """A tree ref: it changes between runs, so a task never names one."""
 KEYED: Final = re.compile(r"\.[a-z0-9_]+$")
@@ -64,10 +65,12 @@ class Start:
 
 @dataclass(frozen=True)
 class Game:
-    """A live variant: a lane, and the commands that bring the game to the task's start."""
+    """What the app talks to: a lane, the commands that bring the game to the task's start, and
+    a helper (`serve`) that runs beside the app and prints its port on its first line."""
 
     lane: bool = False
     prepare: tuple[str, ...] = ()
+    serve: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -196,7 +199,7 @@ def parse(document: Mapping[str, Any]) -> Task:
         raise TaskError(f"schema must be {SCHEMA}, not {top.get('schema')!r}")
     budget = _table(top.get("budget"), "budget", ("actions", "minutes"))
     start = _table(top.get("start", {}), "start", ("args", "copy"))
-    game = _table(top.get("game", {}), "game", ("lane", "prepare"))
+    game = _table(top.get("game", {}), "game", ("lane", "prepare", "serve"))
     lane = game.get("lane", False)
     if not isinstance(lane, bool):
         raise TaskError("game.lane must be true or false")
@@ -221,7 +224,7 @@ def parse(document: Mapping[str, Any]) -> Task:
             _texts(start, "args", "start"),
             tuple(_copy(row, f"start.copy {number}") for number, row in enumerate(copies, 1)),
         ),
-        game=Game(lane, _texts(game, "prepare", "game")),
+        game=Game(lane, _texts(game, "prepare", "game"), _texts(game, "serve", "game")),
     )
 
 
@@ -277,7 +280,15 @@ def _paths_of(params: Mapping[str, Any]) -> list[tuple[str, object]]:
     return found
 
 
+def _known(path: str, names: Collection[str], *, container: bool) -> bool:
+    """Whether `path` is a name of the golden, or for a container the parent of one."""
+    if path in names or KEYED.sub(".*", path) in names:
+        return True
+    return container and any(name.startswith(path + "/") for name in names)
+
+
 def _path_problems(key: str, value: object, names: Collection[str] | None) -> list[str]:
+    container = key.split(".")[-1] in ("root", "within")
     if isinstance(value, dict):  # a query: its `within` is the path
         inner = value.get("within")
         return [] if inner is None else _path_problems(f"{key}.within", inner, names)
@@ -285,7 +296,7 @@ def _path_problems(key: str, value: object, names: Collection[str] | None) -> li
         return [f"{key} must be a path or a query, not {value!r}"]
     if REF.fullmatch(value):
         return [f"{key} {value!r} is a ref, which changes between runs: name the path"]
-    if names is not None and value not in names and KEYED.sub(".*", value) not in names:
+    if names is not None and not _known(value, names, container=container):
         return [f"{key} {value!r} is not in the names golden"]
     return []
 
@@ -355,8 +366,10 @@ def problems(task: Task, names: Collection[str] | None = None) -> list[str]:
     for entry in task.start.copy:
         found += _safe_relative(entry.target, "start.copy.target")
         found += _safe_relative(entry.source, "start.copy.source")
-    for text in (*task.start.args, *task.game.prepare):
+    for text in (*task.start.args, *task.game.prepare, *task.game.serve):
         found += _unknown_fields("start/game", text)
+    if len(task.game.serve) > 1:
+        found.append("game.serve takes one command")
     for number, step in enumerate(task.step, 1):
         found += _step_problems(number, step, names)
     for number, success in enumerate(task.success, 1):

@@ -80,6 +80,7 @@ def _task_commands(commands: Any) -> None:
     done.add_argument("--task", type=Path, required=True)
     done.add_argument("--out", type=Path, required=True, help="where the report and evidence go")
     done.add_argument("--lane", type=int, help="the lane of a live task")
+    done.add_argument("--port", type=int, help="the port a game.serve helper printed")
     done.add_argument("--root", type=Path, help="the modkit checkout (default: found from here)")
     done.set_defaults(run=_report)
 
@@ -178,7 +179,7 @@ def _run(args: argparse.Namespace) -> int:
         print(f"{task.name}: serving {args.session} (pid {run.process.pid})")
         return 0
     try:
-        outcome = runner.replay(task, args.session, root=root, lane=args.lane)
+        outcome = runner.replay(task, args.session, root=root, lane=args.lane, port=run.port)
         numbers = report.metrics(load_transcript(args.session / "transcript.jsonl"))
     finally:
         run.stop()  # after the count: the quit is no part of the path
@@ -195,7 +196,9 @@ def _run(args: argparse.Namespace) -> int:
 
 def _report(args: argparse.Namespace) -> int:
     task = tasks.load(args.task)
-    got = report.report(args.session, task, args.out, root=_root(args), lane=args.lane)
+    got = report.report(
+        args.session, task, args.out, root=_root(args), lane=args.lane, port=args.port
+    )
     print(got.json(), end="")
     return 0 if got.passed else 1
 

@@ -13,7 +13,7 @@ import pytest
 from ui_driver import runner
 from ui_driver.cli import main
 from ui_driver.protocol import load_transcript
-from ui_driver.tasks import Budget, Game, Start, Step, Task, load
+from ui_driver.tasks import Budget, Game, Start, Step, Success, Task, fill, load
 
 Launch = Callable[[Task, Path, Mapping[str, object]], Sequence[str]]
 FAKE = Path(__file__).parent / "fake_app.py"
@@ -43,7 +43,8 @@ params = { target = "studio/save" }
 
 def launch(*flags: str) -> Launch:
     def command(task: Task, session: Path, fields: Mapping[str, object]) -> Sequence[str]:
-        return [sys.executable, str(FAKE), str(session), *flags, *task.start.args]
+        args = [fill(each, **fields) for each in task.start.args]
+        return [sys.executable, str(FAKE), str(session), *flags, *args]
 
     return command
 
@@ -289,3 +290,47 @@ def test_stop_terminates_an_app_that_does_not_quit(
     process = subprocess.Popen([sys.executable, str(FAKE), str(session), "--hang"])
     runner.Run(process, session).stop()
     assert process.poll() == -signal.SIGTERM
+
+
+HELPER = Path(__file__).parent / "fake_helper.py"
+
+
+def served(task: Task, *flags: str) -> Task:
+    command = f"{sys.executable} {HELPER} {' '.join(flags)}"
+    return dataclasses.replace(
+        task,
+        game=Game(serve=(command,)),
+        start=Start(("--port", "{port}")),
+        success=(Success(command="test {port} = 4242"),),
+    )
+
+
+def test_a_serve_helper_feeds_the_port_and_ends_with_the_app(
+    checkout: Path, session: Path, task: Task
+) -> None:
+    task = served(task)
+    run = runner.start(task, session, root=checkout, launch=launch(), ready_timeout=20)
+    try:
+        assert run.port == 4242 and run.helper is not None
+        assert (session / "args.txt").read_text(encoding="utf-8") == "--port 4242"
+        outcome = runner.replay(task, session, root=checkout, port=run.port)
+    finally:
+        run.stop()
+    assert outcome.ok and run.helper.poll() == 0
+
+
+def test_a_serve_helper_that_prints_no_port_is_refused(
+    checkout: Path, session: Path, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "SERVE_TIMEOUT", 0.5)
+    with pytest.raises(runner.RunError, match="printed no port"):
+        runner.start(served(task, "--silent"), session, root=checkout, launch=launch())
+
+
+def test_the_helper_is_ended_when_the_app_fails_to_start(
+    checkout: Path, session: Path, task: Task
+) -> None:
+    with pytest.raises(runner.RunError, match="exited 3"):
+        runner.start(
+            served(task), session, root=checkout, launch=launch("--crash"), ready_timeout=20
+        )

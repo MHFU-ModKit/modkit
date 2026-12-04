@@ -19,6 +19,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -38,6 +39,8 @@ APP_COMMANDS: Final[Mapping[str, tuple[str, ...]]] = {
 PREPARE_TIMEOUT: Final = 1800.0
 """Seconds a `game.prepare` command may run (a cold boot into a quest)."""
 READY_TIMEOUT: Final = 120.0
+SERVE_TIMEOUT: Final = 60.0
+"""Seconds a `game.serve` helper has to print its port."""
 REPLY_TIMEOUT: Final = 120.0
 """Seconds a replayed step waits for its reply."""
 STOP_TIMEOUT: Final = 15.0
@@ -60,9 +63,20 @@ class Run:
 
     process: subprocess.Popen[bytes]
     session: Path
+    helper: subprocess.Popen[str] | None = None
+    """The `game.serve` helper, which ends when its stdin closes."""
+    port: int | None = None
+    """What the helper printed first."""
 
     def stop(self) -> None:
-        """Ends the app: asks it to quit, then terminates it if it stays."""
+        """Ends the app: asks it to quit, then terminates it if it stays; then the helper."""
+        try:
+            self._stop_app()
+        finally:
+            if self.helper is not None:
+                _end(self.helper)
+
+    def _stop_app(self) -> None:
         try:
             with Client.session(self.session, timeout=0.5, reply_timeout=STOP_TIMEOUT) as client:
                 client.raw("quit", {"timeout": 2})
@@ -73,6 +87,45 @@ class Run:
         except subprocess.TimeoutExpired:
             self.process.send_signal(signal.SIGTERM)
             self.process.wait(STOP_TIMEOUT)
+
+
+def _end(helper: subprocess.Popen[str]) -> None:
+    """Closes a helper's stdin and waits; terminates it if it stays."""
+    if helper.stdin is not None:
+        helper.stdin.close()
+    try:
+        helper.wait(STOP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        helper.terminate()
+        helper.wait(STOP_TIMEOUT)
+    if helper.stdout is not None:
+        helper.stdout.close()
+
+
+def _serve(
+    task: Task, fields: Mapping[str, object], root: Path, env: Mapping[str, str]
+) -> tuple[subprocess.Popen[str], int] | None:
+    """Starts the `game.serve` helper and reads the port from its first line."""
+    if not task.game.serve:
+        return None
+    helper = subprocess.Popen(
+        shlex.split(fill(task.game.serve[0], **fields)),
+        cwd=root,
+        env=dict(env),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert helper.stdout is not None
+    reader = ThreadPoolExecutor(max_workers=1)
+    try:
+        line = reader.submit(helper.stdout.readline).result(SERVE_TIMEOUT)
+        return helper, int(line.strip())
+    except (TimeoutError, ValueError) as error:
+        _end(helper)
+        raise RunError(f"serve {task.game.serve[0]!r} printed no port on its first line") from error
+    finally:
+        reader.shutdown(wait=False)
 
 
 def _copy_in(task: Task, session: Path, root: Path) -> None:
@@ -135,17 +188,25 @@ def start(
         env["MHFU_LANE"] = str(lane)
     _copy_in(task, session, root)
     _prepare(task, fields, root, env)
-    with (session / LOG).open("ab") as log:
-        process = subprocess.Popen(
-            list((launch or launch_command)(task, session, fields)),
-            cwd=root,
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    _wait_ready(process, session, ready_timeout)
-    return Run(process, session)
+    served = _serve(task, fields, root, env)
+    helper, port = served if served is not None else (None, None)
+    fields["port"] = port
+    try:
+        with (session / LOG).open("ab") as log:
+            process = subprocess.Popen(
+                list((launch or launch_command)(task, session, fields)),
+                cwd=root,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        _wait_ready(process, session, ready_timeout)
+    except BaseException:
+        if helper is not None:
+            _end(helper)
+        raise
+    return Run(process, session, helper, port)
 
 
 @dataclass(frozen=True)
@@ -162,7 +223,9 @@ class Outcome:
         return self.failed is None and bool(self.checks) and all(each.ok for each in self.checks)
 
 
-def replay(task: Task, session: Path, *, root: Path, lane: int | None = None) -> Outcome:
+def replay(
+    task: Task, session: Path, *, root: Path, lane: int | None = None, port: int | None = None
+) -> Outcome:
     """Sends the task's steps in order, stopping at the first error reply or app error, then
     evaluates the success checks while the app is still up."""
     failed = None
@@ -178,5 +241,5 @@ def replay(task: Task, session: Path, *, root: Path, lane: int | None = None) ->
             if errors := (reply.events or {}).get("errors"):
                 failed = f"step {number} {step.method}: app error {errors}"
                 break
-        checks = check_all(task, session=session, root=root, lane=lane, client=client)
+        checks = check_all(task, session=session, root=root, lane=lane, client=client, port=port)
     return Outcome(sent, failed, checks)

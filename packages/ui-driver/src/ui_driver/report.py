@@ -193,10 +193,11 @@ def check_success(
     root: Path,
     lane: int | None = None,
     client: Client | None = None,
+    port: int | None = None,
 ) -> Check:
     """One success check; a missing file, a failing loader or a bad expression is a failed check
     with its reason, never an exception."""
-    fields = {"session": session, "root": root, "lane": lane}
+    fields = {"session": session, "root": root, "lane": lane, "port": port}
     label = success.label
     try:
         if success.kind == "node":
@@ -227,11 +228,17 @@ def check_success(
 
 
 def check_all(
-    task: Task, *, session: Path, root: Path, lane: int | None = None, client: Client | None = None
+    task: Task,
+    *,
+    session: Path,
+    root: Path,
+    lane: int | None = None,
+    client: Client | None = None,
+    port: int | None = None,
 ) -> list[Check]:
     """Every success check of `task`, in file order."""
     return [
-        check_success(each, session=session, root=root, lane=lane, client=client)
+        check_success(each, session=session, root=root, lane=lane, client=client, port=port)
         for each in task.success
     ]
 
@@ -250,6 +257,7 @@ def report(
     *,
     root: Path,
     lane: int | None = None,
+    port: int | None = None,
     guard: Callable[[Path], Path] = outside_repos,
 ) -> Report:
     """Measure `session`'s transcript, check `task`'s success, and write `report.json` with a
@@ -259,7 +267,7 @@ def report(
     entries = load_transcript(paths.transcript)
     client = _connect(session)
     try:
-        checks = check_all(task, session=session, root=root, lane=lane, client=client)
+        checks = check_all(task, session=session, root=root, lane=lane, client=client, port=port)
     finally:
         if client is not None:
             client.close()

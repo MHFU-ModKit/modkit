@@ -118,6 +118,13 @@ def test_a_keyed_path_folds_to_the_golden_wildcard() -> None:
     assert tasks.problems(sound(step=(step,)), NAMES) == []
 
 
+def test_a_container_may_be_the_parent_of_a_golden_name() -> None:
+    inside = Step("find", {"within": "studio/map", "role": "button"})
+    assert tasks.problems(sound(step=(inside,)), NAMES) == []
+    outside = Step("click", {"target": "studio/map"})  # a target must be a control itself
+    assert tasks.problems(sound(step=(outside,)), NAMES)
+
+
 def test_without_a_golden_paths_are_not_checked() -> None:
     step = Step("click", {"target": "studio/anything"})
     assert tasks.problems(sound(step=(step,)), None) == []
@@ -196,3 +203,15 @@ def test_the_names_golden_is_read_and_found_beside_the_app(tmp_path: Path) -> No
 
 def test_fill_replaces_the_fields() -> None:
     assert tasks.fill("{root}/x {lane}", root="R", lane=3) == "R/x 3"
+
+
+def test_a_serve_helper_is_one_command_with_known_fields() -> None:
+    odd = sound(game=Game(serve=("a {port}", "b {nope}")))
+    found = "\n".join(tasks.problems(odd, NAMES))
+    assert "game.serve takes one command" in found and "no field {nope}" in found
+    assert tasks.problems(sound(game=Game(serve=("a {port}",))), NAMES) == []
+
+
+def test_the_serve_table_loads(tmp_path: Path) -> None:
+    text = GOOD + '\n[game]\nserve = ["python -m helper"]\n'
+    assert tasks.load(write(tmp_path, text)).game.serve == ("python -m helper",)
