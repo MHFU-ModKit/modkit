@@ -6,7 +6,7 @@ import pytest
 from mhfu.cli import main
 from mhfu.scenario import verdict
 from mhfu_live.cli import scenario as cli
-from mhfu_live.scenario import cache, run
+from mhfu_live.scenario import cache, run, suite
 from ppsspp_debug import Lane
 
 GOOD = """
@@ -116,8 +116,46 @@ def test_a_refused_file_is_an_error_not_a_traceback(files, capsys):
 
 
 def test_default_out_is_under_the_cache(files):
-    out = cli.default_out(files / "good.toml")
+    out = cli.default_out("runs", "good")
     assert out.parts[-3:-1] == ("runs", "good")
+
+
+class Suite:
+    def __init__(self, monkeypatch, outcome="pass", error=None):
+        self.calls = []
+        self.outcome, self.error = outcome, error
+        monkeypatch.setattr(suite, "run_suite", self)
+
+    def __call__(self, name, **kwargs):
+        self.calls.append({"name": name, **kwargs})
+        if self.error is not None:
+            raise self.error
+        return suite.Summary(name, [suite.Outcome("alpha", 4, self.outcome, 1, 1.0)])
+
+
+def test_suite_runs_on_the_lanes_and_exits_with_its_code(files, monkeypatch, capsys):
+    ran = Suite(monkeypatch, "fail")
+    code = main(["scenario", "suite", "smoke", "--lanes", "4,5", "--out", str(files / "o")])
+    assert code == 1 and ran.calls[0]["lanes"] == [4, 5]
+    assert not ran.calls[0]["launcher"].docker
+    assert "smoke: 0 of 1 passed" in capsys.readouterr().out
+
+
+def test_suite_on_docker_runs_in_no_lane(files, monkeypatch):
+    ran = Suite(monkeypatch)
+    assert main(["scenario", "suite", "full", "--docker", "--out", str(files / "o")]) == 0
+    assert ran.calls[0]["lanes"] == [None] and ran.calls[0]["launcher"].docker
+
+
+def test_a_busy_suite_is_an_error(files, monkeypatch, capsys):
+    Suite(monkeypatch, error=suite.SuiteBusy("lane 4 is in use"))
+    assert main(["scenario", "suite", "smoke", "--out", str(files / "o")]) == cli.ERROR_EXIT
+    assert "lane 4 is in use" in capsys.readouterr().err
+
+
+def test_lanes_are_numbers(files):
+    with pytest.raises(SystemExit):
+        main(["scenario", "suite", "smoke", "--lanes", "4,x"])
 
 
 def test_states_lists_and_prunes(files, monkeypatch, capsys):

@@ -179,7 +179,6 @@ def test_the_cli_prints_the_verdict(make, tmp_path, capsys):
 def test_the_cli_refuses_the_example_and_says_why(capsys):
     assert cli.main(["scenario", str(EXAMPLE)]) == cli.EXIT_REFUSED
     reasons = capsys.readouterr().err
-    assert "step[0].rig = 'aim'" in reasons
     assert "framework: the simulator keeps no framework status block" in reasons
 
 

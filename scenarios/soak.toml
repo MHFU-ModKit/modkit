@@ -1,0 +1,49 @@
+schema = 1
+name = "soak"
+doc = "Every probe for 15 minutes: no crash, no fault line, the tick runs clean and the heartbeat never stops."
+monster = [
+    { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
+]
+metric = [
+    { name = "ticks", value = "framework.ticks" },
+]
+expect = [
+    { name = "ticks at 2 Hz", at_end = "1620 <= metric.ticks.delta <= 1980" },
+    { name = "heartbeat never stops", count = { log = "\\[probe_core\\] tick" }, min = 400 },
+    { name = "no Lua tick error", at_end = "framework.tick_errors == 0" },
+    { name = "no failed reload", at_end = "framework.reload_fails == 0" },
+]
+
+[build]
+mods = [
+    "framework/lua/examples/second_monster.lua",
+    "scenarios/mods/probe_core.lua",
+    "scenarios/mods/probe_events.lua",
+    "scenarios/mods/probe_rule.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+brains = [
+    "brains/em75.toml",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+point = "sec1_inland"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+map = "scenarios/maps/snow_points"
+facing = 90.0
+weapon = "sheathed"
+
+[run]
+seconds = 900.0
+sample_hz = 1.0

@@ -1,0 +1,45 @@
+schema = 1
+name = "lockstep_series"
+doc = "A lockstep run with a pinned seed: the suite runs it twice and the metrics must be equal."
+monster = [
+    { label = "giadrome", species = "Giadrome", summon = { distance = 600.0 } },
+]
+metric = [
+    { name = "monster_x", value = "giadrome.position[0]" },
+    { name = "monster_z", value = "giadrome.position[2]" },
+    { name = "monster_health", value = "giadrome.health" },
+]
+expect = [
+    { name = "alive", always = "player.health > 0" },
+]
+
+[build]
+mods = [
+    "scenarios/mods/probe_core.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+point = "sec1_inland"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+map = "scenarios/maps/snow_points"
+facing = 90.0
+weapon = "sheathed"
+
+[rng]
+seed = 7
+
+[run]
+seconds = 20.0
+lockstep = true

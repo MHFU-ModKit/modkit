@@ -1,20 +1,24 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""`mhfu scenario`: carry a scenario file out in a lane, check it offline, tend its cached states.
+"""`mhfu scenario`: carry a scenario file out in a lane, check it offline, run a suite, tend its
+cached states.
 
     mhfu scenario check scenarios/*.toml
     mhfu scenario run scenarios/example.toml --lane 2 --out runs/example
+    mhfu scenario suite smoke --lanes 4,5
     mhfu scenario states --list
     mhfu scenario states --prune
 
-`run` exits 0 for a pass, 1 a fail, 2 an invalid run (it measured nothing) and 3 an error; every
-run's evidence (result.json, screenshots of a failure) is in `--out`, which may not lie in a git
-work tree that does not ignore it.
+`run` exits 0 for a pass, 1 a fail, 2 an invalid run (it measured nothing) and 3 an error; `suite`
+0 when every file passed, 1 otherwise, 3 when it could not start. Every run's evidence
+(result.json, screenshots of a failure) is in `--out`, which may not lie in a git work tree that
+does not ignore it.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import sys
 import time
 from pathlib import Path
@@ -24,7 +28,8 @@ from mhfu.scenario import ScenarioError, load
 from ppsspp_debug import Lane
 
 from mhfu_live.cli.live import launcher, launcher_args
-from mhfu_live.scenario import cache, run
+from mhfu_live.scenario import cache, run, suite
+from mhfu_live.session import Launcher
 
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
@@ -54,6 +59,21 @@ def register(sub: Subparsers) -> None:
     launcher_args(command)
     command.set_defaults(run=run_command)
 
+    command = modes.add_parser("suite", help="run every file of a suite over lanes")
+    command.add_argument("name", choices=suite.SUITES)
+    command.add_argument(
+        "--lanes", type=lane_numbers, default=(4, 5), help="comma separated (default: 4,5)"
+    )
+    command.add_argument(
+        "--docker", action="store_true", help="PPSSPP in the modkit container, not lanes"
+    )
+    command.add_argument("--only", help="only the scenario of this name")
+    command.add_argument("--out", type=Path, help="default: ~/.cache/modkit/scenarios/suites/...")
+    command.add_argument(
+        "--directory", type=Path, default=Path("scenarios"), help="default: scenarios"
+    )
+    command.set_defaults(run=suite_command)
+
     command = modes.add_parser("states", help="the cached start states")
     command.add_argument("--list", action="store_true", help="list them (the default)")
     command.add_argument("--prune", action="store_true", help="delete the least recently used")
@@ -74,14 +94,22 @@ def check(args: argparse.Namespace) -> int:
     return int(bad > 0)
 
 
-def default_out(path: Path) -> Path:
+def default_out(kind: str, name: str) -> Path:
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    return cache.cache_root() / "runs" / path.stem / stamp
+    return cache.cache_root() / kind / name / stamp
+
+
+def lane_numbers(text: str) -> tuple[int, ...]:
+    """`4,5` -> (4, 5)."""
+    try:
+        return tuple(int(part) for part in text.split(","))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"lanes are numbers, comma separated: {text!r}") from error
 
 
 def run_command(args: argparse.Namespace) -> int:
     chosen = launcher(args)
-    out = args.out or default_out(args.file)
+    out = args.out or default_out("runs", args.file.stem)
     try:
         if chosen.lane is None:
             return _run(args, out)
@@ -111,6 +139,24 @@ def _run(args: argparse.Namespace, out: Path) -> int:
         print(f"  {check_result.verdict:12} {check_result.name}")
     print(f"result: {out / 'result.json'}")
     return result.exit_code
+
+
+def suite_command(args: argparse.Namespace) -> int:
+    base = Launcher.from_env()
+    if args.docker:
+        base = dataclasses.replace(base, docker=True)
+    lanes: list[int | None] = [None] if base.docker else list(args.lanes)
+    out = args.out or default_out("suites", args.name)
+    try:
+        summary = suite.run_suite(
+            args.name, directory=args.directory, lanes=lanes, out=out, only=args.only, launcher=base
+        )
+    except (suite.SuiteBusy, ScenarioError, LookupError, ValueError) as error:
+        print(f"mhfu scenario: {error}", file=sys.stderr)
+        return ERROR_EXIT
+    print(summary.table())
+    print(f"summary: {out / 'summary.json'}")
+    return summary.exit_code
 
 
 def states(args: argparse.Namespace) -> int:

@@ -1,0 +1,36 @@
+schema = 1
+name = "example_action_override"
+doc = "framework/lua/examples/action_override.lua loads and swaps a Tigrex's clip within 60 s."
+monster = [
+    { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
+]
+expect = [
+    { name = "ticks", count = { log = "\\[probe_core\\] tick" }, min = 20 },
+    { name = "swaps a clip", count = { log = "\\[action_override\\] a1" }, min = 1 },
+]
+
+[build]
+mods = [
+    "framework/lua/examples/action_override.lua",
+    "framework/lua/examples/second_monster.lua",
+    "scenarios/mods/probe_core.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+point = "sec1_inland"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+map = "scenarios/maps/snow_points"
+facing = 90.0
+weapon = "sheathed"

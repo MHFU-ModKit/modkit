@@ -1,0 +1,54 @@
+schema = 1
+name = "goto_points"
+doc = "rig.goto puts the hunter on three points of a modkit map document, one area change each."
+expect = [
+    { name = "three area changes", count = { changes = "game.area_index" }, min = 3 },
+    { name = "alive", always = "player.health > 0" },
+    { name = "probe heartbeat logs", count = { log = "\\[probe_core\\] tick" }, min = 1 },
+]
+
+[build]
+mods = [
+    "scenarios/mods/probe_core.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+point = "tigrex_wall"
+map = "scenarios/maps/snow_points"
+
+[run]
+seconds = 30.0
+
+[[step]]
+at = 5.0
+rig = "goto"
+args = [
+    "sec3_root",
+]
+
+[[step]]
+at = 12.0
+rig = "goto"
+args = [
+    "sec7_landing",
+]
+
+[[step]]
+at = 19.0
+rig = "goto"
+args = [
+    "tigrex_wall",
+]

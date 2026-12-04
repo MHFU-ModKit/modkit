@@ -1,20 +1,35 @@
 schema = 1
 name = "example"
-doc = "A Tigrex notices the pinned hunter within 30 s and the framework ticks at about 2 Hz."
+doc = "A Giadrome notices the pinned hunter within 30 s and the framework ticks at about 2 Hz."
 suites = [
     "smoke",
 ]
 monster = [
-    { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
+    { label = "giadrome", species = "Giadrome", summon = { distance = 600.0 } },
 ]
 metric = [
     { name = "ticks", value = "framework.ticks" },
-    { name = "notice_after", first_true = "tigrex.engage > 0" },
+    { name = "notice_after", first_true = "giadrome.engage > 0" },
+]
+expect = [
+    { name = "ticks at 2 Hz", at_end = "108 <= metric.ticks.delta <= 132" },
+    { name = "notices the hunter", eventually = "giadrome.engage > 0", within = 30.0 },
+    { name = "close in", holds = "dist(player, giadrome) < 1500", for = 5.0 },
+    { name = "probe heartbeat logs", count = { log = "\\[probe_core\\] tick" }, min = 25 },
+]
+
+[build]
+mods = [
+    "scenarios/mods/probe_core.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
 ]
 
 [start]
 rank = 1
 quest = "Giadrome"
+point = "sec1_inland"
 
 [player]
 health = "max"
@@ -23,42 +38,6 @@ pin = [
     "clock",
 ]
 cull_small = true
-position = [
-    6400.0,
-    7800.0,
-]
+map = "scenarios/maps/snow_points"
 facing = 90.0
 weapon = "sheathed"
-
-[[step]]
-at = 10.0
-rig = "aim"
-args = [
-    44,
-    "tigrex",
-]
-
-[[expect]]
-name = "ticks at 2 Hz"
-at_end = "108 <= metric.ticks.delta <= 132"
-
-[[expect]]
-name = "notices the hunter"
-eventually = "tigrex.engage > 0"
-within = 30.0
-
-[[expect]]
-name = "close in"
-holds = "dist(player, tigrex) < 1500"
-for = 5.0
-
-[[expect]]
-name = "no compile failure"
-max = 0
-
-[expect.count]
-log = "compile FAILED"
-
-[expect.control]
-log = "\\[lua_host\\] VM ready"
-min = 1

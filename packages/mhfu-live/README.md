@@ -68,6 +68,20 @@ PPSSPP must open its debugger at startup (`RemoteDebuggerOnStartup = True` in `p
 `--lane N` (`MHFU_LANE`) runs a hidden PPSSPP of its own, so several run side by side
 ([`ppsspp/README.md`](../../ppsspp/README.md)).
 
+## Scenarios
+
+A scenario file ([`scenarios/`](../../scenarios/README.md)) is one in-game experiment: what goes on
+the stick, how the run starts, what is sampled and what must hold.
+
+```bash
+uv run mhfu scenario run scenarios/boot_core.toml --lane 4
+uv run mhfu scenario suite smoke --lanes 4,5
+```
+
+A file lists the suites it is in; `full` is every file. A suite holds
+`~/.cache/modkit/heavy.lock` and each lane's lock, runs the files of one cached start together,
+retries an `invalid` run once and writes `summary.json`.
+
 ## Hit census
 
 `mhfu hits` attaches to a game already in a quest (`--lane N` or `MHFU_LANE`; it never starts

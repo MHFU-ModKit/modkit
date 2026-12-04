@@ -1,0 +1,35 @@
+schema = 1
+name = "example_second_monster"
+doc = "framework/lua/examples/second_monster.lua loads: the quest holds a Tigrex that stays in the registry."
+monster = [
+    { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
+]
+expect = [
+    { name = "ticks", count = { log = "\\[probe_core\\] tick" }, min = 20 },
+    { name = "the Tigrex lives", always = "tigrex.health > 0" },
+]
+
+[build]
+mods = [
+    "framework/lua/examples/second_monster.lua",
+    "scenarios/mods/probe_core.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+point = "sec1_inland"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+map = "scenarios/maps/snow_points"
+facing = 90.0
+weapon = "sheathed"
