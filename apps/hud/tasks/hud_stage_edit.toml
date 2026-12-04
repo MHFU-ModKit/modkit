@@ -11,10 +11,10 @@ budget = { actions = 12, minutes = 5 }
 args = ["--port", "{port}"]          # the fake's port, as `serve` prints it
 
 [game]
-prepare = ["uv run --project modkit python -m mhfu_hud.testing serve"]
+serve = ["uv run python -m mhfu_hud.testing serve"]
 
 [[success]]
-command = "uv run --project modkit python -m mhfu_hud.testing check --port {port} --size 1.05"
+command = "uv run python -m mhfu_hud.testing check --port {port} --size 1.05"
 
 [[step]]                              # LIVE to QUEST_PREP
 method = "key"
