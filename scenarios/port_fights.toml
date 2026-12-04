@@ -1,0 +1,55 @@
+schema = 1
+name = "port_fights"
+doc = "The port given with --port (else the native Tigrex) fights a pinned hunter for 5 minutes; the series and the hit census are recorded."
+monster = [
+    { label = "port", species = "Tigrex", summon = { distance = 600.0 }, port = true },
+]
+metric = [
+    { name = "moves", count = { changes = "port.slot_actions" } },
+    { name = "hits", count = { hits = "hunter" } },
+]
+expect = [
+    { name = "drawn", eventually = "port.drawn", within = 20.0 },
+    { name = "enters a move", count = { changes = "port.slot_actions" }, min = 1 },
+    { name = "no Lua tick error", at_end = "framework.tick_errors == 0" },
+]
+
+[build]
+bridge = true
+native_mods = [
+    "scenarios/mods/native_host.lua",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+point = "sec1_inland"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+map = "scenarios/maps/snow_points"
+facing = 90.0
+weapon = "sheathed"
+
+[record]
+series = [
+    "port.clearance",
+    "port.clip",
+    "port.slot_actions",
+    "port.drawn",
+    "moves.started",
+    "moves.end_counts",
+    "own.plays",
+    "own.tag_slot",
+    "player.health",
+]
+census = "port"
+
+[run]
+seconds = 300.0
+area = "free"

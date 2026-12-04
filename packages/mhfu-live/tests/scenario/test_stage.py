@@ -186,7 +186,7 @@ def test_an_edited_builder_or_other_game_data_is_a_new_key(root, tmp_path, ports
 
 def test_the_real_builder_packages_are_found_without_importing_them():
     assert all(importlib.util.find_spec(name) for name in run.BUILDER_PACKAGES)
-    assert len(run._builder_digest()) == 64
+    assert len(run.builder_digest()) == 64
 
 
 def test_a_malformed_report_is_a_run_error(root, tmp_path, ports):
@@ -291,3 +291,53 @@ def test_editing_the_points_document_gives_a_new_cache_key(root, tmp_path, monke
     assert run.cache_key(*args, launcher=launcher, root=root) != first
     plain = run.cache_key(model.loads(SCENARIO), tmp_path / "stick", launcher=launcher, root=root)
     assert plain != first
+
+
+PORT_MONSTER = SCENARIO.replace("[build]", '[build]\nnative_mods = ["mods/native.lua"]').replace(
+    "[start]", '[[monster]]\nlabel = "port"\nspecies = "Tigrex"\nport = true\n[start]'
+)
+
+
+def test_a_port_monster_rides_the_given_port_or_stands_in_natively(root, tmp_path, ports):
+    (root / "mods/native.lua").write_text("native")
+    scenario = model.loads(PORT_MONSTER)
+    native = run.stage(scenario, root, tmp_path / "work")
+    assert native["mods/native.lua"] == b"native" and not ports.calls
+    assert not {"mods/zin_rig.lua", "mods/cli_bridge.lua"} & set(native)
+    ridden = run.stage(scenario, root, tmp_path / "work", ports.manifest)
+    assert ports.calls == ["zin.toml"] and "mods/native.lua" not in ridden
+    assert ridden["inject/zin.bin"] == b"pac" and "mods/zin_rig.lua" in ridden
+
+
+def test_the_port_is_part_of_the_cache_key(root, tmp_path, ports, monkeypatch):
+    monkeypatch.setenv("MHFU_PPSSPP", sys.executable)
+    (root / "mods/native.lua").write_text("native")
+    (tmp_path / "stick").mkdir()
+    scenario, launcher = model.loads(PORT_MONSTER), run.Launcher(docker=True)
+    args = (scenario, tmp_path / "stick")
+    native = run.cache_key(*args, launcher=launcher, root=root)
+    ridden = run.cache_key(*args, launcher=launcher, root=root, port=ports.manifest)
+    assert native != ridden
+    assert ridden == run.cache_key(*args, launcher=launcher, root=root, port=ports.manifest)
+
+
+def test_native_mods_must_exist(root):
+    scenario = model.loads(PORT_MONSTER)
+    assert any("native_mods" in problem for problem in run.check(scenario, root))
+
+
+def test_a_build_is_staged_per_port_and_lane(tmp_path, monkeypatch):
+    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
+    scenario = model.loads(PORT_MONSTER)
+    places = {
+        run.work_dir(scenario),
+        run.work_dir(scenario, tmp_path / "zin.toml"),
+        run.work_dir(scenario, tmp_path / "zin.toml", 2),
+        run.work_dir(scenario, tmp_path / "zin.toml", 5),
+    }
+    assert len(places) == 4
+    assert run.work_dir(scenario, tmp_path / "zin.toml", 2).name == "staged.zin.lane2"
+
+
+def test_port_facts_read_the_builders_report(root, ports):
+    assert run.port_facts(ports.manifest) == ports.facts

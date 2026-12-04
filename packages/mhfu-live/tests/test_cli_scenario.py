@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -96,11 +97,14 @@ def test_run_takes_the_lane_and_passes_the_options_on(files, monkeypatch, capsys
             "3",
             "--seed",
             "9",
+            "--port",
+            "ports/zinogre.toml",
         ]
     )
     assert code == 0
     [(path, kwargs)] = ran.calls
     assert (kwargs["lane"], kwargs["cold"], kwargs["repeat"], kwargs["seed"]) == (2, True, 3, 9)
+    assert kwargs["port"] == Path("ports/zinogre.toml")
     assert kwargs["launcher"].lane == 2
     text = capsys.readouterr().out
     assert "cli: pass (state start)" in text and "G3: stood still" in text and "result:" in text

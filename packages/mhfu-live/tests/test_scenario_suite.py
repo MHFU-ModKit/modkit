@@ -484,3 +484,171 @@ class TestSummary:
 
 def test_a_lane_runs_on_its_own_stick() -> None:
     assert suite.lane_stick(Launcher(), 4) == Lane(4).stick
+
+
+PORT_FILE = """
+schema = 1
+name = "ported"
+monster = [{ label = "port", species = "Tigrex", port = true }]
+[start]
+quest = "Giadrome"
+[[expect]]
+name = "alive"
+always = "player.health > 0"
+"""
+
+
+@pytest.fixture
+def manifests(folder: Path) -> list[Path]:
+    """`ports/` beside the scenarios directory, with two manifests."""
+    (folder.parent / "ports").mkdir()
+    found = [folder.parent / "ports" / f"{name}.toml" for name in ("brute", "zinogre")]
+    for path in found:
+        path.write_text("", encoding="utf-8")
+    return found
+
+
+class TestPorts:
+    def test_a_port_file_is_one_job_per_manifest(
+        self, folder: Path, fake: Fake, manifests: list[Path]
+    ) -> None:
+        (folder / "ported.toml").write_text(PORT_FILE, encoding="utf-8")
+        write(folder, "plain", smoke=False)
+        jobs = suite.plan(
+            "full", suite.members("full", folder), folder, fake.cache_key, ports=manifests
+        )
+        assert [(job.name, job.port) for job in jobs] == [
+            ("plain", None),
+            ("ported.brute", manifests[0]),
+            ("ported.zinogre", manifests[1]),
+        ]
+
+    def test_a_port_file_without_manifests_runs_the_native_host_once(
+        self, folder: Path, fake: Fake
+    ) -> None:
+        (folder / "ported.toml").write_text(PORT_FILE, encoding="utf-8")
+        (job,) = suite.plan("full", suite.members("full", folder), folder, fake.cache_key)
+        assert (job.name, job.port) == ("ported", None)
+
+    def test_the_suite_runs_each_port_in_its_own_folder(
+        self,
+        folder: Path,
+        fake: Fake,
+        run: Callable[..., suite.Summary],
+        manifests: list[Path],
+        out: Path,
+    ) -> None:
+        (folder / "ported.toml").write_text(PORT_FILE, encoding="utf-8")
+        summary = run("full", lanes=(4, 5))
+        assert {(call["out"], call["port"]) for call in fake.calls} == {
+            (out / "ported.brute", manifests[0]),
+            (out / "ported.zinogre", manifests[1]),
+        }
+        assert sorted(outcome.name for outcome in summary.outcomes) == [
+            "ported.brute",
+            "ported.zinogre",
+        ]
+        assert fake.names(4) != fake.names(5), "two keys, two lanes"
+
+
+class TestSeeds:
+    @pytest.fixture
+    def seeds(
+        self, folder: Path, fake: Fake, out: Path, lane_root: Path, heavy: Path, tmp_path: Path
+    ) -> Callable[..., dict[int, Result]]:
+        write(folder, "alpha")
+        fake.run_file = lambda path, **kwargs: (  # type: ignore[method-assign]
+            fake.calls.append({"name": Path(path).stem, **kwargs})
+            or result(series_sha256=str(kwargs["seed"]))
+        )
+
+        def run_it(
+            numbers: tuple[int, ...] = (1, 2, 3, 4, 5),
+            lanes: tuple[int | None, ...] = (4, 5),
+            **extra: Any,
+        ) -> dict[int, Result]:
+            return suite.run_seeds(
+                folder / "alpha.toml",
+                numbers,
+                list(lanes),
+                out,
+                run_file=fake.run_file,
+                cache_key=fake.cache_key,
+                stick_of=lambda launcher, lane: tmp_path,
+                lock_of=lambda lane: Lane(lane, root=lane_root).lock(),
+                heavy=heavy,
+                **extra,
+            )
+
+        return run_it
+
+    def test_the_seeds_are_dealt_over_the_lanes_and_come_back_by_seed(
+        self, seeds: Callable[..., dict[int, Result]], fake: Fake, out: Path
+    ) -> None:
+        results = seeds()
+        assert list(results) == [1, 2, 3, 4, 5]
+        assert [results[number].series_sha256 for number in results] == ["1", "2", "3", "4", "5"]
+        by_lane = {
+            lane: [call["seed"] for call in fake.calls if call["lane"] == lane] for lane in (4, 5)
+        }
+        assert by_lane == {4: [1, 3, 5], 5: [2, 4]}
+        assert {call["out"] for call in fake.calls} == {
+            out / f"seed-{number}" for number in results
+        }
+
+    def test_one_lane_runs_every_seed_in_order(
+        self, seeds: Callable[..., dict[int, Result]], fake: Fake
+    ) -> None:
+        seeds((7, 3), lanes=(4,))
+        assert [call["seed"] for call in fake.calls] == [7, 3]
+
+    def test_a_port_and_the_native_host(
+        self, seeds: Callable[..., dict[int, Result]], fake: Fake
+    ) -> None:
+        seeds((1,), port=Path("ports/zinogre.toml"))
+        seeds((2,))
+        assert [call["port"] for call in fake.calls] == [Path("ports/zinogre.toml"), None]
+
+    def test_an_invalid_run_is_retried_from_a_cold_boot_in_its_folder(
+        self, seeds: Callable[..., dict[int, Result]], fake: Fake, out: Path
+    ) -> None:
+        answers = iter([result("invalid"), result("pass", series_sha256="again")])
+        fake.run_file = lambda path, **kwargs: (  # type: ignore[method-assign]
+            fake.calls.append(kwargs) or next(answers)
+        )
+        results = seeds((4,), lanes=(4,))
+        assert results[4].series_sha256 == "again"
+        assert [(call["cold"], call["out"]) for call in fake.calls] == [
+            (False, out / "seed-4"),
+            (True, out / "seed-4.retry"),
+        ]
+
+    def test_the_locks_are_held_while_a_seed_runs_and_a_busy_lane_refuses(
+        self, seeds: Callable[..., dict[int, Result]], fake: Fake, lane_root: Path
+    ) -> None:
+        with Lane(5, root=lane_root).lock(), pytest.raises(suite.SuiteBusy, match="lane 5"):
+            seeds()
+        assert fake.calls == []
+        held: list[bool] = []
+
+        def watch(path: Path, **kwargs: Any) -> Result:
+            try:
+                with Lane(4, root=lane_root).lock():
+                    held.append(False)
+            except BlockingIOError:
+                held.append(True)
+            return result()
+
+        fake.run_file = watch  # type: ignore[method-assign]
+        seeds((1,), lanes=(4,))
+        assert held == [True]
+
+    def test_no_seeds_and_a_seed_twice_are_refused(
+        self, seeds: Callable[..., dict[int, Result]]
+    ) -> None:
+        with pytest.raises(ValueError, match="seeds"):
+            seeds(())
+        with pytest.raises(ValueError, match="seeds"):
+            seeds((1, 1))
+        with pytest.raises(ValueError, match="lane"):
+            seeds((1,), lanes=())

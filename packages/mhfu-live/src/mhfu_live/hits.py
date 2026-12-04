@@ -262,6 +262,9 @@ class PairRow:
     hits_in_reach: int = 0
     damage: int = 0
     deltas: list[int] = field(default_factory=list)
+    durations: list[float] = field(default_factory=list)
+    """Seconds each entry of the pair lasted: until the next pair change, the last until the
+    window's end. The pair the window found the monster in has no entry, so no duration."""
 
     @property
     def ids(self) -> Counter[str]:
@@ -282,6 +285,7 @@ class PairRow:
             "hits_in_reach": self.hits_in_reach,
             "damage": self.damage,
             "hit_deltas": sorted(self.deltas),
+            "durations_s": [round(seconds, 3) for seconds in self.durations],
         }
 
 
@@ -371,13 +375,15 @@ def census(
         return out.pairs.setdefault(pair, PairRow())
 
     held: Pair | None = None
-    since = 0.0
+    since, entered = 0.0, False
     node: Event | None = None
     for event in events:
         if event.kind == STATE and event.entered is not None:
             held = event.pair if held is None else held
             row(held).dwell_seconds += event.time - since
-            held, since = event.entered, event.time
+            if entered:
+                row(held).durations.append(event.time - since)
+            held, since, entered = event.entered, event.time, True
             row(event.entered).entries += 1
         elif event.kind == SPAWN and event.id is not None:
             pair_row = row(event.pair)
@@ -405,6 +411,8 @@ def census(
             pair_row.deltas.append(event.delta)
     if held is not None:
         row(held).dwell_seconds += seconds - since
+        if entered:
+            row(held).durations.append(seconds - since)
     return out
 
 

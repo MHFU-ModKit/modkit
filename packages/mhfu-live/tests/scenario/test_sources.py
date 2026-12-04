@@ -5,7 +5,7 @@ from mhfu import addresses
 from mhfu.scenario import model
 from mhfu.structs import BigMonster
 from mhfu.testing import RAM_BASE, RAM_SIZE
-from mhfu_live import Session, monster_events
+from mhfu_live import Session, hits, monster_events
 from mhfu_live.scenario import sources
 from ppsspp_debug.testing import FakePPSSPP, ThreadedFake
 
@@ -154,3 +154,72 @@ def test_monster_events_are_none_until_the_ring_exists(session):
     with open_sources(session, spec) as live:
         live.poll()
         assert live.counts() == {"monster_events:noticed:giadrome": None}
+
+
+CENSUS = """
+[record]
+census = "giadrome"
+"""
+
+
+def census_words(kind_args, pair=(0, 2)):
+    """A census line: the clock (`1` is the window's start), $ra, the monster's pair and a0..a3."""
+    return " ".join(
+        f"{word & 0xFFFFFFFF:08x}"
+        for word in (1, 0, pair[1] << 8 | pair[0], *kind_args, 0, 0, 0, 0, 0)
+    )
+
+
+def census_session(served, session):
+    async def clock(websocket, msg):
+        await served.fake._reply(websocket, msg, uintValue=1, floatValue="0")
+
+    served.fake._table["cpu.evaluate"] = clock
+    session.mem.write(
+        MONSTER + addresses.ENTITY.VTABLE, addresses.TIGREX_VTABLE.to_bytes(4, "little")
+    )
+
+
+def test_a_census_arms_the_four_breakpoints_and_feeds_the_hits_count(session, served):
+    census_session(served, session)
+    spec = scenario(
+        '\n[[expect]]\nname = "c"\nmin = 1\ncount = { hits = "hunter" }\n', build=CENSUS
+    )
+    target = hits.target(addresses.TIGREX_VTABLE)
+    player = int(addresses.PLAYER_ENTITY)
+    with open_sources(session, spec) as live:
+        assert set(target.kinds) <= set(served.fake.breakpoints)
+        lines = {
+            hits.STATE: (MONSTER, 1, 4, 0),
+            hits.SPAWN: (0, MONSTER, 6, 0),
+            hits.NODE: (0, MONSTER, 6, 0x1234),
+            hits.HP: (player, -30, 0, 0),
+        }
+        for kind, args in lines.items():
+            pc = next(address for address, name in target.kinds.items() if name == kind)
+            served.run(served.fake.log(f"BKP PC={pc:08x}: {census_words(args)}", "JIT"))
+        live.poll()
+        assert live.counts() == {"hits:hunter": 1}
+        found = live.census()
+    assert dict(found.fired) == dict.fromkeys(hits.KINDS, 1) and found.warnings == []
+    assert (found.pairs[1, 4].entries, found.total("hits"), found.total("damage")) == (1, 1, 30)
+    assert not served.fake.breakpoints
+
+
+def test_a_census_that_cannot_read_the_species_is_absent_with_the_reason(session, served):
+    census_session(served, session)
+    session.mem.write(MONSTER + addresses.ENTITY.VTABLE, bytes(4))  # no known vtable
+    spec = scenario('\n[[expect]]\nname = "c"\nmin = 1\ncount = { hits = "hunter" }\n', CENSUS)
+    with open_sources(session, spec) as live:
+        live.poll()
+        assert live.census() is None and "not em75's" in live.census_warnings[0]
+        assert live.counts() == {"hits:hunter": 0}
+        assert int(addresses.APPLY_HP_DELTA) in served.fake.breakpoints, "hits still counted"
+        assert int(addresses.SET_AI_STATE) not in served.fake.breakpoints
+
+
+def test_without_a_census_the_record_has_no_census(session, served):
+    census_session(served, session)
+    spec = scenario('\n[[expect]]\nname = "c"\nmin = 1\ncount = { hits = "hunter" }\n')
+    with open_sources(session, spec) as live:
+        assert live.census() is None and live.census_warnings == []

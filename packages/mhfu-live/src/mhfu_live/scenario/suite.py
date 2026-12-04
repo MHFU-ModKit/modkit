@@ -7,10 +7,16 @@
     raise SystemExit(summary.exit_code)
 
 A file lists the suites it is in (`smoke`); `full` is every file, the smoke ones three times, a
-lockstep one twice with equal sample series. Each lane runs one scenario at a time, the files of
-one start together so its cold boot happens once per lane, and an `invalid` run is retried once
-from a cold boot. The suite holds the heavy lock (`HEAVY_LOCK`) and every lane's lock while it
-runs. Lane `None` is the docker emulator, never the local one.
+lockstep one twice with equal sample series. A file with a `port = true` monster runs once per
+manifest in `ports/` beside the scenarios directory. Each lane runs one scenario at a time, the
+files of one start together so its cold boot happens once per lane, and an `invalid` run is
+retried once from a cold boot. The suite holds the heavy lock (`HEAVY_LOCK`) and every lane's
+lock while it runs. Lane `None` is the docker emulator, never the local one.
+
+    results = suite.run_seeds("scenarios/port_fights.toml", [1, 2, 3, 4, 5], [4, 5], out)
+    results[3].metrics          # the run with seed 3; its evidence is in out/seed-3/
+
+`run_seeds` runs one file once per seed, the seeds spread over the lanes, under the same locks.
 """
 
 from __future__ import annotations
@@ -43,6 +49,7 @@ __all__ = [
     "lane_stick",
     "members",
     "plan",
+    "run_seeds",
     "run_suite",
     "schedule",
 ]
@@ -70,6 +77,13 @@ class Job:
     again: bool = False
     """A lockstep file in `full`: run twice, the sample series of both must be equal."""
     key: str = ""
+    port: Path | None = None
+    """The port manifest a `port = true` file runs for this job."""
+
+    @property
+    def name(self) -> str:
+        """What the job is called in the summary and its folder: the scenario, and its port."""
+        return self.scenario.name if self.port is None else f"{self.scenario.name}.{self.port.stem}"
 
     @property
     def weight(self) -> float:
@@ -158,19 +172,24 @@ def plan(
     stick: Path,
     cache_key: CACHE_KEY = run.cache_key,
     launcher: Launcher | None = None,
+    ports: Sequence[Path] = (),
 ) -> list[Job]:
-    """The jobs of `chosen`, each with its cache key on `launcher`, in key order (then by name)."""
+    """The jobs of `chosen`, each with its cache key on `launcher`, in key order (then by name).
+    A file with a `port = true` monster is one job per manifest of `ports`; with none, one job
+    that runs the native host."""
     jobs = [
         Job(
             path,
             scenario,
             repeat=FULL_REPEAT if suite == "full" and "smoke" in scenario.suites else 1,
             again=suite == "full" and scenario.run.lockstep,
-            key=cache_key(scenario, stick, launcher=launcher),
+            key=cache_key(scenario, stick, launcher=launcher, **({"port": port} if port else {})),
+            port=port,
         )
         for path, scenario in chosen
+        for port in (ports if scenario.port_label is not None and ports else (None,))
     ]
-    return sorted(jobs, key=lambda job: (job.key, job.scenario.name))
+    return sorted(jobs, key=lambda job: (job.key, job.name))
 
 
 def schedule(jobs: Sequence[Job], lanes: Sequence[int | None]) -> dict[int | None, list[Job]]:
@@ -210,31 +229,33 @@ class _Runner:
     def __init__(self, run_file: RUN_FILE, out: Path, lane: int | None, launcher: Launcher) -> None:
         self.run_file, self.out, self.lane, self.launcher = run_file, out, lane, launcher
 
-    def _once(self, job: Job, folder: str, *, cold: bool) -> Result:
+    def _once(self, job: Job, folder: str, *, cold: bool, seed: int | None = None) -> Result:
         return self.run_file(
             job.path,
             lane=self.lane,
             out=self.out / folder,
             cold=cold,
             repeat=job.repeat,
+            seed=seed,
             launcher=self.launcher,
+            port=job.port,
         )
 
-    def _attempt(self, job: Job, folder: str) -> tuple[Result, int]:
+    def attempt(self, job: Job, folder: str, seed: int | None = None) -> tuple[Result, int]:
         """The run, once more from a cold boot when it was `invalid`; and how many runs."""
-        result = self._once(job, folder, cold=False)
+        result = self._once(job, folder, cold=False, seed=seed)
         if result.verdict != "invalid":
             return result, 1
-        return self._once(job, f"{folder}.retry", cold=True), 2
+        return self._once(job, f"{folder}.retry", cold=True, seed=seed), 2
 
     def job(self, job: Job) -> Outcome:
-        name, started = job.scenario.name, time.monotonic()
+        name, started = job.name, time.monotonic()
         attempts, note, verdict = 0, "", "error"
         try:
-            result, attempts = self._attempt(job, name)
+            result, attempts = self.attempt(job, name)
             verdict, note = result.verdict, _why(result)
             if job.again and verdict == "pass":
-                again, more = self._attempt(job, f"{name}.again")
+                again, more = self.attempt(job, f"{name}.again")
                 attempts += more
                 verdict, note = again.verdict, _why(again)
                 if verdict == "pass" and again.series_sha256 != result.series_sha256:
@@ -245,6 +266,25 @@ class _Runner:
 
     def jobs(self, jobs: Sequence[Job]) -> list[Outcome]:
         return [self.job(job) for job in jobs]
+
+
+def _lock_all(
+    held: ExitStack,
+    base: Launcher,
+    lanes: Sequence[int | None],
+    lock_of: Callable[[int], AbstractContextManager[None]],
+    heavy: Path,
+) -> None:
+    """The heavy lock and every lane's, held until `held` closes; ValueError for a lane list a
+    suite may not run on, SuiteBusy for a lock another process holds."""
+    if not lanes:
+        raise ValueError("a suite needs a lane (None for docker)")
+    if None in lanes and not base.docker:
+        raise ValueError("lane None is the docker emulator; a suite never runs the local PPSSPP")
+    _hold(held, hold_lock(heavy.expanduser()), f"another heavy job holds {heavy}")
+    for lane in lanes:
+        if lane is not None:
+            _hold(held, lock_of(lane), f"lane {lane} is in use")
 
 
 def run_suite(
@@ -269,15 +309,11 @@ def run_suite(
     base = launcher or Launcher.from_env()
     if not lanes:
         raise ValueError("a suite needs a lane (None for docker)")
-    if None in lanes and not base.docker:
-        raise ValueError("lane None is the docker emulator; a suite never runs the local PPSSPP")
     chosen = members(suite, directory, only)
+    ports = sorted((directory.parent / "ports").glob("*.toml"))
     with ExitStack() as held:
-        _hold(held, hold_lock(heavy.expanduser()), f"another heavy job holds {heavy}")
-        for lane in lanes:
-            if lane is not None:
-                _hold(held, lock_of(lane), f"lane {lane} is in use")
-        jobs = plan(suite, chosen, stick_of(base, lanes[0]), cache_key, base)
+        _lock_all(held, base, lanes, lock_of, heavy)
+        jobs = plan(suite, chosen, stick_of(base, lanes[0]), cache_key, base, ports)
         by_lane = schedule(jobs, lanes)
         with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
             futures = [
@@ -285,8 +321,56 @@ def run_suite(
                 for lane, lane_jobs in by_lane.items()
             ]
             outcomes = [outcome for future in futures for outcome in future.result()]
-    order = {job.scenario.name: index for index, job in enumerate(jobs)}
+    order = {job.name: index for index, job in enumerate(jobs)}
     summary = Summary(suite, sorted(outcomes, key=lambda outcome: order[outcome.name]))
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(summary.dumps(), encoding="utf-8")
     return summary
+
+
+def _seeds_of_lane(runner: _Runner, job: Job, seeds: Sequence[int]) -> dict[int, Result]:
+    """One lane's seeds in order, each into its own folder."""
+    return {seed: runner.attempt(job, f"seed-{seed}", seed)[0] for seed in seeds}
+
+
+def run_seeds(
+    path: Path,
+    seeds: Sequence[int],
+    lanes: Sequence[int | None],
+    out: Path,
+    *,
+    port: Path | None = None,
+    launcher: Launcher | None = None,
+    run_file: RUN_FILE = run.run_file,
+    cache_key: CACHE_KEY = run.cache_key,
+    stick_of: Callable[[Launcher, int | None], Path] = lane_stick,
+    lock_of: Callable[[int], AbstractContextManager[None]] = lock_lane,
+    heavy: Path = HEAVY_LOCK,
+) -> dict[int, Result]:
+    """Run the file at `path` once per seed, `seeds` dealt over `lanes` (each lane's in order, so
+    its cold boot happens once), under the suite's locks; `port` is the manifest a `port = true`
+    file rides, none the native host. Each seed's evidence is in `out/seed-N/` (an `invalid` run
+    once more in `seed-N.retry/`, which is the result then); the results come back by seed.
+
+    Raises SuiteBusy when the heavy lock or a lane is held, before anything runs.
+    """
+    base = launcher or Launcher.from_env()
+    if len(set(seeds)) != len(seeds) or not seeds:
+        raise ValueError("seeds: at least one, each once")
+    scenario = load(path)
+    with ExitStack() as held:
+        _lock_all(held, base, lanes, lock_of, heavy)
+        key = cache_key(
+            scenario, stick_of(base, lanes[0]), launcher=base, **({"port": port} if port else {})
+        )
+        job = Job(Path(path), scenario, key=key, port=port)
+        shares = {lane: list(seeds[index :: len(lanes)]) for index, lane in enumerate(lanes)}
+        with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
+            futures = [
+                pool.submit(_seeds_of_lane, _Runner(run_file, out, lane, base), job, share)
+                for lane, share in shares.items()
+                if share
+            ]
+            results = {seed: one for future in futures for seed, one in future.result().items()}
+    out.mkdir(parents=True, exist_ok=True)
+    return dict(sorted(results.items()))

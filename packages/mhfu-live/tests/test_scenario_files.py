@@ -74,15 +74,34 @@ def test_every_example_runs_in_a_scenario() -> None:
     assert examples <= built("mods")
 
 
-def test_every_port_fights_for_five_minutes() -> None:
-    for manifest in (ROOT / "ports").glob("*.toml"):
-        fights = [
-            scenario
-            for scenario in SCENARIO_BY_NAME.values()
-            if f"ports/{manifest.name}" in scenario.build.ports
-            and scenario.run.seconds >= FIGHT_SECONDS
-        ]
-        assert fights, manifest.name
+def test_every_manifest_is_planned_for_a_fight_and_a_sever() -> None:
+    manifests = sorted((ROOT / "ports").glob("*.toml"))
+    jobs = suite.plan(
+        "full",
+        suite.members("full", SCENARIOS),
+        ROOT,
+        lambda scenario, stick, **kwargs: "key",
+        ports=manifests,
+    )
+    for manifest in manifests:
+        planned = {job.scenario.name: job for job in jobs if job.port == manifest}
+        assert {"port_fights", "port_sever"} <= set(planned), manifest.name
+        assert planned["port_fights"].scenario.run.seconds >= FIGHT_SECONDS, manifest.name
+
+
+def test_a_port_file_takes_its_port_from_the_command_line() -> None:
+    ported = [scenario for scenario in SCENARIO_BY_NAME.values() if scenario.port_label]
+    assert {scenario.name for scenario in ported} == {"port_fights", "port_sever"}
+    for scenario in ported:
+        assert not scenario.build.ports and scenario.build.native_mods and scenario.build.bridge
+
+
+def test_the_recorded_series_and_census_name_the_port() -> None:
+    fights = SCENARIO_BY_NAME["port_fights"]
+    assert fights.record.census == fights.port_label
+    assert {"port.clearance", "port.clip", "moves.end_counts", "own.tag_slot"} <= set(
+        fights.record.series
+    )
 
 
 def test_every_brain_is_deployed() -> None:

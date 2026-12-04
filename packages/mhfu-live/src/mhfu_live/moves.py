@@ -24,10 +24,12 @@ from dataclasses import dataclass, replace
 
 from mhfu import addresses, steering
 from mhfu.entries import entry_clip
+from mhfu.memory import Memory, Unmapped
 from mhfu.mips import float_of
-from mhfu.structs import MoveState
+from mhfu.structs import NO_OWN_MOVE, EmMoves, MoveState
 from mhfu.views import View, f32, s16, u8, u16
 
+from mhfu_live import blocks, framework
 from mhfu_live.clips import Pack, bridge, monster
 from mhfu_live.session import USEC_WRAP, Session
 from mhfu_live.shell_anim import STALLED, Bridge, Opcode
@@ -47,8 +49,10 @@ __all__ = [
     "Stale",
     "Steer",
     "TURNS",
+    "own_registry",
     "play",
     "play_own",
+    "published",
     "stop",
     "turns_of",
     "watch",
@@ -434,6 +438,32 @@ def block(session: Session) -> MoveState:
     if not block_address:
         raise ConnectionError("no move player: cli_bridge.lua has not published its block")
     return MoveState(session.mem, block_address)
+
+
+def published(session: Session) -> MoveState | None:
+    """The move player's block when the bridge has published it, else None."""
+    try:
+        return block(session)
+    except (ConnectionError, Unmapped):
+        return None
+
+
+EM_MOVES_MAGIC = 0x564F4D45
+"""EM_MOVES.MAGIC, 'EMOV'."""
+
+
+def own_registry(mem: Memory) -> EmMoves | None:
+    """em_vhook's own-move registry, found by its magic among the framework's partition blocks
+    (nothing publishes its address); None when no framework is loaded."""
+    low = int(addresses.FRAMEWORK_PRX)
+    address = blocks.locate(
+        mem,
+        EM_MOVES_MAGIC,
+        addresses.EM_MOVES.MAGIC,
+        [(low, low + framework.WINDOW)],
+        lambda found: mem.u32(found + addresses.EM_MOVES.TAG_SLOT) <= NO_OWN_MOVE,
+    )
+    return None if address is None else EmMoves(mem, address)
 
 
 def ask(
