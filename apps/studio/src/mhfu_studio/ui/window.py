@@ -42,7 +42,7 @@ from mhfu_studio.ui import settings as saved
 from mhfu_studio.ui.findings import FindingsPanel
 from mhfu_studio.ui.job import JobLog, ProcessRunner
 from mhfu_studio.ui.start import StartPage
-from mhfu_studio.ui.view import GLView
+from mhfu_studio.ui.view import make_view
 
 if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
@@ -135,7 +135,7 @@ class Window(QMainWindow):
         # the stock menu lists every dock, other workspaces' too; the View menu is ours
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
 
-        self.view = GLView(studio)
+        self.view = make_view(studio)
         kit.named(self.view, "view").setAccessibleName("3D view")
         studio.gl_current = self.view.current
         #: in the view's place while there is nothing to show (`Studio.on_start`)

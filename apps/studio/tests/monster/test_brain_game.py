@@ -26,6 +26,7 @@ from mhfu_studio.monster import brain, brain_game
 from mhfu_studio.monster.brain import BrainView, Variant
 from mhfu_studio.monster.brain_game import BLOCK_END, NEXT, PARKED, PLAYING, Mark
 from mhfu_studio.shell.testing import resolved
+from mhfu_studio.shell.workers import Task
 from ppsspp_debug import DebuggerError
 
 from .conftest import program
@@ -262,9 +263,9 @@ class Game:
         self.follow = brain_game.Follow(clock=lambda: self.time)
         self.follow.set(True)
 
-    def ask(self, row: int, known: Container | None = None) -> Future[brain_game.Read]:
+    def ask(self, row: int, known: Container | None = None) -> Task[brain_game.Read]:
         self.asked.append((self.time, row))
-        return resolved(self.answer)
+        return Task(resolved(self.answer))
 
     def poll(self, running: bool = True, delta_time: float = 0.0) -> bool:
         self.time += delta_time
@@ -334,9 +335,9 @@ def test_a_read_that_is_not_done_is_waited_for_not_asked_again(game: Game) -> No
     pending: Future[brain_game.Read] = Future()
     asked: list[float] = []
 
-    def ask(row: int, known: Container | None = None) -> Future[brain_game.Read]:
+    def ask(row: int, known: Container | None = None) -> Task[brain_game.Read]:
         asked.append(game.time)
-        return pending
+        return Task(pending)
 
     for step in range(30):
         game.time = step * 0.5
@@ -507,7 +508,7 @@ def test_follow_hands_the_last_container_to_the_next_read(game: Game) -> None:
     game.answer = lambda: brain_game.Read(75, {2: state()}, box)
     real = game.ask
 
-    def ask(row: int, last: Container | None = None) -> Future[brain_game.Read]:
+    def ask(row: int, last: Container | None = None) -> Task[brain_game.Read]:
         known.append(last)
         return real(row, last)
 
@@ -921,9 +922,9 @@ class Run:
         self.asked: list[tuple[int, float]] = []
         self.job: Future[Trace] = Future()
 
-    def __call__(self, entity: int, seconds: float) -> Future[Trace]:
+    def __call__(self, entity: int, seconds: float) -> Task[Trace]:
         self.asked.append((entity, seconds))
-        return self.job
+        return Task(self.job)
 
 
 def steps(runs: dict[int, int]) -> tuple[Step, ...]:

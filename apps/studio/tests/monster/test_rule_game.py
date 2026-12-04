@@ -18,6 +18,7 @@ from mhfu_port.manifest import Manifest, ManifestError
 from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.shell.testing import resolved
+from mhfu_studio.shell.workers import Task
 
 from .conftest import BODY, rule_slots
 
@@ -185,9 +186,9 @@ class Game:
         )
         self.watch = rule_game.Watch(clock=lambda: self.time)
 
-    def ask(self, config: int | None) -> Future[rule_game.Read]:
+    def ask(self, config: int | None) -> Task[rule_game.Read]:
         self.asked.append((self.time, config))
-        return resolved(self.answer)
+        return Task(resolved(self.answer))
 
     def poll(self, port_manifest: Manifest, running: bool = True, delta_time: float = 0.0) -> bool:
         self.time += delta_time
@@ -265,9 +266,9 @@ def test_a_read_that_is_not_done_is_waited_for_not_asked_again(
     pending: Future[rule_game.Read] = Future()
     asked: list[float] = []
 
-    def ask(config: int | None) -> Future[rule_game.Read]:
+    def ask(config: int | None) -> Task[rule_game.Read]:
         asked.append(game.time)
-        return pending
+        return Task(pending)
 
     for index in range(30):
         game.time = index * 0.5

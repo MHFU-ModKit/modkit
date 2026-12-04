@@ -27,7 +27,6 @@ from PySide6.QtGui import (
     QPalette,
     QPixmap,
 )
-from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
@@ -994,6 +993,12 @@ class Panel(QWidget):
 
 # ---- every control is named and explains itself ---------------------------------------- #
 
+
+class Canvas:
+    """Mixed into a widget a person draws on or points at, so it counts as a control though Qt
+    knows it as none: the 3D view, Qt's GL widget or a plain one where Qt has no GL."""
+
+
 INTERACTIVE = (QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit, QSlider, QAbstractItemView)
 #: controls made of controls: the group is addressed, its parts are not
 GROUPS = (Segmented, Vec3, Slider)
@@ -1040,7 +1045,7 @@ def _is_control(widget: QWidget, root: QWidget) -> bool:
         return False
     if isinstance(widget, QTabBar):
         return not isinstance(widget.parentWidget(), QMainWindow)  # a dock's tab bar is Qt's
-    if not isinstance(widget, (*INTERACTIVE, *GROUPS, QGraphicsView, QOpenGLWidget)) and not (
+    if not isinstance(widget, (*INTERACTIVE, *GROUPS, QGraphicsView, Canvas)) and not (
         _is_editable_text(widget)
     ):
         return False

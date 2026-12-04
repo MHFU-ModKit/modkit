@@ -13,7 +13,7 @@ from mhfu_studio.shell.input import Key, Mod, Pointer
 from mhfu_studio.shell.overlay import Recorder
 from mhfu_studio.shell.workspace import Gesture, discover
 from mhfu_studio.ui import kit
-from mhfu_studio.ui.testing import elsewhere, gl_or_skip
+from mhfu_studio.ui.testing import elsewhere, gl_or_skip, qt_gl_or_skip
 from PySide6.QtWidgets import QDockWidget
 
 DOCKS = (
@@ -287,7 +287,7 @@ def test_window_shows_the_host(
     synthetic_pac: bytes,
 ) -> None:
     """Show the host beside through an action, as its tick box does, then paint."""
-    gl_or_skip()
+    qt_gl_or_skip()
     loaded_workspace.host_scenes[75] = Scene.from_bytes(synthetic_pac, "em75")
     monster_workspace = make_window(loaded_workspace)
     monster_workspace.view.grabFramebuffer()

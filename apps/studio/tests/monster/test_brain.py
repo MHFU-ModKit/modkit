@@ -25,8 +25,9 @@ from mhfu_port.data import Data
 from mhfu_studio.monster import brain, brain_graph, species
 from mhfu_studio.monster.brain import BrainView, History
 from mhfu_studio.monster.core.scene import Scene
-from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.monster.workspace import BRAIN, READS, MonsterWorkspace
 from mhfu_studio.shell import places
+from mhfu_studio.shell.studio import Studio
 
 from .conftest import end, enter, program, world
 
@@ -566,7 +567,7 @@ def test_a_decode_runs_on_the_worker(
     assert isinstance(view, BrainView) and view.row == 75 and view.header == "h0"
     assert brain_workspace.brain(75) is view and brain_workspace.brain(75, "h0") is not None
     assert len(decoded) == 1 and brain_workspace.brain_error(75) == ""
-    assert brain_workspace._pool is None  # the survey's pool is not the brain's
+    assert READS not in brain_workspace.workers.pools  # the survey's pool is not the brain's
 
 
 def test_another_header_does_not_decode_again(
@@ -686,14 +687,29 @@ def test_without_a_game(monkeypatch: pytest.MonkeyPatch) -> None:
         and workspace.brain_headers(75) == []
     )
     assert workspace.brain_note and workspace.brain_error(75) == workspace.brain_note
-    assert workspace._brain_pool is None  # nothing was started
+    assert BRAIN not in workspace.workers.pools  # nothing was started
 
 
 def test_the_worker_stops_with_the_workspace(brain_workspace: MonsterWorkspace) -> None:
     wait(lambda: brain_workspace.brain(75))
-    assert brain_workspace._brain_pool is not None
+    assert BRAIN in brain_workspace.workers.pools
     brain_workspace.close()
-    assert brain_workspace._brain_pool is None
+    assert BRAIN not in brain_workspace.workers.pools
+
+
+def test_a_studio_names_the_decode_until_it_is_taken(brain_workspace: MonsterWorkspace) -> None:
+    gate = threading.Event()
+    decode = brain_workspace.decode_brain
+    brain_workspace.decode_brain = lambda game, row: decode(game, row) if gate.wait() else None
+    studio = Studio([brain_workspace])
+    try:
+        assert brain_workspace.brain(75) is None  # started, on the studio's registry
+        [running] = studio.busy()
+        assert running.startswith("brain: decode Tigrex (em75) (running ")
+    finally:
+        gate.set()  # a worker left waiting holds the interpreter at exit
+    wait(lambda: brain_workspace.brain(75))
+    assert studio.busy() == []
 
 
 # ---- which species the tab shows

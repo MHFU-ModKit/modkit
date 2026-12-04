@@ -20,6 +20,7 @@ from mhfu_studio.shell import places
 from mhfu_studio.shell.document import Document
 from mhfu_studio.shell.input import Key, Pointer
 from mhfu_studio.shell.overlay import Overlay
+from mhfu_studio.shell.workers import Workers
 
 if TYPE_CHECKING:
     import moderngl
@@ -165,6 +166,8 @@ class Workspace(Protocol):
     send_label: str = "Send to game"
     #: how often `message` was set: the studio shows each one, a repeat too
     said: int = 0
+    #: where its background work runs; a `Studio` hands every workspace its own
+    workers: Workers
     _message: str = ""
 
     @property

@@ -10,18 +10,22 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
+import pytest
 from PySide6.QtCore import QPoint, QRect
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QGuiApplication, QOffscreenSurface, QOpenGLContext, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QPushButton, QWidget
 
 from mhfu_studio.harness.selftest import Selftest
 from mhfu_studio.shell import testing
+from mhfu_studio.shell.context import ContextError, borrowed, headless
 from mhfu_studio.shell.input import Key, Pointer
 from mhfu_studio.shell.overlay import Ink, Overlay
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.workspace import Dock, Gesture, Shortcut, Tool, ToolGroup, Workspace
 from mhfu_studio.ui import kit
+from mhfu_studio.ui.app import surface_format
+from mhfu_studio.ui.view import HEADLESS_PLATFORMS
 
 if TYPE_CHECKING:
     import moderngl
@@ -160,18 +164,22 @@ class FakeWorkspace(testing.FakeWorkspace):
         return label
 
 
-#: platforms whose windows have no GL (offscreen only with QT_QPA_OFFSCREEN_NO_GLX on Linux)
-NO_GL = ("offscreen", "minimal")
-
-
 def gl_or_skip() -> None:
-    """Skips the calling test where Qt cannot make a GL 3.3 context."""
-    import pytest
-    from PySide6.QtGui import QGuiApplication, QOffscreenSurface, QOpenGLContext
+    """Skips the calling test where the window's view cannot draw: Qt makes no GL 3.3 context,
+    or, where the view is the headless one, no standalone context can be made."""
+    if QGuiApplication.platformName() in HEADLESS_PLATFORMS:
+        try:
+            with borrowed():  # making one makes it current
+                headless(remember=False).release()
+        except ContextError as error:
+            pytest.skip(str(error))
+        return
+    qt_gl_or_skip()
 
-    from mhfu_studio.ui.app import surface_format
 
-    if QGuiApplication.platformName() in NO_GL:
+def qt_gl_or_skip() -> None:
+    """Skips the calling test where Qt cannot make a GL 3.3 context, as `elsewhere` needs."""
+    if QGuiApplication.platformName() in HEADLESS_PLATFORMS:
         pytest.skip(f"the {QGuiApplication.platformName()} platform has no GL")
     ctx, surface = QOpenGLContext(), QOffscreenSurface()
     ctx.setFormat(surface_format())
@@ -189,10 +197,6 @@ def gl_or_skip() -> None:
 def elsewhere() -> Iterator[None]:
     """Another GL context current inside, in the window's share group, as Qt's own is once it
     has composed the window: what an action meets when a click runs it."""
-    from PySide6.QtGui import QOffscreenSurface, QOpenGLContext
-
-    from mhfu_studio.ui.app import surface_format
-
     ctx, surface = QOpenGLContext(), QOffscreenSurface()
     ctx.setFormat(surface_format())
     ctx.setShareContext(QOpenGLContext.globalShareContext())
@@ -207,12 +211,9 @@ def elsewhere() -> Iterator[None]:
 
 
 def no_gl_or_skip() -> None:
-    """Skips the calling test where the view has GL: it would draw a workspace set up on the
-    test's headless context from its own context, which does not own those objects."""
-    import pytest
-    from PySide6.QtGui import QGuiApplication
-
-    if QGuiApplication.platformName() not in NO_GL:
+    """Skips the calling test where the view is Qt's GL view: it would draw a workspace set up
+    on the test's headless context from its own context, which does not own those objects."""
+    if QGuiApplication.platformName() not in HEADLESS_PLATFORMS:
         pytest.skip(f"the {QGuiApplication.platformName()} view draws with its own GL context")
 
 
