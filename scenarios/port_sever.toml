@@ -1,6 +1,6 @@
 schema = 1
 name = "port_sever"
-doc = "The port given with --port (else the native Tigrex) is held and its tail hit until it is cut: SEVERED, then the tip drops and the cut is counted, and the run goes on without a crash."
+doc = "The port given with --port (else the native Tigrex) is held and its tail hit until it is cut: SEVERED, then the tip drops and the cut is counted, and the run goes on without a crash. The hunter aims at joint 43, the carrier the tip attaches to, the last tail joint every rig poses."
 monster = [
     { label = "port", species = "Tigrex", summon = { distance = 600.0 }, hold = true, port = true },
 ]
