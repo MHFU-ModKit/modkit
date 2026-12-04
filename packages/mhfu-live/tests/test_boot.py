@@ -4,6 +4,12 @@ import pytest
 from mhfu import addresses
 from mhfu.structs import Screen
 from mhfu_live import boot
+from mhfu_live.area import VILLAGE
+
+
+def load_player(fake) -> None:
+    vtable = addresses.PLAYER_ENTITY + addresses.ENTITY.VTABLE
+    fake.poke("I", vtable, addresses.PLAYER_ENTITY_VTABLE)
 
 
 class Boot:
@@ -52,7 +58,8 @@ class Boot:
                 self.set(scene=after[scene])
             elif scene == addresses.SCENE_MESSAGE_BOX:
                 self.set(screen=Screen.BOOT, scene=addresses.SCENE_VILLAGE)
-                self.fake.poke("B", addresses.MAP_SUBSECTION, 35)
+                self.fake.poke("B", addresses.MAP_SUBSECTION, VILLAGE)
+                load_player(self.fake)
 
 
 def test_cold_boot_to_the_village(live_session, fake):
@@ -72,6 +79,15 @@ def test_logos_that_flash_a_village_scene(live_session, fake):
     assert live_session.game.scene == addresses.SCENE_VILLAGE
 
 
+def test_a_menu_that_flashes_free_roam_is_not_the_village(live_session, fake):
+    fake.poke("B", addresses.SCREEN_STATE, Screen.MENU)
+    fake.poke("I", addresses.SCENE_OBJECT, addresses.SCENE_ROAM)  # the character list, a frame
+    fake.poke("B", addresses.MAP_SUBSECTION, VILLAGE)  # the save's area, not loaded yet
+    fake.on_press.append(lambda _: load_player(fake))
+    boot.to_village(live_session, "english")
+    assert fake.presses == ["cross"]
+
+
 def test_main_menu_is_a_no_op_on_the_main_menu(live_session, fake):
     fake.poke("B", addresses.SCREEN_STATE, Screen.MENU)
     boot.boot_to_main_menu(live_session)
@@ -80,9 +96,7 @@ def test_main_menu_is_a_no_op_on_the_main_menu(live_session, fake):
 
 def test_past_the_title_in_the_village(live_session, fake):
     fake.poke("I", addresses.SCENE_OBJECT, addresses.SCENE_VILLAGE)
-    fake.poke(
-        "I", addresses.PLAYER_ENTITY + addresses.ENTITY.VTABLE, addresses.PLAYER_ENTITY_VTABLE
-    )
+    load_player(fake)
     assert not boot.boot_to_title(live_session)
     with pytest.raises(RuntimeError, match="past the title"):
         boot.boot_to_main_menu(live_session)
