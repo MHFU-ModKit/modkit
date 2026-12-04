@@ -20,10 +20,9 @@ from typing import Any
 import pytest
 from hypothesis.stateful import run_state_machine_as_test
 from mhfu_studio.map.workspace import MapWorkspace
-from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
-from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.studio import Studio
+from mhfu_studio.ui import dialogs
 from mhfu_studio.ui.agent import StudioApp, start_args
 from mhfu_studio.ui.window import Window
 from modkit_testing.gui import (
@@ -36,14 +35,13 @@ from modkit_testing.gui import (
     replay,
 )
 from PySide6.QtCore import QSettings
+from PySide6.QtGui import QColor, QImage
 from ui_driver.client import Client
-from ui_driver.protocol import Reply
-from ui_driver.qt.local import LocalDriver, ModalOpened
 from ui_driver.qt.serve import Driven
 from ui_driver.qt.testing import Plain, off_thread
 from ui_driver.transport import Session
 
-from ..monster.conftest import PORT
+from ..monster.conftest import PORT, load_port
 from .test_names import (  # noqa: F401  # fixtures the synthetic documents need
     _no_game_data,
     atlas,
@@ -78,6 +76,28 @@ WORKSPACES = ("map", "monster")
 
 
 @pytest.fixture
+def hunting_dialogs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The questions a platform answers natively (file, folder, picture, colour) answer a cancel
+    or something under the returned folder; the others open as dialogs the hunt closes."""
+    folder = tmp_path / "answers"
+    folder.mkdir()
+    picture = folder / "picture.png"
+    QImage(4, 4, QImage.Format.Format_RGB32).save(str(picture))
+
+    def directory(parent: object, name: str, title: str, start: str = "") -> Path:
+        (folder / name).mkdir(exist_ok=True)
+        return folder / name
+
+    monkeypatch.setattr(dialogs, "ask_open", lambda parent, studio: None)
+    monkeypatch.setattr(dialogs, "ask_folder", lambda parent, place: None)
+    monkeypatch.setattr(dialogs, "ask_directory", directory)
+    monkeypatch.setattr(dialogs, "ask_picture", lambda parent, title: picture)
+    monkeypatch.setattr(dialogs, "ask_save_as", lambda parent, workspace: folder / "saved.toml")
+    monkeypatch.setattr(dialogs, "ask_colour", lambda *args: QColor(10, 20, 30))
+    return folder
+
+
+@pytest.fixture
 def make_world(
     game: Any,
     atlas: Any,
@@ -98,11 +118,7 @@ def make_world(
         maps = MapWorkspace(game, atlas)
         maps.load_stage(139, row=0)
         path.write_text(PORT, encoding="utf-8")
-        document = PortDocument.open(path)
-        monsters = MonsterWorkspace()
-        monsters.intel_cache[75] = intel75
-        scene = Scene.from_bytes(synthetic_pac, "t", manifest=document.manifest, path=path)
-        monsters.load(scene, document)
+        monsters = load_port(PortDocument.open(path), synthetic_pac, intel75, path)
         settings.clear()
         window = Window(Studio([maps, monsters]), settings, native=False)
         window.resize(1000, 700)
@@ -114,30 +130,16 @@ def make_world(
     return make
 
 
-class Rejecting:
-    """A `LocalDriver` whose watchdog-rejected dialogs are listed in `rejected`, not raised: in
-    `ci` every question is patched, so a dialog that still opens is one the patch missed."""
-
-    def __init__(self, driver: LocalDriver) -> None:
-        self.driver = driver
-        self.rejected: list[str] = []
-
-    def call(self, method: str, params: dict[str, Any] | None = None, **more: Any) -> Reply:
-        try:
-            return self.driver.call(method, params, **more)
-        except ModalOpened as opened:
-            self.rejected.append(opened.title)
-            return opened.reply or Reply(None, {"ok": True, "ms": 0, "busy": []}, {"errors": []})
-
-
 @contextmanager
-def local(app: Any, tmp_path: Path) -> Iterator[Rejecting]:
-    """The driver over `app` on this thread (a thread hop costs ~120 ms a request, a local call
-    1 ms); the last window closes after it."""
+def served(app: Any, tmp_path: Path) -> Iterator[Client]:
+    """An in-memory client of `app`'s driver; the last window closes after it."""
+    session = Session(tmp_path / "session")
+    session.root.mkdir()
+    driven = Driven(app, session)
     try:
-        with LocalDriver(app, tmp_path / "shots") as driver:
-            yield Rejecting(driver)
+        yield Client(driven.handle)
     finally:
+        driven.close()
         app.window.close()
 
 
@@ -147,23 +149,29 @@ def test_the_ci_hunt_finds_nothing(
 ) -> None:
     app = StudioApp(make_world, start_args(["--workspace", workspace]))
     profile = Profile(**{**vars(PROFILE), "reset": ("--workspace", workspace)})
-    with local(app, tmp_path) as driver:
-        run_state_machine_as_test(machine(driver, profile), settings=ci_settings())
-    assert driver.rejected == []
+    with served(app, tmp_path) as client:
+        off_thread(
+            lambda: run_state_machine_as_test(machine(client, profile), settings=ci_settings()),
+            CI_SECONDS,
+        )
 
 
 def test_a_found_sequence_breaks_no_invariant(
     make_world: Callable[..., Window], tmp_path: Path
 ) -> None:
     app = StudioApp(make_world, start_args([]))
-    broken = []
-    with local(app, tmp_path) as driver:
+
+    def replay_all(client: Client) -> list[str]:
+        broken = []
         for found in sorted(FOUND.glob("*.jsonl")):
             try:
-                replay(driver, PROFILE, loads(found.read_text(encoding="utf-8")))
+                replay(client, PROFILE, loads(found.read_text(encoding="utf-8")))
             except Bug as bug:
                 broken.append(f"{found.name}: {bug.kind}")
-    assert broken == []
+        return broken
+
+    with served(app, tmp_path) as client:
+        assert off_thread(lambda: replay_all(client), CI_SECONDS) == []
 
 
 def test_a_found_file_replays(make_world: Callable[..., Window], tmp_path: Path) -> None:
@@ -172,8 +180,8 @@ def test_a_found_file_replays(make_world: Callable[..., Window], tmp_path: Path)
         '{"method":"click","params":{"target":"studio/menu_view/next_steps"}}\n'
     )
     app = StudioApp(make_world, start_args([]))
-    with local(app, tmp_path) as driver:
-        hunt = replay(driver, PROFILE, loads(sequence))
+    with served(app, tmp_path) as client:
+        hunt = off_thread(lambda: replay(client, PROFILE, loads(sequence)), CI_SECONDS)
     assert [step["method"] for step in hunt.steps] == ["key", "click"]
 
 
@@ -186,27 +194,25 @@ def test_the_hunt_finds_a_slot_that_raises(qtbot: Any, tmp_path: Path) -> None:
     app = Plain()
     app.window.show()
     profile = Profile(main="plain", named=False, skip=(r"/(slow|later)$",))
-    with local(app, tmp_path) as driver, pytest.raises(Bug) as caught:
-        run_state_machine_as_test(machine(driver, profile), settings=ci_settings(40, shrink=False))
+    settings = ci_settings(40, shrink=False)
+    with served(app, tmp_path) as client, pytest.raises(Bug) as caught:
+        off_thread(
+            lambda: run_state_machine_as_test(machine(client, profile), settings=settings),
+            CI_SECONDS,
+        )
     assert caught.value.kind == "exception"
     assert caught.value.steps[-1] == {"method": "click", "params": {"target": "plain/panel/fail"}}
 
 
 def test_a_question_is_answered_not_a_bug(qtbot: Any, tmp_path: Path) -> None:
-    """Served, since a modal there is a node the hunt acts on and closes."""
-    session = Session(tmp_path / "plain")
-    session.root.mkdir()
+    """A modal is a node the hunt closes: Escape on a display, the No button offscreen."""
     app = Plain()
     app.window.show()
-    driven = Driven(app, session)
     steps = [{"method": "click", "params": {"target": "plain/panel/ask"}}]
-    try:
-        hunt = off_thread(lambda: replay(Client(driven.handle), PLAIN, steps), CI_SECONDS)
-    finally:
-        driven.close()
-    assert app.window.answers == ["no"]  # Escape closes the box on a display, the button offscreen
+    with served(app, tmp_path) as client:
+        hunt = off_thread(lambda: replay(client, PLAIN, steps), CI_SECONDS)
+        assert app.window.answers == ["no"]
     assert hunt.steps[-1]["method"] in ("key", "click")
-    app.window.close()
 
 
 # ---- deep --------------------------------------------------------------------------------- #

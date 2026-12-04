@@ -95,32 +95,6 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 @pytest.fixture
-def hunting_dialogs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """File, folder, picture, text and colour questions answer a cancel or something under the
-    returned folder, so no dialog opens and nothing is written outside it."""
-    from mhfu_studio.ui import dialogs
-    from PySide6.QtGui import QColor, QImage
-
-    folder = tmp_path / "answers"
-    folder.mkdir()
-    picture = folder / "picture.png"
-    QImage(4, 4, QImage.Format.Format_RGB32).save(str(picture))
-
-    def directory(parent: object, name: str, title: str, start: str = "") -> Path:
-        (folder / name).mkdir(exist_ok=True)
-        return folder / name
-
-    monkeypatch.setattr(dialogs, "ask_open", lambda parent, studio: None)
-    monkeypatch.setattr(dialogs, "ask_folder", lambda parent, place: None)
-    monkeypatch.setattr(dialogs, "ask_directory", directory)
-    monkeypatch.setattr(dialogs, "ask_picture", lambda parent, title: picture)
-    monkeypatch.setattr(dialogs, "ask_save_as", lambda parent, workspace: folder / "saved.toml")
-    monkeypatch.setattr(dialogs, "ask_text", lambda *args, **kwargs: "hunted")
-    monkeypatch.setattr(dialogs, "ask_colour", lambda *args: QColor(10, 20, 30))
-    return folder
-
-
-@pytest.fixture
 def press(qtbot: Any) -> Callable[..., None]:
     """`press(widget, key, modifiers)`: a key click once the widget's window is active and the
     widget has focus, which a shortcut needs. Offscreen activates a shown window at once, a display
