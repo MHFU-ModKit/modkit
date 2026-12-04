@@ -72,6 +72,29 @@ def test_names(scene, make):
         scene.clip(7)
 
 
+DONOR_NAMES = """
+[clips.walk]
+slot = 40
+source = 1
+frames = 10
+loop = true
+
+[clips.nod]
+slot = 41
+source = 2
+start = 1
+frames = 4
+"""
+
+
+def test_donor_names(scene, make):
+    """A donor holds its clips by MHP3rd clip id, and a cut's fingerprint is its entry's."""
+    scene.game = MHP3RD
+    scene.attach_manifest(make(DONOR_NAMES))
+    assert scene.clip("walk").slot == 1 and scene.clip(2).name == "nod"
+    assert not scene.clip_mismatches()
+
+
 def test_refused():
     with pytest.raises(ModelError, match="not a model PAC"):
         Scene.from_bytes(b"\0" * 32, "x")
@@ -138,6 +161,7 @@ def test_donor_matches_port(games, built, ports, name, joints, groups, vertices,
     played = layout.clips(lay, {source_clip.slot: source_clip.source for source_clip in src.clips})
     tracks = {source_clip.slot: source_clip.joint_tracks for source_clip in src.clips}
     assert src.game == MHP3RD and src.rig.joint_count == joints and src.record_to_bone
+    assert not src.clip_mismatches()
     assert (
         (len(src.groups), src.vertex_count)
         == (len(port.groups), port.vertex_count)

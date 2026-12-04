@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The `studio port` commands (scene, clips, align, check, hit, push), `studio render monster`."""
+"""The `studio port` commands (scene, clips, align, check, hit, push), `studio render monster`
+and `studio render sheets`."""
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -136,6 +138,21 @@ def _render(groups: Groups) -> None:
     flags.add_flags(parser)
     parser.set_defaults(run=run_render)
 
+    parser = groups.render.add_parser(
+        "sheets", help="a port against its donor, a contact sheet per clip, to OUT/sheets"
+    )
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--pac", type=Path, help="the built PAC (default: build it in memory)")
+    parser.add_argument("--out", type=Path, required=True, help="never a repository")
+    parser.add_argument(
+        "--derived",
+        action="store_true",
+        help="derive the own moves first: derived slots get a donor row (minutes on a big brain)",
+    )
+    parser.add_argument("--samples", type=int, default=flags.SAMPLES, help="MSAA samples")
+    data.add_arguments(parser)
+    parser.set_defaults(run=run_sheets)
+
 
 def _floats(text: str) -> tuple[float, ...]:
     return tuple(float(piece) for piece in text.split(",") if piece.strip())
@@ -186,6 +203,39 @@ def run_render(args: argparse.Namespace) -> int:
         severed=args.severed,
     )
     return flags.finish(args, shots.render(scene, options, args.size, args.samples))
+
+
+def run_sheets(args: argparse.Namespace) -> int:
+    from mhfu_studio.monster import inputs, runtime
+    from mhfu_studio.monster.core.scene import Scene
+    from mhfu_studio.monster.render import sheets
+
+    started = time.perf_counter()
+    home = sheets.folder(flags.check_out(args.out))
+    games = _games(args)
+    manifest = _manifest(args.manifest)
+    if args.derived:
+        manifest, _ = runtime.expanded(manifest, lambda: games)
+    port = Scene.from_manifest(manifest, args.pac, "port", games)
+    donor = Scene.from_manifest(manifest, side="source", data=games)
+    index = sheets.write_sheets(
+        port, donor, inputs.placed(manifest, games), args.out, samples=args.samples
+    )
+    seconds = time.perf_counter() - started
+    print(f"{len(index.sheets)} sheets of {index.build} in {home}, {seconds:.0f} s")
+    scored = sorted(
+        (sheet for sheet in index.sheets if sheet.silhouette_iou is not None),
+        key=lambda sheet: sheet.silhouette_iou or 0.0,
+    )
+    if scored:
+        print(f"  lowest silhouette IoU {scored[0].silhouette_iou:.4f}  {scored[0].file}")
+    for sheet in scored:
+        if (sheet.silhouette_iou or 0.0) < sheets.IOU_FLOOR:
+            print(f"  below {sheets.IOU_FLOOR}: {sheet.file}  {sheet.silhouette_iou:.4f}")
+    alone = [sheet.file for sheet in index.sheets if not sheet.iou and not sheet.severed]
+    if alone:
+        print(f"  no donor clip in the layout: {', '.join(alone)}")
+    return 0
 
 
 def _intel_arguments(parser: argparse.ArgumentParser) -> None:
@@ -365,12 +415,13 @@ def run_align(args: argparse.Namespace) -> int:
     if not manifest.moves:
         print(f"{args.manifest} declares no moves yet; try --pair M,S --slot N")
         return 0
-    for name in [args.move] if args.move else sorted(manifest.moves):
-        clip = manifest.clips.get(manifest.moves[name].clip or "")
-        slot = None if clip is None else clips.anim_of(clip, sources)
-        end = None if ends is None or slot is None else ends.get(slot)
-        ids = {cid: slot for slot, cid in sources.items()}
-        print(align.align(manifest, name, intel, end, ids=ids).report() + "\n")
+    ids = {cid: slot for slot, cid in sources.items()}
+    moves = [args.move] if args.move else None
+    for alignment in align.align_all(manifest, intel, ends, ids=ids, moves=moves):
+        print(alignment.report() + "\n")
+    own = [name for name in align.own_moves(manifest) if args.move in (None, name)]
+    if own:
+        print(f"not aligned, own moves ride no host action: {', '.join(own)}")
     return 0
 
 

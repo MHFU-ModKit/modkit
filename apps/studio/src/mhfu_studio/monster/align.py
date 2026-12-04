@@ -186,17 +186,28 @@ def align_pair(
     return alignment
 
 
+def own_moves(manifest: Manifest) -> list[str]:
+    """The moves riding no host pair, which `align_all` skips: an own move plays its own attacks."""
+    return sorted(name for name, move_def in manifest.moves.items() if move_def.pair is None)
+
+
 def align_all(
     manifest: Manifest,
     intel: SpeciesIntel | None = None,
     clip_frames: Mapping[int, int] | None = None,
     rig: PortRig | None = None,
     ids: Mapping[int, int] | None = None,
+    moves: Sequence[str] | None = None,
 ) -> list[Alignment]:
-    """Every move; `clip_frames` maps slot to last keyframe, `ids` as `align`."""
+    """`moves` (default: every move) but the own moves; `clip_frames` maps slot to last
+    keyframe, `ids` as `align`."""
     out = []
-    for name, move_def in sorted(manifest.moves.items()):
-        clip_def = manifest.clips.get(move_def.clip) if move_def.clip else None
+    skipped = set(own_moves(manifest))
+    for name in sorted(manifest.moves) if moves is None else moves:
+        if name in skipped:
+            continue
+        move_def = manifest.moves.get(name)
+        clip_def = manifest.clips.get(move_def.clip) if move_def and move_def.clip else None
         slot = None if clip_def is None else layout.where(clip_def, ids or {})
         end = None if clip_frames is None or slot is None else clip_frames.get(slot)
         out.append(align(manifest, name, intel, end, rig, ids))
