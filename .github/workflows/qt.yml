@@ -30,7 +30,10 @@ jobs:
       - id: affected
         uses: ./.github/actions/affected
       - id: run
-        if: steps.affected.outputs.all == 'true' || contains(fromJSON(steps.affected.outputs.modules), 'studio')
+        if: >-
+          steps.affected.outputs.all == 'true'
+          || contains(fromJSON(steps.affected.outputs.modules), 'studio')
+          || contains(fromJSON(steps.affected.outputs.modules), 'ui-driver')
         run: echo "go=true" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
         if: steps.run.outputs.go
@@ -44,9 +47,9 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Studio tests in the image
+      - name: Studio and ui-driver tests in the image
         if: steps.run.outputs.go
         env:
           MHFU_UI_DISPLAY: "1"
         run: |
-          STUDIO_UV_CACHE=$(uv cache dir) apps/studio/docker/run.sh uv run modkit-ci test studio --cov
+          STUDIO_UV_CACHE=$(uv cache dir) apps/studio/docker/run.sh uv run modkit-ci test studio ui-driver --cov
