@@ -895,6 +895,7 @@ REACT_SEEN = { offset = "next", type = "u32", doc = "em_vhook's replaced enter-a
 REACT_PAIR = { offset = "next", type = "u32", doc = "the replaced enter-action: (mode << 16) | (main << 8) | sub" }
 WAITED = { offset = "next", type = "u32", doc = "AI frames NEXT waited for the monster's notice" }
 EVENTS = { offset = "next", type = "ptr", doc = "the monster-event block (struct MONSTER_EVENTS)" }
+END_COUNTS = { offset = "next", type = "u32[MOVE_END]", doc = "moves ended since boot, per END reason: END_COUNTS[reason - 1]" }
 
 [struct.STEER_PARAMS]
 doc = "how a move turns and stops (steer.h mhfu_steer_t)"
