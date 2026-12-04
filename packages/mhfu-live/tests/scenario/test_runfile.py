@@ -78,7 +78,8 @@ def test_setup_applies_the_player_the_monsters_and_the_seed(
     monkeypatch.setattr(run.timecontrol, "pin_rng", lambda session, seed: seeds.append(seed))
     rig = RecordingRig(live_session)
     world = run.World(rig, model.loads(TEXT), tmp_path)
-    run.setup(world, None)
+    run.setup(world)
+    run.begin(world, None)
     assert world.monsters["tigrex"].base == TIGREX
     assert rig.calls == [
         ("teleport", (10.0, 20.0)),
@@ -89,8 +90,7 @@ def test_setup_applies_the_player_the_monsters_and_the_seed(
     assert game.peek("H", PLAYER + addresses.ENTITY.YAW) == (0x4000,)
     assert game.peek("B", addresses.WEAPON_DRAWN) == (1,)
     assert seeds == [7]
-    world.monsters.clear()
-    run.setup(world, 99)
+    run.begin(world, 99)
     assert seeds == [7, 99]
 
 
@@ -98,7 +98,9 @@ def test_setup_applies_the_player_the_monsters_and_the_seed(
 def test_speed_fast_and_percent(game, live_session, tmp_path):
     rig = RecordingRig(live_session)
     fast = model.loads(TEXT.replace("speed = 50", 'speed = "fast"'))
-    run.setup(run.World(rig, fast, tmp_path), None)
+    world = run.World(rig, fast, tmp_path)
+    run.setup(world)
+    run.begin(world, None)
     assert ("speed", True) in rig.calls
     run._percent(run.World(rig, fast, tmp_path), [])
     assert rig.calls[-1] == ("speed", False)
@@ -111,7 +113,50 @@ def test_a_missing_species_is_a_run_error(game, live_session, tmp_path, monkeypa
     game.poke("21I", addresses.ENTITY_REGISTRY, *([0] * 21))
     world = run.World(RecordingRig(live_session), model.loads(TEXT), tmp_path)
     with pytest.raises(run.RunError, match="Tigrex"):
-        run.setup(world, None)
+        run.setup(world)
+
+
+class Stop(Exception):
+    pass
+
+
+@pytest.mark.parametrize("fake", [True], indirect=True)
+def test_the_files_acts_come_after_the_sources_arm(game, live_session, monkeypatch, tmp_path):
+    rig = RecordingRig(live_session)
+    world = run.World(
+        rig, model.loads(TEXT.replace("[rng]", '[build]\nprx = "none"\n[rng]')), tmp_path
+    )
+
+    class Armed:
+        log_lines: list[str] = []
+
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            rig.calls.append(("sources",))
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+    class Halted:
+        samples: list = []
+        shots: list = []
+
+        def __init__(self, *args):
+            pass
+
+        def run(self, frames):
+            raise Stop
+
+    monkeypatch.setattr(run, "Sources", Armed)
+    monkeypatch.setattr(run, "Execution", Halted)
+    monkeypatch.setattr(run.timecontrol, "pin_rng", lambda session, seed: None)
+    launcher = SimpleNamespace(stick=lambda: tmp_path)
+    with pytest.raises(Stop):
+        run._execute(world, launcher, tmp_path, None, run.Outcome())
+    assert [call[0] for call in rig.calls] == ["teleport", "sources", "summon", "hold"]
 
 
 def test_alive_needs_every_periodic_beat_to_advance(live_session, clock, monkeypatch, status):

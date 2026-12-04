@@ -572,8 +572,8 @@ def _bind(world: World) -> None:
             world.monsters[monster.label] = bound
 
 
-def setup(world: World, seed: int | None) -> None:
-    """`[player]`, `[[monster]]` and `[rng]` of the file, applied to the started game."""
+def setup(world: World) -> None:
+    """`[player]` of the file applied to the started game, and its monsters bound."""
     rig, scenario = world.rig, world.scenario
     spec = scenario.player
     player = world.session.game.player
@@ -588,6 +588,12 @@ def setup(world: World, seed: int | None) -> None:
     if spec.health is not None:
         player.health = player.max_hp if spec.health == "max" else spec.health
     _bind(world)
+
+
+def begin(world: World, seed: int | None) -> None:
+    """The file's own acts at t = 0, `[[monster]]` summons and holds, `[rng]` and `[run] speed`:
+    the sources are armed by then, so they count what the acts cause."""
+    rig, scenario = world.rig, world.scenario
     for monster in scenario.monster:
         bound = world.monster(monster.label)
         if monster.summon is not None:
@@ -906,7 +912,7 @@ def _execute(
     address = framework_status.locate(session.mem) if scenario.has_framework else None
     if scenario.has_framework and address is None:
         raise RunError("no framework status block after the start")
-    setup(world, seed)
+    setup(world)
     if address is not None:
         outcome.first = framework_status.read(session.mem, address)
     spec = scenario.player
@@ -922,6 +928,7 @@ def _execute(
             stack.callback(session.client.resume)
         else:
             frames = None
+        begin(world, seed)
         try:
             execution.run(frames)
         finally:  # a debugger failure mid-run still reports how far it got
