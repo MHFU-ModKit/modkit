@@ -17,3 +17,12 @@ def test_an_unignored_work_tree_is_refused(tmp_path: Path) -> None:
     assert not (repo / "runs").exists()
     assert outside_repos(repo / "kept/one").is_dir()
     assert outside_repos(tmp_path / "outside/one").is_dir()
+
+
+def test_a_tree_git_cannot_read_is_refused(tmp_path: Path) -> None:
+    mounted = tmp_path / "mounted"  # a worktree mounted without its repository, as in an image
+    mounted.mkdir()
+    (mounted / ".git").write_text(f"gitdir: {tmp_path / 'host/.git/worktrees/mounted'}\n")
+    with pytest.raises(ValueError, match="git cannot say"):
+        outside_repos(mounted / "kept/one")
+    assert not (mounted / "kept").exists()
