@@ -1,7 +1,7 @@
 {
   "framework": "0.1.2",
   "framework/modules/monster-ai": "0.1.0",
-  "framework/modules/village-npc": "0.1.0",
+  "framework/modules/village-npc": "0.1.1",
   "framework/modules/port-runtime": "0.1.0",
   "packages/mhfu": "0.2.0",
   "packages/mhfu-ai-script": "0.2.0",
