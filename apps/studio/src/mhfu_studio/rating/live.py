@@ -59,6 +59,8 @@ RESTART = 1e-3
 CAP_STEP = 2
 """Runs added when a metric is undecided."""
 RunSeeds = Callable[..., dict[int, Result]]
+Staged = Callable[[Path, Path | None], Mapping[str, str]]
+"""What a run of a scenario file puts on the stick now, a port riding or none: path -> sha256."""
 
 
 @dataclass(frozen=True)
@@ -403,41 +405,46 @@ class Plan:
     """The rating's `live/` folder: `<file>/seed-N/` under it."""
     native: Path
     """The native baselines' folder: `<key>/<file>/seed-N/` under it."""
+    staged: Staged
+    """A run on another stick than this gives is not reused."""
     runs: int = NATIVE_RUNS
     max_runs: int = 9
     pac_size: int = 0
     own_total: int = 0
-    prx_sha256: str = ""
-    """The staged PRX's sha256: runs of another PRX are not reused."""
 
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _fresh(plan: Plan, path: Path, run: Run) -> bool:
-    """A run made by this scenario file and the staged PRX: nothing but the seed to repeat."""
-    result = run.result
-    return (
-        bool(plan.prx_sha256)
-        and (result.build.prx_sha256 or "") == plan.prx_sha256
-        and result.scenario.sha256 == _sha(path)
-    )
+def _fresh(run: Run, stick: Mapping[str, str], source: str) -> bool:
+    """A run of the scenario file of sha256 `source` on `stick`: nothing but the seed to repeat."""
+    return run.result.scenario.sha256 == source and run.result.build.manifest == stick
 
 
 def _runs_of(
-    plan: Plan, run_seeds: RunSeeds, path: Path, out: Path, seeds: Sequence[int]
+    plan: Plan,
+    run_seeds: RunSeeds,
+    path: Path,
+    out: Path,
+    seeds: Sequence[int],
+    *,
+    port: Path | None,
 ) -> list[Run]:
-    """The runs of `seeds` under `out`: those already there and fresh are kept, the rest run."""
+    """The runs of `seeds` under `out`, `port` riding (none: the native host): those already
+    there and fresh are kept, the rest run."""
+    stick, source = dict(plan.staged(path, port)), _sha(path)
     have = {
-        seed: run for seed, run in _have(out).items() if seed in seeds and _fresh(plan, path, run)
+        seed: run
+        for seed, run in _have(out).items()
+        if seed in seeds and _fresh(run, stick, source)
     }
     missing = [seed for seed in seeds if seed not in have]
     for seed in missing:
         for stale in (f"seed-{seed}", f"seed-{seed}.retry"):
             shutil.rmtree(out / stale, ignore_errors=True)
     if missing:
-        results = run_seeds(path, missing, plan.lanes, out, port=plan.manifest)
+        results = run_seeds(path, missing, plan.lanes, out, port=port)
         have |= {seed: read_run(out, seed, result) for seed, result in results.items()}
     return [have[seed] for seed in sorted(have)]
 
@@ -474,11 +481,13 @@ def _identity(runs: Sequence[Run]) -> tuple[str, str, str, str]:
 
 def collect(plan: Plan, run_seeds: RunSeeds, rubric: Rubric) -> Evidence:
     """Run the port's fights and sever file, then the native baseline when none is filed for this
-    emulator, PRX, save and file; more fights while a metric is undecided, to `plan.max_runs`."""
+    emulator, PRX, save and file; more fights while a metric is undecided, to `plan.max_runs`. A
+    run already there is reused only on the stick `plan.staged` gives now."""
     fights_path, sever_path = plan.scenarios / FIGHTS, plan.scenarios / SEVER
     fights_out, sever_out = plan.out / fights_path.stem, plan.out / sever_path.stem
-    fights = _runs_of(plan, run_seeds, fights_path, fights_out, range(1, plan.runs + 1))
-    sever = _runs_of(plan, run_seeds, sever_path, sever_out, range(1, SEVER_RUNS + 1))
+    port = plan.manifest
+    fights = _runs_of(plan, run_seeds, fights_path, fights_out, range(1, plan.runs + 1), port=port)
+    sever = _runs_of(plan, run_seeds, sever_path, sever_out, range(1, SEVER_RUNS + 1), port=port)
     sever = _rerun_misses(plan, run_seeds, sever_path, sever_out, sever)
     base = native_key(fights[0].result)
     native_fights = _native(plan, run_seeds, base, fights_path, NATIVE_RUNS)
@@ -496,20 +505,17 @@ def collect(plan: Plan, run_seeds: RunSeeds, rubric: Rubric) -> Evidence:
     while undecided(metrics(rubric, evidence)) and len(evidence.fights) < plan.max_runs:
         first = len(evidence.fights) + 1
         count = min(CAP_STEP, plan.max_runs - len(evidence.fights))
-        more = _runs_of(plan, run_seeds, fights_path, fights_out, range(first, first + count))
+        more = _runs_of(
+            plan, run_seeds, fights_path, fights_out, range(first, first + count), port=port
+        )
         evidence = replace(evidence, fights=[*evidence.fights, *more])
     return evidence
 
 
 def _native(plan: Plan, run_seeds: RunSeeds, base: str, path: Path, count: int) -> list[Run]:
-    """The native baseline of `path`, run for the seeds not yet filed."""
+    """The native baseline of `path`, run for the seeds not filed fresh."""
     out = plan.native / base / path.stem
-    have = _have(out)
-    missing = [seed for seed in range(1, count + 1) if seed not in have]
-    if missing:
-        run_seeds(path, missing, plan.lanes, out)
-        have = _have(out)
-    return [have[seed] for seed in sorted(have)][:count]
+    return _runs_of(plan, run_seeds, path, out, range(1, count + 1), port=None)
 
 
 def _rerun_misses(
@@ -520,5 +526,7 @@ def _rerun_misses(
     if not missed:
         return sever
     first = max(run.seed for run in sever) + 1
-    more = _runs_of(plan, run_seeds, path, out, range(first, first + len(missed)))
+    more = _runs_of(
+        plan, run_seeds, path, out, range(first, first + len(missed)), port=plan.manifest
+    )
     return [*[run for run in sever if run not in missed], *more]

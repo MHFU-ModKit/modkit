@@ -35,7 +35,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from mhfu import addresses, checkout, codec, inject, points
-from mhfu.files import Extracted
+from mhfu.files import Extracted, em_label
 from mhfu.scenario import model, names, verdict
 from mhfu.scenario.expr import Expression, Scope, metric_scope
 from mhfu.scenario.result import (
@@ -179,6 +179,8 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
 
 PORT_REPORT = "port.json"
 """The facts `mhfu-port inject --report` writes beside a built port's directories."""
+PORT_BRAIN = "brain.toml"
+"""The spliced brain `mhfu-port inject --brain` writes there when the manifest has a `[brain]`."""
 INJECT_DIR = inject.INJECT_SUBDIR.rpartition("/")[2]
 
 
@@ -198,6 +200,8 @@ def _run_inject(manifest: Path, built: Path) -> None:
         str(built / stick_module.MODS_DIR / inject.LIB),
         "--report",
         str(built / PORT_REPORT),
+        "--brain",
+        str(built / PORT_BRAIN),
     ]
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode:
@@ -266,8 +270,9 @@ def _stage_port(manifest: Path, top: Path, *, rider: bool) -> dict[str, bytes]:
     return clips.port_files(facts.name, facts.pac, facts.host_species, facts.replace, facts.moves)
 
 
-def _ship_brain(path: Path, stick_root: Path) -> None:
-    """A brain file built as `mhfu brain deploy --doc` does, onto the staging stick."""
+def _ship_brain(path: Path, stick_root: Path) -> int:
+    """A brain file built as `mhfu brain deploy --doc` does, onto the staging stick; its em
+    overlay."""
     try:
         brain_file = brainfile.load(path)
         built = build.compile(brain_file, Extracted.find(None), brain_file.overlay)
@@ -276,6 +281,18 @@ def _ship_brain(path: Path, stick_root: Path) -> None:
     if built.container is None:
         raise RunError(f"brain {path}: the build has errors, so there is no container")
     brain_stick.ship(built, stick_root)
+    return brain_file.overlay
+
+
+def _ship_brains(paths: Sequence[Path], stick_root: Path) -> None:
+    """Each brain file onto the staging stick; RunError for a second one of an em overlay."""
+    shipped: dict[int, Path] = {}
+    for path in paths:
+        overlay = _ship_brain(path, stick_root)
+        if overlay in shipped:
+            other = shipped[overlay]
+            raise RunError(f"brain {path}: {em_label(overlay)} has {other} in this build too")
+        shipped[overlay] = path
 
 
 def stage(
@@ -285,7 +302,8 @@ def stage(
 
     Ports and brains are built into `work` (rebuilt each time); every other file is read from
     `root`, the modkit checkout. A `port = true` monster rides `port` (a manifest path), or
-    without one the build's `native_mods` stand in for it.
+    without one the build's `native_mods` stand in for it. A port that rides brings its spliced
+    brain when its manifest has a `[brain]`.
     """
     spec = scenario.build
     shutil.rmtree(work, ignore_errors=True)
@@ -313,17 +331,20 @@ def stage(
             tree[str(mods / inject.LIB / Path(name).name)] = resolve(name, root).read_bytes()
         if spec.bridge:
             tree |= clips.bridge_file()
-        for manifest in map(lambda name: resolve(name, root), spec.ports):
+        riders = [resolve(name, root) for name in spec.ports]
+        for manifest in riders:
             tree.update(_stage_port(manifest, top, rider=True))
         for manifest in map(lambda name: resolve(name, root), spec.port_assets):
             tree.update(_stage_port(manifest, top, rider=False))
-        for name in spec.brains:
-            _ship_brain(resolve(name, root), stick_root)
         if port is not None:
-            tree.update(_stage_port(resolve(str(port), root), top, rider=True))
+            riders.append(resolve(str(port), root))
+            tree.update(_stage_port(riders[-1], top, rider=True))
         else:
             for name in spec.native_mods:
                 tree[str(mods / Path(name).name)] = resolve(name, root).read_bytes()
+        spliced = [built_port(manifest) / PORT_BRAIN for manifest in riders]
+        brains = [resolve(name, root) for name in spec.brains]
+        _ship_brains([*brains, *(path for path in spliced if path.is_file())], stick_root)
     except FileNotFoundError as error:
         raise RunError(f"build: {error}") from error
     return tree | stick_module.read_tree(top)

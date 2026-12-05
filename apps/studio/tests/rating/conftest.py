@@ -4,11 +4,11 @@
 
 import hashlib
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from mhfu import addresses
+from mhfu import addresses, checkout
 from mhfu.scenario import Result, dumps_result
 from mhfu.scenario.result import (
     BuildRef,
@@ -23,6 +23,12 @@ from mhfu_studio.rating import live
 from mhfu_studio.rating.live import Run
 
 BASE = int(addresses.INJECT_XRAM)
+STICK = {checkout.PRX_NAME: "p" * 64, "mods/lib/mhfu_port.lua": "r" * 64}
+
+
+def staged(path: Path, port: Path | None) -> Mapping[str, str]:
+    """The stick a fake build stages: the same for every file, port or none."""
+    return STICK
 
 
 def make_result(
@@ -33,11 +39,12 @@ def make_result(
     guards: Sequence[str] = (),
     prx: str = "p" * 64,
     scenario: str = "f" * 64,
+    stick: Mapping[str, str] = STICK,
 ) -> Result:
     """A result of one run of `minutes` emulated minutes."""
     return Result(
         scenario=ScenarioRef("scenarios/port_fights.toml", scenario, "port_fights"),
-        build=BuildRef({}, prx),
+        build=BuildRef(dict(stick), prx),
         emulator=EmulatorRef("lane", 2, "e" * 40, "s" * 12),
         save_sha256="v" * 64,
         start=StartRef("state", "k", 1.0),
@@ -109,9 +116,15 @@ STUCK = [row(0.0, cut=1, severed=False)] * 2
 class Fake:
     """A stand-in for `suite.run_seeds`: writes one run per seed the way the runner does."""
 
-    def __init__(self, moves: Callable[[int], int], sever: Callable[[int], list] | None = None):
+    def __init__(
+        self,
+        moves: Callable[[int], int],
+        sever: Callable[[int], list] | None = None,
+        stick: live.Staged = staged,
+    ):
         self.moves = moves
         self.sever = sever or (lambda seed: MOVED)
+        self.stick = stick
         self.calls: list[dict[str, Any]] = []
 
     def __call__(
@@ -120,12 +133,13 @@ class Fake:
         self.calls.append({"file": path.stem, "seeds": list(seeds), "port": port, "out": out})
         results = {}
         sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        stick = self.stick(path, port)
         for seed in seeds:
             if path.stem == live.SEVER.removesuffix(".toml"):
-                run = make_run(seed, series=self.sever(seed), scenario=sha)
+                run = make_run(seed, series=self.sever(seed), scenario=sha, stick=stick)
             else:
-                native = port is None
-                run = make_run(seed, moves=150 if native else self.moves(seed), scenario=sha)
+                moves = 150 if port is None else self.moves(seed)
+                run = make_run(seed, moves=moves, scenario=sha, stick=stick)
             write_run(out, seed, run)
             results[seed] = run.result
         return results

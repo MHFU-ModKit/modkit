@@ -25,7 +25,7 @@ from ..brain import charge, fatigue, own, p3, splice
 if TYPE_CHECKING:
     from . import Subparsers
 
-__all__ = ["SpliceReport", "register", "routines", "splice_report", "summary"]
+__all__ = ["SpliceReport", "brain_file", "register", "routines", "splice_report", "summary"]
 
 
 def register(sub: Subparsers) -> None:
@@ -69,15 +69,22 @@ def run(args: argparse.Namespace) -> int:
     if args.source:
         print("\n".join(routines(built)))
     if args.out:
-        if not ok:
-            raise ValueError(f"the splice has errors, {args.out} is not written")
-        brain_file = brainfile.new(row, port_manifest.port.name)
-        brain_file.pairs |= {
-            (addresses.OWN_MOVE_MAIN, sub): name for name, sub in spliced.slots.items()
-        }
-        brain_file.put(spliced.edits)
-        print(f"wrote {brainfile.save(brain_file, args.out)}")
+        print(f"wrote {brainfile.save(brain_file(report, port_manifest), args.out)}")
     return 0 if ok else 1
+
+
+def brain_file(report: SpliceReport, port_manifest: manifest.Manifest) -> brainfile.BrainFile:
+    """The host row's edits of `report` as a brain file, each own move's pair named; ValueError
+    when the splice has errors."""
+    if any(finding.level == "error" for finding in report.findings):
+        raise ValueError("the splice has errors, so there is no brain file")
+    port = port_manifest.port
+    made = brainfile.new(port.host_species, port.name)
+    made.pairs |= {
+        (addresses.OWN_MOVE_MAIN, sub): name for name, sub in report.spliced.slots.items()
+    }
+    made.put(report.spliced.edits)
+    return made
 
 
 @dataclass(frozen=True)
