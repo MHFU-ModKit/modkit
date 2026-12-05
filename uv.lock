@@ -1600,6 +1600,7 @@ dependencies = [
     { name = "hypothesis" },
     { name = "mhfu" },
     { name = "pytest" },
+    { name = "ui-driver" },
 ]
 
 [package.metadata]
@@ -1607,6 +1608,7 @@ requires-dist = [
     { name = "hypothesis", specifier = ">=6.100" },
     { name = "mhfu", editable = "packages/mhfu" },
     { name = "pytest", specifier = ">=8" },
+    { name = "ui-driver", editable = "packages/ui-driver" },
 ]
 
 [[package]]

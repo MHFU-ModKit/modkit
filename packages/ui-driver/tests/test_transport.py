@@ -2,12 +2,13 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import json
 import stat
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from ui_driver.client import Client
-from ui_driver.protocol import PROTOCOL, DriverError, decode
+from ui_driver.protocol import JSONRPC, PROTOCOL, DriverError, decode, encode
 from ui_driver.server import Dispatcher
 from ui_driver.transport import LINE_LIMIT, Served, Session, check_socket_path, connect
 
@@ -84,6 +85,30 @@ def test_close_ends_a_connected_client(short_dir: Path, dispatcher: Dispatcher) 
     with pytest.raises(ConnectionError):
         client.call("state")
     client.close()
+
+
+def test_close_lets_the_reply_in_flight_out(short_dir: Path) -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def answer(line: str) -> str:
+        entered.set()
+        release.wait(5.0)
+        return encode({"jsonrpc": JSONRPC, "id": decode(line)["id"], "result": {"closed": True}})
+
+    serving = Served(Session(short_dir).create(), answer).start("fake")
+    client = Client.unix(serving.session.socket, 5.0)
+    replies: list[object] = []
+    caller = threading.Thread(target=lambda: replies.append(client.call("quit").result))
+    caller.start()
+    assert entered.wait(5.0)
+    closing = threading.Thread(target=serving.close)
+    closing.start()
+    closing.join(1.0)  # past shutdown's poll: without the wait, the connection is gone by now
+    release.set()
+    closing.join(5.0)
+    caller.join(5.0)
+    client.close()
+    assert replies == [{"closed": True}]
 
 
 def test_a_client_waits_for_ready(short_dir: Path) -> None:

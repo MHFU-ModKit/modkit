@@ -36,6 +36,7 @@ from ui_driver.protocol import METHODS, DriverError
 from ui_driver.qt import input as user
 from ui_driver.qt.tree import (
     CLICKABLE,
+    INTERACTIVE,
     Item,
     Node,
     Refs,
@@ -75,6 +76,9 @@ class QtApp(App, Protocol):
     def reset(self, args: Sequence[str] = ()) -> None:
         """A fresh window, as at start; `args` (the app's start arguments) replace the ones it
         started with."""
+
+    # An app may also have `interactive`, a tuple of widget classes: `tree.INTERACTIVE` and the
+    # groups and canvases of its own that count as one control; the tree's `control` follows it.
 
 
 @dataclass
@@ -179,7 +183,12 @@ class QtBackend:
 
     def walk(self) -> Walk:
         """A fresh walk of every window, with the app's roles and items."""
-        return Walk(self.refs, self.app.role, self.app.items)
+        return Walk(
+            self.refs,
+            self.app.role,
+            self.app.items,
+            getattr(self.app, "interactive", INTERACTIVE),
+        )
 
     # ---- Backend ----------------------------------------------------------------------- #
 

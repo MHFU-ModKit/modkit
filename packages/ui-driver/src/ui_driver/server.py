@@ -40,6 +40,12 @@ CHANGE_POLL = 0.1
 """Seconds between two looks for a change (`wait {for: change}`), which walk the tree."""
 
 
+def answer_limit(timeout: float) -> float:
+    """Seconds the UI thread may take to answer one call of an action or a wait: their `timeout`
+    is how long they wait for the app, and a busy UI thread answers late, not never."""
+    return max(timeout, TIMEOUT)
+
+
 @dataclass(frozen=True)
 class Settle:
     """The app between polls: idle or not, why not, and a modal or popup new since the mark."""
@@ -192,11 +198,12 @@ class Dispatcher:
         if not METHODS[method].action:
             return {"result": self.pump.run(lambda: self.backend.query(method, params), timeout)}
         backend = self.backend
-        mark = self.pump.run(backend.mark, timeout)
-        result = self.pump.run(lambda: backend.act(method, params), timeout)
+        limit = answer_limit(timeout)
+        mark = self.pump.run(backend.mark, limit)
+        result = self.pump.run(lambda: backend.act(method, params), limit)
         try:
             idle = self.settle(mark, timeout)
-            events = self.pump.run(lambda: backend.events(mark), timeout)
+            events = self.pump.run(lambda: backend.events(mark), limit)
         except Gone:
             if method != "quit":
                 raise
@@ -219,7 +226,7 @@ class Dispatcher:
         start = self.clock()
         quiet = 0
         while True:
-            state = self.pump.run(lambda: self.backend.settle(mark), timeout + 1.0)
+            state = self.pump.run(lambda: self.backend.settle(mark), answer_limit(timeout))
             quiet = quiet + 1 if state.idle else 0
             elapsed = self.clock() - start
             if quiet >= QUIET_POLLS or state.modal or state.popup or elapsed >= timeout:
@@ -233,7 +240,8 @@ class Dispatcher:
         timeout = number(params, "timeout", TIMEOUT)
         condition = params.get("for", "idle")
         backend = self.backend
-        mark = self.pump.run(backend.mark, timeout)
+        limit = answer_limit(timeout)
+        mark = self.pump.run(backend.mark, limit)
         if condition == "idle":
             idle = self.settle(mark, timeout)
             if not idle["ok"]:
@@ -247,12 +255,12 @@ class Dispatcher:
             check, every = (lambda: backend.holds(condition)), POLL
         else:
             raise DriverError("bad_params", 'for is "idle", "change" or a node state object')
-        while not self.pump.run(check, timeout + 1.0):
+        while not self.pump.run(check, limit):
             if self.clock() - start >= timeout:
                 raise DriverError("timeout", f"{condition!r} did not come in {timeout:g} s")
             self.pump.pause(every)
         waited = round((self.clock() - start) * 1000)
-        return {"ms": waited, "events": self.pump.run(lambda: backend.events(mark), timeout)}
+        return {"ms": waited, "events": self.pump.run(lambda: backend.events(mark), limit)}
 
 
 def _changed(events: Mapping[str, Any]) -> bool:

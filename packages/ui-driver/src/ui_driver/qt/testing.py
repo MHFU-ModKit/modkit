@@ -10,9 +10,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QObject, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QStandardItem, QStandardItemModel
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -227,24 +226,37 @@ class Plain:
 Result = TypeVar("Result")
 
 
+class _Finished(QObject):
+    """Tells the GUI thread that the client thread is done."""
+
+    done = Signal()
+
+
 def off_thread(script: Callable[[], Result], timeout: float = 20.0) -> Result:
     """`script()` run on a client thread while this, the GUI thread, runs its event loop, as a
     served driver's client does; what it raised is raised here."""
     box: dict[str, Any] = {}
+    finished = _Finished()
+    loop = QEventLoop()
+    finished.done.connect(loop.quit, Qt.ConnectionType.QueuedConnection)
 
     def body() -> None:
         try:
             box["result"] = script()
         except BaseException as error:  # re-raised on the GUI thread
             box["error"] = error
+        finally:
+            finished.done.emit()
 
-    thread = threading.Thread(target=body, name="client", daemon=True)
-    thread.start()
-    end = time.monotonic() + timeout
-    while thread.is_alive():
-        if time.monotonic() > end:
-            raise TimeoutError(f"the client still runs after {timeout:g} s")
-        QTest.qWait(10)
+    limit = QTimer()
+    limit.setSingleShot(True)
+    limit.timeout.connect(loop.quit)
+    threading.Thread(target=body, name="client", daemon=True).start()
+    limit.start(round(timeout * 1000))
+    loop.exec()  # blocks in Qt; polling with qWait starved the client, ~120 ms a request
+    limit.stop()
     if "error" in box:
         raise box["error"]
+    if "result" not in box:
+        raise TimeoutError(f"the client still runs after {timeout:g} s")
     return box["result"]  # type: ignore[no-any-return]
