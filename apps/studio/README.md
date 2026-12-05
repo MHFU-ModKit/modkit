@@ -121,9 +121,9 @@ monster's HP is under that percent, 0 at any HP.
 
 ## The Brain tab
 
-The Brain tab (View > Panels) shows the AI script that picks a big monster's next move, as code
-and read only. It reads the species of the port's base monster, else of the monster PAC that is
-open; the species box picks any other of the 42 species the overlays carry a script for. The
+The Brain tab (View > Panels) shows the AI script that picks a big monster's next move. With a
+port or a monster PAC open it reads, as code: the species of the port's base monster, else of the
+PAC; the species box picks any other of the 42 species the overlays carry a script for. The
 lines are `mhfu script EM --source`'s, in a tree: a routine opens to everything in it, an
 underlined call, goto or walk follows on a double-click or Return, and Back and Forward (Alt+Left,
 Alt+Right) retrace the steps. The header's lists (base routines, interrupts, calls) are beside it.
@@ -139,8 +139,14 @@ the `enter` that ran last (the line says "plays 3 3 instead" when the monster pl
 than that `enter` asked for), PARKED where each of its other contexts waits. A monster that runs a
 script pushed with `mhfu brain push` is followed too, mapped back onto the native lines, and the
 tab switches to the version it runs. Following a link, find, Back and Forward, or picking another
-species or version ends Follow. The tab edits nothing and adds nothing to Findings; edits go
-through the source text (`mhfu script`, `mhfu brain`).
+species or version ends Follow.
+
+With a brain file open (`studio open brains/em75.toml`), the tab edits it: an outline of the
+routines by meaning, the script as a graph and as code linked by node, the edits in the code's
+context menu and on a node (a Pick one's weights), and Count. File > Save writes the brain file.
+Send brain puts the script on the memory stick as a mod, so the next quest runs it; Push brain
+writes it into the running game, where its monsters run it until the next quest load.
+`mhfu brain` builds and deploys the same file.
 
 ## Rating a port
 
