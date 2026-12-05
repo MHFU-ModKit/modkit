@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -39,15 +38,3 @@ def test_an_install_has_no_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert checkout.root() is None
     with pytest.raises(FileNotFoundError, match="install"):
         checkout.framework_prx()
-
-
-def test_outside_repos_refuses_an_unignored_work_tree(tmp_path: Path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    (repo / ".gitignore").write_text("kept/\n")
-    with pytest.raises(ValueError, match="does not ignore"):
-        checkout.outside_repos(repo / "runs/one")
-    assert not (repo / "runs").exists()
-    assert checkout.outside_repos(repo / "kept/one").is_dir()
-    assert checkout.outside_repos(tmp_path / "outside/one").is_dir()

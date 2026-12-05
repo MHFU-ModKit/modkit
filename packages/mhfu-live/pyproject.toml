@@ -14,6 +14,7 @@ dependencies = [
     "ppsspp-debug",
     "pillow>=11",
     "psutil>=6",
+    "ui-driver",
 ]
 classifiers = ["Typing :: Typed"]
 
