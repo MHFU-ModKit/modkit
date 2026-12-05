@@ -1,0 +1,50 @@
+schema = 1
+name = "wall_climbable"
+app = "studio"
+goal = "Make a surface of the snowy base camp (st098) climbable and save the map document."
+needs = ["mhfu_data"]
+transient = ["studio/save_document"]
+budget = { actions = 60, minutes = 20 }
+
+[start]
+args = ["--workspace", "map"]
+
+[[success]]
+schema = "map-document"
+file = "{session}/map.toml"
+
+[[success]]
+file = "{session}/st098.json"
+holds = "any([op for op in doc if op['op'] == 'collision' and op['flags']['material'] in (9, 10)])"
+
+[[step]]
+method = "click"
+params = { target = "studio/map/Areas/areas", item = "Snowy Mountains (day)  (10 areas)" }
+
+[[step]]
+method = "click"
+params = { target = "studio/map/Areas/areas", item = "Snowy base camp" }
+
+[[step]]
+method = "click"
+params = { target = "studio/tools/map/pick.collision" }
+
+[[step]]
+method = "click"
+params = { target = "studio/view", at = [250, 200] }
+
+[[step]]
+method = "click"
+params = { target = "studio/menu_panels/panel.collision" }
+
+[[step]]
+method = "click"
+params = { target = "studio/map/Collision/climb9" }
+
+[[step]]
+method = "click"
+params = { target = "studio/menu_file/save_as" }
+
+[[step]]
+method = "type"
+params = { target = "studio/save_document/fileNameEdit", text = "{session}/map.toml", submit = true }
