@@ -322,11 +322,15 @@ def overall(rubric: Rubric, parts: Sequence[Part]) -> Overall:
 
 
 def check_judgement(
-    judgement: Judgement, rubric: Rubric, requested: Mapping[str, str]
+    judgement: Judgement,
+    rubric: Rubric,
+    requested: Mapping[str, str],
+    asked: Mapping[str, Sequence[str]] | None = None,
 ) -> list[str]:
     """What is wrong with a judge's file: another rubric, a sheet judged twice, missing or not
     requested, a hash that differs from `requested` (clip to sheet sha256), a score out of range,
-    a criterion left out, a score below 5 without a reason."""
+    a criterion `asked` of the clip (every one by default) left out, a score below 5 without a
+    reason."""
     found: list[str] = []
     if judgement.rubric != rubric.ref():
         found.append(
@@ -341,16 +345,21 @@ def check_judgement(
             found.append(f"{sheet.clip}: not requested")
         elif sheet.sheet_sha256 != requested[sheet.clip]:
             found.append(f"{sheet.clip}: sheet sha256 differs from the request")
-        found += _sheet_problems(sheet.clip, sheet.scores, sheet.reasons, criteria)
+        wanted = criteria if asked is None else list(asked.get(sheet.clip, criteria))
+        found += _sheet_problems(sheet.clip, sheet.scores, sheet.reasons, criteria, wanted)
     found += [f"{clip}: judged {count} times" for clip, count in seen.items() if count > 1]
     found += [f"{clip}: not judged" for clip in requested if clip not in seen]
     return found
 
 
 def _sheet_problems(
-    clip: str, scores: Mapping[str, int | None], reasons: Mapping[str, str], criteria: list[str]
+    clip: str,
+    scores: Mapping[str, int | None],
+    reasons: Mapping[str, str],
+    criteria: list[str],
+    wanted: list[str],
 ) -> list[str]:
-    found = [f"{clip}: no score for {name}" for name in criteria if name not in scores]
+    found = [f"{clip}: no score for {name}" for name in wanted if name not in scores]
     found += [f"{clip}: {name} is no criterion" for name in scores if name not in criteria]
     for name, score in scores.items():
         if score is None:
