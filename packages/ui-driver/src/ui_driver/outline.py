@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""A `tree` result as one line per node, indented: what an agent reads.
+"""A `tree` result as one line per node, indented: what an agent reads. A line starts with the
+target a request takes for its node, so a copied line resolves.
 
 A node is a JSON object: `path`, `ref`, `name`, `role`, `class`, `text`, `accessible_name`,
 `tip`, `state` (enabled, visible, checked, focused, value, current, read_only, range),
@@ -11,7 +12,8 @@ text or part of another control), so a node with `control` and no `path` is unna
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections import Counter
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any
 
 TEXT_LIMIT = 60
@@ -56,9 +58,16 @@ def _state(state: Mapping[str, Any]) -> list[str]:
     return words
 
 
-def line(node: Mapping[str, Any]) -> str:
-    """One node: its name (else its ref), `[role]`, its text, its items, its state."""
-    words = [str(node.get("name") or node.get("ref") or "?"), f"[{node.get('role', '?')}]"]
+def target(node: Mapping[str, Any], shared: Collection[str] = ()) -> str:
+    """What a request names the node by: its path, else (it has none, or one in `shared`) its
+    ref."""
+    path = node.get("path")
+    return str(path if path and path not in shared else node.get("ref") or "?")
+
+
+def line(node: Mapping[str, Any], shared: Collection[str] = ()) -> str:
+    """One node: its `target`, `[role]`, its text, its items, its state."""
+    words = [target(node, shared), f"[{node.get('role', '?')}]"]
     text = node.get("text")
     if text:
         words.append(quoted(str(text)))
@@ -69,16 +78,20 @@ def line(node: Mapping[str, Any]) -> str:
     return " ".join(words)
 
 
-def lines(nodes: Iterable[Mapping[str, Any]], indent: int = 0) -> Iterator[str]:
+def lines(
+    nodes: Iterable[Mapping[str, Any]], indent: int = 0, shared: Collection[str] = ()
+) -> Iterator[str]:
     """Each node and its children, two spaces deeper per level."""
     for node in nodes:
-        yield "  " * indent + line(node)
-        yield from lines(node.get("children") or (), indent + 1)
+        yield "  " * indent + line(node, shared)
+        yield from lines(node.get("children") or (), indent + 1, shared)
 
 
 def outline(nodes: Iterable[Mapping[str, Any]]) -> str:
-    """The whole tree, one line per node."""
-    return "\n".join(lines(nodes))
+    """The whole tree, one line per node; a path two of its nodes share names neither."""
+    nodes = list(nodes)
+    counts = Counter(str(node["path"]) for node in walk(nodes) if node.get("path"))
+    return "\n".join(lines(nodes, 0, {path for path, count in counts.items() if count > 1}))
 
 
 def walk(nodes: Iterable[Mapping[str, Any]]) -> Iterator[Mapping[str, Any]]:

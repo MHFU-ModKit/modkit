@@ -28,15 +28,23 @@ def test_tree(driver: LocalDriver) -> None:
     nodes = driver.call("tree").result
     text = outline(nodes)
     assert text.splitlines()[0] == 'plain [window] "Plain"'
-    assert '    apply [button] "Apply"' in text
-    assert '    off [button] "Off" disabled' in text
+    assert '    plain/panel/apply [button] "Apply"' in text
+    assert '    plain/panel/off [button] "Off" disabled' in text
     assert "gone" not in text  # hidden
-    assert '    kind [choice] "alpha" 3 rows, current "alpha"' in text
-    assert '    count [number] "0" = 0 (0..50)' in text
+    assert '    plain/panel/kind [choice] "alpha" 3 rows, current "alpha"' in text
+    assert '    plain/panel/count [number] "0" = 0 (0..50)' in text
     paths = {node["path"] for node in walk(nodes)}
     assert {"plain/panel/apply", "plain/menu_file", "plain/panel/rows"} <= paths
     assert "plain/menu_file/save" not in paths  # a closed menu shows its count only
     assert "plain/panel/canvas/search_menu" not in paths
+
+
+@pytest.mark.parametrize("everything", [False, True])
+def test_an_outline_line_starts_with_its_target(driver: LocalDriver, everything: bool) -> None:
+    nodes = driver.call("tree", all=everything).result
+    for node, row in zip(walk(nodes), outline(nodes).splitlines(), strict=True):
+        named = driver.call("tree", root=row.split()[0], depth=0, all=True).result
+        assert named[0]["ref"] == node["ref"], row
 
 
 def test_tree_all_and_root(driver: LocalDriver) -> None:
