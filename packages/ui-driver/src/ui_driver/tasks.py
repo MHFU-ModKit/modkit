@@ -123,6 +123,9 @@ class Task:
     success: tuple[Success, ...]
     step: tuple[Step, ...]
     needs: tuple[str, ...] = ()
+    transient: tuple[str, ...] = ()
+    """Controls that exist only while shown (a dialog, the bar of the picked node), as paths or
+    `name.*` patterns: steps may name them and what is under them; no names golden lists them."""
     start: Start = field(default_factory=Start)
     game: Game = field(default_factory=Game)
 
@@ -193,7 +196,19 @@ def parse(document: Mapping[str, Any]) -> Task:
     top = _table(
         document,
         "the file",
-        ("schema", "name", "app", "goal", "needs", "budget", "start", "game", "success", "step"),
+        (
+            "schema",
+            "name",
+            "app",
+            "goal",
+            "needs",
+            "transient",
+            "budget",
+            "start",
+            "game",
+            "success",
+            "step",
+        ),
     )
     if top.get("schema") != SCHEMA:
         raise TaskError(f"schema must be {SCHEMA}, not {top.get('schema')!r}")
@@ -220,6 +235,7 @@ def parse(document: Mapping[str, Any]) -> Task:
         ),
         step=tuple(_step(row, f"step {number}") for number, row in enumerate(sections["step"], 1)),
         needs=_texts(top, "needs", "the file"),
+        transient=_texts(top, "transient", "the file"),
         start=Start(
             _texts(start, "args", "start"),
             tuple(_copy(row, f"start.copy {number}") for number, row in enumerate(copies, 1)),
@@ -261,6 +277,17 @@ def fill(text: str, **values: object) -> str:
     return text.format(**values)
 
 
+def fill_params(value: Any, **values: object) -> Any:
+    """`value` (a step's parameters) with the fields of every string in it replaced."""
+    if isinstance(value, str):
+        return fill(value, **values)
+    if isinstance(value, dict):
+        return {key: fill_params(each, **values) for key, each in value.items()}
+    if isinstance(value, list):
+        return [fill_params(each, **values) for each in value]
+    return value
+
+
 def _safe_relative(text: str, where: str) -> list[str]:
     path = Path(text)
     if path.is_absolute() or ".." in path.parts:
@@ -280,14 +307,27 @@ def _paths_of(params: Mapping[str, Any]) -> list[tuple[str, object]]:
     return found
 
 
-def _known(path: str, names: Collection[str], *, container: bool) -> bool:
-    """Whether `path` is a name of the golden, or for a container the parent of one."""
-    if path in names or KEYED.sub(".*", path) in names:
+@dataclass(frozen=True)
+class Golden:
+    """What a step may name: the golden's control paths and a task's transient controls."""
+
+    names: Collection[str]
+    transient: tuple[str, ...] = ()
+
+
+def _known(path: str, golden: Golden, *, container: bool) -> bool:
+    """Whether `path` is a name of the golden or a transient control (or under one), or for a
+    container the parent of a name."""
+    names = golden.names
+    folded = KEYED.sub(".*", path)
+    if path in names or folded in names:
+        return True
+    if any(each in (path, folded) or path.startswith(each + "/") for each in golden.transient):
         return True
     return container and any(name.startswith(path + "/") for name in names)
 
 
-def _path_problems(key: str, value: object, names: Collection[str] | None) -> list[str]:
+def _path_problems(key: str, value: object, names: Golden | None) -> list[str]:
     container = key.split(".")[-1] in ("root", "within")
     if isinstance(value, dict):  # a query: its `within` is the path
         inner = value.get("within")
@@ -301,8 +341,18 @@ def _path_problems(key: str, value: object, names: Collection[str] | None) -> li
     return []
 
 
-def _step_problems(number: int, step: Step, names: Collection[str] | None) -> list[str]:
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return [text for each in items for text in _strings(each)]
+
+
+def _step_problems(number: int, step: Step, names: Golden | None) -> list[str]:
     where = f"step {number} ({step.method})"
+    fields = [problem for text in _strings(step.params) for problem in _unknown_fields(where, text)]
+    if fields:
+        return fields
     try:
         check_request({"method": step.method, "params": dict(step.params)})
     except DriverError as error:
@@ -314,7 +364,7 @@ def _step_problems(number: int, step: Step, names: Collection[str] | None) -> li
     ]
 
 
-def _success_problems(number: int, success: Success, names: Collection[str] | None) -> list[str]:
+def _success_problems(number: int, success: Success, names: Golden | None) -> list[str]:
     where = f"success {number}"
     given = {
         key: getattr(success, key)
@@ -350,6 +400,7 @@ def problems(task: Task, names: Collection[str] | None = None) -> list[str]:
     """Everything wrong with `task`: its schema rules, every step's request and path (against
     `names` when given), and the success checks. Empty when the file is sound."""
     found: list[str] = []
+    golden = None if names is None else Golden(names, task.transient)
     if task.app not in APPS:
         found.append(f"app must be one of {', '.join(APPS)}")
     found += [
@@ -371,7 +422,7 @@ def problems(task: Task, names: Collection[str] | None = None) -> list[str]:
     if len(task.game.serve) > 1:
         found.append("game.serve takes one command")
     for number, step in enumerate(task.step, 1):
-        found += _step_problems(number, step, names)
+        found += _step_problems(number, step, golden)
     for number, success in enumerate(task.success, 1):
-        found += _success_problems(number, success, names)
+        found += _success_problems(number, success, golden)
     return found

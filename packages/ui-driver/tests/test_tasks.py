@@ -215,3 +215,27 @@ def test_a_serve_helper_is_one_command_with_known_fields() -> None:
 def test_the_serve_table_loads(tmp_path: Path) -> None:
     text = GOOD + '\n[game]\nserve = ["python -m helper"]\n'
     assert tasks.load(write(tmp_path, text)).game.serve == ("python -m helper",)
+
+
+def test_a_dialog_the_task_names_is_not_checked_against_the_golden() -> None:
+    step = Step("type", {"target": "studio/save_document/fileNameEdit", "text": "x"})
+    assert tasks.problems(sound(step=(step,)), NAMES)
+    assert tasks.problems(sound(step=(step,), transient=("studio/save_document",)), NAMES) == []
+
+
+def test_step_parameters_may_use_the_fields_and_only_those() -> None:
+    ok = Step("type", {"target": "studio/map/Game", "text": "{session}/map.toml"})
+    assert tasks.problems(sound(step=(ok,)), NAMES) == []
+    bad = Step("type", {"target": "studio/map/Game", "text": ["{nope}"]})
+    assert "no field {nope}" in tasks.problems(sound(step=(bad,)), NAMES)[0]
+
+
+def test_fill_params_reaches_into_tables_and_lists() -> None:
+    got = tasks.fill_params({"a": ["{lane}", {"b": "x{port}"}], "n": 1}, lane=3, port=9)
+    assert got == {"a": ["3", {"b": "x9"}], "n": 1}
+
+
+def test_a_transient_pattern_covers_keyed_controls() -> None:
+    step = Step("click", {"target": "studio/map/Bar/crumb.3"})
+    assert tasks.problems(sound(step=(step,)), NAMES)
+    assert tasks.problems(sound(step=(step,), transient=("studio/map/Bar/crumb.*",)), NAMES) == []

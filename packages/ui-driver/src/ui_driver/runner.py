@@ -28,7 +28,7 @@ from ui_driver.client import Client
 from ui_driver.outdir import outside_repos
 from ui_driver.protocol import DriverError
 from ui_driver.report import Check, check_all
-from ui_driver.tasks import Task, fill
+from ui_driver.tasks import Task, fill, fill_params
 from ui_driver.transport import Session
 
 APP_COMMANDS: Final[Mapping[str, tuple[str, ...]]] = {
@@ -230,11 +230,12 @@ def replay(
     evaluates the success checks while the app is still up."""
     failed = None
     sent = 0
+    fields = {"session": session, "root": root, "lane": lane, "port": port}
     with Client.session(session, READY_TIMEOUT, REPLY_TIMEOUT) as client:
         for number, step in enumerate(task.step, 1):
             sent = number
             try:
-                reply = client.call(step.method, dict(step.params))
+                reply = client.call(step.method, fill_params(dict(step.params), **fields))
             except DriverError as error:
                 failed = f"step {number} {step.method}: {error}"
                 break
