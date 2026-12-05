@@ -652,3 +652,12 @@ class TestSeeds:
             seeds((1, 1))
         with pytest.raises(ValueError, match="lane"):
             seeds((1,), lanes=())
+
+
+def test_the_heavy_lock_is_held_for_the_block_and_busy_for_another(tmp_path: Path):
+    lock = tmp_path / "heavy.lock"
+    with suite.heavy_lock(lock):
+        with pytest.raises(suite.SuiteBusy), suite.heavy_lock(lock):
+            pass
+    with suite.heavy_lock(lock):
+        pass

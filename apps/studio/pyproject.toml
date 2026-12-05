@@ -17,6 +17,7 @@ dependencies = [
     "mhfu-map-edit",
     "ui-driver[qt]",
     "numpy>=2",
+    "scipy>=1.14",
     "moderngl>=5.12",
     "pyside6-essentials>=6.11",
     "qtawesome>=1.4",
@@ -31,8 +32,8 @@ dependencies = [
 classifiers = ["Typing :: Typed"]
 
 [dependency-groups]
-# its tests run on the simulator
-dev = ["mhfu-sim"]
+# its tests run on the simulator; mypy reads scipy through its stubs
+dev = ["mhfu-sim", "scipy-stubs"]
 
 [project.scripts]
 studio = "mhfu_studio.cli:main"

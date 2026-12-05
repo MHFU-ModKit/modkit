@@ -42,6 +42,7 @@ __all__ = [
     "clips",
     "for_manifest",
     "holder",
+    "ids_of",
     "lua",
     "module_name",
     "moved",
@@ -92,10 +93,7 @@ class Layout:
     """MHP3rd clip id -> executor entry; a cut source's first cut."""
 
     def __post_init__(self) -> None:
-        last_first = sorted(
-            self.entries, key=lambda entry: (self.cuts.get(entry, (0, 0)), entry), reverse=True
-        )
-        object.__setattr__(self, "ids", {self.entries[entry]: entry for entry in last_first})
+        object.__setattr__(self, "ids", ids_of(self.entries, self.cuts))
 
     def entry(self, clip: manifest.Clip) -> int | None:
         """Clip `clip`'s entry here: a cut's pin, else its source's; None where it holds neither."""
@@ -275,6 +273,17 @@ def pinned(port_manifest: manifest.Manifest) -> Layout:
     cuts = {entry: clip.cut for entry, clip in pins.items() if clip.cut is not None}
     lifts = {entry: tuple(clip.lift) for entry, clip in pins.items() if clip.lift is not None}
     return Layout({entry: clip.id for entry, clip in pins.items()}, cuts=cuts, lifts=lifts)
+
+
+def ids_of(
+    entries: Mapping[int, int], cuts: Mapping[int, tuple[int, int]] | None = None
+) -> dict[int, int]:
+    """MHP3rd clip id -> executor entry for `entries` (entry -> id). A clip in several entries
+    (a derived jump rides its own) is known by the whole one before a cut, the first cut before a
+    later, and the lowest entry among equals: the one resolution of every name and report."""
+    held = cuts or {}
+    last_first = sorted(entries, key=lambda entry: (held.get(entry, (0, 0)), entry), reverse=True)
+    return {entries[entry]: entry for entry in last_first}
 
 
 def where(clip: manifest.Clip, ids: Mapping[int, int]) -> int | None:

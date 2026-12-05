@@ -24,9 +24,9 @@ from __future__ import annotations
 import dataclasses
 import time
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, ExitStack
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -46,6 +46,7 @@ __all__ = [
     "Outcome",
     "SuiteBusy",
     "Summary",
+    "heavy_lock",
     "lane_stick",
     "members",
     "plan",
@@ -216,6 +217,16 @@ def _why(result: Result) -> str:
     return "; ".join(reasons[:3])
 
 
+@contextmanager
+def heavy_lock(path: Path | None = None) -> Iterator[None]:
+    """The heavy lock (`path`, default `HEAVY_LOCK`) for the block; SuiteBusy at once when
+    another job holds it."""
+    path = path or HEAVY_LOCK
+    with ExitStack() as held:
+        _hold(held, hold_lock(path.expanduser()), f"another heavy job holds {path}")
+        yield
+
+
 def _hold(held: ExitStack, lock: AbstractContextManager[None], busy: str) -> None:
     try:
         held.enter_context(lock)
@@ -281,7 +292,7 @@ def _lock_all(
         raise ValueError("a suite needs a lane (None for docker)")
     if None in lanes and not base.docker:
         raise ValueError("lane None is the docker emulator; a suite never runs the local PPSSPP")
-    _hold(held, hold_lock(heavy.expanduser()), f"another heavy job holds {heavy}")
+    held.enter_context(heavy_lock(heavy))
     for lane in lanes:
         if lane is not None:
             _hold(held, lock_of(lane), f"lane {lane} is in use")

@@ -53,7 +53,7 @@ __all__ = [
     "scorecard_from_text",
 ]
 
-SCORECARD_VERSION = 1
+SCORECARD_VERSION = 2
 JUDGEMENT_VERSION = 1
 OWNER_RATING_VERSION = 1
 
@@ -111,6 +111,9 @@ class BuildIdentity:
     prx_sha256: str = ""
     emulator: str = ""
     save_sha256: str = ""
+    scenario_sha256: dict[str, str] = field(default_factory=dict)
+    """sha256 of each scenario file the live runs ran, by file name: runs compare only when the
+    files match."""
 
 
 @dataclass

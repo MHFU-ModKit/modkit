@@ -331,3 +331,10 @@ def test_naming_moves_nothing(data, name):
             layout.for_manifest(port_manifest, donor_info.clips, host_info.anim).entries
             == base.entries
         ), cid
+
+
+def test_a_clip_in_two_entries_is_known_by_the_whole_one_then_the_lowest():
+    entries = {77: 225, 79: 225, 5: 9, 64: 9}
+    assert layout.ids_of(entries) == {225: 77, 9: 5}
+    assert layout.ids_of(entries, {77: (0, 44)}) == {225: 79, 9: 5}
+    assert layout.Layout(entries).ids == layout.ids_of(entries)

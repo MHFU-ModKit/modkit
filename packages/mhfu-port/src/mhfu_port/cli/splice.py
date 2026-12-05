@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,7 +25,7 @@ from ..brain import charge, fatigue, own, p3, splice
 if TYPE_CHECKING:
     from . import Subparsers
 
-__all__ = ["register", "routines", "summary"]
+__all__ = ["SpliceReport", "register", "routines", "splice_report", "summary"]
 
 
 def register(sub: Subparsers) -> None:
@@ -48,11 +50,57 @@ def register(sub: Subparsers) -> None:
 
 def run(args: argparse.Namespace) -> int:
     port_manifest = manifest.load(args.manifest)
-    brain_spec = port_manifest.brain
-    if brain_spec is None:
+    if port_manifest.brain is None:
         raise ValueError(f"{args.manifest} has no [brain] table")
     games = data.from_arguments(args)
     port_manifest, derived = own.expand(port_manifest, games)
+    report = splice_report(port_manifest, games, derived)
+    spliced, built, findings = report.spliced, report.built, report.findings
+    brain_spec = report.brain
+    row = port_manifest.port.host_species
+    print(
+        f"splice {port_manifest.port.name}: MHP3rd {brain_spec.donor} {brain_spec.entry} into "
+        f"em{row} {brain_spec.splice}"
+    )
+    print(summary(spliced, built, findings, report.stamina, report.charging))
+    for finding in findings:
+        print(finding)
+    ok = not any(finding.level == "error" for finding in findings)
+    if args.source:
+        print("\n".join(routines(built)))
+    if args.out:
+        if not ok:
+            raise ValueError(f"the splice has errors, {args.out} is not written")
+        brain_file = brainfile.new(row, port_manifest.port.name)
+        brain_file.pairs |= {
+            (addresses.OWN_MOVE_MAIN, sub): name for name, sub in spliced.slots.items()
+        }
+        brain_file.put(spliced.edits)
+        print(f"wrote {brainfile.save(brain_file, args.out)}")
+    return 0 if ok else 1
+
+
+@dataclass(frozen=True)
+class SpliceReport:
+    """What translating a manifest's `[brain]` into its host's script came to."""
+
+    brain: manifest.Brain
+    spliced: splice.Spliced
+    built: Built
+    findings: list[Finding]
+    """The derivation's, the fatigue and charge tables', the splice's and the script build's."""
+    stamina: fatigue.Fatigue | None
+    charging: charge.Charge | None
+
+
+def splice_report(
+    port_manifest: manifest.Manifest, games: data.Data, derived: Sequence[Finding] = ()
+) -> SpliceReport:
+    """The `[brain]` of `port_manifest` (own moves already derived, `derived` their findings)
+    spliced into its host's script and built; ValueError without a `[brain]`."""
+    brain_spec = port_manifest.brain
+    if brain_spec is None:
+        raise ValueError(f"{port_manifest.port.name} has no [brain] table")
     row = port_manifest.port.host_species
     host = lift_row(games.mhfu, row, row)
     overlay = games.mhfu.species_overlay(row)
@@ -74,26 +122,7 @@ def run(args: argparse.Namespace) -> int:
     )
     built = Built.from_lift(host, spliced.edits)
     findings = [*derived, *helper, *powered, *spliced.findings, *built.findings]
-    print(
-        f"splice {port_manifest.port.name}: MHP3rd {brain_spec.donor} {brain_spec.entry} into "
-        f"em{row} {brain_spec.splice}"
-    )
-    print(summary(spliced, built, findings, stamina, charging))
-    for finding in findings:
-        print(finding)
-    ok = not any(finding.level == "error" for finding in findings)
-    if args.source:
-        print("\n".join(routines(built)))
-    if args.out:
-        if not ok:
-            raise ValueError(f"the splice has errors, {args.out} is not written")
-        brain_file = brainfile.new(row, port_manifest.port.name)
-        brain_file.pairs |= {
-            (addresses.OWN_MOVE_MAIN, sub): name for name, sub in spliced.slots.items()
-        }
-        brain_file.put(spliced.edits)
-        print(f"wrote {brainfile.save(brain_file, args.out)}")
-    return 0 if ok else 1
+    return SpliceReport(brain_spec, spliced, built, findings, stamina, charging)
 
 
 def summary(
