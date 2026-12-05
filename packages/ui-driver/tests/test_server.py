@@ -145,3 +145,9 @@ def test_the_transcript_holds_every_line(dispatcher: Dispatcher, tmp_path: Path)
     assert entries[0].request == request(1, "state")
     assert entries[2].request == {"jsonrpc": "2.0", "id": None, "raw": "not json"}
     assert entries[3].reply is not None and entries[3].reply["error"]["code"] == "protocol"
+
+
+def test_wait_for_idle_reports_what_failed_meanwhile(dispatcher: Dispatcher, fake: Any) -> None:
+    fake.errors = [{"source": "app", "message": "job failed"}]
+    got = reply(dispatcher, "wait")["result"]
+    assert got["events"]["errors"] == [{"source": "app", "message": "job failed"}]

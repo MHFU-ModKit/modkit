@@ -22,6 +22,28 @@ down), a ref from the tree (`w42`) or a query (`{"within": PATH, "role": "button
 (errors, warnings, modal, popup, message, changed). In pytest, `ui_driver.qt.local.LocalDriver`
 drives a window in the test's own process.
 
+## Tasks
+
+A task file (TOML, schema `ui-task` 1, in `apps/<app>/tasks/`) is a goal for a reviewer, the checks
+that judge it and one reference path of requests. `goal` is all a reviewer is told; `[[step]]` is
+the path `run` replays; `[[success]]` is one of `schema` + `file` (a registry schema's loader),
+`file` + `holds` (an expression over the loaded TOML or JSON as `doc`), `command` (exit 0) or `node`
+(a control's state). `{session}`, `{lane}`, `{root}` and `{port}` stand for the session directory,
+the lane, the checkout and the port a `game.serve` helper printed on its first line; `transient`
+names controls that exist only while shown (a dialog), which no names golden lists.
+
+```bash
+ui-driver check apps/studio/tasks/*.toml        # schema, requests, every path in the names golden
+ui-driver run TASK --session DIR [--lane N]     # copy, prepare, start the app, replay the steps
+ui-driver run TASK --session DIR --no-steps     # start the app and leave it up for a reviewer
+ui-driver report DIR --task TASK --out OUT      # metrics, success checks, transcript and shots
+```
+
+`run` and an app are heavy processes: run one at a time. `report` counts actions, lookups, error
+replies by code, app errors (a failed job included), undos and silent actions (no change, message,
+modal or popup) from the transcript, and refuses an `OUT` inside a git work tree that does not
+ignore it.
+
 ## Licence
 
 MIT.

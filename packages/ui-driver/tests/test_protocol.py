@@ -13,6 +13,7 @@ from ui_driver.protocol import (
     decode,
     encode,
     entry_of,
+    events_in,
     load_transcript,
     reply_of,
     request,
@@ -133,3 +134,12 @@ def test_the_corpus_loads_and_pairs(path: Path) -> None:
     requests = [entry.request["id"] for entry in entries if entry.request is not None]
     replies = [entry.reply["id"] for entry in entries if entry.reply is not None]
     assert requests and requests == replies
+
+
+def test_events_are_found_beside_the_result_or_inside_it() -> None:
+    errors = {"errors": ["x"]}
+    assert events_in({"result": {}, "events": errors}) == errors  # an action's
+    assert events_in({"result": {"idle": {}, "events": errors}}) == errors  # a wait's
+    assert events_in({"result": {"events": 3}}) == {}
+    assert events_in({"result": "path"}) == {}
+    assert reply_of({"result": {"events": errors}}).shown == errors

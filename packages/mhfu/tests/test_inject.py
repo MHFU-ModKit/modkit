@@ -123,3 +123,16 @@ def test_cli_orig_from_the_game(game, tmp_path):
     out = tmp_path / "i"
     assert main(["inject", "6185", str(pac), "--dir", str(out), "--data", str(game.root)]) == 0
     assert (out / "file_06185.bin.orig").read_bytes() == game.read(6185)
+
+
+def test_debugger_port_is_explicit_then_the_lanes_then_none(tmp_path, monkeypatch):
+    monkeypatch.setattr(ppsspp_debug, "Lane", lambda number: Lane(number, root=tmp_path))
+    listening = []
+    monkeypatch.setattr(Lane, "debuggers", lambda self: listening)
+    assert inject.debugger_port() is None  # no lane: the machine's own
+    monkeypatch.setenv(inject.LANE_ENV, "3")
+    assert inject.debugger_port() == Lane(3, root=tmp_path).port  # not listening yet: configured
+    listening.append(45999)
+    assert inject.debugger_port() == 45999  # the port it listens on, not the machine-wide search
+    assert inject.debugger_port(1234) == 1234
+    assert inject.debugger_port(env={}) is None

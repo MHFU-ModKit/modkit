@@ -189,6 +189,14 @@ def check_request(message: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
     return method, params
 
 
+def events_in(message: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The events a reply message carries: an action's beside its `result`, a `wait`'s inside it;
+    empty when there are none."""
+    nested = message.get("result")
+    found = message.get("events") or (nested.get("events") if isinstance(nested, dict) else None)
+    return found if isinstance(found, dict) else {}
+
+
 @dataclass(frozen=True)
 class Reply:
     """A reply as the client sees it: `result`, and for an action `idle` and `events`."""
@@ -196,6 +204,11 @@ class Reply:
     result: Any
     idle: Mapping[str, Any] | None = None
     events: Mapping[str, Any] | None = None
+
+    @property
+    def shown(self) -> Mapping[str, Any]:
+        """The events of the call, wherever the reply carries them."""
+        return events_in({"result": self.result, "events": self.events})
 
 
 def reply_of(message: Mapping[str, Any]) -> Reply:

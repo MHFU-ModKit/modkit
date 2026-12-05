@@ -527,3 +527,31 @@ def test_a_port_monster_binds_the_ports_host_species(game, live_session, tmp_pat
     world = run.World(RecordingRig(live_session), scenario, tmp_path, port_species=0x4B)
     run.setup(world)
     assert world.monsters["tigrex"].base == TIGREX
+
+
+def test_start_file_builds_starts_sets_up_and_leaves_the_emulator_up(filed, monkeypatch):
+    done = []
+    monkeypatch.setattr(run, "setup", lambda world: done.append(world.scenario.name))
+    started = run.start_file(filed.path, lane=3, launcher=Launcher(docker=True))
+    assert done == ["filed"] and filed.rig.closed and started.mode == "state"
+    assert filed.stopped == []  # the emulator is left running
+
+
+def test_start_file_closes_the_rig_when_setup_fails(filed, monkeypatch):
+    def fail(world):
+        raise run.RunError("no tigrex")
+
+    monkeypatch.setattr(run, "setup", fail)
+    with pytest.raises(run.RunError, match="no tigrex"):
+        run.start_file(filed.path, lane=3, launcher=Launcher(docker=True))
+    assert filed.rig.closed
+
+
+def test_start_file_refuses_a_file_that_does_not_check(filed):
+    with pytest.raises(ScenarioError, match="--port needs"):
+        run.start_file(
+            filed.path, lane=3, port=Path("ports/x.toml"), launcher=Launcher(docker=True)
+        )
+    filed.path.write_text(TEXT.replace("rank = 1", "rank = 99"))
+    with pytest.raises(ScenarioError, match="start.rank"):
+        run.start_file(filed.path, lane=3, launcher=Launcher(docker=True))

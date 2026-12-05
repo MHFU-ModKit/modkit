@@ -83,6 +83,7 @@ __all__ = [
     "port_facts",
     "run_file",
     "stage",
+    "start_file",
 ]
 
 ALIVE_WAIT = 1.0
@@ -538,6 +539,61 @@ def start(
         fallback = f"framework does not survive a load: {reason}"
     rig, ready = _cold(scenario, launcher, name, prx_sha256, log, root)
     return Started(rig, "cold", name, ready, seen, fallback)
+
+
+def _build(
+    scenario: model.Scenario, launcher: Launcher, root: Path, port: Path | None
+) -> tuple[Mapping[str, str], str]:
+    """The scenario's build staged and installed on the stick: its manifest, and the key its
+    start's cached state is filed under."""
+    stick_path = launcher.stick()
+    tree = stage(scenario, root, work_dir(scenario, port, launcher.lane), port)
+    manifest = stick_module.install(stick_path, tree)
+    return manifest, _key_of(scenario, manifest, stick_path, launcher, root)
+
+
+def start_file(
+    path: str | Path,
+    *,
+    lane: int,
+    cold: bool = False,
+    launcher: Launcher | None = None,
+    root: Path | None = None,
+    port: Path | None = None,
+    log: Callable[[str], None] = lambda _: None,
+) -> Started:
+    """The file's build, start and setup in `lane`, then the lane stays up: no sources, no run.
+
+    A task that needs a game takes over from here (a studio on `MHFU_LANE`). Raises
+    `model.ScenarioError` for a file that does not check, `RunError` for a start that fails.
+    """
+    root = Path.cwd() if root is None else root
+    scenario = model.load(path)
+    if found := check(scenario, root):
+        raise model.ScenarioError("\n".join(found))
+    if port is not None and scenario.port_label is None:
+        raise model.ScenarioError(f"{path}: --port needs a [[monster]] with port = true")
+    launcher = dataclasses.replace(launcher or Launcher.from_env(), lane=lane)
+    if routes_over_exits(scenario):
+        Extracted.find(None)  # a missing extracted game fails here, not a minute into a boot
+    manifest, name = _build(scenario, launcher, root, port)
+    started = start(
+        scenario,
+        launcher,
+        name,
+        manifest.get(checkout.PRX_NAME),
+        cold=cold or scenario.run.cold,
+        root=root,
+        log=log,
+    )
+    try:
+        world = World(started.rig, scenario, root)
+        if port is not None:
+            world.port_species = port_facts(resolve(str(port), root)).host_species
+        setup(world)
+    finally:
+        started.rig.close()  # the emulator keeps running
+    return started
 
 
 # --- setup and steps ---
@@ -1097,12 +1153,9 @@ def _one_run(
 ) -> Result:
     """One run of the scenario; a failure to measure is in the result, never raised."""
     began = time.monotonic()
-    stick_path = launcher.stick()
     notes: list[str] = []
-    work = work_dir(scenario, port, launcher.lane)
-    manifest = stick_module.install(stick_path, stage(scenario, root, work, port))
+    manifest, name = _build(scenario, launcher, root, port)
     emulator = cache.emulator_identity(launcher)
-    name = _key_of(scenario, manifest, stick_path, launcher, root)
     context = Context(scenario, source, launcher, name, manifest, emulator, began)
     outcome = Outcome()
     try:

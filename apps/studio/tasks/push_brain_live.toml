@@ -1,0 +1,63 @@
+schema = 1
+name = "push_brain_live"
+app = "studio"
+goal = "In the open brain file of the Tigrex (em75), change the weights of one 'Pick one' (random) block in the script, save the brain file, and push the brain into the running game."
+needs = ["mhfu_data", "lane"]
+transient = ["studio/monster/Brain/crumb.*", "studio/monster/Brain/weight.*"]
+budget = { actions = 50, minutes = 40 }
+
+
+[game]
+lane = true
+prepare = ["uv run mhfu scenario start scenarios/em_vhook_rule.toml --lane {lane}"]
+
+[start]
+args = ["{session}/brains/em75.toml"]
+copy = [{ source = "brains/em75.toml", target = "brains/em75.toml" }]
+
+[[success]]
+file = "{session}/brains/em75.toml"
+holds = "24 in [node['args'].get('weight') for node in doc['row']['75']['node'].values()]"
+
+[[success]]
+node = "studio/monster/Brain/push"
+state = { enabled = true }
+
+[[success]]
+command = "uv run mhfu brain status --lane {lane}"
+
+[[step]]
+method = "click"
+params = { target = "studio/tabs", item = "Brain" }
+
+[[step]]
+method = "select"
+params = { target = "studio/monster/Brain/routines", item = "base_9" }
+
+[[step]]
+method = "select"
+params = { target = "studio/monster/Brain/code", item = 13 }
+
+[[step]]
+method = "click"
+params = { target = "studio/monster/Brain/crumb.3" }
+
+[[step]]
+method = "type"
+params = { target = "studio/monster/Brain/weight.0", text = "24", replace = true, submit = true }
+
+[[step]]
+method = "click"
+params = { target = "studio/menu_file/save" }
+
+[[step]]
+method = "wait"
+params = { for = { target = "studio/monster/Brain/push", state = { enabled = true } }, timeout = 60 }
+
+[[step]]
+method = "click"
+params = { target = "studio/monster/Brain/push" }
+
+[[step]]
+method = "wait"
+params = { for = "idle", timeout = 120 }

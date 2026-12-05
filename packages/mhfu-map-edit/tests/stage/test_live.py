@@ -7,6 +7,7 @@ import threading
 import time
 from pathlib import Path
 
+import ppsspp_debug
 import pytest
 from mhfu import addresses
 from mhfu.memory import Image, Space
@@ -14,6 +15,7 @@ from mhfu_map_edit import collision, live
 from mhfu_map_edit.file import TEXTURES, StageFile
 from mhfu_map_edit.testing import MANAGER, OPS, PAC, load, offline, walk
 from mhp_formats.fu.stage import TRIS_POINTER
+from ppsspp_debug import Lane
 
 
 @pytest.fixture
@@ -449,3 +451,29 @@ def test_hold_pac_comes_back(mem: Space, stage_file: StageFile, push: live.Push)
     thread.join()
     assert (moves, again) == (1, 1) and lines[0] == f"the PAC is back at 0x{PAC:08X}"
     assert lines[1] == f"sub 0: re-applied at 0x{PAC:08X}"
+
+
+def test_connect_takes_the_lane_when_no_port_is_given(monkeypatch, tmp_path):
+    seen = []
+
+    class Fake:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(
+        live.Client, "connect", lambda **kwargs: seen.append(kwargs["port"]) or Fake()
+    )
+    monkeypatch.setattr(ppsspp_debug, "Lane", lambda number: Lane(number, root=tmp_path))
+    monkeypatch.setattr(Lane, "debuggers", lambda self: [45103])
+    monkeypatch.setenv("MHFU_LANE", "3")
+    with live.connect():
+        pass
+    with live.connect(8080):
+        pass
+    monkeypatch.delenv("MHFU_LANE")
+    with live.connect():
+        pass
+    assert seen == [45103, 8080, None]

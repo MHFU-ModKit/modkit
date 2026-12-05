@@ -184,3 +184,35 @@ def test_states_lists_and_prunes(files, monkeypatch, capsys):
     monkeypatch.setattr(cache, "CAP_BYTES", 900)
     assert main(["scenario", "states", "--prune"]) == 0
     assert capsys.readouterr().out.count("pruned") == 1 and len(cache.entries(directory)) == 1
+
+
+def test_start_takes_a_lane_and_leaves_it_up(files, monkeypatch, capsys):
+    calls = []
+
+    def started(path, **kwargs):
+        calls.append((path, kwargs))
+        return SimpleNamespace(mode="cold", ready_seconds=61.0)
+
+    monkeypatch.setattr(run, "start_file", started)
+    argv = ["scenario", "start", str(files / "good.toml"), "--lane", "3", "--cold"]
+    assert main([*argv, "--port", "ports/zinogre.toml"]) == 0
+    [(path, kwargs)] = calls
+    assert (kwargs["lane"], kwargs["cold"], kwargs["port"]) == (3, True, Path("ports/zinogre.toml"))
+    assert kwargs["launcher"].lane == 3
+    assert "good: lane 3 up (cold start, 61 s)" in capsys.readouterr().out
+
+
+def test_start_without_a_lane_or_on_a_busy_one_is_an_error(files, monkeypatch, capsys):
+    monkeypatch.setattr(run, "start_file", lambda *args, **kwargs: pytest.fail("started"))
+    assert main(["scenario", "start", str(files / "good.toml")]) == cli.ERROR_EXIT
+    assert "--lane N" in capsys.readouterr().err
+    with Lane(3, files / "lanes").lock():
+        assert (
+            main(["scenario", "start", str(files / "good.toml"), "--lane", "3"]) == cli.ERROR_EXIT
+        )
+    assert "lane 3 is in use" in capsys.readouterr().err
+
+
+def test_start_says_a_refused_file(files, capsys):
+    assert main(["scenario", "start", str(files / "bad.toml"), "--lane", "3"]) == cli.ERROR_EXIT
+    assert "start.rank" in capsys.readouterr().err
