@@ -380,8 +380,9 @@ class GuiMachine(RuleBasedStateMachine):
 
     @rule()
     def escape(self) -> None:
-        """Escape."""
-        self.hunt.step("key", keys="Escape")
+        """Escape, unless the profile skips it."""
+        if "Escape" not in self.profile.skip_keys:
+            self.hunt.step("key", keys="Escape")
 
     @rule()
     def undo(self) -> None:

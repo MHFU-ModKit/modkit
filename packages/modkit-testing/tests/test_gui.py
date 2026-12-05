@@ -294,6 +294,15 @@ def test_the_machine_uses_every_kind_of_step() -> None:
     assert "wheel" not in [params.get("keys") for _, params in scripted.log]
 
 
+def test_escape_is_never_sent_when_the_profile_skips_it() -> None:
+    scripted = Scripted(CONTROLS)
+    run_state_machine_as_test(
+        machine(scripted, Profile(skip_keys=("Escape",))),
+        settings=ci_settings(examples=30, steps=20),
+    )
+    assert "Escape" not in [params.get("keys") for _, params in scripted.log]
+
+
 def test_the_machine_finds_a_planted_bug_and_shrinks_it() -> None:
     def bomb(method: str, params: dict[str, Any]) -> dict[str, Any] | None:
         if params.get("target") == "studio/bomb":
