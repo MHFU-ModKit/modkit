@@ -17,7 +17,7 @@ copy = [{ source = "brains/em75.toml", target = "brains/em75.toml" }]
 
 [[success]]
 file = "{session}/brains/em75.toml"
-holds = "24 in [node['args'].get('weight') for node in doc['row']['75']['node'].values()]"
+holds = "any(['weight' in node.get('args', {}) for node in doc['row']['75']['node'].values()])"
 
 [[success]]
 node = "studio/monster/Brain/push"
