@@ -7,7 +7,7 @@
   "packages/mhfu-ai-script": "0.2.0",
   "packages/mhfu-live": "0.2.0",
   "packages/mhfu-port": "0.2.0",
-  "packages/mhp-formats": "0.3.0",
+  "packages/mhp-formats": "0.3.1",
   "packages/ppsspp-debug": "0.2.0",
   "packages/mhfu-map-edit": "0.2.0",
   "packages/mhfu-sim": "0.1.0",

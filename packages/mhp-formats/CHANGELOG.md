@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.1](https://github.com/MHFU-ModKit/modkit/compare/mhp-formats-v0.3.0...mhp-formats-v0.3.1) (2026-12-05)
+
+
+### Features
+
+* **mhp-formats:** hypothesis strategies for every format ([5e0314b](https://github.com/MHFU-ModKit/modkit/commit/5e0314bd47fd469c522c4ec308afd419a5c9d550))
+* **repo:** modkit-ci mutate, mutmut on demand ([ed149cc](https://github.com/MHFU-ModKit/modkit/commit/ed149ccdb2316a8582441622f7586f51ef236271))
+
+
+### Bug Fixes
+
+* **mhp-formats:** a size record of 0 is not one, the zero fill reads like it ([87115cc](https://github.com/MHFU-ModKit/modkit/commit/87115ccebd89d242cb88fc58fe97879d922ff627))
+
 ## [0.3.0](https://github.com/MHFU-ModKit/modkit/compare/mhp-formats-v0.2.0...mhp-formats-v0.3.0) (2026-11-30)
 
 
