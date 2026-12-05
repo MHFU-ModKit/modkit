@@ -239,7 +239,7 @@ def replay(
             except DriverError as error:
                 failed = f"step {number} {step.method}: {error}"
                 break
-            if errors := (reply.events or {}).get("errors"):
+            if errors := reply.shown.get("errors"):
                 failed = f"step {number} {step.method}: app error {errors}"
                 break
         checks = check_all(task, session=session, root=root, lane=lane, client=client, port=port)

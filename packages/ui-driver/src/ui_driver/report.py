@@ -30,7 +30,7 @@ from simpleeval import EvalWithCompoundTypes  # type: ignore[import-untyped]  # 
 
 from ui_driver.client import Client
 from ui_driver.outdir import outside_repos
-from ui_driver.protocol import LOOKUPS, METHODS, DriverError, Entry, load_transcript
+from ui_driver.protocol import LOOKUPS, METHODS, DriverError, Entry, events_in, load_transcript
 from ui_driver.tasks import Success, Task, fill
 from ui_driver.transport import SHOTS, TRANSCRIPT, Session
 
@@ -140,9 +140,9 @@ def metrics(entries: Sequence[Entry]) -> Metrics:
                 codes[str(error.get("code", "internal"))] += 1
             sent = requests.get(entry.reply.get("id"), {})
             known = METHODS.get(str(sent.get("method")))
-            if known and known.action and "result" in entry.reply:
-                silent += _silent(entry.reply)
-                app_errors += len((entry.reply.get("events") or {}).get("errors") or [])
+            if known and "result" in entry.reply:
+                app_errors += len(events_in(entry.reply).get("errors") or [])
+                silent += bool(known.action) and _silent(entry.reply)
     seconds = entries[-1].at - entries[0].at if entries else 0.0
     return Metrics(
         actions, lookups, dict(sorted(codes.items())), app_errors, undos, silent, seconds

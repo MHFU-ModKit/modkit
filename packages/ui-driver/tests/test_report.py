@@ -218,3 +218,15 @@ def test_the_out_dir_guard_refuses_a_work_tree(tmp_path: Path, root: Path) -> No
     with pytest.raises(ValueError, match="git work tree"):
         report.report(session, make_task(Success(command="true")), repository / "out", root=root)
     assert not (repository / "out").exists()
+
+
+def test_errors_shown_by_a_wait_count_as_app_errors() -> None:
+    got = report.metrics(
+        [
+            sent(1.0, 1, "wait", **{"for": "idle"}),
+            answered(
+                2.0, 1, result={"idle": {"ok": True}, "events": {**OK_EVENTS, "errors": ["job"]}}
+            ),
+        ]
+    )
+    assert got.app_errors == 1 and got.actions == 0 and got.silent == 0
