@@ -57,7 +57,9 @@ def parser() -> argparse.ArgumentParser:
     tree.add_argument("--root", help="a path or ref to start at")
     tree.add_argument("--depth", type=int, help="levels below the root")
     tree.add_argument("--all", action="store_true", help="hidden controls too")
-    tree.add_argument("--outline", action="store_true", help="one line per control, indented")
+    tree.add_argument(
+        "--outline", action="store_true", help="one line per control, its target first, indented"
+    )
     tree.set_defaults(run=_tree)
     _task_commands(commands)
     return top

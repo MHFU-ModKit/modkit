@@ -4,8 +4,9 @@
 
 A node is a window, a named container or an interactive control; unnamed containers fold away.
 A path joins the object names of a node's named ancestors and its own, up to its window (a
-menu goes on through its parent); a menu's actions hang under it. Parts of a control (a spin
-box's line edit, a view's viewport, a tab bar's arrows) and scroll bars are no nodes.
+menu goes on through its parent); a menu's actions and submenus hang under it and are its items.
+Parts of a control (a spin box's line edit, a view's viewport, a tab bar's arrows) and scroll bars
+are no nodes.
 """
 
 from __future__ import annotations
@@ -97,12 +98,16 @@ class Item:
     columns: tuple[str, ...] = ()
     enabled: bool = True
     index: QModelIndex | None = None
+    target: str | None = None
+    """What a request names it by when it is a node of its own (a menu's entry)."""
 
     def json(self, number: int) -> dict[str, Any]:
         """The item as `items` lists it, `number` its row."""
         out: dict[str, Any] = {"index": number, "text": self.text}
         if self.name and self.name != self.text:
             out["name"] = self.name
+        if self.target is not None:
+            out["target"] = self.target
         if len(self.columns) > 1:
             out["columns"] = list(self.columns)
         if self.depth:
@@ -460,13 +465,12 @@ class Walk:
         return node.children
 
     def summary(self, node: Node) -> dict[str, Any] | None:
-        """A view's count, current item and first rows; a closed menu's action count."""
-        if isinstance(node.obj, QMenu):
-            count = sum(1 for child in node.children if child.role == "action")
-            return {"count": count, "unit": "actions"}
+        """A view's count, current item and first rows; a menu's count of entries."""
         found = self.items_of(node)
         if found is None:
             return None
+        if isinstance(node.obj, QMenu | QMenuBar):
+            return {"count": len(found), "unit": "actions"}
         current = current_item(node.obj, found)
         return {
             "count": len(found),
@@ -482,6 +486,8 @@ class Walk:
             given = self.items(widget)
             if given is not None:
                 return list(given)
+        if isinstance(widget, QMenu | QMenuBar):
+            return menu_items(node)
         if isinstance(widget, QComboBox):
             return combo_items(widget)
         if isinstance(widget, QTabBar):
@@ -509,6 +515,35 @@ def windows() -> list[QWidget]:
     return sorted(out, key=lambda window: not isinstance(window, QMainWindow))
 
 
+def menu_items(node: Node) -> list[Item]:
+    """A menu's (or menu bar's) actions and submenus as it shows them, each with its target; a
+    control in the menu is a node of its own."""
+    out = []
+    for child in node.children:
+        action = child.obj.menuAction() if isinstance(child.obj, QMenu) else child.obj
+        if isinstance(action, QAction) and action.isVisible():
+            text = plain(action.text())
+            out.append(
+                Item(
+                    text,
+                    text,
+                    None,
+                    node.obj,
+                    action.isChecked(),
+                    enabled=enabled(child),
+                    target=child.path or child.ref,
+                )
+            )
+    return out
+
+
+def title_of(window: QWidget) -> str:
+    """A window's title as shown: Qt's platform window has the `[*]` placeholder resolved (a
+    star while modified); one never shown has no platform window yet."""
+    handle = window.windowHandle()
+    return handle.title() if handle is not None else window.windowTitle()
+
+
 def text_of(node: Node) -> str | None:
     """What a user reads on the control."""
     obj = node.obj
@@ -531,7 +566,7 @@ def text_of(node: Node) -> str | None:
     elif isinstance(obj, QTextEdit | QPlainTextEdit):
         text = obj.toPlainText()
     elif isinstance(obj, QDockWidget) or (isinstance(obj, QWidget) and obj.isWindow()):
-        text = obj.windowTitle()
+        text = title_of(obj)
     return plain(text) or None
 
 
