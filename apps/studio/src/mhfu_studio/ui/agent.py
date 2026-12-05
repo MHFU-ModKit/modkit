@@ -12,9 +12,9 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from mhfu.checkout import outside_repos
 from PySide6.QtCore import QRect, QRectF, QSettings
 from PySide6.QtWidgets import QGraphicsView, QMenuBar, QWidget
+from ui_driver.outdir import outside_repos
 from ui_driver.qt import offscreen
 from ui_driver.qt.serve import serve
 from ui_driver.qt.tree import Item

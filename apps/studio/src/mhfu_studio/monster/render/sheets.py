@@ -20,13 +20,13 @@ from pathlib import Path
 import moderngl
 import numpy as np
 import numpy.typing as npt
-from mhfu.checkout import outside_repos
 from mhfu.codec import from_json, to_json
 from mhfu_port import travel
 from mhfu_port.layout import Layout
 from mhfu_port.model import Clip
 from mhfu_port.pose import IDLE
 from PIL import Image, ImageDraw
+from ui_driver.outdir import outside_repos
 
 from mhfu_studio.harness.render import Image8, contact_sheet, offscreen
 from mhfu_studio.monster.core.pose import Pose
