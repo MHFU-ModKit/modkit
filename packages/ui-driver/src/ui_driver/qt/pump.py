@@ -18,8 +18,6 @@ from ui_driver.parts import await_call
 from ui_driver.server import Gone
 
 Result = TypeVar("Result")
-CHECK = 0.05
-"""Seconds between two looks at whether the app closed while a queued call waits."""
 
 
 class GuiPump(QObject):

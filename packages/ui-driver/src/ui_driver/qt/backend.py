@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui_driver.adapter import App
-from ui_driver.parts import changed_events, fits, node_holds
+from ui_driver.parts import FIND_LIMIT, changed_events, fits, node_holds
 from ui_driver.protocol import METHODS, DriverError
 from ui_driver.qt import input as user
 from ui_driver.qt.tree import (
@@ -58,9 +58,6 @@ from ui_driver.server import Settle, number
 
 NOISE = ("This plugin does not support", "Populating font family aliases")
 """Qt's offscreen platform says these about itself, not about the app."""
-CHANGED_LIMIT = 40
-"""Paths an action's `changed` lists; `changed_count` says how many there were."""
-FIND_LIMIT = 50
 
 
 class QtApp(App, Protocol):
