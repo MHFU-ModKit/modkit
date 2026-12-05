@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis.errors import Flaky
 from hypothesis.stateful import run_state_machine_as_test
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.monster.document import PortDocument
@@ -68,7 +67,7 @@ GAME_REACHING = (
 """Paths of controls that reach a lane or end the app; the hunt never acts on them."""
 PROFILE = Profile(
     skip=(GAME_REACHING,),
-    texts=("", "0", "-1", "1e9", "a/b", "x" * 40),
+    texts=("", "0", "-1", "1e9", "a/b", "x" * 40, "caf\u00e9"),
     skip_keys=("Ctrl+Q",),
     slow=r"/tile\.",  # a start page tile opens a document
 )
@@ -194,23 +193,18 @@ PLAIN = Profile(main="plain", named=False)
 
 def test_the_hunt_finds_a_slot_that_raises(qtbot: Any, tmp_path: Path) -> None:
     """The plain app's Fail button raises in its slot: the hunt reports it as an exception at
-    that click. Hypothesis may also call the replay of the failing example flaky (the event of a
-    posted click can land one step late); that too is the bug seen."""
+    that click."""
     app = Plain()
     app.window.show()
     profile = Profile(main="plain", named=False, skip=(r"^plain/(?!panel/(fail|apply)$)",))
     settings = ci_settings(10, 6, shrink=False)
-    with served(app, tmp_path) as client, pytest.raises((Bug, Flaky)) as caught:
+    with served(app, tmp_path) as client, pytest.raises(Bug) as caught:
         off_thread(
             lambda: run_state_machine_as_test(machine(client, profile), settings=settings),
             CI_SECONDS,
         )
-    if isinstance(caught.value, Bug):
-        assert caught.value.kind == "exception"
-        assert caught.value.steps[-1] == {
-            "method": "click",
-            "params": {"target": "plain/panel/fail"},
-        }
+    assert caught.value.kind == "exception"
+    assert caught.value.steps[-1] == {"method": "click", "params": {"target": "plain/panel/fail"}}
 
 
 def test_a_question_is_answered_not_a_bug(qtbot: Any, tmp_path: Path) -> None:
