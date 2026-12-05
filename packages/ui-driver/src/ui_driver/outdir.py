@@ -29,7 +29,8 @@ def outside_repos(out: Path) -> Path:
     if asked.returncode == NOT_IGNORED:
         raise ValueError(f"{out} is inside a git work tree that does not ignore it")
     if asked.returncode != IGNORED:
-        repo = next((dir for dir in [anchor, *anchor.parents] if (dir / ".git").exists()), None)
+        above = [anchor, *anchor.parents]
+        repo = next((parent for parent in above if (parent / ".git").exists()), None)
         if repo is not None:
             raise ValueError(
                 f"{out} is under {repo}, and git cannot say it is ignored: {asked.stderr.strip()}"
