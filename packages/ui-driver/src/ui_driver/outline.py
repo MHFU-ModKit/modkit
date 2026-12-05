@@ -4,7 +4,9 @@
 
 A node is a JSON object: `path`, `ref`, `name`, `role`, `class`, `text`, `accessible_name`,
 `tip`, `state` (enabled, visible, checked, focused, value, current, read_only, range),
-`geometry`, `items` (a view's count, current and first rows) and `children`.
+`geometry`, `items` (a view's count, current and first rows), `children` and, only when
+true, `control`: a user addresses the node by name (no chrome, menu bar, dock tab bar, read-only
+text or part of another control), so a node with `control` and no `path` is unnamed.
 """
 
 from __future__ import annotations
