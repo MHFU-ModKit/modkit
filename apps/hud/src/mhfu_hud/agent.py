@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import CancelledError, Future, wait
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
@@ -25,6 +25,7 @@ from typing import Any, TypeVar
 
 import pygame
 from mhfu.checkout import outside_repos
+from ui_driver.parts import FIND_LIMIT, await_call, changed_events, fits, node_holds
 from ui_driver.protocol import DriverError
 from ui_driver.server import Dispatcher, Gone, Settle, Transcript
 from ui_driver.transport import Served, Session
@@ -36,10 +37,6 @@ Result = TypeVar("Result")
 
 SERVED = ("hello", "state", "tree", "find", "click", "key", "shot", "wait", "reset", "quit")
 """The methods the HUD answers; the rest of protocol 1 is `unsupported`."""
-CHECK = 0.05
-"""Seconds between two looks at whether the loop ended while a call waits."""
-CHANGED_LIMIT = 40
-FIND_LIMIT = 50
 INPUT = (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION)
 MODIFIERS = {
     "ctrl": pygame.KMOD_CTRL,
@@ -109,21 +106,7 @@ class FramePump:
             raise Gone()
         future: Future[Result] = Future()
         self._jobs.put((call, future))
-        deadline = time.monotonic() + timeout
-        while not future.done():
-            left = deadline - time.monotonic()
-            if self._gone.is_set() or left <= 0:
-                future.cancel()
-                if self._gone.is_set():
-                    raise Gone()
-                raise DriverError(
-                    "timeout", f"the HUD did not answer in {timeout:g} s: its loop is busy"
-                )
-            wait([future], timeout=min(CHECK, left))
-        try:
-            return future.result()
-        except CancelledError:  # `stop` dropped it unrun
-            raise Gone() from None
+        return await_call(future, timeout, self._gone, "its loop is busy")
 
     def pause(self, seconds: float) -> None:
         """Waits, on the caller's thread."""
@@ -251,31 +234,23 @@ class HudBackend:
         """Errors, modal, message and changed paths since `mark`."""
         errors = [{"source": "app", "message": text} for text in self.app.failures[mark.failures :]]
         message = self.app.reader.snapshot.status_text
-        now = self.shown()
-        changed = sorted(
-            key for key in now.keys() | mark.shown.keys() if now.get(key) != mark.shown.get(key)
-        )
         return {
             "errors": errors,
             "warnings": [],
             "modal": self._modal(),
             "popup": None,
             "message": message if message != mark.message else None,
-            "changed": changed[:CHANGED_LIMIT],
-            **({"changed_count": len(changed)} if len(changed) > CHANGED_LIMIT else {}),
+            **changed_events(mark.shown, self.shown()),
         }
 
     def holds(self, condition: Mapping[str, Any]) -> bool:
         """Whether `wait`'s node condition holds: {"target": T, "state": {...}}."""
-        target, wanted = node_condition(condition)
-        try:
+
+        def read(target: Any) -> dict[str, Any]:
             node = self.resolve(target)
-        except DriverError as error:
-            if error.code != "not_found":
-                raise
-            return wanted.get("exists") is False
-        have = {**node.state, "exists": True, "text": node.label}
-        return all(have.get(key) == value for key, value in wanted.items())
+            return {**node.state, "text": node.label}
+
+        return node_holds(condition, read)
 
     # ---- the tree ---------------------------------------------------------------------- #
 
@@ -550,17 +525,6 @@ class HudBackend:
         return point
 
 
-def node_condition(condition: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
-    """The target and wanted state of a `wait` node condition; `bad_params` for a malformed one."""
-    shape = 'a node state is {"target": T, "state": {...}}'
-    if "target" not in condition or not set(condition) <= {"target", "state"}:
-        raise DriverError("bad_params", shape)
-    wanted = condition.get("state", {})
-    if not isinstance(wanted, dict):
-        raise DriverError("bad_params", shape)
-    return condition["target"], wanted
-
-
 def describe(node: Node) -> dict[str, Any]:
     """A candidate in an `ambiguous` or `not_found` error, and a click's target."""
     return {"path": node.path, "ref": None, "role": node.role, "text": node.label}
@@ -569,12 +533,9 @@ def describe(node: Node) -> dict[str, Any]:
 def matches(node: Node, query: Mapping[str, Any]) -> bool:
     """Whether the node has the query's role and name and a label equal to its text (case
     folded); keys it does not know, `within` among them, are for the caller."""
-    have = {"role": node.role, "name": node.name, "text": (node.label or "").casefold()}
-    wanted = {key: value for key, value in query.items() if key in have and value is not None}
-    wanted = {
-        key: str(value).casefold() if key == "text" else value for key, value in wanted.items()
-    }
-    return all(have[key] == value for key, value in wanted.items())
+    text = query.get("text")
+    same_text = text is None or (node.label or "").casefold() == str(text).casefold()
+    return same_text and fits(node.role, node.name, query)
 
 
 class Driven:
