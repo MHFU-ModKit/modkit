@@ -31,6 +31,8 @@ SETTINGS: Final = "settings.ini"
 SHOTS: Final = "shots"
 LINE_LIMIT: Final = 1 << 20
 """Bytes in one request line; a longer one is refused."""
+CLOSE_WAIT: Final = 5.0
+"""Seconds `Served.close` waits for the reply in flight, then for the serving thread."""
 
 
 @dataclass(frozen=True)
@@ -128,7 +130,8 @@ class _Handler(socketserver.StreamRequestHandler):
                     return
                 text = line.decode("utf-8", errors="replace").strip()
                 if text:
-                    self._send(server.answer(text))
+                    with server.answering:
+                        self._send(server.answer(text))
         finally:
             server.claim.release()
 
@@ -148,6 +151,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.answer = answer
         self.claim = threading.Lock()
         self.closing = threading.Event()
+        self.answering = threading.Lock()
         self.clients: set[socket.socket] = set()
         self.clients_lock = threading.Lock()
         super().__init__(str(path), _Handler)
@@ -183,13 +187,19 @@ class Served:
         return self
 
     def close(self) -> None:
-        """Stops serving, lets the request in flight answer, removes the socket and
-        `ready.json`."""
-        self._server.closing.set()
-        self._server.shutdown()
-        self._server.drop_clients()
-        self._server.server_close()
-        self._thread.join(5.0)
+        """Stops serving, lets the reply in flight out, ends the connections, removes the
+        socket and `ready.json`."""
+        server = self._server
+        server.closing.set()
+        server.shutdown()
+        answered = server.answering.acquire(timeout=CLOSE_WAIT)
+        try:
+            server.drop_clients()
+        finally:
+            if answered:
+                server.answering.release()
+        server.server_close()
+        self._thread.join(CLOSE_WAIT)
         self.session.socket.unlink(missing_ok=True)
         self.session.ready.unlink(missing_ok=True)
 

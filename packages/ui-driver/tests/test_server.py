@@ -50,6 +50,15 @@ def test_an_action_that_stays_busy_times_out(dispatcher: Dispatcher, fake: Any) 
     assert got["idle"]["ms"] >= 100
 
 
+def test_a_short_timeout_still_lets_a_busy_ui_thread_answer(
+    dispatcher: Dispatcher, fake: Any, pump: Any
+) -> None:
+    pump.answer_seconds, fake.busy_polls = 1.0, -1
+    got = reply(dispatcher, "click", target="fake/save", timeout=0.1)
+    assert got["idle"]["ok"] is False and got["idle"]["busy"] == ["job"]
+    assert reply(dispatcher, "wait", timeout=0.1)["error"]["data"]["busy"] == ["job"]
+
+
 def test_wait_for_idle(dispatcher: Dispatcher, fake: Any) -> None:
     fake.busy_polls = 1
     assert reply(dispatcher, "wait")["result"]["idle"]["ok"]

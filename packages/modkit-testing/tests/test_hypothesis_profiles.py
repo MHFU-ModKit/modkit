@@ -10,6 +10,13 @@ def test_profile():
     assert settings().max_examples == {examples}
 """
 
+SLOW = """
+import time
+
+def test_slow():
+    time.sleep(1)
+"""
+
 
 @pytest.mark.parametrize(("profile", "examples"), [("ci", 50), ("dev", 100), ("deep", 2000)])
 def test_profiles(profile: str, examples: int) -> None:
@@ -35,3 +42,15 @@ def test_the_option_wins(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("HYPOTHESIS_PROFILE", "ci")
     pytester.makepyfile(INNER.format(examples=2000))
     pytester.runpytest_subprocess("--hypothesis-profile=deep").assert_outcomes(passed=1)
+
+
+@pytest.mark.parametrize(("profile", "outcome"), [("ci", {"failed": 1}), ("deep", {"passed": 1})])
+def test_deep_lifts_the_time_limit(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    outcome: dict[str, int],
+) -> None:
+    monkeypatch.setenv("HYPOTHESIS_PROFILE", profile)
+    pytester.makepyfile(SLOW)
+    pytester.runpytest_subprocess("--timeout=0.5").assert_outcomes(**outcome)

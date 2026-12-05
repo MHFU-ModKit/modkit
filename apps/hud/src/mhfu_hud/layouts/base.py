@@ -9,14 +9,15 @@ draws the snapshot and the writer's status, and hands edits to the writer.
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
 
 import pygame
 
 from ..assets import AssetLibrary
 from ..calibration import Calibration
 from ..edits import Edit, WriterStatus
-from ..state import GameSnapshot
+from ..regions import Region, Regions
+from ..state import GameSnapshot, MonsterHUD
 from ..theme import Palette
 
 
@@ -52,13 +53,50 @@ class Layout:
     def __init__(self, assets: AssetLibrary, calib: Calibration) -> None:
         self.assets = assets
         self.calib = calib
+        self.regions = Regions()
+        """What the last render drew that a click or the driver can address."""
+
+    def mark(
+        self,
+        name: str,
+        rect: pygame.Rect,
+        role: str,
+        label: str,
+        *,
+        clickable: bool = False,
+        **state: Any,
+    ) -> Region:
+        """Registers a region of this frame (see `Regions.mark`)."""
+        return self.regions.mark(name, rect, role, label, clickable=clickable, **state)
+
+    def mark_monster(
+        self, panel: str, rect: pygame.Rect, role: str, monster: MonsterHUD, selected: bool
+    ) -> Region:
+        """A clickable region for `monster` (its slot is its key), as a roster row or a map
+        marker; `activate` finds the monster again by `slot`."""
+        return self.mark(
+            f"{panel}/monster.{monster.slot}",
+            rect,
+            role,
+            monster.name,
+            clickable=True,
+            slot=monster.slot,
+            selected=selected,
+            health=monster.health,
+            big=monster.big,
+        )
 
     def handle_key(self, key: int, snapshot: GameSnapshot) -> bool:
         """True when the key was taken."""
         return False
 
     def handle_click(self, canvas_pos: tuple[float, float], snapshot: GameSnapshot) -> bool:
-        """A left click in canvas coordinates; True when taken."""
+        """A left click in body coordinates: the clickable region under it, if any."""
+        region = self.regions.at(canvas_pos)
+        return region is not None and self.activate(region, snapshot)
+
+    def activate(self, region: Region, snapshot: GameSnapshot) -> bool:
+        """What a click on a clickable region does; True when taken."""
         return False
 
     def handle_motion(self, canvas_pos: tuple[float, float], snapshot: GameSnapshot) -> bool:

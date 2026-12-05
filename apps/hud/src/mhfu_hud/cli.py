@@ -55,7 +55,16 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
         metavar="DIR",
         help="attach, render every tab once to DIR/<tab>.png without a window, and exit",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--agent",
+        type=Path,
+        metavar="DIR",
+        help="show nothing: serve the window to `ui-driver` on session directory DIR",
+    )
+    args = parser.parse_args(argv)
+    if args.agent and (args.shot or args.fullscreen):
+        parser.error("--agent shows nothing: it takes no --shot or --fullscreen")
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -65,11 +74,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.shot:
         os.environ["SDL_VIDEODRIVER"] = "dummy"
 
+    import pygame  # with the modules below, after SDL_DEFAULTS is in the environment
+
+    from .agent import serve, start
     from .app import HUDApp
     from .calibration import Calibration
     from .reader import QUEST_MAP, MemoryReader
     from .writer import GameWriter
 
+    session = start(args.agent) if args.agent else None
     calib = Calibration()
     reader = MemoryReader(args.host, args.port, args.poll_hz, calib.section_map(QUEST_MAP))
     writer = None if args.read_only else GameWriter(reader)
@@ -78,8 +91,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         writer.start()
     try:
         app = HUDApp(reader, calib, writer=writer, assets=args.assets, fullscreen=args.fullscreen)
+        if session is not None:
+            return serve(app, session)
         if not args.shot:
-            app.run()
+            try:
+                app.run()
+            finally:
+                pygame.quit()
             return 0
         deadline = time.monotonic() + SHOT_TIMEOUT
         while reader.snapshot.poll_count < SHOT_POLLS:

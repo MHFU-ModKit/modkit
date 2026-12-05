@@ -168,6 +168,8 @@ class Node:
     parent: Node | None = None
     menu: QMenu | None = None
     children: list[Node] = field(default_factory=list)
+    control: bool = False
+    """Whether `is_control` says a user addresses it (and so it needs a name)."""
 
     @property
     def widget(self) -> QWidget | None:
@@ -236,6 +238,37 @@ def control_of(widget: QWidget) -> QWidget:
     return control
 
 
+def is_chrome(widget: QWidget) -> bool:
+    """Scroll bars, header sections and Qt's own (`qt_`) widgets: parts of a container."""
+    return isinstance(widget, CHROME) or widget.objectName().startswith(QT_NAME)
+
+
+def is_control(
+    widget: QWidget,
+    root: QWidget | None = None,
+    interactive: tuple[type, ...] = INTERACTIVE,
+) -> bool:
+    """Whether a user or a driver addresses `widget` by name: one of `interactive`, and no
+    chrome, no menu bar (its menus and actions carry the names), no tab bar of the docks of a
+    main window, no read-only text, no part of another control. With `root`, parts above it
+    are not looked at (a subtree's own audit)."""
+    if is_chrome(widget) or isinstance(widget, QMenuBar):
+        return False
+    if isinstance(widget, QTabBar):
+        return not isinstance(widget.parentWidget(), QMainWindow)
+    if not isinstance(widget, interactive):
+        return False
+    if isinstance(widget, QPlainTextEdit | QTextEdit) and widget.isReadOnly():
+        return False
+    stop = None if root is None else root.parentWidget()
+    parent = widget.parentWidget()
+    while parent is not None and parent is not stop:
+        if isinstance(parent, (*interactive, *CHROME)):
+            return False
+        parent = parent.parentWidget()
+    return True
+
+
 def role_of(widget: QWidget) -> str | None:
     """The driver role of a control or window, None for a plain container."""
     for kind, role in ROLES:
@@ -301,10 +334,12 @@ class Walk:
         refs: Refs,
         roles: RoleSource | None = None,
         items: ItemSource | None = None,
+        interactive: tuple[type, ...] = INTERACTIVE,
     ) -> None:
         self.refs = refs
         self.roles = roles
         self.items = items
+        self.interactive = interactive
         self.roots: list[Node] = []
         self.nodes: list[Node] = []
         # a rebuilt page's old widgets stay in findChildren until their deleteLater runs
@@ -340,6 +375,7 @@ class Walk:
             own_name(widget),
             path_of(widget),
             parent,
+            control=is_control(widget, None, self.interactive),
         )
         self.nodes.append(node)
         if parent is not None:
@@ -400,6 +436,8 @@ class Walk:
             "state": state_of(node),
             "geometry": geometry_of(node),
         }
+        if node.control:
+            out["control"] = True
         summary = self.summary(node)
         if summary is not None:
             out["items"] = summary
