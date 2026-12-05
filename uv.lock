@@ -1288,6 +1288,7 @@ dependencies = [
     { name = "pillow" },
     { name = "ppsspp-debug" },
     { name = "psutil" },
+    { name = "ui-driver" },
 ]
 
 [package.metadata]
@@ -1297,6 +1298,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=11" },
     { name = "ppsspp-debug", editable = "packages/ppsspp-debug" },
     { name = "psutil", specifier = ">=6" },
+    { name = "ui-driver", editable = "packages/ui-driver" },
 ]
 
 [[package]]

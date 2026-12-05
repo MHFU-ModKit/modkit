@@ -62,6 +62,7 @@ from mhfu.structs import (
 from mhfu_ai_script import brainfile, build
 from mhfu_ai_script import stick as brain_stick
 from ppsspp_debug import DebuggerError, Disconnected, Unsupported
+from ui_driver.outdir import outside_repos
 
 from mhfu_live import boot, clips, hits, moves, quests, route, survival, timecontrol
 from mhfu_live import framework as framework_status
@@ -1218,7 +1219,7 @@ def run_file(
         raise ValueError(
             "checkpoints need a directory the emulator and this process share: not docker"
         )
-    out = checkout.outside_repos(out)
+    out = outside_repos(out)
     runs = max(repeat, scenario.run.repeat)
     source = Path(path)
     results: list[Result] = []
