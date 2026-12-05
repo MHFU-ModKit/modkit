@@ -46,7 +46,7 @@ def test_inject_dry(game: Extracted, doc: Path, capsys: pytest.CaptureFixture[st
     assert run("map", "inject", str(doc), "--data", data, "--catch", "0", "--dry") == 0
     out = capsys.readouterr().out
     assert "st139: 2 op(s) in st139.json" in out and "st098: 1 op(s) in st098.json" in out
-    assert "sub 0: 1 runs" in out and "collision: 0 moved, 12 added" in out
+    assert "sub 0: 1 runs" in out and "collision: 0 moved, 0 retagged, 12 added" in out
     assert "textures: 1 runs" in out
     assert (
         run("map", "inject", str(doc / "map.toml"), "--stage", "98", "--data", data, "--dry") == 0
