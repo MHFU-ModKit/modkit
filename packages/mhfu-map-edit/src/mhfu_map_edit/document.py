@@ -125,6 +125,11 @@ class MapDocument:
     def path(self) -> Path | None:
         return None if self.directory is None else self.directory / MANIFEST
 
+    def suggested(self) -> Path:
+        """`<name, else the first area>/map.toml`."""
+        first = self.stages[0].label if self.stages else "map"
+        return Path(first if self.name == "untitled" else self.name) / MANIFEST
+
     # the stages
 
     def stage(self, number: int) -> StageEntry | None:
