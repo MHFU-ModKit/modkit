@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import json
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -214,7 +215,9 @@ def test_the_out_dir_guard_refuses_a_work_tree(tmp_path: Path, root: Path) -> No
     session = tmp_path / "s"
     session.mkdir()
     (session / "transcript.jsonl").write_text("", encoding="utf-8")
-    repository = Path(__file__).resolve().parent  # inside this checkout, which does not ignore it
+    repository = tmp_path / "repo"  # a work tree of its own: the image's mount is none
+    repository.mkdir()
+    subprocess.run(["git", "init", "-q", str(repository)], check=True)
     with pytest.raises(ValueError, match="git work tree"):
         report.report(session, make_task(Success(command="true")), repository / "out", root=root)
     assert not (repository / "out").exists()
