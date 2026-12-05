@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from mhfu import checkout, codec, inject
 from mhfu.scenario import model
+from mhfu_ai_script import brainfile
 from mhfu_live import stick
 from mhfu_live.scenario import cache, run
 
@@ -117,6 +118,7 @@ def ports(root, tmp_path, monkeypatch):
         raw="",
         manifest=manifest,
         facts=inject.PortFacts("zin", "zin.bin", 75, [77], moves=True),
+        brain=False,
     )
 
     def fake_run_inject(path, built):
@@ -125,6 +127,8 @@ def ports(root, tmp_path, monkeypatch):
         (built / "mods/lib/zin_moves.lua").write_text("return {}")
         report = state.raw or json.dumps(codec.encode(state.facts, defaults=True))
         (built / run.PORT_REPORT).write_text(report)
+        if state.brain:
+            brainfile.save(brainfile.new(75, "zin"), built / run.PORT_BRAIN)
 
     monkeypatch.setattr(run, "_run_inject", fake_run_inject)
     return state
@@ -147,6 +151,37 @@ def test_port_assets_come_without_a_rider_or_bridge(root, tmp_path, ports):
     tree = run.stage(model.loads(text), root, tmp_path / "work")
     assert tree["inject/zin.bin"] == b"pac" and "mods/lib/mhfu_port.lua" in tree
     assert not {"mods/zin_rig.lua", "mods/cli_bridge.lua"} & set(tree)
+
+
+@pytest.fixture
+def shipped(monkeypatch):
+    """`_ship_brain` with no game data: records each brain file, answers its overlay."""
+    paths = []
+
+    def fake_ship_brain(path, stick_root):
+        paths.append(path)
+        return brainfile.load(path).overlay
+
+    monkeypatch.setattr(run, "_ship_brain", fake_ship_brain)
+    return paths
+
+
+def test_a_riding_port_brings_its_spliced_brain(root, tmp_path, ports, shipped):
+    ports.brain = True
+    run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
+    run.stage(scenario(), root, tmp_path / "work", port=ports.manifest)
+    assert [path.name for path in shipped] == [run.PORT_BRAIN] * 2
+    assets = SCENARIO.replace("[build]", '[build]\nport_assets = ["ports/zin.toml"]')
+    run.stage(model.loads(assets), root, tmp_path / "work")
+    assert len(shipped) == 2
+
+
+def test_two_brains_of_one_overlay_are_refused(root, tmp_path, ports, shipped):
+    ports.brain = True
+    brainfile.save(brainfile.new(75), root / "em75.toml")
+    text = PORT_BUILD.replace("[build]", '[build]\nbrains = ["em75.toml"]')
+    with pytest.raises(run.RunError, match="em75 has"):
+        run.stage(model.loads(text), root, tmp_path / "work")
 
 
 def test_a_port_without_moves_rides_brainless(root, tmp_path, ports):
@@ -203,6 +238,19 @@ def test_inject_port_failure_names_the_manifest(tmp_path, monkeypatch):
     )
     with pytest.raises(run.RunError, match="no game data"):
         run._run_inject(tmp_path / "p.toml", tmp_path)
+
+
+def test_inject_writes_the_brain_beside_the_report(tmp_path, monkeypatch):
+    commands = []
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    run._run_inject(tmp_path / "p.toml", tmp_path)
+    command = commands[0]
+    assert command[command.index("--brain") + 1] == str(tmp_path / run.PORT_BRAIN)
 
 
 def test_install_of_a_stage_is_idempotent(root, tmp_path):
