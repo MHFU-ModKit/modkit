@@ -19,55 +19,21 @@ import mhfu_hud
 import pygame
 import pytest
 from mhfu_hud import testing
-from mhfu_hud.agent import SERVED, Driven, FramePump, key_event
+from mhfu_hud.agent import SERVED, FramePump, key_event
 from mhfu_hud.app import HUDApp
 from mhfu_hud.calibration import Calibration
 from mhfu_hud.cli import parse
 from mhfu_hud.edits import Edit, Kind
 from mhfu_hud.reader import QUEST_MAP, MemoryReader
 from mhfu_hud.state import Context
-from mhfu_hud.testing import E
+from mhfu_hud.testing import E, drive
 from mhfu_hud.writer import GameWriter
 from ui_driver.client import Client
 from ui_driver.outline import outline, walk
 from ui_driver.protocol import PROTOCOL, DriverError
 from ui_driver.server import Gone
-from ui_driver.transport import Session
 
 TASK = Path(mhfu_hud.__file__).parents[2] / "tasks" / "hud_stage_edit.toml"
-LIMIT = 30.0
-"""Seconds before a test's loop is ended for it."""
-
-
-def drive(app: HUDApp, script: Callable[[Client], Any], root: Path) -> Any:
-    """`script(client)` against `app`, whose loop runs here until the script ends."""
-    session = Session(root / "session")
-    session.root.mkdir()
-    driven = Driven(app, session)
-    done: dict[str, Any] = {}
-
-    def run_script() -> None:
-        try:
-            done["result"] = script(Client(driven.handle))
-        except BaseException as error:  # re-raised on the test's thread
-            done["error"] = error
-        finally:
-            app.running = False
-
-    thread = threading.Thread(target=run_script, name="driver-script")
-    watchdog = threading.Timer(LIMIT, lambda: setattr(app, "running", False))
-    watchdog.start()
-    app.running = True
-    thread.start()
-    try:
-        driven.run()
-    finally:
-        watchdog.cancel()
-        thread.join(5.0)
-    if "error" in done:
-        raise done["error"]
-    assert "result" in done, "the loop was ended by the time limit"
-    return done["result"]
 
 
 def paths(nodes: list[dict]) -> list[str]:
