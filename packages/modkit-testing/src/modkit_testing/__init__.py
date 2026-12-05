@@ -10,17 +10,31 @@ from hypothesis import settings
 
 PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
 DEFAULT_PROFILE = "dev"
+DEEP_PROFILE = "deep"
 
-# ci: few examples and no database; dev: local runs; deep: before a release
+# ci: few examples and no database; dev: local runs; deep: before a release, no time limits
 settings.register_profile("ci", max_examples=50, deadline=500, database=None)
 settings.register_profile("dev", max_examples=100, deadline=500)
-settings.register_profile("deep", max_examples=2000, deadline=None)
+settings.register_profile(DEEP_PROFILE, max_examples=2000, deadline=None)
+
+
+def _profile(config: pytest.Config) -> str:
+    return config.getoption("hypothesis_profile", None) or os.environ.get(
+        PROFILE_VARIABLE, DEFAULT_PROFILE
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
     """Loads the profile HYPOTHESIS_PROFILE names, unless `--hypothesis-profile` gave one."""
     if config.getoption("hypothesis_profile", None) is None:
-        settings.load_profile(os.environ.get(PROFILE_VARIABLE, DEFAULT_PROFILE))
+        settings.load_profile(_profile(config))
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Under the deep profile no test has pytest-timeout's per-test limit."""
+    if _profile(config) == DEEP_PROFILE:
+        for item in items:
+            item.add_marker(pytest.mark.timeout(0), append=False)
 
 
 def _game_data(var: str) -> Path:

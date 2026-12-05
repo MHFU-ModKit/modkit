@@ -5,7 +5,7 @@
 from collections.abc import Callable
 
 import pytest
-from hypothesis import find, given
+from hypothesis import find, given, settings
 from hypothesis import strategies as st
 from modkit_testing.mutations import byte_mutations
 
@@ -32,7 +32,12 @@ def _one_bit(out: bytes) -> bool:
     ids=["cut", "grow", "flip", "boundary_word", "size_word", "unaligned"],
 )
 def test_reaches(edit: Callable[[bytes], bool]) -> None:
-    find(byte_mutations(DATA), edit)
+    # a search, so it must not depend on the seed
+    find(
+        byte_mutations(DATA),
+        edit,
+        settings=settings(max_examples=2000, derandomize=True, database=None),
+    )
 
 
 @given(st.binary(max_size=40), st.data())
