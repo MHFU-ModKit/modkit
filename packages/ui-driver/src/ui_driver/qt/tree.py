@@ -530,6 +530,13 @@ def menu_items(node: Node) -> list[Item]:
     return out
 
 
+def title_of(window: QWidget) -> str:
+    """A window's title as shown: Qt's platform window has the `[*]` placeholder resolved (a
+    star while modified); one never shown has no platform window yet."""
+    handle = window.windowHandle()
+    return handle.title() if handle is not None else window.windowTitle()
+
+
 def text_of(node: Node) -> str | None:
     """What a user reads on the control."""
     obj = node.obj
@@ -552,7 +559,7 @@ def text_of(node: Node) -> str | None:
     elif isinstance(obj, QTextEdit | QPlainTextEdit):
         text = obj.toPlainText()
     elif isinstance(obj, QDockWidget) or (isinstance(obj, QWidget) and obj.isWindow()):
-        text = obj.windowTitle()
+        text = title_of(obj)
     return plain(text) or None
 
 

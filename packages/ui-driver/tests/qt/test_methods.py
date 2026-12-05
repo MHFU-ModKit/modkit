@@ -47,6 +47,13 @@ def test_an_outline_line_starts_with_its_target(driver: LocalDriver, everything:
         assert named[0]["ref"] == node["ref"], row
 
 
+def test_a_window_reads_as_its_title_shows(driver: LocalDriver, plain: Plain) -> None:
+    plain.window.setWindowTitle("a.toml[*] - Plain")
+    assert driver.call("tree", depth=0).result[0]["text"] == "a.toml - Plain"
+    plain.window.setWindowModified(True)
+    assert driver.call("tree", depth=0).result[0]["text"] == "a.toml* - Plain"
+
+
 def test_tree_all_and_root(driver: LocalDriver) -> None:
     everything = {node["path"] for node in walk(driver.call("tree", all=True).result)}
     assert {
