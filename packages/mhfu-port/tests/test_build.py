@@ -201,6 +201,15 @@ def test_cli(data, tmp_path):
     )
 
 
+def test_inject_writes_the_brain_splice_writes(data, tmp_path):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    toml = PORTS / "brute_tigrex.toml"
+    args = ["--dir", str(tmp_path), "--lib", str(tmp_path / "lib"), *games]
+    assert main(["inject", str(toml), *args, "--brain", str(tmp_path / "inject.toml")]) == 0
+    assert main(["splice", str(toml), "-o", str(tmp_path / "splice.toml"), *games]) == 0
+    assert (tmp_path / "inject.toml").read_text() == (tmp_path / "splice.toml").read_text()
+
+
 def test_inject_reports_the_manifests_facts(data, tmp_path):
     toml = PORTS / "brute_tigrex.toml"
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
