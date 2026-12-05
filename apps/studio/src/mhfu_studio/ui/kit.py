@@ -44,8 +44,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMainWindow,
-    QMenuBar,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -61,8 +59,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from ui_driver.qt.tree import CHROME
 from ui_driver.qt.tree import INTERACTIVE as QT_CONTROLS
+from ui_driver.qt.tree import is_control
 from ui_driver.qt.tree import path_of as driver_path
 
 from mhfu_studio.ui import theme
@@ -1040,28 +1038,14 @@ def accessible_name(widget: QWidget) -> str:
     return "" if iface is None else iface.text(QAccessible.Text.Name).strip()
 
 
-def _is_control(widget: QWidget, root: QWidget) -> bool:
-    """Interactive, and not a part of another control or a piece of Qt's own chrome."""
-    if _is_chrome(widget) or isinstance(widget, QMenuBar):
-        return False  # a menu bar's menus and actions carry the names
-    if isinstance(widget, QTabBar):
-        return not isinstance(widget.parentWidget(), QMainWindow)  # a dock's tab bar is Qt's
-    if not isinstance(widget, INTERACTIVE):
-        return False
-    if isinstance(widget, QPlainTextEdit | QTextEdit) and widget.isReadOnly():
-        return False  # text to read
-    parent = widget.parentWidget()
-    while parent is not None and parent is not root.parentWidget():
-        if isinstance(parent, (*INTERACTIVE, *CHROME)):
-            return False
-        parent = parent.parentWidget()
-    return True
-
-
 def controls(root: QWidget) -> list[QWidget]:
     """The controls under `root` (itself included): the ones a person or a driver addresses."""
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # a rebuilt page's old one
-    return [child for child in [root, *root.findChildren(QWidget)] if _is_control(child, root)]
+    return [
+        child
+        for child in [root, *root.findChildren(QWidget)]
+        if is_control(child, root, INTERACTIVE)
+    ]
 
 
 def audit(root: QWidget) -> list[Gap]:
@@ -1087,8 +1071,3 @@ def audit(root: QWidget) -> list[Gap]:
 def orphans() -> list[QWidget]:
     """Controls nothing owns: top-level widgets that are controls, which only Python holds."""
     return [top for top in QApplication.topLevelWidgets() if isinstance(top, INTERACTIVE)]
-
-
-def _is_chrome(widget: QWidget) -> bool:
-    """Scroll bars, header sections and the like: parts of a container, not controls."""
-    return isinstance(widget, CHROME) or widget.objectName().startswith("qt_")
