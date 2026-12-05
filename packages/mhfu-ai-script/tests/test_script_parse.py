@@ -3,6 +3,7 @@
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ import pytest
 from mhfu.cli import main
 from mhfu_ai_script import asm, check, cli, edit, ir, lift, source
 from mhfu_ai_script.opcodes import BLOCKS, BY_NAME, CLOSE
-from mhfu_ai_script.parse import ParseError, parse
+from mhfu_ai_script.parse import ParseError, nodes, parse
 from mhfu_ai_script.testing import PROGRAM_BASE as BASE
 from mhfu_ai_script.testing import native as native_program
 
@@ -680,3 +681,21 @@ def test_cli_game(game, tmp_path, capsys):
         and [index for index in range(len(was)) if got[index] != was[index]] != []
     )
     assert main(["script", "75", "--check", edited, "--row", "76", "--data", data]) == 1
+
+
+def test_threads_parse_alone():
+    def arm(word: str, level: int) -> str:
+        return f"{'  ' * level}{word}\n{'  ' * (level + 1)}enter 2 1 0"
+
+    depth = range(12)
+    text = "\n".join(
+        [arm("if_mode2", level) for level in depth]
+        + [arm("else", level) for level in reversed(depth)]
+    )
+    alone = nodes(text)
+
+    def parses(_: int) -> bool:
+        return all(nodes(text) == alone for _ in range(40))
+
+    with ThreadPoolExecutor(8) as pool:
+        assert all(pool.map(parses, range(8)))

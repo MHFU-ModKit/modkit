@@ -18,10 +18,10 @@ word and where it sits, resolved through the opcode table.
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from functools import cache
 
 from lark import Lark, Token, Transformer
 from lark.exceptions import UnexpectedInput, UnexpectedToken
@@ -137,9 +137,15 @@ class _Lines(Transformer[Token, list[_Line]]):
         return children
 
 
-@cache
+_THREAD = threading.local()
+
+
 def _lark() -> Lark:
-    return Lark(_GRAMMAR, parser="lalr", postlex=_Indent(), transformer=_Lines())
+    """This thread's parser: its `_Indent` holds the indent stack of the text being parsed."""
+    lark: Lark | None = getattr(_THREAD, "lark", None)
+    if lark is None:
+        lark = _THREAD.lark = Lark(_GRAMMAR, parser="lalr", postlex=_Indent(), transformer=_Lines())
+    return lark
 
 
 def _lines(text: str) -> list[_Line]:
