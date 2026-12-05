@@ -123,20 +123,51 @@ def ask_picture(parent: QWidget, title: str) -> Path | None:
     return _chosen(file_box(parent, "choose_picture", title, name_filter="PNG images (*.png)"))
 
 
-def ask_save_as(parent: QWidget, workspace: Workspace) -> Path | None:
+def save_start(workspace: Workspace) -> Path:
+    """Where Save As starts: the document's file, else what it suggests in the documents folder
+    under the workspace's name (never the working directory, a source checkout)."""
     doc = workspace.document
-    start = str(doc.path if doc is not None and doc.path is not None else Path.cwd())
-    return _chosen(
-        file_box(
-            parent,
-            "save_document",
-            f"Save {doc_name(workspace)} as",
-            start,
-            name_filter=filters([workspace]),
-            mode=QFileDialog.FileMode.AnyFile,
-            save=True,
+    if doc is not None and doc.path is not None:
+        return doc.path
+    root = places.path(places.DOCUMENTS) / workspace.name
+    return root / doc.suggested() if doc is not None else root
+
+
+def _make_folder(folder: Path) -> list[Path]:
+    """`folder` and the parents it needed (Qt starts only in a folder); those this call made."""
+    made = [parent for parent in (folder, *folder.parents) if not parent.exists()]
+    folder.mkdir(parents=True, exist_ok=True)
+    return made
+
+
+def _drop_if_empty(made: list[Path], chosen: Path | None) -> None:
+    """The folders `_make_folder` made, innermost first, as far as they are still empty and the
+    chosen file is not under them."""
+    for folder in made:
+        keep = chosen is not None and chosen.is_relative_to(folder)
+        if not keep and folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+
+
+def ask_save_as(parent: QWidget, workspace: Workspace) -> Path | None:
+    start = save_start(workspace)
+    made = _make_folder(start.parent)
+    chosen = None
+    try:
+        chosen = _chosen(
+            file_box(
+                parent,
+                "save_document",
+                f"Save {doc_name(workspace)} as",
+                str(start),
+                name_filter=filters([workspace]),
+                mode=QFileDialog.FileMode.AnyFile,
+                save=True,
+            )
         )
-    )
+        return chosen
+    finally:
+        _drop_if_empty(made, chosen)
 
 
 def text_box(

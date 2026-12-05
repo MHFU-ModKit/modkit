@@ -84,6 +84,9 @@ class FakeDocument:
     def edit(self, item: str) -> None:
         self.history.edit(lambda items: items.append(item))
 
+    def suggested(self) -> Path:
+        return Path("fake.toml")
+
     def save(self, path: Path | None = None) -> Path:
         where = path or self.path
         if where is None:
