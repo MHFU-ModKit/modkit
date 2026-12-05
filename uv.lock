@@ -2796,6 +2796,9 @@ wheels = [
 name = "ui-driver"
 version = "0.1.0"
 source = { editable = "packages/ui-driver" }
+dependencies = [
+    { name = "simpleeval" },
+]
 
 [package.optional-dependencies]
 qt = [
@@ -2803,7 +2806,10 @@ qt = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pyside6-essentials", marker = "extra == 'qt'", specifier = ">=6.11" }]
+requires-dist = [
+    { name = "pyside6-essentials", marker = "extra == 'qt'", specifier = ">=6.11" },
+    { name = "simpleeval", specifier = ">=1.0.8" },
+]
 provides-extras = ["qt"]
 
 [[package]]

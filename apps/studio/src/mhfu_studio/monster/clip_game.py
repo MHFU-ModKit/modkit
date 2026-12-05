@@ -39,10 +39,7 @@ class Held:
 @contextmanager
 def attached(timeout: float = 3.0) -> Iterator[Session]:
     """The running game: `$MHFU_LANE`'s PPSSPP, else the one on this machine."""
-    lane = inject.lane()
-    session = Session.attach(
-        None if lane is None else lane.port, timeout=timeout, wait_for_game=False
-    )
+    session = Session.attach(inject.debugger_port(), timeout=timeout, wait_for_game=False)
     try:
         yield session
     finally:

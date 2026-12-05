@@ -1,0 +1,65 @@
+schema = 1
+name = "author_port"
+app = "studio"
+goal = "In the open port (zinogre), name clip 7 swipe_left, make an own move from that clip, add a rule that plays the move when combat starts, and save the port."
+needs = ["mhfu_data", "mhp3rd_data"]
+budget = { actions = 40, minutes = 20 }
+
+[start]
+args = ["{session}/ports/zinogre.toml"]
+copy = [{ source = "ports/zinogre.toml", target = "ports/zinogre.toml" }]
+
+[[success]]
+schema = "port-manifest"
+file = "{session}/ports/zinogre.toml"
+
+[[success]]
+file = "{session}/ports/zinogre.toml"
+holds = "doc['moves']['swipe_left']['clip'] == 'swipe_left' and any([block.get('kind') == 'on_combat_entered' and 'swipe_left' in block.get('play', []) for block in doc['behaviour']['blocks'].values()])"
+
+[[success]]
+command = "studio port check {session}/ports/zinogre.toml"
+
+[[step]]
+method = "select"
+params = { target = "studio/monster/Clips/clips_table", item = "7" }
+
+[[step]]
+method = "type"
+params = { target = "studio/monster/Clips/clip_name", text = "swipe_left", replace = true, submit = true }
+
+[[step]]
+method = "key"
+params = { keys = "Return" }
+
+[[step]]
+method = "select"
+params = { target = "studio/monster/Clips/clips_table", item = "7" }
+
+[[step]]
+method = "click"
+params = { target = "studio/monster/Clips/new_move" }
+
+[[step]]
+method = "click"
+params = { target = "studio/monster/Moves/behaviour" }
+
+[[step]]
+method = "select"
+params = { target = "studio/monster/Behaviour/triggers", item = 3 }
+
+[[step]]
+method = "click"
+params = { target = "studio/monster/Behaviour/add_rule" }
+
+[[step]]
+method = "click"
+params = { target = "studio/monster/Behaviour/canvas", item = "open:b7" }
+
+[[step]]
+method = "key"
+params = { target = { within = "studio/monster/Behaviour", role = "choice" }, keys = "End" }
+
+[[step]]
+method = "click"
+params = { target = "studio/menu_file/save" }

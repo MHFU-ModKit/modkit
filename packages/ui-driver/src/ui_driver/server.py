@@ -236,7 +236,8 @@ class Dispatcher:
 
     def wait(self, params: Mapping[str, Any]) -> dict[str, Any]:
         """`for`: "idle", "change" (any event since the call) or a node state
-        (`{"target": ..., "state": {...}}`); `timeout` when it does not come."""
+        (`{"target": ..., "state": {...}}`); `timeout` when it does not come. The reply's `events`
+        are those of the wait: a job that fails while it waits shows there."""
         timeout = number(params, "timeout", TIMEOUT)
         condition = params.get("for", "idle")
         backend = self.backend
@@ -246,7 +247,7 @@ class Dispatcher:
             idle = self.settle(mark, timeout)
             if not idle["ok"]:
                 raise DriverError("timeout", f"not idle after {timeout:g} s", idle)
-            return {"idle": idle}
+            return {"idle": idle, "events": self.pump.run(lambda: backend.events(mark), timeout)}
         start = self.clock()
         if condition == "change":
             check: Callable[[], bool] = lambda: _changed(backend.events(mark))  # noqa: E731
