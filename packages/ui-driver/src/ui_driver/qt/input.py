@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import shiboken6
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QAction, QContextMenuEvent, QKeySequence, QWheelEvent
 from PySide6.QtTest import QTest
@@ -281,6 +282,12 @@ def trigger(menu: QMenu, action: QAction, modifiers: Any) -> Step:
 # ---- combos ------------------------------------------------------------------------------ #
 
 
+def replaced(widget: QWidget) -> bool:
+    """Whether the app deleted `widget` since the step before: its own pick or click may rebuild
+    the control, and a step on a gone control has nothing left to do."""
+    return not shiboken6.isValid(widget)
+
+
 def choose(combo: QComboBox, row: int) -> list[Step]:
     """Opens the list, moves onto the row and clicks it. The move goes far from the opening
     click first: Qt ignores a release near it for a double-click interval."""
@@ -289,6 +296,8 @@ def choose(combo: QComboBox, row: int) -> list[Step]:
         QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
 
     def pick() -> bool | None:
+        if replaced(combo):
+            return None
         view = combo.view()
         if not view.isVisible():
             return False
@@ -309,6 +318,8 @@ def choose(combo: QComboBox, row: int) -> list[Step]:
         return None
 
     def closed() -> bool | None:
+        if replaced(combo):
+            return None
         if combo.view().isVisible():  # the click was eaten: the keyboard, as a user would
             QTest.keyClick(combo.view(), Qt.Key.Key_Escape)
             combo.setFocus()
