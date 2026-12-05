@@ -108,10 +108,14 @@ class Ticking:
 
     now: float = 0.0
     gone: bool = False
+    answer_seconds: float = 0.0
+    """How long the UI thread takes to answer a call; a shorter limit times out, as `GuiPump`."""
 
     def run(self, call: Callable[[], Any], timeout: float) -> Any:
         if self.gone:
             raise Gone
+        if timeout < self.answer_seconds:
+            raise DriverError("timeout", f"the app did not answer in {timeout:g} s")
         return call()
 
     def pause(self, seconds: float) -> None:

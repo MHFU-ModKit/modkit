@@ -54,7 +54,12 @@ def _method(about: str, *params: str, action: bool = False) -> Method:
 METHODS: Final[Mapping[str, Method]] = {
     "hello": _method("the handshake: app, version, platform, methods", "protocol"),
     "state": _method("workspace, document, status message, hint, next steps, busy"),
-    "tree": _method("the controls on screen (hidden ones too with all)", "root", "depth", "all"),
+    "tree": _method(
+        "the nodes on screen (hidden ones too with all); `control` marks what needs a name",
+        "root",
+        "depth",
+        "all",
+    ),
     "find": _method(
         "controls whose text or name holds `text`", "text", "role", "name", "within", "all"
     ),

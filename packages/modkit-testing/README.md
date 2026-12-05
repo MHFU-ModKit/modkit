@@ -23,7 +23,8 @@ Each variable names the `data_files` directory `mhp-formats extract` writes. Bot
 session-scoped; an unset variable skips the test, one that names no directory fails it.
 
 It registers three hypothesis profiles and loads the one `HYPOTHESIS_PROFILE` names, `dev` by
-default: `ci` (50 examples, no example database), `dev` (100) and `deep` (2000, no deadline).
+default: `ci` (50 examples, no example database), `dev` (100) and `deep` (2000, no deadline and
+no per-test time limit).
 
 `modkit_testing.mutations.byte_mutations(data)` is a hypothesis strategy that edits a valid
 file's bytes (a bit flip, a cut, an extension, a word overwritten), for a reader's

@@ -52,6 +52,7 @@ class VillageLayout(Layout):
 
     def render(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         full = pygame.Rect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)
+        self.regions.clear()
         self.blit_cover(surface, self.assets.background("village"), full)
         self.dim(surface, full, 96)
         widgets.text(surface, "POKKE VILLAGE", (16, 8), size=14, color=Palette.ACCENT, bold=True)
@@ -59,6 +60,9 @@ class VillageLayout(Layout):
         panels.draw_vitals(surface, (12, 28, 300, 86), snapshot.player)
         self._time_panel(surface, (748, 28, 200, 86))
         self._info_panel(surface, (12, 392, 320, 140), snapshot)
+        for name, rect in (("vitals", (12, 28, 300, 86)), ("hunter", (12, 392, 320, 140))):
+            self.mark(f"{name}/panel", pygame.Rect(rect), "panel", name.upper())
+        self.mark("raw/panel", pygame.Rect(344, 476, 604, 56), "panel", "RAW")
         panels.draw_raw_strip(surface, (344, 476, 604, 56), snapshot)
         if self.calib_mode:
             self._calib_hint(surface)
@@ -73,6 +77,12 @@ class VillageLayout(Layout):
         pygame.draw.circle(glow, (96, 184, 236, 70), (30, 30), 26)
         surface.blit(glow, (center_x - 30, center_y - 30))
         widgets.marker(surface, (center_x, center_y), heading, Palette.PLAYER, radius=12)
+        self.mark(
+            "map/player",
+            pygame.Rect(center_x - 12, center_y - 12, 24, 24),
+            "marker",
+            "player",
+        )
         widgets.text(
             surface,
             "YOU",
