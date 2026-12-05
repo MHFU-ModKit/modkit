@@ -225,6 +225,9 @@ GAME_DATA = {key: os.environ[key] for key in ("MHFU_DATA", "MHP3RD_DATA") if key
 """The extractions as the session had them: the autouse `_no_game_data` hides them from the
 tests, a deep hunt wants them."""
 STUDIO = Path(sys.executable).with_name("studio")
+HUNT_MINUTES = float(os.environ.get("MHFU_HUNT_MINUTES", "30"))
+DEEP_TIMEOUT = HUNT_MINUTES * 60 + 900
+"""Seconds the hunt gets: its minutes, and slack for the round in progress."""
 
 
 @contextmanager
@@ -248,10 +251,10 @@ def studio_process(workspace: str, document: Path) -> Iterator[Client]:
         shutil.rmtree(root, ignore_errors=True)
 
 
+@pytest.mark.timeout(DEEP_TIMEOUT)
 @pytest.mark.skipif(not DEEP, reason="MHFU_HUNT=deep runs the long hunt")
 def test_the_deep_hunt(tmp_path: Path, ports: Path) -> None:
     """Minutes of hunting on the served studio: found sequences land in `MHFU_HUNT_OUT`."""
-    minutes = float(os.environ.get("MHFU_HUNT_MINUTES", "30"))
     out = Path(os.environ["MHFU_HUNT_OUT"])
     (Path.home() / ".cache" / "modkit" / "agent").mkdir(parents=True, exist_ok=True)
     document = tmp_path / "zinogre.toml"
@@ -260,5 +263,7 @@ def test_the_deep_hunt(tmp_path: Path, ports: Path) -> None:
         Profile(**{**vars(PROFILE), "strict": True, "reset": ("--workspace", name, str(document))})
         for name in WORKSPACES
     ]
-    written = hunt_until(lambda: studio_process("monster", document), profiles, minutes * 60, out)
+    written = hunt_until(
+        lambda: studio_process("monster", document), profiles, HUNT_MINUTES * 60, out
+    )
     assert written == [], f"{len(written)} bugs found; see {out}"
