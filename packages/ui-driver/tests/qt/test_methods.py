@@ -90,6 +90,17 @@ def test_items(driver: LocalDriver) -> None:
     assert [row["text"] for row in canvas["rows"]] == ["left", "right"]
 
 
+def test_a_menu_lists_its_entries(driver: LocalDriver, plain: Plain) -> None:
+    rows = driver.call("items", target="plain/menu_file").result["rows"]
+    assert [(row["text"], row["target"]) for row in rows] == [
+        ("Save", "plain/menu_file/save"),
+        ("Recent", "plain/menu_file/menu_recent"),
+    ]
+    first = driver.call("items", target=rows[1]["target"]).result["rows"][0]
+    driver.call("click", target=first["target"])
+    assert plain.window.log == ["recent first"]
+
+
 def test_click(driver: LocalDriver, plain: Plain) -> None:
     reply = driver.call("click", target="plain/panel/apply")
     assert plain.window.log == ["apply"]

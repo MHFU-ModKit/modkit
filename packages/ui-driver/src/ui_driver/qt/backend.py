@@ -360,7 +360,8 @@ class QtBackend:
         return out
 
     def items(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        """A view's rows, a combo's entries, a tab bar's tabs or a canvas's items."""
+        """A view's rows, a combo's entries, a tab bar's tabs, a menu's entries or a canvas's
+        items."""
         walk = self.walk()
         node = resolve(walk, params.get("target"))
         found = walk.items_of(node)
