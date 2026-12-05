@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import qCritical, qWarning
 from PySide6.QtGui import QImage, QKeySequence
+from PySide6.QtWidgets import QDialog
 from ui_driver.outline import outline, walk
 from ui_driver.protocol import PROTOCOL, DriverError
 from ui_driver.qt.local import LocalDriver, ModalOpened
@@ -252,6 +253,15 @@ def test_a_modal_is_rejected_and_said(driver: LocalDriver, plain: Plain) -> None
     with pytest.raises(ModalOpened) as opened:
         driver.call("click", target="plain/panel/ask")
     assert opened.value.title in ("Sure?", "Apply it?") and plain.window.answers == ["no"]
+
+
+def test_a_modal_is_said_by_its_title_as_shown(driver: LocalDriver, plain: Plain) -> None:
+    dialog = QDialog(plain.window)
+    dialog.setWindowTitle("a.toml[*]")
+    plain.window.apply.clicked.connect(dialog.open)
+    with pytest.raises(ModalOpened) as opened:
+        driver.call("click", target="plain/panel/apply")
+    assert opened.value.title == "a.toml"
 
 
 def test_a_widget_pending_deletion_is_gone(driver: LocalDriver, plain: Plain) -> None:
