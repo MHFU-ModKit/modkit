@@ -32,14 +32,14 @@ def test_corpus_round_trips_byte_identical(name, load, dumps):
     assert dumps(load(CORPUS / name)) == (CORPUS / name).read_text(encoding="utf-8")
 
 
-def test_versions_start_at_one():
-    assert (SCORECARD_VERSION, JUDGEMENT_VERSION, OWNER_RATING_VERSION) == (1, 1, 1)
+def test_the_versions():
+    assert (SCORECARD_VERSION, JUDGEMENT_VERSION, OWNER_RATING_VERSION) == (2, 1, 1)
 
 
 def test_another_version_is_refused():
     text = (CORPUS / "scorecard.json").read_text(encoding="utf-8")
-    with pytest.raises(RatingError, match="version 2: this reader knows 1"):
-        scorecard_from_text(text.replace('"version": 1\n', '"version": 2\n'))
+    with pytest.raises(RatingError, match="version 3: this reader knows 2"):
+        scorecard_from_text(text.replace('"version": 2\n', '"version": 3\n'))
 
 
 def test_problems_name_the_path_of_every_misfit():

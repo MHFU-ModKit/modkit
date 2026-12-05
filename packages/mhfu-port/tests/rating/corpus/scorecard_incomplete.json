@@ -14,7 +14,8 @@
     "modkit": "0123456789ab",
     "prx_sha256": "",
     "emulator": "",
-    "save_sha256": ""
+    "save_sha256": "",
+    "scenario_sha256": {}
   },
   "rubric": {
     "version": 1,
@@ -446,5 +447,5 @@
   "regressions": [],
   "against": null,
   "artifacts": [],
-  "version": 1
+  "version": 2
 }
