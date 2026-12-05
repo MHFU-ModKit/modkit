@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 from typing import Final
 
@@ -64,26 +63,3 @@ def ports() -> Path:
 def brains() -> Path:
     """The brain files' folder."""
     return path("brains")
-
-
-def outside_repos(out: Path) -> Path:
-    """`out` made, refused when it lies in a git work tree that does not ignore it, so no
-    screenshot or state lands in a repository by accident."""
-    out = out.expanduser().resolve()
-    anchor = next(parent for parent in [out, *out.parents] if parent.is_dir())
-    inside = subprocess.run(
-        ["git", "-C", str(anchor), "rev-parse", "--is-inside-work-tree"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if inside.returncode == 0 and inside.stdout.strip() == "true":
-        ignored = subprocess.run(
-            ["git", "-C", str(anchor), "check-ignore", "-q", str(out / "result.json")],
-            capture_output=True,
-            check=False,
-        )
-        if ignored.returncode != 0:
-            raise ValueError(f"{out} is inside a git work tree that does not ignore it")
-    out.mkdir(parents=True, exist_ok=True)
-    return out
