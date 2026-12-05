@@ -12,7 +12,9 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 from mhfu import addresses
@@ -20,12 +22,19 @@ from mhfu.memory import Live
 from mhfu.structs import Entity, Screen
 from ppsspp_debug import Client
 from ppsspp_debug.testing import FakePPSSPP, ThreadedFake
+from ui_driver.client import Client as DriverClient
+from ui_driver.transport import Session
+
+from mhfu_hud.agent import Driven
+from mhfu_hud.app import HUDApp
 
 BASE = addresses.RAM.start + 0x80_0000  # user memory, as the mhfu live tests use
 SIZE = 0x180_0000
 MON = BASE + 0x90_0000
 TIGREX, POPO = 0x4B, 0x46
 E = addresses.ENTITY
+LIMIT = 30.0
+"""Seconds before a driven loop is ended."""
 
 
 class Quest(FakePPSSPP):
@@ -95,6 +104,39 @@ def tigrex_size(port: int) -> float:
         return Entity(Live(client), MON).render_scale[0]
     finally:
         client.close()
+
+
+def drive(
+    app: HUDApp, script: Callable[[DriverClient], Any], root: Path, limit: float = LIMIT
+) -> Any:
+    """`script(client)` against `app`, whose loop runs here until the script ends."""
+    session = Session(root / "session")
+    session.root.mkdir()
+    driven = Driven(app, session)
+    done: dict[str, Any] = {}
+
+    def run_script() -> None:
+        try:
+            done["result"] = script(DriverClient(driven.handle))
+        except BaseException as error:  # re-raised on the caller's thread
+            done["error"] = error
+        finally:
+            app.running = False
+
+    thread = threading.Thread(target=run_script, name="driver-script")
+    watchdog = threading.Timer(limit, lambda: setattr(app, "running", False))
+    watchdog.start()
+    app.running = True
+    thread.start()
+    try:
+        driven.run()
+    finally:
+        watchdog.cancel()
+        thread.join(5.0)
+    if "error" in done:
+        raise done["error"]
+    assert "result" in done, "the loop was ended by the time limit"
+    return done["result"]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
