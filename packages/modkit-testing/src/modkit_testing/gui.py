@@ -13,7 +13,7 @@ import json
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +22,7 @@ from typing import Any, Protocol
 import hypothesis.strategies as st
 from hypothesis import HealthCheck, Phase, settings
 from hypothesis.stateful import RuleBasedStateMachine, rule, run_state_machine_as_test
+from ui_driver.outline import walk
 from ui_driver.protocol import ERRORS, METHODS, DriverError, Reply
 
 REFUSED = frozenset(ERRORS) - {"timeout", "protocol", "internal"}
@@ -82,9 +83,6 @@ class Profile:
     """Seconds `tree` may take."""
     named: bool = True
     """Every visible control of the main window must have a path."""
-    unnamed_ok: tuple[tuple[str, str], ...] = (("*", "QMenuBar"), ("window", "QTabBar"))
-    """(role of the parent or `*`, class) of controls that need no name: a menu bar only holds
-    named menus, and a window's own tab bar is the tabbed docks'."""
     strict: bool = False
     """Qt warnings fail the step too (deep runs)."""
 
@@ -121,17 +119,6 @@ def loads(text: str) -> list[dict[str, Any]]:
             raise ValueError(f"line {number}: not a driver request: {line[:80]}")
         steps.append({"method": step["method"], "params": step.get("params", {})})
     return steps
-
-
-def parented(
-    root: Mapping[str, Any],
-) -> Iterator[tuple[Mapping[str, Any] | None, Mapping[str, Any]]]:
-    """Every node under `root` (itself included) with its parent, depth first."""
-    stack: list[tuple[Mapping[str, Any] | None, Mapping[str, Any]]] = [(None, root)]
-    while stack:
-        parent, node = stack.pop()
-        yield parent, node
-        stack.extend((node, child) for child in reversed(node.get("children") or ()))
 
 
 class Hunt:
@@ -243,8 +230,8 @@ class Hunt:
         return [text for word in REJECT for text in texts if text.lower().replace("&", "") == word]
 
     def observe(self) -> None:
-        """Reads the tree (a slow answer is a bug), checks that every control of the main
-        window is named, and keeps what the next step can act on."""
+        """Reads the tree (a slow answer is a bug), checks that every `control` node of the main
+        window has a path, and keeps what the next step can act on."""
         start = time.monotonic()
         roots = self.driver.call("tree").result
         took = time.monotonic() - start
@@ -252,30 +239,20 @@ class Hunt:
             raise Bug("no answer", f"tree took {took:.1f} s", self.steps)
         nodes: list[dict[str, Any]] = []
         for root in roots:
-            for parent, node in parented(root):
-                state = node.get("state") or {}
-                if node.get("role") not in CONTROLS or not state.get("visible"):
+            for node in walk([root]):
+                if not (node.get("state") or {}).get("visible"):
                     continue
-                if state.get("read_only"):
-                    continue  # text to read, as the names audit has it
                 if (
                     self.profile.named
                     and root.get("name") == self.profile.main
+                    and node.get("control")
                     and not node.get("path")
-                    and not self.unnamed_ok(parent, node)
                 ):
                     kind, text = node.get("class"), node.get("text")
                     raise Bug("unnamed control", f"{kind} {text!r}", self.steps)
-                nodes.append(dict(node))
+                if node.get("role") in CONTROLS:
+                    nodes.append(dict(node))
         self.nodes = nodes
-
-    def unnamed_ok(self, parent: Mapping[str, Any] | None, node: Mapping[str, Any]) -> bool:
-        """Whether the profile lets `node` go without a name."""
-        role = None if parent is None else parent.get("role")
-        return any(
-            kind == node.get("class") and where in ("*", role)
-            for where, kind in self.profile.unnamed_ok
-        )
 
     # ---- what a step can act on -------------------------------------------------------- #
 

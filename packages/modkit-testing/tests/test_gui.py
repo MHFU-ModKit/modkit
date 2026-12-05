@@ -163,28 +163,19 @@ def test_a_warning_fails_only_a_strict_profile() -> None:
 
 
 def test_a_control_without_a_name_is_a_bug() -> None:
-    nameless = {**node("studio/x", "button"), "path": None, "name": None}
+    nameless = {**node("studio/x", "button"), "path": None, "name": None, "control": True}
     with pytest.raises(Bug, match="unnamed control") as caught:
         hunt(Scripted([nameless]))
     assert caught.value.kind == "unnamed control"
 
 
-def test_text_to_read_needs_no_name() -> None:
-    log = {**node("studio/log", "field", read_only=True), "path": None, "name": None}
-    assert hunt(Scripted([log])).nodes == []
-
-
-def test_a_menu_bar_and_a_docks_tab_bar_need_no_name() -> None:
-    bar = {**node("studio/bar", "menu"), "path": None, "name": None, "class": "QMenuBar"}
-    tabs = {**node("studio/tabs", "tab"), "path": None, "name": None, "class": "QTabBar"}
-    assert hunt(Scripted([bar, tabs])).nodes
-    inner = {**node("studio/panel", "dock"), "children": [tabs]}
-    with pytest.raises(Bug, match="unnamed control: QTabBar"):
-        hunt(Scripted([inner]))
+def test_only_what_the_tree_marks_a_control_needs_a_name() -> None:
+    unmarked = {**node("studio/log", "field"), "path": None, "name": None}
+    assert hunt(Scripted([unmarked])).nodes == [unmarked]
 
 
 def test_a_dialog_of_qt_is_not_held_to_names() -> None:
-    nameless = {**node("x", "button"), "path": None, "name": None}
+    nameless = {**node("x", "button"), "path": None, "name": None, "control": True}
     scripted = Scripted()
     scripted.others = [{**node("box", "dialog"), "name": None, "children": [nameless]}]
     assert hunt(scripted).nodes
