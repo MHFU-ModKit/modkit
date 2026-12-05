@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import pygame
-from mhfu.checkout import outside_repos
+from ui_driver.outdir import outside_repos
 from ui_driver.parts import FIND_LIMIT, await_call, changed_events, fits, node_holds
 from ui_driver.protocol import DriverError
 from ui_driver.server import Dispatcher, Gone, Settle, Transcript
