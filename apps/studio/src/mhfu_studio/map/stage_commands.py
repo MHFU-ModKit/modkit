@@ -304,7 +304,7 @@ def _load(args: argparse.Namespace) -> tuple[StageFile, list[dict[str, Any]], Pa
 def edit(args: argparse.Namespace) -> int:
     import json
 
-    from mhfu_map_edit import collision, mesh, textures
+    from mhfu_map_edit import collision, live, mesh, textures
     from mhfu_map_edit import ops as stage_ops
 
     stage_file, ops, base = _load(args)
@@ -326,11 +326,7 @@ def edit(args: argparse.Namespace) -> int:
     if any(stage_ops.touches_collision(operation) for operation in ops):
         plan = collision.plan(stage_file, ops, base)
         print("\n".join(plan.log))
-        cells = sum(len(cell_refs) for cell_refs in plan.cells.values())
-        print(
-            f"{stage_file.label} collision: {len(plan.moved)} moved, {len(plan.added)} added,"
-            f" {len(plan.deleted)} deleted, {cells} cells relinked"
-        )
+        print(f"{stage_file.label} {live.collision_summary(plan)}")
         for finding in plan.findings:
             print(finding)
     if any(stage_ops.touches_textures(operation) for operation in ops):

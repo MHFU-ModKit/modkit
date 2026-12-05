@@ -40,7 +40,7 @@ from mhfu_map_edit.edit import (
     count,
     describe_op,
 )
-from mhfu_map_edit.live import CLIMB, QUEST_CATCH
+from mhfu_map_edit.live import CLIMB, HOLDING, QUEST_CATCH
 from mhfu_map_edit.scene import Key, MapScene, SceneError, group_name, open_stage
 
 from mhfu_studio.shell import places
@@ -537,6 +537,10 @@ class MapWorkspace(Workspace):
         sending, self._sending = self._sending, None
         if ok and sending is not None and sending[0] is job:
             self._sent = sending[1:]
+
+    def heard(self, job: Job, line: str) -> None:
+        if line.startswith(HOLDING):
+            self.message = f"{job.title}: edit applied, {line}"
 
     def push_blocker(self, *, restore: bool = False) -> str | None:
         """Why the loaded section cannot be sent (restored) now; None when it can."""
