@@ -9,18 +9,15 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future
-from concurrent.futures import TimeoutError as FutureTimeout
 from typing import TypeVar
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtTest import QTest
 
-from ui_driver.protocol import DriverError
+from ui_driver.parts import await_call
 from ui_driver.server import Gone
 
 Result = TypeVar("Result")
-CHECK = 0.05
-"""Seconds between two looks at whether the app closed while a queued call waits."""
 
 
 class GuiPump(QObject):
@@ -56,20 +53,7 @@ class GuiPump(QObject):
             raise Gone()
         future: Future[Result] = Future()
         self._queued.emit((call, future))
-        end = time.monotonic() + timeout
-        while True:
-            try:
-                return future.result(CHECK)
-            except FutureTimeout:
-                if self._gone.is_set():
-                    future.cancel()
-                    raise Gone() from None
-                if time.monotonic() >= end:
-                    future.cancel()
-                    raise DriverError(
-                        "timeout",
-                        f"the app did not answer in {timeout:g} s: its GUI thread is busy",
-                    ) from None
+        return await_call(future, timeout, self._gone, "its GUI thread is busy")
 
     def pause(self, seconds: float) -> None:
         """Waits; on the GUI thread its event loop runs meanwhile."""

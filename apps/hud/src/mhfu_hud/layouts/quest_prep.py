@@ -27,6 +27,7 @@ from ..assets import AssetLibrary
 from ..calibration import Calibration
 from ..edits import Edit, Kind, WriterStatus
 from ..monster_db import PICKER_SPECIES
+from ..regions import Region
 from ..state import GameSnapshot
 from ..theme import CANVAS_HEIGHT, CANVAS_WIDTH, Palette
 from .base import Layout, Writer
@@ -130,6 +131,19 @@ class QuestPrepLayout(Layout):
         self.selected_edit = max(0, min(self.selected_edit, len(self.writer.status.staged) - 1))
         return True
 
+    def activate(self, region: Region, snapshot: GameSnapshot) -> bool:
+        """A click on a picker row or a staged edit selects it; on the writing switch it flips."""
+        index = region.state.get("index")
+        if region.kind == "writing" and self.writer is not None:
+            self.writer.toggle()
+        elif region.panel == "picker" and isinstance(index, int):
+            self.zone, self.selected_species = "picker", index
+        elif region.panel == "edits" and isinstance(index, int):
+            self.zone, self.selected_edit = "edits", index
+        else:
+            return False
+        return True
+
     # --- helpers ---
 
     def _species_id(self, index: int) -> int | None:
@@ -140,6 +154,7 @@ class QuestPrepLayout(Layout):
 
     def render(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         surface.fill(Palette.BACKGROUND)
+        self.regions.clear()
         status = self.writer.status if self.writer else None
         self._header(surface, snapshot, status)
         self._picker(surface)
@@ -150,6 +165,7 @@ class QuestPrepLayout(Layout):
         self, surface: pygame.Surface, snapshot: GameSnapshot, status: WriterStatus | None
     ) -> None:
         widgets.panel(surface, R_HEADER)
+        self.mark("header/panel", R_HEADER, "panel", "QUEST PREP")
         widgets.text(
             surface,
             "QUEST PREP — staged edits, written to game memory as monsters spawn",
@@ -166,6 +182,7 @@ class QuestPrepLayout(Layout):
             if status.error:
                 line += f"   last error: {status.error}"
             color = Palette.TEXT_DIM
+            self._writing_switch(surface, status)
         widgets.text(
             surface,
             f"ctx={snapshot.context.value}   area_index={snapshot.area_index}   {line}",
@@ -174,9 +191,21 @@ class QuestPrepLayout(Layout):
             color=color,
         )
 
+    def _writing_switch(self, surface: pygame.Surface, status: WriterStatus) -> None:
+        """The master switch as a pill at the header's right."""
+        pill = pygame.Rect(R_HEADER.right - 132, R_HEADER.y + 6, 120, 22)
+        color = Palette.OK if status.enabled else Palette.TEXT_FAINT
+        pygame.draw.rect(surface, color, pill, width=1, border_radius=4)
+        word = "ON" if status.enabled else "OFF"
+        widgets.text(surface, f"WRITING {word}", pill.center, 12, color, bold=True, align="center")
+        self.mark(
+            "header/writing", pill, "switch", f"writing {word}", clickable=True, on=status.enabled
+        )
+
     def _picker(self, surface: pygame.Surface) -> None:
         title = "SPECIES" + (" (selected)" if self.zone == "picker" else "")
         widgets.panel(surface, R_PICKER, title=title)
+        self.mark("picker/panel", R_PICKER, "panel", "SPECIES", focused=self.zone == "picker")
         # 'B' input mode banner
         if self._binding_input is not None:
             widgets.text(
@@ -197,6 +226,16 @@ class QuestPrepLayout(Layout):
             eff = primary_byte if primary_byte is not None else bind_byte
             y = R_PICKER.y + 50 + (row_index - start) * row_height
             row = pygame.Rect(R_PICKER.x + 4, y, R_PICKER.w - 8, row_height - 1)
+            self.mark(
+                f"picker/species.{eff}" if eff is not None else f"picker/species.u{row_index}",
+                row,
+                "row",
+                name,
+                clickable=True,
+                index=row_index,
+                species=eff,
+                selected=row_index == self.selected_species,
+            )
             if row_index == self.selected_species and self.zone == "picker":
                 pygame.draw.rect(surface, Palette.PANEL_HI, row, border_radius=2)
                 pygame.draw.rect(surface, Palette.SELECT, row, width=1, border_radius=2)
@@ -212,6 +251,7 @@ class QuestPrepLayout(Layout):
     def _edits(self, surface: pygame.Surface, status: WriterStatus | None) -> None:
         title = "STAGED EDITS" + (" (selected)" if self.zone == "edits" else "")
         widgets.panel(surface, R_EDITS, title=title)
+        self.mark("edits/panel", R_EDITS, "panel", "STAGED EDITS", focused=self.zone == "edits")
         if status is None or not status.staged:
             hint = "no edits queued — focus PICKER (←), select species, ENTER to stage"
             widgets.text(
@@ -227,6 +267,20 @@ class QuestPrepLayout(Layout):
             edit = staged_edit.edit
             y = R_EDITS.y + 30 + row_index * row_height
             row = pygame.Rect(R_EDITS.x + 4, y, R_EDITS.w - 8, row_height - 2)
+            self.mark(
+                f"edits/edit.{row_index}",
+                row,
+                "row",
+                edit.label,
+                clickable=True,
+                index=row_index,
+                kind=edit.kind.value,
+                species=edit.species,
+                value=edit.value,
+                enabled=edit.enabled,
+                applied=staged_edit.applied,
+                selected=row_index == self.selected_edit,
+            )
             if row_index == self.selected_edit and self.zone == "edits":
                 pygame.draw.rect(surface, Palette.PANEL_HI, row, border_radius=3)
                 pygame.draw.rect(surface, Palette.SELECT, row, width=1, border_radius=3)

@@ -16,6 +16,7 @@ from .. import item_db, panels, widgets
 from ..assets import AssetLibrary
 from ..calibration import Calibration
 from ..panels import action_text, cell_label, fmt_value, state_text
+from ..regions import Region
 from ..state import GameSnapshot, MonsterHUD, PlayerHUD
 from ..theme import CANVAS_HEIGHT, CANVAS_WIDTH, Palette
 from .base import Layout, Reader
@@ -67,7 +68,6 @@ class QuestLayout(Layout):
         self._maps = self.assets.map_slugs() or [self.map_slug]
         if self.map_slug not in self._maps:
             self._maps.insert(0, self.map_slug)
-        self._marker_hits: list[tuple[pygame.Rect, int]] = []
         self._map_blit: tuple[pygame.Rect, float] | None = None
         """The map image's on-screen rect and scale, for native-pixel projection."""
         self._detail_rect = R_DETAIL
@@ -145,15 +145,12 @@ class QuestLayout(Layout):
             return False
         return True
 
-    def handle_click(self, pos: tuple[float, float], snapshot: GameSnapshot) -> bool:
-        for rect, monster_index in self._marker_hits:
-            if rect.collidepoint(pos):
-                self.selected = monster_index
-                return True
-        if R_ROSTER.collidepoint(pos):
-            monster_index = int((pos[1] - (R_ROSTER.y + 26)) // ROSTER_ROW_HEIGHT)
-            if 0 <= monster_index < len(snapshot.monsters):
-                self.selected = monster_index
+    def activate(self, region: Region, snapshot: GameSnapshot) -> bool:
+        """A click on a roster row or a map marker selects that monster."""
+        slot = region.state.get("slot")
+        for index, monster in enumerate(snapshot.monsters):
+            if monster.slot == slot:
+                self.selected = index
                 return True
         return False
 
@@ -161,6 +158,7 @@ class QuestLayout(Layout):
 
     def render(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         surface.fill(Palette.BACKGROUND_QUEST)
+        self.regions.clear()
         monsters = snapshot.monsters
         self.selected = self.selected % len(monsters) if monsters else 0
 
@@ -181,6 +179,7 @@ class QuestLayout(Layout):
         if self._bag_rect is not None:
             self._bag_panel(surface, snapshot, self._bag_rect)
         panels.draw_raw_strip(surface, R_RAW, snapshot)
+        self._mark_panels(snapshot)
 
         if self.detail_open and monsters:
             self._detail_overlay(surface, monsters[self.selected], snapshot.player)
@@ -188,6 +187,21 @@ class QuestLayout(Layout):
             self._calib_hint(surface)
 
     # --- panels ---
+
+    def _mark_panels(self, snapshot: GameSnapshot) -> None:
+        """The framed areas; the rows and markers are marked as their panels draw."""
+        timer = panels.fmt_timer(snapshot.quest_timer_frames)
+        for name, rect, label in (
+            ("vitals", R_VITALS, "VITALS"),
+            ("player", R_PLAYER, "PLAYER"),
+            ("timer", R_TIMER, f"QUEST TIME {timer}"),
+            ("sharpness", R_SHARP, "SHARPNESS"),
+            ("detail", self._detail_rect, "DETAIL"),
+            ("raw", R_RAW, "RAW"),
+        ):
+            self.mark(f"{name}/panel", rect, "panel", label)
+        if self._bag_rect is not None:
+            self.mark("bag/panel", self._bag_rect, "panel", "BAG")
 
     def _player_panel(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         """The player's world position and heading, to check map anchors against."""
@@ -283,6 +297,7 @@ class QuestLayout(Layout):
 
     def _map_panel(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         widgets.panel(surface, R_MAP, fill=Palette.BACKGROUND)
+        self.mark("map/panel", R_MAP, "panel", f"MAP {self.map_slug}", slug=self.map_slug)
         widgets.text(
             surface,
             f"MAP — {self.map_slug.replace('_', ' ').title()}",
@@ -339,7 +354,6 @@ class QuestLayout(Layout):
         return self.calib.world_to_map(box, x, z, player.pos.x, player.pos.z)
 
     def _draw_entities(self, surface: pygame.Surface, box: pygame.Rect, snap: GameSnapshot) -> None:
-        self._marker_hits = []
         prev_clip = surface.get_clip()
         surface.set_clip(box)
         player, section = snap.player, snap.tracked_section
@@ -361,9 +375,15 @@ class QuestLayout(Layout):
             hit = pygame.Rect(
                 marker_x - hit_radius, marker_y - hit_radius, 2 * hit_radius, 2 * hit_radius
             )
-            self._marker_hits.append((hit, monster_index))
+            self.mark_monster("map", hit, "marker", monster, monster_index == self.selected)
 
         ppx, ppy = clamp(self._project(box, player.pos.x, player.pos.z, player, section))
+        self.mark(
+            "map/player",
+            pygame.Rect(ppx - PLAYER_MARKER_RADIUS, ppy - PLAYER_MARKER_RADIUS, 18, 18),
+            "marker",
+            "player",
+        )
         widgets.marker(
             surface,
             (ppx, ppy),
@@ -431,6 +451,7 @@ class QuestLayout(Layout):
 
     def _roster_panel(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         widgets.panel(surface, R_ROSTER, title="MONSTERS")
+        self.mark("roster/panel", R_ROSTER, "panel", f"MONSTERS {len(snapshot.monsters)}")
         monsters = snapshot.monsters
         if not monsters:
             widgets.text(
@@ -459,6 +480,7 @@ class QuestLayout(Layout):
                 if y + ROSTER_ROW_HEIGHT > R_ROSTER.bottom:
                     break
                 row = pygame.Rect(R_ROSTER.x + 6, y, R_ROSTER.w - 12, ROSTER_ROW_HEIGHT - 4)
+                self.mark_monster("roster", row, "row", monster, index == self.selected)
                 if index == self.selected:
                     pygame.draw.rect(surface, Palette.PANEL_HI, row, border_radius=4)
                     pygame.draw.rect(surface, Palette.SELECT, row, width=1, border_radius=4)
@@ -623,6 +645,7 @@ class QuestLayout(Layout):
     ) -> None:
         self.dim(surface, pygame.Rect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT), 170)
         box = pygame.Rect(CANVAS_WIDTH // 2 - 280, CANVAS_HEIGHT // 2 - 200, 560, 400)
+        self.mark("detail/page", box, "page", monster.name, subtab=self.detail_subtab)
         widgets.panel(surface, box, fill=Palette.PANEL_HI, border=Palette.SELECT)
         widgets.text(
             surface,
