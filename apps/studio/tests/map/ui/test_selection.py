@@ -104,7 +104,7 @@ def test_collision_kind(panel: SelectionPanel, workspace: MapWorkspace) -> None:
     workspace.tools.set_kind(COLLISION)
     workspace.tools.select_collision(CollisionSelection([(1, 0)]))
     panel.sync()
-    assert panel.what.text() == "1 collision triangle" and "Collision panel" in panel.stats.text()
+    assert panel.what.text() == "1 collision triangle: floor" and not panel.surface.isHidden()
     assert not panel.remove.isEnabled() and panel.transform.isEnabled()
     panel.shift.boxes[2].setValue(30.0)
     click_button(panel, "Apply")

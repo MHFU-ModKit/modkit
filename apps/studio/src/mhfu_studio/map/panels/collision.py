@@ -66,6 +66,71 @@ def _flag_form(boxes: list[QSpinBox]) -> kit.Form:
     return form
 
 
+SURFACE_NOTE = (
+    "Climbable: vines and ivy (material 10). Rock wall: a rock face (material 9). Both let the"
+    " hunter climb a near-vertical wall; Not climbable makes it plain again."
+)
+
+
+class SurfaceEdit(QWidget):
+    """The surface buttons of the picked collision triangles: the one place that changes them,
+    shown in the Selection and the Collision panels."""
+
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
+        super().__init__()
+        self.workspace = workspace
+        self.climb10 = kit.button(
+            "Climbable",
+            tip="Makes the selected walls climbable like vines and ivy",
+            on=studio.act("climbable", lambda: self.climb(True, 10)),
+            name="climb10",
+        )
+        self.climb9 = kit.button(
+            "Rock wall",
+            tip="Makes the selected walls climbable like a rock face",
+            on=studio.act("rock wall", lambda: self.climb(True, 9)),
+            name="climb9",
+        )
+        self.unclimb = kit.button(
+            "Not climbable",
+            tip="Makes the selected triangles plain again",
+            on=studio.act("not climbable", lambda: self.climb(False)),
+            name="unclimb",
+        )
+        self.note = kit.label(SURFACE_NOTE, role="muted")
+        self.warn = kit.Alert()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(kit.row(self.climb10, self.climb9, self.unclimb, stretch=True))
+        lay.addWidget(self.note)
+        lay.addWidget(self.warn)
+
+    def climb(self, enabled: bool, material: int = 10) -> None:
+        workspace = self.workspace
+        if workspace.session is None or workspace.col_sel.empty:
+            return
+        warnings = workspace.session.climb_warnings(workspace.col_sel.tris) if enabled else []
+        workspace.perform(
+            "climb",
+            workspace.session.set_climbable,
+            list(workspace.col_sel.tris),
+            enabled,
+            material,
+        )
+        if warnings:
+            workspace.message += "   [!] " + warnings[0]
+
+    def sync(self) -> None:
+        """Shown with a collision pick; the pick's climb warnings under the buttons."""
+        sel, session = self.workspace.col_sel, self.workspace.session
+        self.setVisible(not sel.empty and session is not None)
+        if sel.empty or session is None:
+            return
+        warnings = [plain(warning) for warning in session.climb_warnings(sel.tris)[:4]]
+        self.warn.setText("\n".join(warnings))
+        self.warn.setVisible(bool(warnings))
+
+
 class CollisionPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__(workspace, studio)
@@ -118,24 +183,7 @@ class CollisionPanel(MapPanel):
             role="muted",
         )
         self.what = kit.label(role="title")
-        self.climb10 = kit.button(
-            "Climbable",
-            tip="Makes the selected walls climbable like vines and ivy",
-            on=studio.act("climbable", lambda: self.climb(True, 10)),
-            name="climb10",
-        )
-        self.climb9 = kit.button(
-            "Rock wall",
-            tip="Makes the selected walls climbable like a rock face",
-            on=studio.act("rock wall", lambda: self.climb(True, 9)),
-            name="climb9",
-        )
-        self.unclimb = kit.button(
-            "Not climbable",
-            tip="Makes the selected triangles plain again",
-            on=studio.act("not climbable", lambda: self.climb(False)),
-            name="unclimb",
-        )
+        self.surface_edit = SurfaceEdit(workspace, studio)
         self.delete = kit.button(
             "Delete",
             tip="Removes the selected triangles: the hunter walks through where they were",
@@ -144,13 +192,11 @@ class CollisionPanel(MapPanel):
             icon="ph.trash",
             name="delete_triangles",
         )
-        self.warn = kit.Alert()
         self.edit = QWidget()
         edit = QVBoxLayout(self.edit)
         edit.setContentsMargins(0, 0, 0, 0)
-        edit.addWidget(kit.row(self.climb10, self.climb9, self.unclimb, stretch=True))
+        edit.addWidget(self.surface_edit)
         edit.addWidget(kit.row(self.delete, stretch=True))
-        edit.addWidget(self.warn)
         for part in (self.hint, self.what, self.edit):
             picked.body.addWidget(part)
         lay.addWidget(picked)
@@ -337,21 +383,6 @@ class CollisionPanel(MapPanel):
 
     # edits
 
-    def climb(self, enabled: bool, material: int = 10) -> None:
-        workspace = self.workspace
-        if workspace.session is None or workspace.col_sel.empty:
-            return
-        warnings = workspace.session.climb_warnings(workspace.col_sel.tris) if enabled else []
-        workspace.perform(
-            "climb",
-            workspace.session.set_climbable,
-            list(workspace.col_sel.tris),
-            enabled,
-            material,
-        )
-        if warnings:
-            workspace.message += "   [!] " + warnings[0]
-
     def _apply_verts(self) -> None:
         workspace = self.workspace
         if workspace.session is not None and len(workspace.col_sel) == 1:
@@ -514,6 +545,7 @@ class CollisionPanel(MapPanel):
         self.hint.setVisible(workspace.tools.kind != COLLISION)
         self.what.setText(sel.describe(scene))
         self.edit.setVisible(not sel.empty)
+        self.surface_edit.sync()
         self.exact.setVisible(not sel.empty)
         self.one.setVisible(len(sel) == 1)
         if sel.empty:
@@ -557,6 +589,3 @@ class CollisionPanel(MapPanel):
                 kit.put(spin, value)
             for vec, row in zip(self.verts, chunk.verts[tri_index], strict=True):
                 vec.set([float(x) for x in row])
-        warnings = [plain(warning) for warning in workspace.session.climb_warnings(sel.tris)[:4]]
-        self.warn.setText("\n".join(warnings))
-        self.warn.setVisible(bool(warnings))

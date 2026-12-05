@@ -25,6 +25,10 @@ class Document(Protocol):
         """Changed since it was opened or last saved."""
         ...
 
+    def suggested(self) -> Path:
+        """Where a first save proposes to write, relative to the documents folder."""
+        ...
+
     def save(self, path: Path | None = None) -> Path:
         """Writes to `path`, or where it came from; returns where it went."""
         ...

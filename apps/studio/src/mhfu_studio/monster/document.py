@@ -66,6 +66,9 @@ class PortDocument:
         manifest.check(draft)
         self._history.commit(draft)
 
+    def suggested(self) -> Path:
+        return Path(f"{self.manifest.port.name}.toml")
+
     def save(self, path: Path | None = None) -> Path:
         target = manifest.save(self.manifest, path if path is not None else self._path)
         self._path = target
