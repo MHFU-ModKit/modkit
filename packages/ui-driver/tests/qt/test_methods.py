@@ -303,3 +303,10 @@ def test_qt_messages_and_caught_failures_are_events(driver: LocalDriver, plain: 
     assert events["errors"][0] == {"source": "app", "count": 1, "message": "apply: broken"}
     assert any(error["message"] == "a critical" for error in events["errors"])
     assert any("a warning" in str(warning) for warning in events["warnings"])
+
+
+def test_a_pick_that_deletes_its_combo_is_no_error(driver: LocalDriver, plain: Plain) -> None:
+    choice = plain.window.choice
+    choice.currentIndexChanged.connect(lambda: choice.deleteLater())
+    reply = driver.call("select", target="plain/panel/kind", item="gamma")
+    assert (reply.events or {}).get("errors") == []
