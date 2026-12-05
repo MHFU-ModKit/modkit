@@ -278,7 +278,7 @@ def test_describe_lines(push: live.Push):
     assert live.describe(push) == [
         f"sub 0: {len(push.mesh[0].runs)} runs, {push.mesh[0].size} bytes to write",
         f"textures: {len(push.textures.runs)} runs, {push.textures.size} bytes",
-        "collision: 3 moved, 12 added, 6 cells relinked,"
+        "collision: 2 moved, 1 retagged, 12 added, 0 deleted, 6 cells relinked,"
         f" {push.collision.scratch_used} bytes of scratch",
     ]
     assert live.describe(live.Push(push.stage)) == []
