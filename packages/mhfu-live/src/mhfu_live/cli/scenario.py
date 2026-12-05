@@ -6,6 +6,7 @@ cached states.
     mhfu scenario check scenarios/*.toml
     mhfu scenario run scenarios/example.toml --lane 2 --out runs/example
     mhfu scenario run scenarios/port_fights.toml --port ports/zinogre.toml --lane 2 --seed 3
+    mhfu scenario start scenarios/em_vhook_rule.toml --lane 3
     mhfu scenario suite smoke --lanes 4,5
     mhfu scenario states --list
     mhfu scenario states --prune
@@ -65,6 +66,14 @@ def register(sub: Subparsers) -> None:
     )
     launcher_args(command)
     command.set_defaults(run=run_command)
+
+    command = modes.add_parser("start", help="bring a lane to a file's start, then leave it up")
+    command.add_argument("file", type=Path)
+    command.add_argument("--root", type=Path, help="the modkit checkout (default: here)")
+    command.add_argument("--cold", action="store_true", help="a cold boot over a cached state")
+    command.add_argument("--port", type=Path, help="a port manifest, as for `run`")
+    launcher_args(command)
+    command.set_defaults(run=start_command)
 
     command = modes.add_parser("suite", help="run every file of a suite over lanes")
     command.add_argument("name", choices=suite.SUITES)
@@ -141,6 +150,32 @@ def run_command(args: argparse.Namespace) -> int:
     except (ScenarioError, ValueError, ConnectionError, RuntimeError, OSError) as error:
         print(f"mhfu scenario: {error}", file=sys.stderr)
     return ERROR_EXIT
+
+
+def start_command(args: argparse.Namespace) -> int:
+    chosen = launcher(args)
+    if chosen.lane is None:
+        print("mhfu scenario start: --lane N (a lane stays up for the driver)", file=sys.stderr)
+        return ERROR_EXIT
+    try:
+        with Lane(chosen.lane).lock():
+            started = run.start_file(
+                args.file,
+                lane=chosen.lane,
+                cold=args.cold,
+                launcher=chosen,
+                root=args.root,
+                port=args.port,
+            )
+    except BlockingIOError:
+        print(f"mhfu scenario: lane {chosen.lane} is in use", file=sys.stderr)
+        return ERROR_EXIT
+    except (ScenarioError, ValueError, ConnectionError, RuntimeError, OSError) as error:
+        print(f"mhfu scenario: {error}", file=sys.stderr)
+        return ERROR_EXIT
+    took = f"{started.mode} start, {started.ready_seconds:.0f} s"
+    print(f"{args.file.stem}: lane {chosen.lane} up ({took})")
+    return 0
 
 
 def _run(args: argparse.Namespace, out: Path) -> int:

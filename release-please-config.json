@@ -252,6 +252,14 @@
             "corpus": [
               "packages/ui-driver/tests/transcripts/*.jsonl"
             ]
+          },
+          {
+            "name": "ui-task",
+            "load": "ui_driver.tasks:load",
+            "corpus": [
+              "apps/studio/tasks/*.toml",
+              "apps/hud/tasks/*.toml"
+            ]
           }
         ]
       }

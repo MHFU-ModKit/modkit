@@ -34,6 +34,7 @@ __all__ = [
     "brain_filename",
     "brain_module",
     "brain_path",
+    "debugger_port",
     "default_brain_dir",
     "default_inject_dir",
     "default_mods_dir",
@@ -130,6 +131,19 @@ def lane(env: Mapping[str, str] | None = None) -> Lane | None:
     from ppsspp_debug import Lane
 
     return Lane(int(value))
+
+
+def debugger_port(port: int | None = None, env: Mapping[str, str] | None = None) -> int | None:
+    """Where to connect a debugger: `port` if given, else the debugger of `$MHFU_LANE`'s lane
+    (the one it listens on, else its configured port), else None: the PPSSPP on this machine.
+    A lane is never left to the machine-wide search, which skips lanes."""
+    if port is not None:
+        return port
+    owned = lane(env)
+    if owned is None:
+        return None
+    listening = owned.debuggers()
+    return listening[0] if listening else owned.port
 
 
 def memstick(root: str | os.PathLike[str] | None = None) -> Path:

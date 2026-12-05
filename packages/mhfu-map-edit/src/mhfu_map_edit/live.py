@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from mhfu import addresses, files
+from mhfu import addresses, files, inject
 from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
 from mhfu.findings import Finding
@@ -85,9 +85,10 @@ def pac_address(mem: Memory, stage: int) -> int | None:
 
 @contextmanager
 def connect(port: int | None = None) -> Iterator[Client]:
-    """PPSSPP's debugger; none running is a refusal (ValueError), not a traceback."""
+    """PPSSPP's debugger: `port`, else `$MHFU_LANE`'s lane, else the one on this machine; none
+    running is a refusal (ValueError), not a traceback."""
     try:
-        client = Client.connect(port=port)
+        client = Client.connect(port=inject.debugger_port(port))
     except ConnectionError as error:
         raise ValueError(str(error)) from None
     with client as connection:
