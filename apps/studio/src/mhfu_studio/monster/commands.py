@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The `studio port` commands (scene, clips, align, check, hit, push), `studio render monster`
-and `studio render sheets`."""
+"""The `studio port` commands (scene, clips, align, check, hit, push, rate), `studio render
+monster` and `studio render sheets`."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import argparse
 import dataclasses
 import sys
 import time
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from mhfu_port.manifest import Manifest
 
     from mhfu_studio.monster.inputs import Built
+    from mhfu_studio.monster.render.sheets import Index
     from mhfu_studio.monster.runtime import Host
 
 
@@ -84,6 +86,30 @@ def register(groups: Groups) -> None:
     _intel_arguments(parser)
     data.add_arguments(parser)
     parser.set_defaults(run=run_check)
+
+    parser = groups.port.add_parser(
+        "rate", help="rate a port: static checks, sheets, live fights; one scorecard"
+    )
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument(
+        "--parts",
+        type=_parts,
+        default=("static", "render", "live"),
+        metavar="P,P,..",
+        help="static, render, live (default: all)",
+    )
+    parser.add_argument("--lanes", type=_ints, default=(4, 5), metavar="N,N", help="default: 4,5")
+    parser.add_argument("--runs", type=int, default=5, help="live runs (default: 5)")
+    parser.add_argument("--max-runs", type=int, default=9, help="most runs when undecided")
+    parser.add_argument(
+        "--out", type=Path, help="never a repository (default: ~/.cache/modkit/ratings)"
+    )
+    parser.add_argument("--against", type=Path, metavar="CARD", help="compare with this card")
+    parser.add_argument("--partial", action="store_true", help="an incomplete part is no exit 2")
+    parser.add_argument("--scenarios", type=Path, help="default: scenarios/ beside ports/")
+    _intel_arguments(parser)
+    data.add_arguments(parser)
+    parser.set_defaults(run=run_rate)
 
     parser = groups.port.add_parser("hit", help="export a port's hit tables as its Lua module")
     parser.add_argument("manifest", type=Path)
@@ -205,21 +231,40 @@ def run_render(args: argparse.Namespace) -> int:
     return flags.finish(args, shots.render(scene, options, args.size, args.samples))
 
 
-def run_sheets(args: argparse.Namespace) -> int:
+def draw_sheets(
+    manifest: Manifest,
+    games: Data,
+    out: Path,
+    *,
+    pac: Path | None = None,
+    derived: bool = False,
+    samples: int = flags.SAMPLES,
+) -> Index:
+    """The sheets of `manifest`'s build under `out`; `pac` is the built PAC (else it is built in
+    memory), `derived` derives the own moves first (minutes on a big brain)."""
     from mhfu_studio.monster import inputs, runtime
     from mhfu_studio.monster.core.scene import Scene
     from mhfu_studio.monster.render import sheets
 
+    if derived:
+        manifest, _ = runtime.expanded(manifest, lambda: games)
+    port = Scene.from_manifest(manifest, pac, "port", games)
+    donor = Scene.from_manifest(manifest, side="source", data=games)
+    return sheets.write_sheets(port, donor, inputs.placed(manifest, games), out, samples=samples)
+
+
+def run_sheets(args: argparse.Namespace) -> int:
+    from mhfu_studio.monster.render import sheets
+
     started = time.perf_counter()
     home = sheets.folder(flags.check_out(args.out))
-    games = _games(args)
-    manifest = _manifest(args.manifest)
-    if args.derived:
-        manifest, _ = runtime.expanded(manifest, lambda: games)
-    port = Scene.from_manifest(manifest, args.pac, "port", games)
-    donor = Scene.from_manifest(manifest, side="source", data=games)
-    index = sheets.write_sheets(
-        port, donor, inputs.placed(manifest, games), args.out, samples=args.samples
+    index = draw_sheets(
+        _manifest(args.manifest),
+        _games(args),
+        args.out,
+        pac=args.pac,
+        derived=args.derived,
+        samples=args.samples,
     )
     seconds = time.perf_counter() - started
     print(f"{len(index.sheets)} sheets of {index.build} in {home}, {seconds:.0f} s")
@@ -236,6 +281,43 @@ def run_sheets(args: argparse.Namespace) -> int:
     if alone:
         print(f"  no donor clip in the layout: {', '.join(alone)}")
     return 0
+
+
+def _parts(text: str) -> tuple[str, ...]:
+    got = tuple(piece.strip() for piece in text.split(",") if piece.strip())
+    bad = [piece for piece in got if piece not in ("static", "render", "live")]
+    if bad or not got:
+        raise argparse.ArgumentTypeError(f"parts are static, render, live; got {text!r}")
+    return got
+
+
+def run_rate(args: argparse.Namespace) -> int:
+    """Exit 0 pass or warn, 1 a fail or a regression, 2 incomplete, 3 an error."""
+    # by name: the rating imports this area, so this one must not import it back
+    rate = import_module("mhfu_studio.rating.rate")
+    options = rate.Options(
+        parts=args.parts,
+        lanes=args.lanes,
+        runs=args.runs,
+        max_runs=args.max_runs,
+        out=args.out or rate.DEFAULT_OUT,
+        against=args.against,
+        partial=args.partial,
+        scenarios=args.scenarios,
+        intel=args.intel,
+    )
+    try:
+        outcome = rate.rate(args.manifest, options, _games(args))
+    except Exception as error:  # noqa: BLE001 - every failure to rate is exit 3, said once
+        print(f"studio port rate: {type(error).__name__}: {error}", file=sys.stderr)
+        return 3
+    from mhfu_port.rating.markdown import markdown
+
+    print(markdown(outcome.card), end="")
+    for note in outcome.notes:
+        print(f"not compared: {note}")
+    print(f"card: {outcome.directory / rate.CARD}")
+    return int(outcome.exit_code)
 
 
 def _intel_arguments(parser: argparse.ArgumentParser) -> None:
@@ -383,6 +465,8 @@ def run_clips(args: argparse.Namespace) -> int:
 
 
 def run_align(args: argparse.Namespace) -> int:
+    from mhfu_port import layout
+
     from mhfu_studio.monster import align, clips
 
     manifest = _manifest(args.manifest)
@@ -415,7 +499,7 @@ def run_align(args: argparse.Namespace) -> int:
     if not manifest.moves:
         print(f"{args.manifest} declares no moves yet; try --pair M,S --slot N")
         return 0
-    ids = {cid: slot for slot, cid in sources.items()}
+    ids = layout.ids_of(sources)
     moves = [args.move] if args.move else None
     for alignment in align.align_all(manifest, intel, ends, ids=ids, moves=moves):
         print(alignment.report() + "\n")

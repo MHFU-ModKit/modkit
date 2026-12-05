@@ -330,3 +330,11 @@ def test_an_unreadable_pac_is_not_remembered(monkeypatch):
             clips.pac_clip_table(b"bad")
     assert len(tries) == 2
     clips.pac_clip_table.cache_clear()
+
+
+def test_a_donor_clip_in_two_entries_is_found_in_the_first():
+    named = manifest.Clip(source=225)
+    sources = {77: 225, 79: 225}
+    assert clips.anim_of(named, sources) == 77
+    assert clips.anim_of(named, dict(reversed(sources.items()))) == 77
+    assert clips.anim_of(manifest.Clip(slot=79, source=225), {}) == 79

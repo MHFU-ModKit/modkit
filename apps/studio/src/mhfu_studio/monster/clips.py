@@ -242,8 +242,9 @@ class LabelTrack:
 
 
 def _ids(sources: Mapping[int, int]) -> dict[int, int]:
-    """Entry -> MHP3rd id (`Coverage.sources`, a layout's `entries`) turned around."""
-    return {cid: slot for slot, cid in sources.items()}
+    """Entry -> MHP3rd id (`Coverage.sources`, a layout's `entries`) turned around, a clip in two
+    entries known by one (`layouts.ids_of`)."""
+    return layouts.ids_of(sources)
 
 
 def anim_of(clip: Clip, sources: Mapping[int, int]) -> int | None:

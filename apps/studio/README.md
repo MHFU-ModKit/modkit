@@ -142,6 +142,20 @@ tab switches to the version it runs. Following a link, find, Back and Forward, o
 species or version ends Follow. The tab edits nothing and adds nothing to Findings; edits go
 through the source text (`mhfu script`, `mhfu brain`).
 
+## Rating a port
+
+```bash
+studio port rate ports/zinogre.toml --parts static,live --lanes 4,5 --out workspace/ratings
+```
+
+One scorecard per build under `OUT/<port>/<build id>/` (`scorecard.json`, `scorecard.md`): the
+static checks in process, the donor-against-port sheets with a `judge_request.json` for the render
+judges, and the live fights (5 runs, 2 more while a metric is undecided, up to 9) against a native
+baseline. The rubric is `mhfu_port.rating`'s `rubric.toml`. Run it from the modkit root, with the
+ports and the scenarios in place. Exit 0 pass or warn, 1 a fail or a regression, 2 incomplete
+(`--partial` lets a part that is not there yet pass), 3 an error. Read a card anywhere with
+`mhfu-port scorecard show CARD`.
+
 ## Driving it
 
 `studio open --agent DIR [PATH] [--workspace W] [--size WxH]` (or `studio --agent DIR`) runs the
