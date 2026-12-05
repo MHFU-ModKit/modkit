@@ -8,7 +8,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["pytest>=8", "pytest-timeout>=2.4", "mhfu", "hypothesis>=6.100"]
+dependencies = ["pytest>=8", "pytest-timeout>=2.4", "mhfu", "hypothesis>=6.100", "ui-driver"]
 classifiers = ["Private :: Do Not Upload"]
 
 [project.entry-points.pytest11]
@@ -19,6 +19,7 @@ fail_under = 82
 
 [tool.uv.sources]
 mhfu = { workspace = true }
+ui-driver = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]

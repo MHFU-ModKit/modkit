@@ -1600,6 +1600,7 @@ dependencies = [
     { name = "mhfu" },
     { name = "pytest" },
     { name = "pytest-timeout" },
+    { name = "ui-driver" },
 ]
 
 [package.metadata]
@@ -1608,6 +1609,7 @@ requires-dist = [
     { name = "mhfu", editable = "packages/mhfu" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-timeout", specifier = ">=2.4" },
+    { name = "ui-driver", editable = "packages/ui-driver" },
 ]
 
 [[package]]
