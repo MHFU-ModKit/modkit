@@ -26,6 +26,7 @@ from mhfu_studio.shell.overlay import Recorder
 from mhfu_studio.shell.studio import doc_name
 from mhfu_studio.ui import about
 from mhfu_studio.ui.app import application, build
+from mhfu_studio.ui.kit import INTERACTIVE
 from mhfu_studio.ui.window import Window
 
 LABEL_SIZE = 9
@@ -75,6 +76,9 @@ def opener(settings: QSettings) -> Callable[[argparse.Namespace], Window]:
 
 class StudioApp:
     """`ui_driver.qt.backend.QtApp` over the window `make` builds; `reset` builds it anew."""
+
+    #: what the tree marks `control`: Qt's controls and the studio's groups and canvases
+    interactive = INTERACTIVE
 
     def __init__(
         self, make: Callable[[argparse.Namespace], Window], start: argparse.Namespace

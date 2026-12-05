@@ -10,6 +10,7 @@ dev = [
     "pytest>=8",
     "pytest-asyncio>=1",
     "pytest-cov>=7.1",
+    "pytest-timeout>=2.4",
     "pre-commit>=4",
     "mypy>=1.18",
     "types-psutil",
@@ -101,6 +102,10 @@ testpaths = ["packages", "apps", "framework"]
 addopts = ["-ra", "--strict-markers", "--import-mode=importlib", "-p", "pytester"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# seconds per test (lifted under the deep hypothesis profile); the thread method ends the run,
+# so a test stuck in Qt's event loop stops too
+timeout = 60
+timeout_method = "thread"
 
 [tool.mypy]
 strict = true

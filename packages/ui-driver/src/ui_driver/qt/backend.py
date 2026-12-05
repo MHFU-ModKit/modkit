@@ -31,10 +31,12 @@ from PySide6.QtWidgets import (
 )
 
 from ui_driver.adapter import App
+from ui_driver.parts import FIND_LIMIT, changed_events, fits, node_holds
 from ui_driver.protocol import METHODS, DriverError
 from ui_driver.qt import input as user
 from ui_driver.qt.tree import (
     CLICKABLE,
+    INTERACTIVE,
     Item,
     Node,
     Refs,
@@ -57,9 +59,6 @@ from ui_driver.server import Settle, number
 
 NOISE = ("This plugin does not support", "Populating font family aliases")
 """Qt's offscreen platform says these about itself, not about the app."""
-CHANGED_LIMIT = 40
-"""Paths an action's `changed` lists; `changed_count` says how many there were."""
-FIND_LIMIT = 50
 
 
 class QtApp(App, Protocol):
@@ -77,6 +76,9 @@ class QtApp(App, Protocol):
     def reset(self, args: Sequence[str] = ()) -> None:
         """A fresh window, as at start; `args` (the app's start arguments) replace the ones it
         started with."""
+
+    # An app may also have `interactive`, a tuple of widget classes: `tree.INTERACTIVE` and the
+    # groups and canvases of its own that count as one control; the tree's `control` follows it.
 
 
 @dataclass
@@ -181,7 +183,12 @@ class QtBackend:
 
     def walk(self) -> Walk:
         """A fresh walk of every window, with the app's roles and items."""
-        return Walk(self.refs, self.app.role, self.app.items)
+        return Walk(
+            self.refs,
+            self.app.role,
+            self.app.items,
+            getattr(self.app, "interactive", INTERACTIVE),
+        )
 
     # ---- Backend ----------------------------------------------------------------------- #
 
@@ -284,29 +291,17 @@ class QtBackend:
         message = state.get("message")
         out["message"] = message if message != mark.message else None
         now = self.shown()
-        changed = sorted(
-            key for key in now.keys() | mark.shown.keys() if now.get(key) != mark.shown.get(key)
-        )
-        out["changed"] = changed[:CHANGED_LIMIT]
-        if len(changed) > CHANGED_LIMIT:
-            out["changed_count"] = len(changed)
+        out.update(changed_events(mark.shown, now))
         return out
 
     def holds(self, condition: Mapping[str, Any]) -> bool:
         """Whether `wait`'s node condition holds: {"target": T, "state": {...}}."""
-        if set(condition) - {"target", "state"} or "target" not in condition:
-            raise DriverError("bad_params", 'a node state is {"target": T, "state": {...}}')
-        wanted = condition.get("state", {})
-        if not isinstance(wanted, dict):
-            raise DriverError("bad_params", "state is an object")
-        try:
-            node = resolve(self.walk(), condition["target"])
-        except DriverError as error:
-            if error.code == "not_found":
-                return wanted.get("exists") is False
-            raise
-        have = {**state_of(node), "exists": True, "text": text_of(node)}
-        return all(have.get(key) == value for key, value in wanted.items())
+
+        def read(target: Any) -> dict[str, Any]:
+            node = resolve(self.walk(), target)
+            return {**state_of(node), "text": text_of(node)}
+
+        return node_holds(condition, read)
 
     # ---- lookups ----------------------------------------------------------------------- #
 
@@ -353,9 +348,7 @@ class QtBackend:
                 continue
             if scope is not None and (node is scope or not node.within(scope)):
                 continue
-            if params.get("role") is not None and node.role != params["role"]:
-                continue
-            if params.get("name") is not None and node.name != params["name"]:
+            if not fits(node.role, node.name, params):
                 continue
             if text is not None and not _holds_text(node, str(text)):
                 continue

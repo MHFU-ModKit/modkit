@@ -10,7 +10,6 @@ os.environ["SDL_AUDIODRIVER"] = "dummy"
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 
 import queue
-import struct
 import threading
 import time
 from dataclasses import replace
@@ -31,14 +30,9 @@ from mhfu_hud.state import (
     SpeciesRow,
     Vec3,
 )
+from mhfu_hud.testing import MON, POPO, TIGREX, E, Quest
 from mhfu_hud.writer import GameWriter
-from ppsspp_debug.testing import FakePPSSPP, ThreadedFake
-
-BASE = addresses.RAM.start + 0x80_0000  # user memory, as the mhfu live tests use
-SIZE = 0x180_0000
-MON = BASE + 0x90_0000
-TIGREX, POPO = 0x4B, 0x46
-E = addresses.ENTITY
+from ppsspp_debug.testing import ThreadedFake
 
 
 @pytest.fixture(autouse=True)
@@ -68,66 +62,6 @@ def _no_threads_left():
 def _pygame():
     yield
     pygame.quit()
-
-
-class Quest(FakePPSSPP):
-    """A fake PPSSPP in a quest: the player in snowy area 99, a Tigrex in slot 1, a Popo herd of
-    one in slot 2."""
-
-    def __init__(self) -> None:
-        super().__init__(base=BASE, size=SIZE)
-        self.tigrex, self.popo = MON, MON + 0x2000
-        poke = self.poke
-        poke("B", addresses.SCREEN_STATE, Screen.IN_AREA)
-        poke("H", addresses.AREA_INDEX, 99)
-        poke("H", addresses.PLAYER_STAMINA, 150)
-        player = addresses.PLAYER_ENTITY
-        poke("I", player + E.VTABLE, addresses.PLAYER_QUEST_VTABLE)
-        poke("3f", player + E.POSITION, 18490.0, 0.0, 12600.0)
-        rot = [0.0] * 12
-        rot[8] = rot[10] = 1.0
-        poke("12f", player + E.ROTATION, *rot)
-        poke("HH", player + E.HP_CAP, 120, 150)
-        poke("H", player + E.HP, 100)
-        poke("I", addresses.PLAYER_BAG, 0x00010040)
-        poke("H", addresses.SHARPNESS, 80)
-        poke("H", addresses.SHARPNESS_MAX, 150)
-        poke("B", addresses.SHARPNESS_TIER, 1)
-        poke("I", addresses.QUEST_SINGLETON + addresses.QUEST.TIMER, 30 * 60 * 35)
-        target = addresses.QUEST_SINGLETON + addresses.QUEST.TARGETS
-        poke("I", target + addresses.QUEST_TARGET.EM_ID, TIGREX)
-        poke("H", target + addresses.QUEST_TARGET.COUNT, 1)
-        rows = [
-            (self.tigrex, addresses.TIGREX_VTABLE, TIGREX, 2400, (0x413, 0x4DB, 0x5A3)),
-            (self.popo, addresses.POPO_VTABLE, POPO, 102, (1011, 1111, 0)),
-        ]
-        for slot, (base, vtable, species, health, inputs) in enumerate(rows, start=1):
-            poke("I", addresses.ENTITY_REGISTRY + 4 * slot, base)
-            poke("I", base + E.VTABLE, vtable)
-            poke("B", base + E.SPECIES, species)
-            poke("H", base + E.HP, health)
-            poke("H", base + E.MAX_HP, health)
-            poke("3f", base + E.POSITION, 18000.0 + slot * 300, 0.0, 12000.0)
-            poke("3f", base + E.RENDER_SCALE, 1.1, 1.1, 1.1)
-            poke("3H", base + E.ANIM_INPUT, *inputs)
-            poke("BB", base + E.MAIN_STATE, 8, 3)
-            poke("I", base + E.HERD_MEMBERS, MON + 0x4000)
-        sight = (
-            addresses.SPECIES_TABLE
-            + TIGREX * addresses.SPECIES.step
-            + addresses.SPECIES.SIGHT_RADIUS
-        )
-        poke("f", sight, 2700.0)
-
-    def poke(self, fmt: str, address: int, *values: object) -> None:
-        struct.pack_into("<" + fmt, self.memory, address - self.base, *values)
-
-    def peek(self, fmt: str, address: int) -> tuple:
-        return struct.unpack_from("<" + fmt, self.memory, address - self.base)
-
-    @property
-    def writes(self) -> list[dict]:
-        return [message for message in self.received if message["event"].startswith("memory.write")]
 
 
 @pytest.fixture

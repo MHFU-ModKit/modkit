@@ -113,6 +113,11 @@ def test_right_click_opens_a_context_menu(driver: LocalDriver, plain: Plain) -> 
     assert plain.window.log == ["remove"]
 
 
+def test_non_ascii_text_is_typed_as_key_events(driver: LocalDriver, plain: Plain) -> None:
+    driver.call("type", target="plain/panel/note", text="Zinogre \u00e4 \u00e9", replace=True)
+    assert plain.window.field.text() == "Zinogre \u00e4 \u00e9"
+
+
 def test_type(driver: LocalDriver, plain: Plain) -> None:
     driver.call("type", target="plain/panel/note", text="hello", submit=True)
     assert plain.window.log == ["note hello"]

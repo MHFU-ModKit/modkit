@@ -344,7 +344,17 @@ def typed(widget: QWidget, text: str, replace: bool, submit: bool) -> list[Step]
         QTest.keySequence(receiver, QKeySequence(QKeySequence.StandardKey.SelectAll))
 
     def keys() -> None:
-        QTest.keyClicks(receiver, text)
+        for char in text:
+            if char.isascii():
+                QTest.keyClicks(receiver, char)
+            else:  # QTest maps only ASCII to keys and aborts the process on the rest
+                QTest.sendKeyEvent(
+                    QTest.KeyAction.Click,
+                    receiver,
+                    Qt.Key.Key_unknown,
+                    char,
+                    Qt.KeyboardModifier.NoModifier,
+                )
 
     def enter() -> None:
         QTest.keyClick(receiver, Qt.Key.Key_Return)

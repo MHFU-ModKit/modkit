@@ -396,18 +396,23 @@ def warm_up(workspace: MonsterWorkspace, path: Path) -> None:
     warm.done(warm.run())
 
 
+def load_port(
+    document: PortDocument, pac: bytes, intel: SpeciesIntel, path: Path
+) -> MonsterWorkspace:
+    """A workspace with `document` loaded over `pac` (saved at `path`) and no viewport."""
+    monster_workspace = MonsterWorkspace()
+    monster_workspace.intel_cache[75] = intel
+    scene = Scene.from_bytes(pac, "t", manifest=document.manifest, path=path)
+    monster_workspace.load(scene, document)
+    return monster_workspace
+
+
 @pytest.fixture
 def loaded_workspace(
     port_doc: PortDocument, synthetic_pac: bytes, intel75: SpeciesIntel, tmp_path: Path
 ) -> MonsterWorkspace:
     """The workspace with the port loaded and no viewport."""
-    monster_workspace = MonsterWorkspace()
-    monster_workspace.intel_cache[75] = intel75
-    scene = Scene.from_bytes(
-        synthetic_pac, "t", manifest=port_doc.manifest, path=tmp_path / "t.bin"
-    )
-    monster_workspace.load(scene, port_doc)
-    return monster_workspace
+    return load_port(port_doc, synthetic_pac, intel75, tmp_path / "t.bin")
 
 
 @pytest.fixture
