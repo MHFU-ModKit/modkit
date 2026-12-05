@@ -524,9 +524,16 @@ def menu_items(node: Node) -> list[Item]:
         if isinstance(action, QAction) and action.isVisible():
             text = plain(action.text())
             out.append(
-                Item(text, text, None, node.obj, action.isChecked(), enabled=enabled(child),
-                     target=child.path or child.ref)
-            )  # fmt: skip
+                Item(
+                    text,
+                    text,
+                    None,
+                    node.obj,
+                    action.isChecked(),
+                    enabled=enabled(child),
+                    target=child.path or child.ref,
+                )
+            )
     return out
 
 
