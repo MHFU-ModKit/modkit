@@ -84,9 +84,11 @@ class SheetFile:
     slot: int | None
     iou: float | None
 
-    @property
-    def criteria_only(self) -> tuple[str, ...] | None:
-        return SEVERED_CRITERIA if self.severed else None
+    def criteria(self, rubric: Rubric) -> tuple[str, ...]:
+        """What a judge scores the sheet on: the request, the check and the score all use it."""
+        if self.severed:
+            return SEVERED_CRITERIA
+        return tuple(item.id for item in rubric.render.criteria)
 
 
 def sheet_files(out: Path, index: sheet_module.Index) -> list[SheetFile]:
@@ -143,7 +145,7 @@ def assess(
     newest judge count, a sheet entry only while its hash matches and it passes
     `check_judgement`; each sheet needs one judge, three where an entry is a defect or moved by
     one or more against `previous` (the last build's clips by key)."""
-    known = {sheet.key: sheet.sha256 for sheet in sheets}
+    known = {sheet.key: sheet for sheet in sheets}
     found = Assessment()
     loaded: list[tuple[Path, Judgement]] = []
     for path in _files(directories):
@@ -166,7 +168,9 @@ def assess(
             single = Judgement(
                 judgement.judge, judgement.rubric, judgement.created, [sheet], judgement.version
             )
-            if problem := check_judgement(single, rubric, {sheet.clip: known[sheet.clip]}):
+            own = known[sheet.clip]
+            requested, asked = {sheet.clip: own.sha256}, {sheet.clip: own.criteria(rubric)}
+            if problem := check_judgement(single, rubric, requested, asked):
                 found.problems += [f"{path.name}: {text}" for text in problem]
             else:
                 found.entries.setdefault(sheet.clip, []).append(sheet)
@@ -218,9 +222,7 @@ def write_request(
                 "clip": sheet.key,
                 "file": sheet.path,
                 "sha256": sheet.sha256,
-                "criteria": list(
-                    sheet.criteria_only or [item.id for item in rubric.render.criteria]
-                ),
+                "criteria": list(sheet.criteria(rubric)),
                 "have": len(found.entries.get(sheet.key, ())),
                 "need": found.needed[sheet.key],
             }
@@ -241,12 +243,11 @@ def clip_scores(rubric: Rubric, sheets: Sequence[SheetFile], found: Assessment) 
         entries = found.entries.get(sheet.key)
         if not entries:
             continue
-        scores = _scores(rubric, entries)
-        if sheet.criteria_only:
-            scores = {
-                name: score if name in sheet.criteria_only else None
-                for name, score in scores.items()
-            }
+        asked = sheet.criteria(rubric)
+        scores = {
+            name: score if name in asked else None
+            for name, score in _scores(rubric, entries).items()
+        }
         out.append(ClipScore(sheet.key, sheet.path, scores, slot=sheet.slot, iou=sheet.iou))
     return out
 
