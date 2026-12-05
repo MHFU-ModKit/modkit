@@ -316,6 +316,14 @@ def test_a_valid_judgement_has_no_problems(rubric, synthetic):
     assert check_judgement(judgement, rubric, requested) == []
 
 
+def test_a_sheet_asked_for_some_criteria_needs_only_those(rubric, synthetic):
+    judgement = synthetic.judgement({"severed": 5})
+    judgement.sheets[0].scores = {"tail": 5}
+    requested = {"severed": judgement.sheets[0].sheet_sha256}
+    assert check_judgement(judgement, rubric, requested, {"severed": ["tail"]}) == []
+    assert "severed: no score for ground" in check_judgement(judgement, rubric, requested)
+
+
 def test_judgement_problems(rubric, synthetic):
     judgement = synthetic.judgement({"idle": 5, "roar": 3, "twice": 5, "extra": 5})
     judgement.sheets.append(judgement.sheets[2])
