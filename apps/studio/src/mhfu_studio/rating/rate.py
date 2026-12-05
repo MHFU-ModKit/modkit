@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
@@ -23,10 +24,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from mhfu import checkout
-from mhfu.scenario import Result
+from mhfu.scenario import Result, load
+from mhfu_live import stick
 from mhfu_live.scenario import suite
-from mhfu_live.scenario.run import INJECT_DIR, builder_digest, built_port
+from mhfu_live.scenario.run import INJECT_DIR, builder_digest, built_port, stage
 from mhfu_port import data
 from mhfu_port import manifest as manifest_module
 from mhfu_port.brain import own
@@ -237,10 +238,11 @@ def rate(
     rubric: Rubric | None = None,
     build: Callable[[Path], Path] = built_port,
     run_seeds: live.RunSeeds | None = None,
+    staged: live.Staged | None = None,
 ) -> Outcome:
     """Rate the port of `manifest_path`: its card under `options.out/<port>/<build id>/`. The
     build, static and render parts hold the heavy lock; the live part's `run_seeds` (the suite's
-    by default) takes it itself."""
+    by default) takes it itself, and `staged` is what its runs would put on the stick."""
     rubric = rubric or default_rubric()
     run_seeds = run_seeds or suite.run_seeds
     manifest = manifest_module.load(manifest_path)
@@ -283,7 +285,9 @@ def rate(
             )
             artifacts += drawn
     if "live" in options.parts:
-        plan = _plan(manifest_path, options, directory, root.parent, len(pac), full)
+        plan = _plan(
+            manifest_path, options, directory, root.parent, len(pac), full, staged or _staged
+        )
         evidence = live.collect(plan, waiting(run_seeds), rubric)
         capped = len(evidence.fights) >= options.max_runs
         parts["live"] = score_part(rubric, "live", live.metrics(rubric, evidence, cap=capped))
@@ -337,9 +341,9 @@ def _plan(
     ratings: Path,
     pac_size: int,
     full: Manifest,
+    staged: live.Staged,
 ) -> live.Plan:
     scenarios = options.scenarios or manifest_path.resolve().parent.parent / "scenarios"
-    prx = scenarios.parent / "framework/build" / checkout.PRX_NAME
     if not (scenarios / live.FIGHTS).is_file():
         raise ValueError(f"{scenarios}: no {live.FIGHTS}; pass --scenarios")
     return live.Plan(
@@ -348,12 +352,19 @@ def _plan(
         list(options.lanes),
         directory / LIVE_DIR,
         ratings / NATIVE_DIR,
+        staged,
         options.runs,
         options.max_runs,
         pac_size,
         sum(move.played for move in full.moves.values()),
-        _sha(prx.read_bytes()) if prx.is_file() else "",
     )
+
+
+def _staged(path: Path, port: Path | None) -> dict[str, str]:
+    """What a run of the scenario file at `path` puts on the stick now, staged from the working
+    directory as `suite.run_seeds` stages it."""
+    with tempfile.TemporaryDirectory(prefix="rate-stage-") as work:
+        return stick.manifest(stage(load(path), Path.cwd(), Path(work), port))
 
 
 def _live_artifacts(directory: Path, evidence: live.Evidence) -> list[str]:

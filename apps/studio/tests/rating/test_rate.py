@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +15,7 @@ from mhfu_port.testing import Synthetic, manifest_head
 from mhfu_studio.monster.render import sheets as sheet_module
 from mhfu_studio.rating import live, rate, render, static
 
-from .conftest import Fake
+from .conftest import Fake, staged
 from .test_static import CLEAN
 
 PAC = b"a port model"
@@ -69,7 +70,14 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 def run(setup: SimpleNamespace, **options) -> rate.Outcome:
     chosen = rate.Options(out=setup.out, lanes=(2,), **options)
-    return rate.rate(setup.manifest, chosen, setup.games, build=setup.build, run_seeds=setup.fake)
+    return rate.rate(
+        setup.manifest,
+        chosen,
+        setup.games,
+        build=setup.build,
+        run_seeds=setup.fake,
+        staged=staged,
+    )
 
 
 def test_a_static_rating_writes_a_card_the_reader_loads(setup: SimpleNamespace):
@@ -210,3 +218,16 @@ def test_a_kept_live_part_keeps_the_runs_identity(setup: SimpleNamespace, monkey
         second.card.build.save_sha256,
     ) == ("q" * 64, "e1", "s1")
     assert second.card.judge == filed.judge
+
+
+def test_staged_is_the_runs_stick_from_the_working_directory(tmp_path: Path, monkeypatch):
+    (tmp_path / "mods").mkdir()
+    (tmp_path / "mods/probe.lua").write_text("probe", encoding="utf-8")
+    path = tmp_path / "one.toml"
+    path.write_text(
+        'schema = 1\nname = "one"\n[build]\nprx = "none"\nmods = ["mods/probe.lua"]\n'
+        '[start]\nrank = 1\nquest = "Giadrome"\n[[expect]]\nname = "t"\nalways = "t >= 0"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    assert rate._staged(path, None) == {"mods/probe.lua": hashlib.sha256(b"probe").hexdigest()}

@@ -9,7 +9,7 @@ from mhfu_live.scenario import suite
 from mhfu_port.rating.rubric import default_rubric
 from mhfu_studio.rating import live, rate
 
-from .conftest import MOVED, STUCK, Fake, make_run
+from .conftest import MOVED, STICK, STUCK, Fake, make_run, staged
 
 RUBRIC = default_rubric()
 
@@ -26,7 +26,7 @@ def plan(tmp_path: Path) -> live.Plan:
         [2],
         tmp_path / "card" / "live",
         tmp_path / "native",
-        prx_sha256="p" * 64,
+        staged,
     )
 
 
@@ -102,27 +102,42 @@ def test_a_busy_suite_is_waited_out_and_a_stuck_one_gives_up():
         stuck()
 
 
-def test_fresh_runs_are_kept_and_a_run_of_another_prx_or_file_is_run_again(plan: live.Plan):
+def test_fresh_runs_are_kept_and_a_run_of_an_edited_file_is_run_again(plan: live.Plan):
     live.collect(plan, Fake(lambda seed: 50), RUBRIC)
     kept = Fake(lambda seed: 50)
     live.collect(plan, kept, RUBRIC)
     assert kept.calls == []
-    other = live.Plan(**{**plan.__dict__, "prx_sha256": "q" * 64})
-    again = Fake(lambda seed: 50)
-    live.collect(other, again, RUBRIC)
-    assert [(call["file"], call["seeds"]) for call in again.calls if call["port"]] == [
-        ("port_fights", [1, 2, 3, 4, 5]),
-        ("port_sever", [1, 2, 3]),
-    ]
     (plan.scenarios / live.FIGHTS).write_text("# edited\n", encoding="utf-8")
     edited = Fake(lambda seed: 50)
     live.collect(plan, edited, RUBRIC)
     assert [call["file"] for call in edited.calls if call["port"]] == ["port_fights"]
 
 
-def test_without_a_known_prx_nothing_is_reused(plan: live.Plan):
-    unknown = live.Plan(**{**plan.__dict__, "prx_sha256": ""})
-    live.collect(unknown, Fake(lambda seed: 50), RUBRIC)
-    again = Fake(lambda seed: 50)
-    live.collect(unknown, again, RUBRIC)
-    assert [call["file"] for call in again.calls if call["port"]] == ["port_fights", "port_sever"]
+def test_a_port_run_on_another_stick_is_run_again(plan: live.Plan):
+    live.collect(plan, Fake(lambda seed: 50), RUBRIC)
+    spliced = {**STICK, "brain/brain_row_75.mhai": "b" * 64}
+
+    def with_brain(path: Path, port: Path | None) -> dict[str, str]:
+        return spliced if port else STICK
+
+    again = Fake(lambda seed: 50, stick=with_brain)
+    live.collect(live.Plan(**{**plan.__dict__, "staged": with_brain}), again, RUBRIC)
+    assert [(call["file"], call["seeds"], call["port"] is None) for call in again.calls] == [
+        ("port_fights", [1, 2, 3, 4, 5], False),
+        ("port_sever", [1, 2, 3], False),
+    ]
+
+
+def test_a_baseline_on_another_stick_is_run_again(plan: live.Plan):
+    live.collect(plan, Fake(lambda seed: 50), RUBRIC)
+    native = {**STICK, "mods/native.lua": "n" * 64}
+
+    def changed(path: Path, port: Path | None) -> dict[str, str]:
+        return STICK if port else native
+
+    again = Fake(lambda seed: 50, stick=changed)
+    live.collect(live.Plan(**{**plan.__dict__, "staged": changed}), again, RUBRIC)
+    assert [(call["file"], call["seeds"], call["port"] is None) for call in again.calls] == [
+        ("port_fights", [1, 2, 3, 4, 5], True),
+        ("port_sever", [1, 2, 3], True),
+    ]
