@@ -2098,7 +2098,7 @@ wheels = [
 
 [[package]]
 name = "ppsspp-debug"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "packages/ppsspp-debug" }
 dependencies = [
     { name = "psutil" },
