@@ -13,7 +13,7 @@
   "packages/mhfu-sim": "0.1.0",
   "packages/ui-driver": "0.1.0",
   "apps/studio": "0.1.1",
-  "apps/hud": "0.1.1",
+  "apps/hud": "0.1.2",
   "apps/blender": "0.1.1",
   "ppsspp": "0.1.0"
 }
