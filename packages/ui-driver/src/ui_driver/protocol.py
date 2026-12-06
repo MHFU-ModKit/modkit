@@ -64,7 +64,11 @@ METHODS: Final[Mapping[str, Method]] = {
         "controls whose text or name holds `text`", "text", "role", "name", "within", "all"
     ),
     "items": _method(
-        "rows of a list, table, tree, combo, tab bar or canvas", "target", "start", "count"
+        "rows of a list, table, tree, combo, tab bar, canvas or menu (a menu's rows carry the "
+        "`target` that clicks them)",
+        "target",
+        "start",
+        "count",
     ),
     "click": _method(
         "a click on a control, an item of it, or a point `at` in it",

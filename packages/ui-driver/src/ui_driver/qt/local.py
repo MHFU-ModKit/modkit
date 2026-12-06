@@ -11,6 +11,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from ui_driver.protocol import METHODS, DriverError, Reply, reply_of
+from ui_driver.qt import tree
 from ui_driver.qt.backend import QtApp, QtBackend
 from ui_driver.qt.pump import LocalPump
 from ui_driver.server import Dispatcher, Transcript
@@ -29,9 +30,10 @@ class ModalOpened(Exception):
 
 
 def title_of(dialog: QWidget) -> str:
-    """A dialog's title, else (a macOS message box has none) its text."""
-    if dialog.windowTitle():
-        return dialog.windowTitle()
+    """A dialog's title as shown, else (a macOS message box has none) its text."""
+    title = tree.title_of(dialog)
+    if title:
+        return title
     if isinstance(dialog, QMessageBox):
         return dialog.text()
     return dialog.objectName() or type(dialog).__name__

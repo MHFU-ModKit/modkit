@@ -39,7 +39,7 @@ def test_call_refuses_bad_params(
 
 def test_tree_outline(session: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["tree", str(session), "--outline", "--depth", "1", "--all"]) == 0
-    assert capsys.readouterr().out == 'fake [window] "Fake"\n  save [button] "Save"\n'
+    assert capsys.readouterr().out == 'fake [window] "Fake"\n  fake/save [button] "Save"\n'
     assert main(["tree", str(session)]) == 0
     assert json.loads(capsys.readouterr().out)[0]["path"] == "fake"
 

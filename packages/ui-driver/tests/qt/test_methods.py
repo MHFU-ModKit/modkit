@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import qCritical, qWarning
 from PySide6.QtGui import QImage, QKeySequence
+from PySide6.QtWidgets import QDialog
 from ui_driver.outline import outline, walk
 from ui_driver.protocol import PROTOCOL, DriverError
 from ui_driver.qt.local import LocalDriver, ModalOpened
@@ -28,15 +29,30 @@ def test_tree(driver: LocalDriver) -> None:
     nodes = driver.call("tree").result
     text = outline(nodes)
     assert text.splitlines()[0] == 'plain [window] "Plain"'
-    assert '    apply [button] "Apply"' in text
-    assert '    off [button] "Off" disabled' in text
+    assert '    plain/panel/apply [button] "Apply"' in text
+    assert '    plain/panel/off [button] "Off" disabled' in text
     assert "gone" not in text  # hidden
-    assert '    kind [choice] "alpha" 3 rows, current "alpha"' in text
-    assert '    count [number] "0" = 0 (0..50)' in text
+    assert '    plain/panel/kind [choice] "alpha" 3 rows, current "alpha"' in text
+    assert '    plain/panel/count [number] "0" = 0 (0..50)' in text
     paths = {node["path"] for node in walk(nodes)}
     assert {"plain/panel/apply", "plain/menu_file", "plain/panel/rows"} <= paths
     assert "plain/menu_file/save" not in paths  # a closed menu shows its count only
     assert "plain/panel/canvas/search_menu" not in paths
+
+
+@pytest.mark.parametrize("everything", [False, True])
+def test_an_outline_line_starts_with_its_target(driver: LocalDriver, everything: bool) -> None:
+    nodes = driver.call("tree", all=everything).result
+    for node, row in zip(walk(nodes), outline(nodes).splitlines(), strict=True):
+        named = driver.call("tree", root=row.split()[0], depth=0, all=True).result
+        assert named[0]["ref"] == node["ref"], row
+
+
+def test_a_window_reads_as_its_title_shows(driver: LocalDriver, plain: Plain) -> None:
+    plain.window.setWindowTitle("a.toml[*] - Plain")
+    assert driver.call("tree", depth=0).result[0]["text"] == "a.toml - Plain"
+    plain.window.setWindowModified(True)
+    assert driver.call("tree", depth=0).result[0]["text"] == "a.toml* - Plain"
 
 
 def test_tree_all_and_root(driver: LocalDriver) -> None:
@@ -80,6 +96,17 @@ def test_items(driver: LocalDriver) -> None:
     assert grid["rows"][1]["columns"] == ["1.0", "1.1"]
     canvas = driver.call("items", target="plain/panel/canvas").result
     assert [row["text"] for row in canvas["rows"]] == ["left", "right"]
+
+
+def test_a_menu_lists_its_entries(driver: LocalDriver, plain: Plain) -> None:
+    rows = driver.call("items", target="plain/menu_file").result["rows"]
+    assert [(row["text"], row["target"]) for row in rows] == [
+        ("Save", "plain/menu_file/save"),
+        ("Recent", "plain/menu_file/menu_recent"),
+    ]
+    first = driver.call("items", target=rows[1]["target"]).result["rows"][0]
+    driver.call("click", target=first["target"])
+    assert plain.window.log == ["recent first"]
 
 
 def test_click(driver: LocalDriver, plain: Plain) -> None:
@@ -226,6 +253,15 @@ def test_a_modal_is_rejected_and_said(driver: LocalDriver, plain: Plain) -> None
     with pytest.raises(ModalOpened) as opened:
         driver.call("click", target="plain/panel/ask")
     assert opened.value.title in ("Sure?", "Apply it?") and plain.window.answers == ["no"]
+
+
+def test_a_modal_is_said_by_its_title_as_shown(driver: LocalDriver, plain: Plain) -> None:
+    dialog = QDialog(plain.window)
+    dialog.setWindowTitle("a.toml[*]")
+    plain.window.apply.clicked.connect(dialog.open)
+    with pytest.raises(ModalOpened) as opened:
+        driver.call("click", target="plain/panel/apply")
+    assert opened.value.title == "a.toml"
 
 
 def test_a_widget_pending_deletion_is_gone(driver: LocalDriver, plain: Plain) -> None:
