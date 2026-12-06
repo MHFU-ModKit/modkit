@@ -162,6 +162,13 @@ def test_a_severed_sheet_keeps_only_its_tail_score(tmp_path: Path):
     assert severed.slot is None
 
 
+def test_a_severed_sheet_judged_on_its_tail_alone_counts(tmp_path: Path):
+    folder = tmp_path / "judgements"
+    tail_only = replace(entry(SHEETS[2]), scores={"tail": 5})
+    write(folder, "a.json", [entry(SHEETS[0]), entry(SHEETS[1]), tail_only])
+    assert assess(folder).open() == []
+
+
 def test_the_part_is_incomplete_until_every_sheet_is_judged_then_scores(tmp_path: Path):
     folder = tmp_path / "judgements"
     write(folder, "a.json", [entry(SHEETS[0]), entry(SHEETS[1])])
