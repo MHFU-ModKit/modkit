@@ -1443,7 +1443,7 @@ dev = [
 
 [[package]]
 name = "mhp-formats"
-version = "0.3.0"
+version = "0.3.1"
 source = { editable = "packages/mhp-formats" }
 dependencies = [
     { name = "construct" },
