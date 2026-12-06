@@ -1337,7 +1337,7 @@ provides-extras = ["strategies"]
 
 [[package]]
 name = "mhfu-port"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "packages/mhfu-port" }
 dependencies = [
     { name = "mhfu" },
