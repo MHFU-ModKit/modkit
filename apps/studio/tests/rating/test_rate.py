@@ -137,7 +137,7 @@ def test_the_next_build_is_compared_with_the_last(
     first = run(setup, parts=("static",))
     broken = Path(setup.build(None)) / "inject" / "z.bin"
     broken.write_bytes(PAC + b"!")
-    worse = static.Facts([], [], 200.0, CLEAN.tip, 0.0, None, 100.0, own_total=10)
+    worse = static.Facts([], [], 200.0, 0.0, CLEAN.tip, 0.0, None, 100.0, own_total=10)
     monkeypatch.setattr(rate.static, "gather", lambda *args: worse)
     second = run(setup, parts=("static",))
     assert second.card.against == first.card.build.id

@@ -25,6 +25,7 @@ __all__ = ["Comparison", "IOU_DROP", "TOLERANCES", "compare"]
 
 TOLERANCES: dict[str, float] = {
     "fork_tear": 5.0,
+    "stretch": 25.0,
     "pose": 0.5,
     "clip_coverage": 1.0,
     "own_motion": 5.0,

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from mhfu.em.intel import SpeciesIntel
 from mhfu.findings import Finding
@@ -51,6 +51,8 @@ class Facts:
     """Audit checks that failed and have no metric of their own."""
     fork_tear: float | None
     """The worst edge across the body fork, 0 when none crosses it."""
+    stretch: float | None
+    """The worst edge growth over every clip sample, 0 without a sampled clip."""
     tip: verify.Check | None = None
     pose_worst: float | None = None
     skin: fidelity.Fidelity | None = None
@@ -72,7 +74,8 @@ class Facts:
 
 
 def pac_facts(pac: bytes, host: bytes | None = None) -> Facts:
-    """The checks of the PAC alone: engine rules, the audit, the fork tear and the tip."""
+    """The checks of the PAC alone: engine rules, the audit, the fork tear, the stretch and the
+    tip."""
     port = verify.Port(pac)
     checks = verify.audit(port, host=None if host is None else verify.Port(host))
     errors = [
@@ -88,8 +91,15 @@ def pac_facts(pac: bytes, host: bytes | None = None) -> Facts:
         and not check.name.startswith((TEAR_CHECK, TIP_CHECK))
     ]
     tear = verify.tear(port)
+    worst = verify.worst(port)
     tip = next((check for check in checks if check.name.startswith(TIP_CHECK)), None)
-    return Facts(errors, failed, 0.0 if tear is None else tear.growth, tip)
+    return Facts(
+        errors,
+        failed,
+        0.0 if tear is None else tear.growth,
+        worst[0].growth if worst else 0.0,
+        tip,
+    )
 
 
 def gather(
@@ -130,22 +140,19 @@ def gather(
         if all(item.where for item in motion)
         else len(motion)
     )
-    return Facts(
-        facts.constraint_errors,
-        facts.failed_checks,
-        facts.fork_tear,
-        facts.tip,
-        worst,
-        None if report is None else report.fidelity,
-        100.0 * len(placed_ids) / len(wanted) if wanted else 100.0,
-        sum(move.played for move in full.moves.values()),
-        flagged,
-        found,
-        bool(full.behaviour.blocks),
-        has_brain,
-        full.build.source_skeleton and not (full.attacks or full.hitzones),
-        _aligned(full, intel, pac, placed.entries),
-        brain,
+    return replace(
+        facts,
+        pose_worst=worst,
+        skin=None if report is None else report.fidelity,
+        coverage=100.0 * len(placed_ids) / len(wanted) if wanted else 100.0,
+        own_total=sum(move.played for move in full.moves.values()),
+        own_flagged=flagged,
+        findings=found,
+        has_behaviour=bool(full.behaviour.blocks),
+        has_brain=has_brain,
+        unsynced=full.build.source_skeleton and not (full.attacks or full.hitzones),
+        aligned=_aligned(full, intel, pac, placed.entries),
+        brain=brain,
     )
 
 
@@ -201,6 +208,7 @@ def metrics(rubric: Rubric, facts: Facts) -> list[Metric]:
         "crash_rules": lambda rule: _count(rule, facts.constraint_errors, by_metric),
         "verify": lambda rule: _count(rule, facts.failed_checks, {}),
         "fork_tear": lambda rule: (facts.fork_tear, None, _tear_text(facts), []),
+        "stretch": lambda rule: (facts.stretch, None, "", []),
         "skin": lambda rule: _skin(facts),
         "pose": lambda rule: (facts.pose_worst, None, "", []),
         "tip": lambda rule: _tip(facts),
