@@ -104,7 +104,7 @@ def test_flags_on_many(panel: CollisionPanel, workspace: MapWorkspace) -> None:
     pick(workspace, (1, 0), (1, 1))
     panel.sync()
     assert panel.one.isHidden() and "2 triangles; materials [3]" in panel.info.text()
-    assert "too flat to climb" in panel.warn.text()
+    assert "too flat to climb" in panel.surface_edit.warn.text()
     panel.flags[1].setValue(7)
     click_button(panel, "Apply flags")
     assert workspace.scene.chunk(1).material[0] == 7 and workspace.scene.chunk(1).material[1] == 7

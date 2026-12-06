@@ -97,6 +97,8 @@ studio/map/Points/point_position
 studio/map/Points/remove
 studio/map/Selection/apply
 studio/map/Selection/clear_selection
+studio/map/Selection/climb10
+studio/map/Selection/climb9
 studio/map/Selection/factor
 studio/map/Selection/frame_selection
 studio/map/Selection/hide
@@ -107,6 +109,7 @@ studio/map/Selection/remove_solid
 studio/map/Selection/reset
 studio/map/Selection/shift
 studio/map/Selection/turn_degrees
+studio/map/Selection/unclimb
 studio/map/Textures/copy
 studio/map/Textures/flat
 studio/map/Textures/from_slot

@@ -22,6 +22,7 @@ dependencies = [
     "pyside6-essentials>=6.11",
     "qtawesome>=1.4",
     "pillow>=11",
+    "platformdirs>=4",
     "tomli-w>=1.2",
     "NodeGraphQt>=0.6.44",
     # Qt.py 2 pulls types-pyside6, whose stubs shadow PySide6's own and break strict mypy

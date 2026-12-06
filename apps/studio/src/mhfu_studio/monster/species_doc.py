@@ -112,6 +112,9 @@ class SpeciesDocument:
         self._history.commit(brain_file)
         self._publish()
 
+    def suggested(self) -> Path:
+        return Path(brainfile.filename(self.overlay))
+
     def save(self, path: Path | None = None) -> Path:
         target = path if path is not None else self._path
         if target is None:

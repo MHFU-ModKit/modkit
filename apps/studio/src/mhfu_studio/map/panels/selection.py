@@ -15,6 +15,7 @@ from PySide6.QtCore import Qt
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import findings, kit
 
+from .collision import SurfaceEdit
 from .common import MapPanel, column
 
 if TYPE_CHECKING:
@@ -64,6 +65,8 @@ class SelectionPanel(MapPanel):
         for widget in (self.what, self.hint):
             lay.addWidget(widget)
         lay.addWidget(kit.row(self.frame, self.clear, stretch=True))
+        self.surface = SurfaceEdit(workspace, studio)
+        lay.addWidget(self.surface)
 
         self.transform = kit.Section(
             "Move, rotate or scale",
@@ -161,16 +164,18 @@ class SelectionPanel(MapPanel):
         workspace = self.workspace
         col = workspace.tools.kind == COLLISION
         sel: Any = workspace.col_sel if col else workspace.selection
-        said = workspace.selected()
+        said = sel.describe(scene) if col else workspace.selected()
         self.what.setText("Nothing selected" if sel.empty else said[:1].upper() + said[1:])
+        if col:
+            self.surface.sync()
+        else:
+            self.surface.hide()
         self.hint.setVisible(sel.empty)
         lines, groups = [], []
         if not sel.empty:
             low, high = sel.bounds(scene)
             centre, size = (low + high) * 0.5, high - low
-            if col:
-                lines.append("The Collision panel changes these triangles.")
-            else:
+            if not col:
                 selection = workspace.selection
                 spans = selection.straddling(scene)
                 lines.append(

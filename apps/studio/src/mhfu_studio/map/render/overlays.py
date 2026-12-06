@@ -47,7 +47,9 @@ ARRIVAL_COLOR: RGBA = (0.35, 0.95, 0.55, 1.0)
 SPHERE_COLOR: RGBA = (0.80, 0.45, 0.95, 1.0)
 LATTICE_COLOR: RGBA = (0.55, 0.58, 0.66, 0.35)
 LATTICE_MAJOR: RGBA = (0.70, 0.72, 0.80, 0.55)
-SELECTED = (1.0, 1.0, 1.0)
+OUTLINE: RGBA = (1.0, 1.0, 1.0, 1.0)
+SELECTED_LIFT = 0.25
+"""How much brighter a picked triangle's fill is than its class colour."""
 DEPTH_BIAS = (-1.0, -2.0)
 """Pulls the overlay toward the eye, so the drawn floor does not z-fight a collision floor."""
 
@@ -67,6 +69,7 @@ class CollisionOverlay:
         self.hovered: Pair | None = None
         self._fill: dict[int, tuple[moderngl.Buffer, moderngl.VertexArray, int]] = {}
         self._edges: dict[int, Lines] = {}
+        self._outline = Lines(ctx)
         self._colours: dict[int, Array] = {}
         self.rebuild()
 
@@ -86,6 +89,7 @@ class CollisionOverlay:
             self._fill[chunk.index] = (vbo, vao, chunk.triangle_count * 3)
             self._edges[chunk.index] = Lines(self.ctx)
             self._refresh(chunk.index)
+        self._refresh_outline()
 
     def _refresh(self, chunk: int) -> None:
         """Colour and alpha per triangle (class toggles, deleted ones, selection, hover) and
@@ -101,7 +105,7 @@ class CollisionOverlay:
         col[~(visible & collision_chunk.alive), 3] = 0.0
         for chunk_index, tri_index in self.selected:
             if chunk_index == chunk and 0 <= tri_index < collision_chunk.triangle_count:
-                col[tri_index] = (*SELECTED, 1.0)
+                col[tri_index, :3] = np.minimum(col[tri_index, :3] + SELECTED_LIFT, 1.0)
         if self.hovered is not None and self.hovered[0] == chunk:
             tri_index = self.hovered[1]
             if 0 <= tri_index < collision_chunk.triangle_count:
@@ -112,9 +116,21 @@ class CollisionOverlay:
         )
         self._edges[chunk].set(tri_edges(collision_chunk.verts), np.repeat(col, 6, axis=0))
 
+    def _refresh_outline(self) -> None:
+        """The picked triangles' edges, white over their class colour."""
+        verts = [
+            self.scene.chunk(chunk_index).verts[tri_index]
+            for chunk_index, tri_index in sorted(self.selected)
+            if chunk_index in self._fill
+            and 0 <= tri_index < self.scene.chunk(chunk_index).triangle_count
+        ]
+        edges = tri_edges(np.array(verts, "f4")) if verts else np.zeros((0, 3), "f4")
+        self._outline.set(edges, OUTLINE)
+
     def refresh_all(self) -> None:
         for chunk in list(self._fill):
             self._refresh(chunk)
+        self._refresh_outline()
 
     def set_class(self, klass: str, enabled: bool) -> None:
         if self.show_class.get(klass) != enabled:
@@ -128,6 +144,7 @@ class CollisionOverlay:
             self.selected = new
             for chunk_index in touched & set(self._fill):
                 self._refresh(chunk_index)
+            self._refresh_outline()
 
     def hover(self, pair: Pair | None) -> None:
         if pair != self.hovered:
@@ -150,6 +167,7 @@ class CollisionOverlay:
                     chunk_edges = self._edges[chunk]
                     chunk_edges.alpha = self.edge_alpha
                     chunk_edges.render(mvp)
+            self._outline.render(mvp)
         finally:
             ctx.polygon_offset = (0.0, 0.0)
 
@@ -163,6 +181,7 @@ class CollisionOverlay:
 
     def release(self) -> None:
         self._release()
+        self._outline.release()
 
 
 def tri_edges(verts: Array) -> Array:

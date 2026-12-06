@@ -5,8 +5,8 @@
 Every lookup goes through `find`: the lane's own (`MHFU_LANE`, for the memory stick), else the
 place's environment variable, else its saved setting (`shell.settings`), else a guess. A job the
 window runs gets the answers as environment variables (`environ`), so its command line finds
-what the window found. The brains folder is no checklist item (`BRAINS` is not in `PLACES`): a
-guess always answers, and the first save makes it.
+what the window found. The brains and documents folders are no checklist item (`BRAINS` and
+`DOCUMENTS` are not in `PLACES`): a guess always answers, and the first save makes it.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+import platformdirs
 from mhfu import checkout, inject
 from mhfu.files import Extracted
 from mhfu_ai_script import brainfile
@@ -126,6 +127,13 @@ MEMSTICK = Place(
     inject.detect,
     lambda lane: lane.stick,
 )
+
+
+def _documents() -> Path:
+    """The user's documents folder, `MHFU Studio` in it."""
+    return Path(platformdirs.user_documents_dir()) / "MHFU Studio"
+
+
 BRAINS = Place(
     "brains",
     "brains folder",
@@ -134,6 +142,15 @@ BRAINS = Place(
     "The folder of brain files, `emNN.toml`; the first save makes it",
     _folder,
     _brains,
+)
+DOCUMENTS = Place(
+    "documents",
+    "documents folder",
+    "MHFU_DOCUMENTS",
+    "A first Save starts in the documents folder",
+    "The folder a new document's Save dialog starts in; the first save makes it",
+    _folder,
+    _documents,
 )
 PLACES = (MHFU, MHP3RD, MEMSTICK)
 
