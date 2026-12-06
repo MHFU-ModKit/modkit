@@ -132,7 +132,10 @@ def _scores(rubric: Rubric, entries: Sequence[SheetJudgement]) -> dict[str, int 
 
 
 def _files(directories: Sequence[Path]) -> list[Path]:
-    return sorted(path for directory in directories for path in directory.glob("*.json"))
+    """Each judgement file once, though a folder is named twice (the card's own is in the cache)."""
+    return sorted(
+        {path.resolve() for directory in directories for path in directory.glob("*.json")}
+    )
 
 
 def assess(
