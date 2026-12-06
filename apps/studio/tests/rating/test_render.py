@@ -139,6 +139,13 @@ def test_a_defect_asks_for_a_second_and_a_third_judge_and_the_median_counts(tmp_
     assert clips[0].scores["deformation"] == 3
 
 
+def test_a_folder_named_twice_counts_each_judgement_once(tmp_path: Path):
+    folder = tmp_path / "judgements"
+    write(folder, "a.json", [entry(SHEETS[0], ground=2)])
+    found = render.assess(RUBRIC, SHEETS, [folder, folder])
+    assert len(found.entries["000_idle"]) == 1 and "000_idle" in found.open()
+
+
 def test_a_change_against_the_last_build_asks_for_more_judges(tmp_path: Path):
     folder = tmp_path / "judgements"
     write(folder, "a.json", [entry(SHEETS[0], ground=4)])
