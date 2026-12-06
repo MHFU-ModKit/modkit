@@ -1,6 +1,6 @@
-# The port rating rubric, version 1: every metric, mark, criterion and weight the scorer applies.
+# The port rating rubric, version 2: every metric, mark, criterion and weight the scorer applies.
 # A change to a number here is a new rubric version and a reviewed change.
-version = 1
+version = 2
 
 # Points a metric verdict earns; `n/a` is left out and `absent` makes its part incomplete.
 [points]
@@ -74,6 +74,15 @@ better = "lower"
 pass = 40
 warn = 120
 source = "verify.tear"
+
+[[static]]
+id = "stretch"
+definition = "worst edge growth over every clip sample"
+unit = "units"
+better = "lower"
+pass = 400
+warn = 1000
+source = "verify.worst"
 
 [[static]]
 id = "skin"
@@ -158,7 +167,8 @@ better = "findings"
 source = "validate.validate"
 
 # Render: a judge scores each sheet 1 to 5 on every criterion; a weight of 0 reports a criterion
-# without scoring it.
+# without scoring it. The anchors are absolute: the donor rows render through the port's own
+# record map, so a defect they share still counts.
 [render]
 iou_warn = 0.95
 fail_at = 1
@@ -174,7 +184,7 @@ fail_share = 0.10
 
 [[render.criteria]]
 id = "deformation"
-judged = "torn or stretched faces, collapsed or inverted parts, spikes, a joint bending the wrong way"
+judged = "torn or stretched faces, collapsed or inverted parts, spikes, a joint bending the wrong way, even where the donor rows show it too"
 weight = 0.30
 
 [[render.criteria]]
@@ -189,7 +199,7 @@ weight = 0.20
 
 [[render.criteria]]
 id = "silhouette"
-judged = "port row against donor row: pose, proportions, facing"
+judged = "port row against donor row: pose, proportions, facing; a match does not excuse a defect both share"
 weight = 0.20
 
 [[render.criteria]]

@@ -12,8 +12,8 @@ from mhfu_port.rating.score import rule_text
 RUBRIC_TEXT = files("mhfu_port.rating").joinpath("rubric.toml").read_text(encoding="utf-8")
 
 STATIC_IDS = [
-    "crash_rules", "verify", "fork_tear", "skin", "pose", "tip", "clip_coverage", "behaviour",
-    "brain_splice", "own_moves", "own_motion", "hitbox_sync", "clip_health",
+    "crash_rules", "verify", "fork_tear", "stretch", "skin", "pose", "tip", "clip_coverage",
+    "behaviour", "brain_splice", "own_moves", "own_motion", "hitbox_sync", "clip_health",
 ]  # fmt: skip
 LIVE_IDS = [
     "no_crash", "valid_runs", "drawn", "moves_rate", "pairs_held", "own_played", "own_variety",
@@ -27,8 +27,8 @@ CONSTRAINT_CODES = [
 ]  # fmt: skip
 
 
-def test_version_one_lists_the_drafts_metrics(rubric):
-    assert rubric.version == 1
+def test_version_two_lists_its_metrics(rubric):
+    assert rubric.version == 2
     assert [rule.id for rule in rubric.static] == STATIC_IDS
     assert [rule.id for rule in rubric.live] == LIVE_IDS
     assert [criterion.id for criterion in rubric.render.criteria] == [
@@ -38,7 +38,7 @@ def test_version_one_lists_the_drafts_metrics(rubric):
 
 def test_the_hash_is_of_the_files_text(rubric):
     assert rubric.sha256 == hashlib.sha256(RUBRIC_TEXT.encode()).hexdigest()
-    assert rubric.ref().version == 1
+    assert rubric.ref().version == 2
 
 
 def test_parts_have_the_drafts_weights(rubric):
@@ -123,6 +123,7 @@ def test_a_misspelled_key_is_refused():
 def test_rule_text_is_made_from_the_numbers(rubric):
     texts = {rule.id: rule_text(rule) for rule in rubric.static + rubric.live}
     assert texts["fork_tear"] == "pass <= 40, warn <= 120, else fail"
+    assert texts["stretch"] == "pass <= 400, warn <= 1000, else fail"
     assert texts["crash_rules"] == "pass <= 0, else fail (gate)"
     assert texts["moves_rate"] == "pass >= 0.5 x native, else fail"
     assert texts["sink"] == "pass >= native - 10, warn >= native - 30, else fail"

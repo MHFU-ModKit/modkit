@@ -17,6 +17,7 @@ CLEAN = static.Facts(
     [],
     [],
     0.0,
+    0.0,
     verify.Check("the host's dropped tail finds the port's tip", True),
     0.0,
     None,
@@ -79,6 +80,23 @@ def test_a_failed_audit_check_without_a_metric_fails_verify(monkeypatch):
 )
 def test_the_fork_tear_marks(tear, verdict):
     assert metric(replace(CLEAN, fork_tear=tear), "fork_tear").verdict == verdict
+
+
+@pytest.mark.parametrize(
+    ("worst", "verdict"),
+    [(0.0, "pass"), (245.0, "pass"), (400.0, "pass"), (1000.0, "warn"), (1984.0, "fail")],
+)
+def test_the_stretch_marks(worst, verdict):
+    assert metric(replace(CLEAN, stretch=worst), "stretch").verdict == verdict
+
+
+def test_the_stretch_is_the_worst_sample(monkeypatch):
+    found = [verify.Stretch(1984.0, 3, 10, 0, (1, 2)), verify.Stretch(9.0, 0, 1, 0, (0, 1))]
+    monkeypatch.setattr(static.verify, "worst", lambda port: found)
+    assert (facts := static.pac_facts(model_pac())).stretch == 1984.0
+    assert metric(facts, "stretch").verdict == "fail"
+    monkeypatch.setattr(static.verify, "worst", lambda port: [])
+    assert static.pac_facts(model_pac()).stretch == 0.0
 
 
 @pytest.mark.parametrize(
