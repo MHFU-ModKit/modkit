@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 [project]
 name = "ui-driver"
-version = "0.1.0"
+version = "0.2.0"
 description = "Drive the studio and the HUD offscreen over JSON lines: widget tree, input, screenshots."
 readme = "README.md"
 requires-python = ">=3.11"
