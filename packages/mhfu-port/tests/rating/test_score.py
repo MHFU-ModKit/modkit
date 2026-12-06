@@ -118,7 +118,8 @@ def test_all_passing_static_part_scores_100(rubric, synthetic):
 
 def test_a_warn_costs_half_a_metric_and_n_a_is_left_out(rubric, synthetic):
     part = score_part(rubric, "static", synthetic.passing("static", fork_tear="warn", skin="n/a"))
-    assert part.score == pytest.approx(100 * (11.5 / 12), abs=1e-3)
+    scored = len(rubric.static) - 1
+    assert part.score == pytest.approx(100 * (scored - 0.5) / scored, abs=1e-3)
 
 
 def test_undecided_earns_half_a_point(rubric, synthetic):
@@ -338,7 +339,7 @@ def test_judgement_problems(rubric, synthetic):
     requested["idle"] = judgement.sheets[2].sheet_sha256
     found = check_judgement(judgement, rubric, requested)
     for part in (
-        "rubric: judged with version 1 00000000",
+        f"rubric: judged with version {rubric.version} 00000000",
         "idle: sheet sha256 differs from the request",
         "roar: tail score 9 is outside 1-5",
         "roar: no score for ground",
