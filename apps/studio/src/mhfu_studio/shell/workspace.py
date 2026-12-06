@@ -246,6 +246,9 @@ class Workspace(Protocol):
     def ended(self, job: Job, ok: bool) -> None:
         """A job this workspace started has ended; `ok` when it exited 0 unstopped."""
 
+    def heard(self, job: Job, line: str) -> None:
+        """One output line of a job this workspace started, while it runs."""
+
     # ---- the start page ----------------------------------------------------------------- #
     def shown(self) -> Hashable | None:
         """What the view shows, compared between changes; None while there is nothing worth

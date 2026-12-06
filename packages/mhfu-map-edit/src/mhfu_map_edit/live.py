@@ -18,7 +18,7 @@ import os
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -70,6 +70,8 @@ GAP = 64
 """Diff runs closer than this are written as one."""
 QUEST_CATCH = 120.0
 """Seconds a catch waits by default outside the village."""
+HOLDING = "holding"
+"""What `hold_notice` starts with: the studio finds the line by it."""
 CLIMB = (9, 10)
 """Materials that make a near-vertical triangle climbable."""
 
@@ -376,14 +378,31 @@ def describe(push: Push) -> list[str]:
     if push.textures:
         out.append(f"textures: {len(push.textures.runs)} runs, {push.textures.size} bytes")
     if push.collision:
-        collision_plan = push.collision.plan
-        cells = sum(len(cell) for cell in collision_plan.cells.values())
         out.append(
-            f"collision: {len(collision_plan.moved)} moved, {len(collision_plan.added)} added, "
-            f"{cells} cells relinked,"
-            f" {push.collision.scratch_used} bytes of scratch"
+            collision_summary(push.collision.plan) + f", {push.collision.scratch_used} bytes of"
+            " scratch"
         )
     return out
+
+
+def collision_summary(collision_plan: Plan) -> str:
+    """The plan in one line; a triangle whose only change is its surface counts as retagged."""
+    retagged = sum(
+        replace(tri, flags=shipped.flags) == shipped
+        for chunk_index, tri_index, tri in collision_plan.moved
+        for shipped in [collision_plan.chunks[chunk_index].tris[tri_index]]
+    )
+    cells = sum(len(cell) for cell in collision_plan.cells.values())
+    return (
+        f"collision: {len(collision_plan.moved) - retagged} moved, {retagged} retagged,"
+        f" {len(collision_plan.added)} added, {len(collision_plan.deleted)} deleted,"
+        f" {cells} cells relinked"
+    )
+
+
+def hold_notice(seconds: float) -> str:
+    """The line a push prints once everything is written and it starts to hold."""
+    return f"{HOLDING} {seconds:.0f} s for the next area load (Stop ends it)"
 
 
 def default_catch(push: Push, log: Log = print) -> float:
@@ -463,6 +482,7 @@ def run(
         push.textures.apply(mem, pac)
         log(f"textures: written, verified {push.textures.verify(mem, pac)}")
     if hold_for:
+        log(hold_notice(hold_for))
         hold(mem, stage.number, push.patches, hold_for, log)
 
 

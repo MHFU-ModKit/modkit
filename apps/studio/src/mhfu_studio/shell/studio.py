@@ -547,6 +547,12 @@ class Studio:
         """One line of the running job's output."""
         self.log.append(line)
         del self.log[:-LOG_LINES]
+        if self.job is not None:
+            workspace = self.workspace(self._sender)
+            said = workspace.said
+            workspace.heard(self.job, line)
+            if workspace.said != said:
+                self.changed()
 
     def ended(self, code: int) -> None:
         """The running job ended with exit `code`."""
