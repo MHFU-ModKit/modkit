@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from mhfu import files
 from mhfu.files import Extracted
-from mhfu.stage import StageOverlay, stage_name
+from mhfu.stage import StageOverlay, climb_ids, stage_name
 from mhfu_map_edit import collision, testing
 from mhfu_map_edit.edit import EditSession, Selection
 from mhfu_map_edit.file import TERRAIN, StageFile
@@ -163,9 +163,11 @@ def test_placeholder(game: Extracted):
 
 
 def test_open_without_overlay(game: Extracted, synth: SimpleNamespace):
+    game.path(files.stage_overlay(synth.STAGE)).unlink()
     scene = open_stage(game, synth.STAGE)
     assert not scene.exits and scene.surface_table is None and scene.notes[0].startswith("overlay")
     assert scene.chunk(1).klass.tolist() == [FLOOR] * 4  # no surface table: no sink
+    assert not scene.climbable()
 
 
 def test_replace_sub(scene: MapScene):
@@ -280,10 +282,7 @@ def test_other_stages(shipped: Extracted):
     assert (stage_4.group(0, 0).material, stage_4.group(0, 1).material) == (3, 0)
     s95 = open_stage(shipped, 95)
     assert s95.group(2, 12).untextured and s95.group(2, 12).texture is None
-    assert len(s95.climbable()) == 9
-    assert all(
-        s95.chunk(chunk_index).material[triangle] == 10 for chunk_index, triangle in s95.climbable()
-    )
+    assert len(s95.climbable()) == 5
     s94 = open_stage(shipped, 94)
     assert len(s94.climbable()) == 2 and all(
         s94.chunk(chunk_index).material[triangle] == 9 for chunk_index, triangle in s94.climbable()
@@ -294,18 +293,19 @@ def test_other_stages(shipped: Extracted):
 
 
 def test_climbable_census(shipped: Extracted):
-    """253 triangles over 34 stages: CLIMB needs no surface table, so the files suffice."""
-    from mhfu_map_edit.scene import _decode_collision
-
+    """What climbs is the wall class of the surface id, not the material: st198 wears vines, and
+    its overlay has no class that climbs."""
     tris = stages = 0
     for stage_number in files.STAGES[1:]:
         stage_file = StageFile.read(shipped, stage_number)
         if stage_file.stage.collision is None:
             continue
-        found = sum(len(chunk.climbable()) for chunk in _decode_collision(stage_file.chunks, None))
+        chunks = _decode_collision(stage_file.chunks, None, climb_ids(stage_file.wall_classes))
+        found = sum(len(chunk.climbable()) for chunk in chunks)
         stages += bool(found)
         tris += found
-    assert (tris, stages) == (253, 34)
+    assert (tris, stages) == (735, 34)
+    assert not open_stage(shipped, 198).climbable()
 
 
 def test_added_triangles_follow_the_shipped(shipped: Extracted, tmp_path: Path):
@@ -418,17 +418,19 @@ TRI_FLAGS = TriFlags(0x12, 0x34, 0xBEEF)
 
 def test_decode_collision_fields():
     flat = Tri.from_verts((0.0, 0.0, 0.0), (0.0, 0.0, 100.0), (100.0, 0.0, 0.0), TRI_FLAGS)
-    wall = Tri.from_verts((0.0, 0.0, 0.0), (0.0, 100.0, 0.0), (100.0, 0.0, 0.0), TriFlags(0, 9, 0))
+    wall = Tri.from_verts((0.0, 0.0, 0.0), (0.0, 100.0, 0.0), (100.0, 0.0, 0.0), TriFlags(1, 9, 0))
     hits = build_hits([flat, wall], (2, 2), (501, 501), (3, 4))
-    first, second = _decode_collision([hits, hits], [0] * 0x13, [1, 2], {(1, 0), (1, 5), (0, 1)})
+    first, second = _decode_collision(
+        [hits, hits], [0] * 0x13, [1], [1, 2], {(1, 0), (1, 5), (0, 1)}
+    )
     assert (first.index, second.index) == (0, 1)
     assert first.alive.tolist() == [True, False] and second.alive.tolist() == [False, True]
     assert (first.shipped_count, second.shipped_count) == (1, 2)
     assert first.verts.tolist() == [flat_row(flat), flat_row(wall)]
     assert first.normals.tolist() == [list(flat.normal), list(wall.normal)]
     assert first.plane_offsets.tolist() == [flat.plane_offset, wall.plane_offset]
-    assert first.flags.tolist() == [TRI_FLAGS.word, TriFlags(0, 9, 0).word]
-    assert first.surface_id.tolist() == [0x12, 0] and first.material.tolist() == [0x34, 9]
+    assert first.flags.tolist() == [TRI_FLAGS.word, TriFlags(1, 9, 0).word]
+    assert first.surface_id.tolist() == [0x12, 1] and first.material.tolist() == [0x34, 9]
     assert first.exclude.tolist() == [0xBEEF, 0]
     assert first.klass.tolist() == [WALL, CLIMB] and second.klass.tolist() == [FLOOR, CLIMB]
     assert (first.grid, first.cell, first.origin) == ((2, 2), (501, 501), (3, 4))
@@ -445,12 +447,12 @@ def test_classify():
         [flat, side, tilt, almost, flat, flat, flat, side, side, side, flat], np.float32
     )
     flags = np.array(
-        [0, 0, 0, 0, 1, 2, 3, 1, 9 << 8, 10 << 8 | 2, 9 << 8],
+        [0, 0, 0, 0, 1, 2, 3, 1, 9 << 8, 10 << 8 | 2, 2],
         np.uint32,
     )
     table = [0, 0x20, 0x80, 0xA0]
-    got = classify(1, normals, flags, table).tolist()
-    assert got == [FLOOR, WALL, FLOOR, WALL, SINK, WADE, WADE, WALL, CLIMB, CLIMB, FLOOR]
+    got = classify(1, normals, flags, table, [2]).tolist()
+    assert got == [FLOOR, WALL, FLOOR, WALL, SINK, WADE, WADE, WALL, WALL, CLIMB, WADE]
     assert classify(0, normals, flags, None).tolist()[:4] == [WALL] * 4
     assert classify(1, normals, flags, [])[4].item() == FLOOR
     assert classify(1, normals[:0], flags[:0], table).tolist() == []
@@ -602,6 +604,8 @@ def test_open_stage_reads_the_overlay(game: Extracted, monkeypatch: pytest.Monke
     spheres = [SimpleNamespace(id=24, position=(1.0, 2.0, 3.0), radius=4.0)]
 
     class Overlay:
+        params = SimpleNamespace(wall_classes=(0, 0, 1))
+
         def surface_table(self, count: int | None = None):
             asked.append(count)
             return [0, 0x20]
@@ -614,7 +618,7 @@ def test_open_stage_reads_the_overlay(game: Extracted, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(StageOverlay, "read", classmethod(lambda cls, extracted, stage: Overlay()))
     scene = open_stage(game, 139)
-    assert asked == [2]  # one past the highest surface id the triangles carry
+    assert asked == [3]  # one past the highest surface id the triangles carry
     assert scene.surface_table == [0, 0x20] and scene.notes == []
     assert [(item.index, item.target_name) for item in scene.exits] == [(0, stage_name(98))]
     assert scene.exits[0].exit is testing.SECTION_EXITS_RAW[0]
@@ -627,6 +631,8 @@ def test_open_stage_no_tris(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     asked: list = []
 
     class Overlay:
+        params = None
+
         def surface_table(self, count: int | None = None):
             asked.append(count)
 

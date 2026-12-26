@@ -9,7 +9,14 @@ import pytest
 from mhfu_map_edit import collision
 from mhfu_map_edit.file import StageFile
 from mhfu_map_edit.live import collision_summary
+from mhfu_map_edit.testing import small_stage_file, write_extraction
 from mhp_formats.fu.stage import Collision, Stage, Tri, TriFlags, cell_map, cells_for_tri
+
+
+def box_walls(surface: int = 0) -> list[Tri]:
+    """The four sides of a box."""
+    box = collision.box_tris((1200, 0, 300), (1400, 800, 700), TriFlags(surface, 0, 0))
+    return [tri for tri in box if tri.normal[1] == 0]
 
 
 def _complete(plan: collision.Plan) -> Collision:
@@ -99,7 +106,7 @@ def test_collision_ops_compose(stage_file: StageFile, assets: Path):
     wall = [[1300, 0, 100], [1300, 900, 100], [1300, 0, 400]]
     ops = [
         {"op": "collision", "group": None, "chunk": None, "add": [wall]},
-        {"op": "collision", "group": None, "chunk": 0, "tri": 2, "flags": {"material": 10}},
+        {"op": "collision", "group": None, "chunk": 0, "tri": 2, "flags": {"climb": True}},
         {"op": "collision", "group": None, "chunk": 0, "tri": 0, "delete": True},
         {
             "op": "collision",
@@ -113,7 +120,7 @@ def test_collision_ops_compose(stage_file: StageFile, assets: Path):
         {"op": "collision", "group": None, "chunk": 1, "tri": 77, "delete": True},
     ]
     plan = collision.plan(stage_file, ops, assets)
-    assert plan.added[0][0] == 0 and plan.added[0][1].flags.material == 10
+    assert plan.added[0][0] == 0 and plan.added[0][1].flags.surface_id == 1
     assert (0, 0) in plan.deleted and len(plan.added) == 13
     floor = [index for index, (chunk, _) in enumerate(plan.added) if chunk == 1]
     assert plan.added[floor[0]][1].flags.surface_id == 2
@@ -121,6 +128,50 @@ def test_collision_ops_compose(stage_file: StageFile, assets: Path):
     coll = _complete(plan)
     assert all(0 not in run for run in coll.chunks[0].cells)
     assert coll.chunks[1].tris[3].first_vertex == (0.0, 5.0, 0.0)
+
+
+CLIMB = {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"climb": True}}
+
+
+@pytest.mark.parametrize(
+    ("classes", "worn", "surface", "set_classes"),
+    [
+        ((0, 0, 0), 0, 1, {1: 1}),
+        ((0, 0, 0), 1, 2, {2: 1}),  # a shipped wall wears 1: it stays as it is
+        ((0, 2, 0), 0, 2, {2: 1}),  # 1 is the wall a Tigrex sticks in
+        ((0, 0, 1), 0, 2, {}),  # the stage has climbable walls
+    ],
+)
+def test_a_climbable_wall_takes_a_free_surface(
+    tmp_path: Path, classes: tuple[int, ...], worn: int, surface: int, set_classes: dict[int, int]
+):
+    walls = small_stage_file(box_walls(worn))
+    game = write_extraction(tmp_path, {1: walls.data}, wall_classes=classes)
+    plan = collision.plan(StageFile.read(game, 1), [CLIMB, CLIMB], tmp_path)
+    assert [tri.flags.surface_id for _, _, tri in plan.moved] == [surface]
+    assert plan.wall_classes == set_classes and plan.climb_ids == (surface,)
+    assert collision.serialise(plan)["wall_classes"] == {str(surface): 1 for surface in set_classes}
+    off = {**CLIMB, "flags": {"climb": False}}
+    plan = collision.plan(StageFile.read(game, 1), [CLIMB, off], tmp_path)
+    assert all(tri.flags.surface_id not in plan.climb_ids for _, _, tri in plan.moved)
+
+
+def test_no_surface_left_is_refused(tmp_path: Path):
+    game = write_extraction(
+        tmp_path, {1: small_stage_file(box_walls()).data}, wall_classes=(0, 2, 2)
+    )
+    plan = collision.plan(StageFile.read(game, 1), [CLIMB], tmp_path)
+    assert [finding.level for finding in plan.findings] == ["error"] and not plan.moved
+
+
+def test_a_climbing_material_alone_is_warned_about(stage_file: StageFile, assets: Path):
+    """Lists from before `climb` made walls "climbable" by material, which no hunter climbs."""
+    old = {**CLIMB, "flags": {"material": 9}}
+    codes = [
+        [finding.code for finding in collision.plan(stage_file, ops, assets).findings]
+        for ops in ([old], [CLIMB, old], [{**old, "chunk": 1}])
+    ]
+    assert codes == [["climb-material"], [], []]
 
 
 def test_solid_from_the_mesh_ops(stage_file: StageFile, assets: Path):

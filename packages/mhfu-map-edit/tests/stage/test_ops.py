@@ -121,7 +121,7 @@ RETIRED_ADD = (
     "an OBJ packed into a group's primitives"
 )
 RETIRED_CLIMB = (
-    "no writer acts on `climb`: a climbable wall is a `collision` op with flags.material 9 or 10"
+    "no writer acts on `climb`: a climbable wall is a `collision` op with flags.climb true"
 )
 UNKNOWN_WARP = "`warp` is not an op (" + ", ".join(stage_ops.KINDS) + ")"
 UNKNOWN_NONE = "`None` is not an op (" + ", ".join(stage_ops.KINDS) + ")"
@@ -343,7 +343,7 @@ SAID = [
     ),
     (
         {"op": "pack", "group": 0, "obj": "a.obj", "flags": 1 << 32},
-        bad("flags is {surface, material, exclude} or the whole word"),
+        bad("flags is {climb, surface, material, exclude} or the whole word"),
     ),
     ({"op": "pack", "group": 0, "obj": "a.obj", "flags": 0xFFFFFFFF}, []),
     (
@@ -362,7 +362,16 @@ SAID = [
     ({"op": "pack", "group": 0, "obj": "a.obj", "flags": {"exclude": 0xFFFF}}, []),
     (
         {"op": "pack", "group": 0, "obj": "a.obj", "flags": {"huh": 1}},
-        bad("flags is {surface, material, exclude} or the whole word"),
+        bad("flags is {climb, surface, material, exclude} or the whole word"),
+    ),
+    ({"op": "collision", "tri": 1, "flags": {"climb": False, "material": 0}}, []),
+    (
+        {"op": "collision", "tri": 1, "flags": {"climb": 1}},
+        bad("flags has climb neither true nor false"),
+    ),
+    (
+        {"op": "collision", "tri": 1, "flags": {"climb": True, "surface": 1}},
+        bad("flags has both climb and surface: climb picks the surface"),
     ),
     ({"op": "transform", "group": 0, "vertices": [0], "matrix": [[1, 0, 0, 0]] * 4}, []),
     ({"op": "transform", "group": 0, "vertices": [0], "matrix": [1] * 16}, []),

@@ -45,7 +45,10 @@ def game(tmp_path: Path) -> Extracted:
     """An extraction holding st139 and st098, both the synthetic section."""
     section = testing.section_stage_bytes()
     return testing.write_extraction(
-        tmp_path, {testing.SECTION_STAGE: section, testing.SECTION_OTHER_STAGE: section}
+        tmp_path,
+        {testing.SECTION_STAGE: section, testing.SECTION_OTHER_STAGE: section},
+        testing.SECTION_SURFACES,
+        testing.SECTION_WALL_CLASSES,
     )
 
 

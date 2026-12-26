@@ -242,7 +242,7 @@ def test_collision_ops(scene: MapScene):
     sess.collision_box((100, 0, 100), (300, 200, 300), flags={"material": 3}, inflate=5)
     assert sum(chunk.triangle_count - chunk.shipped_count for chunk in scene.collision) == 12
     wall = [[100, 0, 1000], [100, 500, 1000], [600, 500, 1000]]
-    sess.collision_add([wall], flags={"material": 10}, chunk=0)
+    sess.collision_add([wall], flags={"climb": True}, chunk=0)
     added = scene.chunk(0).triangle_count - 1
     assert scene.chunk(0).klass[added] == CLIMB
     sess.collision_set(0, [added], verts=[[100, 0, 1000], [100, 600, 1000], [600, 600, 1000]])
@@ -357,7 +357,7 @@ CASES = [
     ({"op": "collision", "group": None, "add": [1]}, "added 1 collision triangle"),
     ({"op": "collision", "group": None, "add": [1, 2]}, "added 2 collision triangles"),
     (
-        {"op": "collision", "group": None, "add": [1], "flags": {"material": 9}},
+        {"op": "collision", "group": None, "add": [1], "flags": {"climb": True, "material": 9}},
         "added 1 collision triangle: climbable",
     ),
     ({"op": "collision", "group": None, "chunk": 0, "tri": 4}, "changed 1 wall triangle"),
@@ -373,11 +373,11 @@ CASES = [
     ),
     ({"op": "collision", "group": None, "tri": 1, "verts": [[0, 0, 0]]}, "moved 1 floor triangle"),
     (
-        {"op": "collision", "group": None, "tri": 1, "flags": {"material": 0}},
+        {"op": "collision", "group": None, "tri": 1, "flags": {"climb": False, "material": 0}},
         "changed 1 floor triangle: not climbable",
     ),
     (
-        {"op": "collision", "group": None, "tri": 1, "flags": {"material": 10}},
+        {"op": "collision", "group": None, "tri": 1, "flags": {"climb": True}},
         "changed 1 floor triangle: climbable",
     ),
     (
@@ -775,13 +775,13 @@ def test_texture_ops(scene: MapScene, tmp_path: Path):
 def test_collision_op_records(scene: MapScene):
     sess = EditSession(scene)
     wall = [[100.123, 0, 1000], [100, 500.456, 1000], [600, 500, 1000.789]]
-    assert sess.collision_add([wall], flags={"material": 10}, chunk=0) == [
+    assert sess.collision_add([wall], flags={"climb": True}, chunk=0) == [
         {
             "op": "collision",
             "group": None,
             "chunk": 0,
             "add": [[[100.12, 0.0, 1000.0], [100.0, 500.46, 1000.0], [600.0, 500.0, 1000.79]]],
-            "flags": {"material": 10},
+            "flags": {"climb": True},
         }
     ]
     assert sess.collision_add([wall])[0]["chunk"] is None
@@ -830,24 +830,37 @@ def test_collision_op_records(scene: MapScene):
 
 def test_climbable_ops(scene: MapScene):
     sess = EditSession(scene)
+    climbable = {"climb": True, "material": 10}
     assert sess.set_climbable([(0, 1)]) == [
-        {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"material": 10}}
+        {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": climbable}
     ]
     assert sess.set_climbable([(0, 0), (0, 1)], material=9)[0] == {
         "op": "collision",
         "group": None,
         "chunk": 0,
         "tris": [0, 1],
-        "flags": {"material": 9},
+        "flags": {"climb": True, "material": 9},
     }
     off = sess.set_climbable([(0, 0), (1, 2)], enabled=False)
     assert [(item["chunk"], item["flags"]) for item in off] == [
-        (0, {"material": 0}),
-        (1, {"material": 0}),
+        (0, {"climb": False, "material": 0}),
+        (1, {"climb": False, "material": 0}),
     ]
     assert "tris" not in off[0] and off[1]["tri"] == 2
     with pytest.raises(EditError, match="^no collision triangle selected$"):
         sess.set_climbable([])
+
+
+def test_whole_walls_adds_the_rest_of_the_flat_wall(scene: MapScene):
+    sess = EditSession(scene)
+    wall = sess.whole_walls([(0, 1)])
+    assert wall[0] == (0, 1) and len(wall) > 1 and len(set(wall)) == len(wall)
+    normals = scene.chunk(0).normals
+    assert all(normals[index] @ normals[1] > 0.98 for _, index in wall)
+    assert set(sess.whole_walls(wall)) == set(wall)
+    assert sess.whole_walls([(1, 0)]) == [(1, 0)]
+    scene.chunk(0).alive[wall[1][1]] = False
+    assert wall[1] not in sess.whole_walls([(0, 1)])
 
 
 def test_climb_warnings_say_why(scene: MapScene):
