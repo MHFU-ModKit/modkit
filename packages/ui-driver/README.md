@@ -41,8 +41,8 @@ ui-driver report DIR --task TASK --out OUT      # metrics, success checks, trans
 
 `run` and an app are heavy processes: run one at a time. `report` counts actions, lookups, error
 replies by code, app errors (a failed job included), undos and silent actions (no change, message,
-modal or popup) from the transcript, and refuses an `OUT` inside a git work tree that does not
-ignore it.
+modal or popup) from the transcript; a request without a reply is an app error and fails the run.
+It refuses an `OUT` inside a git work tree that does not ignore it.
 
 ## Licence
 
