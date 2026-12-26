@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, TypeVar
 
@@ -47,6 +47,7 @@ __all__ = [
     "StageParams",
     "Triangle",
     "WALL_CHUNK",
+    "climb_ids",
     "exit_fault",
     "find_spawns",
     "find_spots",
@@ -71,6 +72,10 @@ MAP_ROWS = 32
 """Rows in MAP_TABLE; unused rows have no stages."""
 SURFACE_IDS = 8
 """A triangle's surface id is 3 bits, so a surface table has at most this many entries."""
+CLIMB_CLASS = 0x01
+"""The STAGE_PARAMS.WALL_CLASSES bit of a wall the hunter climbs."""
+CLIMB_MAX_UP = 0.34
+"""A triangle whose normal has |y| under this is near-vertical: a wall that can be climbed."""
 NO_SLOT = 0xFFFF
 SLOT_LIMIT = 0x40
 """STAGE_PARAMS.SLOTS entries are NO_SLOT or below this; the parameter object's signature."""
@@ -120,6 +125,16 @@ class StageParams(View):
         """The class the wall resolver reads for a triangle's surface id: byte 0 of the word at
         4 * surface, past WALL_CLASSES for an id over 2 as the engine reads it."""
         return self.mem.u8(self.base + addresses.STAGE_PARAMS.WALL_CLASSES + 4 * surface)
+
+    def climb_ids(self) -> tuple[int, ...]:
+        """The surface ids that climb on this stage (`climb_ids`)."""
+        return climb_ids(self.wall_classes)
+
+
+def climb_ids(wall_classes: Iterable[int]) -> tuple[int, ...]:
+    """The surface ids that make a near-vertical triangle (CLIMB_MAX_UP) climbable, whatever its
+    material: those whose wall class has CLIMB_CLASS."""
+    return tuple(surface for surface, word in enumerate(wall_classes) if word & CLIMB_CLASS)
 
 
 class Exit(View):
@@ -194,6 +209,10 @@ class StageOverlay:
     def spheres(self) -> list[Sphere]:
         params = self.params
         return _records(Sphere, self.mem, params.spheres, params.sphere_count) if params else []
+
+    def climb_ids(self) -> tuple[int, ...]:
+        """The surface ids that climb; none without a parameter object."""
+        return self.params.climb_ids() if self.params else ()
 
     def surface_table(self, count: int | None = None) -> list[int] | None:
         """The raw surface-property masks, or None without a parameter object.
@@ -347,13 +366,16 @@ class ResourceSlot(View):
 
 
 def resident_files(mem: Memory) -> dict[int, ResourceSlot]:
-    """The loaded files by extracted file id: slots flagged LOADED, with a buffer."""
+    """The loaded files by extracted file id: slots flagged LOADED, with a buffer. A copy, read
+    in one go: on a running game every read stops the CPU for some 10 ms."""
     base = mem.u32(addresses.RESOURCE_TABLE)
     if not base:
         return {}
+    step = addresses.RESOURCE_SLOT.step
+    table = Image(mem.read(base, RESOURCE_SLOTS * step), base)
     out = {}
     for slot_index in range(RESOURCE_SLOTS):
-        slot = ResourceSlot(mem, base + slot_index * addresses.RESOURCE_SLOT.step)
+        slot = ResourceSlot(table, base + slot_index * step)
         if slot.file_id != FREE_FILE and slot.data and slot.flags & LOADED:
             out[slot.file_id - files.ENGINE_SKEW] = slot
     return out
@@ -556,7 +578,7 @@ class Triangle(NamedTuple):
     surface: int
     """Index into the stage overlay's surface table."""
     material: int
-    """Footstep/effect class; 9 or 10 on a near-vertical triangle is a climbable wall."""
+    """Footstep/effect class; the shipped climbable walls wear 9 (rock) or 10 (vines)."""
     exclude: int
     """Query mask: a query sharing a bit skips the triangle."""
     first_vertex: tuple[float, float, float]

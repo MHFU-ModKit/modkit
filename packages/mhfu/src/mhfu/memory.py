@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import struct
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,12 @@ class Memory(ABC):
 
     @abstractmethod
     def write(self, address: int, data: bytes) -> None: ...
+
+    @contextmanager
+    def paused(self) -> Iterator[None]:
+        """The memory stands still for the block; on a running game many requests then cost it
+        one short stop instead of one each."""
+        yield
 
     def unpack(self, fmt: struct.Struct, address: int) -> tuple[Any, ...]:
         return fmt.unpack(self.read(address, fmt.size))
@@ -177,3 +184,9 @@ class Live(Memory):
 
     def write(self, address: int, data: bytes) -> None:
         self.client.write(address, data)
+
+    @contextmanager
+    def paused(self) -> Iterator[None]:
+        """`Memory.paused` on the running game: its CPU stands still meanwhile."""
+        with self.client.paused():
+            yield

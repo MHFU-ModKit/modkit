@@ -3,7 +3,10 @@
 import struct
 
 import pytest
-from mhfu.memory import Image, Space, Unmapped
+from mhfu import addresses
+from mhfu.memory import Image, Live, Space, Unmapped
+from ppsspp_debug import Client
+from ppsspp_debug.testing import ThreadedFake
 
 
 def test_typed_reads():
@@ -50,3 +53,16 @@ def test_space_reader_is_u8():
     for outside in (0x1001, 0x2002):
         with pytest.raises(Unmapped):
             read(outside)
+
+
+def test_paused_is_one_stop_of_the_running_game():
+    game = ThreadedFake(base=addresses.USER_RAM, size=0x1000, timeout=10)
+    try:
+        with Client.connect(port=game.fake.port, timeout=10) as client:
+            mem = Live(client)
+            with mem.paused():
+                mem.write_u32(addresses.USER_RAM + 0x10, 7)
+                assert game.fake.stepping and mem.u32(addresses.USER_RAM + 0x10) == 7
+            assert not game.fake.stepping
+    finally:
+        game.close()

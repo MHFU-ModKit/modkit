@@ -10,20 +10,22 @@ from __future__ import annotations
 
 import ctypes
 import struct
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 from . import addresses, files
 from .cli import main
-from .memory import Image
+from .memory import Image, Space
 from .overlay import HEADER, MAGIC, TEXT, Overlay
 from .points import Vec3
-from .stage import Exit
+from .stage import NO_SLOT, Exit
 
 __all__ = [
     "CENSUS_LOG",
+    "CountedStops",
     "LOAD",
     "RAM_BASE",
     "RAM_SIZE",
@@ -32,6 +34,7 @@ __all__ = [
     "overlay_image",
     "run_command",
     "stage_exit",
+    "stage_overlay",
     "struct_type",
     "words_text",
     "write_game",
@@ -56,6 +59,28 @@ CENSUS_LOG = """\
 [state] main=0 sub=1 (a1=5) t=201 d=5
 """
 """A framework log of state transitions and brute samples, for the census parser."""
+
+
+class CountedStops(Space):
+    """Memory that counts how often its use would stop a running game: per request, or once for
+    a `paused` block."""
+
+    stops, still = 0, False
+
+    def image(self, address: int) -> Image:
+        """Every read and write asks for its image: one stop each unless `paused`."""
+        self.stops += not self.still
+        return super().image(address)
+
+    @contextmanager
+    def paused(self) -> Iterator[None]:
+        """One stop for the whole block; a nested one adds none."""
+        self.stops += not self.still
+        before, self.still = self.still, True
+        try:
+            yield
+        finally:
+            self.still = before
 
 
 def overlay_image(
@@ -105,6 +130,46 @@ def stage_exit(
     if end is not None:
         stage_exit.flag, stage_exit.end = 1, end
     return stage_exit
+
+
+def stage_overlay(
+    name: str = "stage001.ovl",
+    *,
+    exits: Sequence[Exit] = (),
+    spheres: Sequence[bytes] = (),
+    surfaces: Sequence[int] = (0x1, 0x80),
+    wall_classes: Sequence[int] = (0, 0, 0),
+    load: int = LOAD,
+    tail: bytes = b"",
+) -> Overlay:
+    """A stage overlay with a parameter object: its only code is the getter returning it, 0x40
+    into the data; `surfaces` end the data, so the table reads on into the bss."""
+    fields = addresses.STAGE_PARAMS
+    params_at, exits_at, spheres_at, surfaces_at = 0x40, 0x100, 0x180, 0x1E0
+    data_start = load + TEXT + 0x20
+    params = data_start + params_at
+    high, low = (params + 0x8000) >> 16, params & 0xFFFF
+    # lui v0, high; jr ra; addiu v0, v0, low
+    text = words_text([0x3C02_0000 | high, 0x03E0_0008, 0x2442_0000 | low, *[0] * 5])
+    data = bytearray(0x200)
+    for field, value in (
+        (fields.SURFACES, data_start + surfaces_at),
+        (fields.SPHERES, data_start + spheres_at),
+        (fields.EXITS, data_start + exits_at),
+    ):
+        struct.pack_into("<I", data, params_at + field, value)
+    struct.pack_into(f"<{len(wall_classes)}I", data, params_at + fields.WALL_CLASSES, *wall_classes)
+    struct.pack_into("<10H", data, params_at + fields.SLOTS, 1, 2, 3, *[NO_SLOT] * 7)
+    data[params_at + fields.EXIT_COUNT] = len(exits)
+    data[params_at + fields.SPHERE_COUNT] = len(spheres)
+    records = b"".join(record.mem.read(record.base, addresses.STAGE_EXIT.step) for record in exits)
+    for start, block in (
+        (exits_at, records),
+        (spheres_at, b"".join(spheres)),
+        (surfaces_at, words_text(surfaces)),
+    ):
+        data[start : start + len(block)] = block
+    return overlay_image(name, text, bytes(data), load=load, bss=0x40, tail=tail)
 
 
 def em_files(overlay: Overlay, species: Iterable[int] = files.EM_SPECIES) -> dict[int, Overlay]:
