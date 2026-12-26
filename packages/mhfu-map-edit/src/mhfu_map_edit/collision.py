@@ -402,10 +402,10 @@ class _Planner:
                 deleted_count += 1
                 continue
             old = self.live[(chunk_index, triangle)]
-            tri = self._tri(
-                operation.get("verts") or (old.first_vertex, old.second_vertex, old.third_vertex),
-                flags_of(operation, old.flags),
-            )
+            flags = flags_of(operation, old.flags)
+            corners = operation.get("verts")
+            # its own plane: a derived one rounds differently, which would count as a move
+            tri = self._tri(corners, flags) if corners else replace(old, flags=flags)
             if tri is not None:
                 self.set(chunk_index, triangle, tri)
                 set_count += 1
