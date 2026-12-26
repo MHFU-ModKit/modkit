@@ -523,3 +523,30 @@ def test_an_unnamed_stage_says_its_id_once():
 
 def test_maps_of():
     assert mhfu_stage.maps_of([(1, 2), (), (2, 3, 2)]) == {1: (0,), 2: (0, 2), 3: (2,)}
+
+
+def upright(x: float, z: float, facing: float = 1.0) -> list[mhfu_stage.Triangle]:
+    """Two triangles of a 200 wide, 300 tall wall in the plane `z`, from `x` on."""
+    foot, far, top, far_top = (x, 0.0, z), (x + 200, 0.0, z), (x, 300.0, z), (x + 200, 300.0, z)
+    normal, offset = (0.0, 0.0, facing), -facing * z
+    return [
+        mhfu_stage.Triangle(0, 0, 0, *corners, normal, offset, 0)
+        for corners in ((foot, far, top), (far, far_top, top))
+    ]
+
+
+def test_flat_walls_join_what_is_coplanar_and_touches():
+    beside, away, behind, facing_back = (
+        upright(200, 0),
+        upright(900, 0),
+        upright(0, 100),
+        upright(0, 0, facing=-1.0),
+    )
+    triangles = upright(0, 0) + beside + away + behind + facing_back
+    assert sorted(sorted(wall) for wall in mhfu_stage.flat_walls(triangles)) == [
+        [0, 1, 2, 3],
+        [4, 5],
+        [6, 7],
+        [8, 9],
+    ]
+    assert mhfu_stage.flat_walls([]) == []

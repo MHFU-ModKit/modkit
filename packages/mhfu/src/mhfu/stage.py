@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, TypeVar
 
@@ -51,6 +51,7 @@ __all__ = [
     "find_spawns",
     "find_spots",
     "fix_up",
+    "flat_walls",
     "map_manager",
     "map_table",
     "maps_of",
@@ -79,6 +80,8 @@ FREE_FILE = 0xFFFF
 """RESOURCE_SLOT.FILE_ID of a free slot."""
 LOADED = 0x0002
 """RESOURCE_SLOT.FLAGS bit of a slot whose file is in."""
+BUCKET = 500.0
+"""Cell size of the spatial buckets that join wall triangles into flat walls."""
 CHUNK = 1 << 20
 """Bytes per read when scanning live memory."""
 
@@ -562,6 +565,54 @@ class Triangle(NamedTuple):
     normal: tuple[float, float, float]
     plane_offset: float
     address: int
+
+    @property
+    def corners(self) -> tuple[tuple[float, float, float], ...]:
+        return self.first_vertex, self.second_vertex, self.third_vertex
+
+
+def flat_walls(triangles: Sequence[Triangle]) -> list[list[int]]:
+    """The flat walls `triangles` make, coplanar and touching, each as indices into them."""
+    parent = list(range(len(triangles)))
+
+    def root(node: int) -> int:
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    buckets: dict[tuple[int, int], list[int]] = {}
+    for index, triangle in enumerate(triangles):
+        x_values, _, z_values = zip(*triangle.corners, strict=True)
+        for bucket_x in range(int(min(x_values) // BUCKET), int(max(x_values) // BUCKET) + 1):
+            for bucket_z in range(int(min(z_values) // BUCKET), int(max(z_values) // BUCKET) + 1):
+                buckets.setdefault((bucket_x, bucket_z), []).append(index)
+    for members in buckets.values():
+        for position, index in enumerate(members):
+            for other_index in members[position + 1 :]:
+                if root(index) != root(other_index) and _same_wall(
+                    triangles[index], triangles[other_index]
+                ):
+                    parent[root(index)] = root(other_index)
+    walls: dict[int, list[int]] = {}
+    for index in range(len(triangles)):
+        walls.setdefault(root(index), []).append(index)
+    return list(walls.values())
+
+
+def _same_wall(triangle: Triangle, other: Triangle) -> bool:
+    """Coplanar (normals within ~10 degrees, the planes within 30 units) and touching."""
+    normal, (corner_x, corner_y, corner_z) = triangle.normal, other.first_vertex
+    if normal[0] * other.normal[0] + normal[2] * other.normal[2] < 0.985:
+        return False
+    distance = normal[0] * corner_x + normal[1] * corner_y + normal[2] * corner_z
+    if abs(distance + triangle.plane_offset) > 30:
+        return False
+    return any(
+        math.dist(corner, other_corner) < 60
+        for corner in triangle.corners
+        for other_corner in other.corners
+    )
 
 
 def fix_up(chunk: bytes, address: int) -> bytes:

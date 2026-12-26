@@ -35,6 +35,7 @@ from mhfu.stage import (
     NotLoaded,
     StageOverlay,
     Triangle,
+    flat_walls,
     map_manager,
     read_map_table,
 )
@@ -104,8 +105,6 @@ LEDGE_EVERY = 300.0
 """Spacing of the climbs found along one ledge."""
 LEDGE_WIDTH = 150.0
 """A face narrower than this is a corner, where a climb slides off."""
-BUCKET = 500.0
-"""Cell size of the spatial buckets that join wall triangles into faces."""
 CLIMB_SPEED = 60.0
 """Units a second a climb gains, a little under the 75 measured on a section-2 root."""
 CHANGE_COST = 1000.0
@@ -556,37 +555,7 @@ def _vertical(triangle: Triangle) -> bool:
 
 
 def _faces(tris: Sequence[Triangle]) -> list[Face]:
-    """`tris` joined into flat faces: coplanar and touching (`_same_face`), transitively."""
-    parent = list(range(len(tris)))
-
-    def root(node: int) -> int:
-        while parent[node] != node:
-            parent[node] = parent[parent[node]]
-            node = parent[node]
-        return node
-
-    buckets: dict[tuple[int, int], list[int]] = {}
-    for index, triangle in enumerate(tris):
-        x_values = [
-            vertex[0]
-            for vertex in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
-        ]
-        z_values = [
-            vertex[2]
-            for vertex in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
-        ]
-        for bucket_x in range(int(min(x_values) // BUCKET), int(max(x_values) // BUCKET) + 1):
-            for bucket_z in range(int(min(z_values) // BUCKET), int(max(z_values) // BUCKET) + 1):
-                buckets.setdefault((bucket_x, bucket_z), []).append(index)
-    for members in buckets.values():
-        for position, index in enumerate(members):
-            for other_index in members[position + 1 :]:
-                if root(index) != root(other_index) and _same_face(tris[index], tris[other_index]):
-                    parent[root(index)] = root(other_index)
-    groups: dict[int, list[Triangle]] = {}
-    for index, triangle in enumerate(tris):
-        groups.setdefault(root(index), []).append(triangle)
-    return [_face(group) for group in groups.values()]
+    return [_face([tris[index] for index in wall]) for wall in flat_walls(tris)]
 
 
 def _face(group: Sequence[Triangle]) -> Face:
@@ -595,11 +564,7 @@ def _face(group: Sequence[Triangle]) -> Face:
     length = math.hypot(normal_x, normal_z)
     normal = (normal_x / length, normal_z / length)
     along = (normal[1], -normal[0])
-    verts = [
-        vertex
-        for triangle in group
-        for vertex in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
-    ]
+    verts = [vertex for triangle in group for vertex in triangle.corners]
     offsets = [vertex[0] * along[0] + vertex[2] * along[1] for vertex in verts]
     centre_x, centre_z = (
         sum(vertex[0] for vertex in verts) / len(verts),
@@ -609,26 +574,6 @@ def _face(group: Sequence[Triangle]) -> Face:
     middle = (centre_x + mid * along[0], centre_z + mid * along[1])
     span = (min(vertex[1] for vertex in verts), max(vertex[1] for vertex in verts))
     return Face(normal, middle, max(offsets) - min(offsets), span)
-
-
-def _same_face(triangle: Triangle, other: Triangle) -> bool:
-    """Coplanar (normals within ~10 degrees, the planes within 30 units) and touching."""
-    dot = triangle.normal[0] * other.normal[0] + triangle.normal[2] * other.normal[2]
-    if dot < 0.985:
-        return False
-    if (
-        abs(
-            sum(triangle.normal[axis] * other.first_vertex[axis] for axis in range(3))
-            + triangle.plane_offset
-        )
-        > 30
-    ):
-        return False
-    return any(
-        math.dist(corner, other_corner) < 60
-        for corner in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
-        for other_corner in (other.first_vertex, other.second_vertex, other.third_vertex)
-    )
 
 
 def wall_climbs(floor: Floor, walls: Iterable[Triangle]) -> list[Climb]:
