@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The `studio port` commands (scene, clips, align, check, hit, push, rate), `studio render
-monster` and `studio render sheets`."""
+"""The `studio port` commands (scene, clips, align, check, hit, push, rate, pick), `studio
+render monster` and `studio render sheets`."""
 
 from __future__ import annotations
 
@@ -110,6 +110,11 @@ def register(groups: Groups) -> None:
     _intel_arguments(parser)
     data.add_arguments(parser)
     parser.set_defaults(run=run_rate)
+
+    parser = groups.port.add_parser("pick", help="the clips of a rated port for a person to rate")
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--out", type=Path, help="the ratings (default: ~/.cache/modkit/ratings)")
+    parser.set_defaults(run=run_pick)
 
     parser = groups.port.add_parser("hit", help="export a port's hit tables as its Lua module")
     parser.add_argument("manifest", type=Path)
@@ -318,6 +323,21 @@ def run_rate(args: argparse.Namespace) -> int:
         print(f"not compared: {note}")
     print(f"card: {outcome.directory / rate.CARD}")
     return int(outcome.exit_code)
+
+
+def run_pick(args: argparse.Namespace) -> int:
+    # by name: as in run_rate
+    rate = import_module("mhfu_studio.rating.rate")
+    pick = import_module("mhfu_studio.rating.pick")
+    try:
+        card, picks = pick.pick_port(args.manifest, args.out or rate.DEFAULT_OUT)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"studio port pick: {type(error).__name__}: {error}", file=sys.stderr)
+        return 3
+    print(card.build.id)
+    for item in picks:
+        print(f"{item.reason:<8}{item.clip.score:>6.1f}  {item.clip.sheet}")
+    return 0
 
 
 def _intel_arguments(parser: argparse.ArgumentParser) -> None:

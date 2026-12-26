@@ -160,7 +160,9 @@ judges, and the live fights (5 runs, 2 more while a metric is undecided, up to 9
 baseline. The rubric is `mhfu_port.rating`'s `rubric.toml`. Run it from the modkit root, with the
 ports and the scenarios in place. Exit 0 pass or warn, 1 a fail or a regression, 2 incomplete
 (`--partial` lets a part that is not there yet pass), 3 an error. Read a card anywhere with
-`mhfu-port scorecard show CARD`.
+`mhfu-port scorecard show CARD`. `studio port pick ports/zinogre.toml --out workspace/ratings`
+names the clips to rate by hand against the judges: played most, judged lowest and random, four
+each.
 
 ## Driving it
 
