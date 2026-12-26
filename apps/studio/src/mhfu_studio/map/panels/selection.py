@@ -34,8 +34,10 @@ REMOVE_TIP = (
 )
 HINT = (
     "Click something in the view to select it. Shift-click adds; in the Select tool a drag takes"
-    " everything in a box. To make a wall climbable, choose Pick: Collision first."
+    " everything in a box."
 )
+CLIMB_HINT = f"{HINT} To make a wall climbable, choose Pick: Collision first."
+COLLISION_HINT = f"{HINT} A wall you pick can be made climbable here."
 BUDGET_TIP = (
     "An area draws only what its drawing slots already hold; removing an object frees slots,"
     " adding fills them. Moving, turning and scaling cost nothing."
@@ -47,7 +49,7 @@ class SelectionPanel(MapPanel):
         super().__init__(workspace, studio)
         page, lay = column(8)
         self.what = kit.label(role="title")
-        self.hint = kit.label(HINT, role="muted")
+        self.hint = kit.label(CLIMB_HINT, role="muted")
         self.frame = kit.button(
             "Frame",
             tip="Points the camera at the selection (F in the view)",
@@ -170,6 +172,7 @@ class SelectionPanel(MapPanel):
             self.surface.sync()
         else:
             self.surface.hide()
+        self.hint.setText(COLLISION_HINT if col else CLIMB_HINT)
         self.hint.setVisible(sel.empty)
         lines, groups = [], []
         if not sel.empty:

@@ -400,10 +400,11 @@ class MapWorkspace(Workspace):
             return plain(self.data_error) or "Click an area in Areas to load it"
         if tools.tool == POINT:
             return "Click the ground to set a named point \u00b7 drag turns the view"
-        sel = self.col_sel if tools.kind == COLLISION else self.selection
+        col = tools.kind == COLLISION
+        sel = self.col_sel if col else self.selection
         if sel.empty:
             if tools.tool == SELECT:
-                then = ", then make it climbable or move it" if tools.kind == COLLISION else ""
+                then = ", then make it climbable or move it" if col else ""
                 return (
                     f"Click {NOUNS[tools.kind]} to select it{then} \u00b7 shift-click adds"
                     " \u00b7 drag draws a box \u00b7 Alt-drag turns the view \u00b7 right-drag pans"
@@ -412,11 +413,13 @@ class MapWorkspace(Workspace):
                 f"Click {NOUNS[tools.kind]} to {VERBS[tools.tool]} it \u00b7 drag turns the view"
                 " \u00b7 right-drag pans"
             )
-        acts = [f"drag a handle to {VERBS[tools.tool]} it"] if tools.gizmo_visible else []
+        acts = ["make it climbable in Selection"] if col else []
+        acts += [f"drag a handle to {VERBS[tools.tool]} it"] if tools.gizmo_visible else []
         acts += [f"{TOOLS[x].key} {TOOLS[x].label.lower()}" for x in TRANSFORMS if x != tools.tool]
         acts += [
             f"{keys(shortcut.keys[:1])} {verb}"
             for shortcut, verb in ((REMOVE, "remove"), (FRAME, "frame"))
+            if not (col and shortcut is REMOVE)
         ]
         acts.append(f"{keys(CLEAR.keys)} deselect")
         return f"{self.selected()}: " + " \u00b7 ".join(acts)

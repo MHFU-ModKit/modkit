@@ -45,6 +45,18 @@ def test_nothing_selected(panel: SelectionPanel) -> None:
     assert more is not None and more.inner.isHidden() and more.isAncestorOf(panel.budget)
 
 
+def test_collision_hints(panel: SelectionPanel, workspace: MapWorkspace) -> None:
+    """The panel and the status line offer only what the pick at hand can do."""
+    assert "Pick: Collision" in panel.hint.text()
+    workspace.tools.set_kind(COLLISION)
+    panel.sync()
+    assert "Pick: Collision" not in panel.hint.text() and "climbable" in panel.hint.text()
+    workspace.tools.select_collision(CollisionSelection(((0, 1),)))
+    panel.sync()
+    assert "climbable" in workspace.hint()
+    assert not panel.remove.isEnabled() and "remove" not in workspace.hint()
+
+
 def test_transform(panel: SelectionPanel, workspace: MapWorkspace) -> None:
     assert workspace.scene is not None and workspace.session is not None
     workspace.tools.select(Selection.object(workspace.scene, (0, 1), 1))
