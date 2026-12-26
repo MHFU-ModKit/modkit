@@ -67,7 +67,7 @@ def test_the_selection_dock_offers_the_surface(
     assert WALL_TRIANGLE in maps.scene.climbable()
     window.sync()
     (panel,) = window.findChildren(SelectionPanel)
-    assert panel.what.text() == "1 collision triangle: climbable"
+    assert panel.what.text() == "2 collision triangles: climbable"  # the whole flat wall
 
 
 def test_the_pick_is_outlined_and_keeps_its_class_colour(

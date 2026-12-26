@@ -29,15 +29,15 @@ if TYPE_CHECKING:
 CLASS_TIPS = {
     "floor": "Ground the hunter stands and walks on",
     "wall": "Walls and ceilings the hunter bumps into",
-    "climb": "Walls the hunter can climb: material 9 or 10 on a near-vertical triangle",
+    "climb": "Walls the hunter can climb",
     "sink": "Ground the hunter sinks into, such as deep snow or mud",
     "wade": "Ground the hunter wades through, such as shallow water",
 }
 CHUNKS = (("auto", "By slope"), ("0", "Walls (chunk 0)"), ("1", "Floor (chunk 1)"))
 FLAG_FIELDS = ("surface", "material", "exclude")
 FLAG_TIPS = (
-    "Surface: which row of the area's surface table applies (sinking, sliding and the like)",
-    "Material: the footstep sound and effects; 9 or 10 on a steep triangle makes it climbable",
+    "Surface: which row of the area's surface table applies (sinking, sliding, climbing)",
+    "Material: the footstep sound and effects",
     "Exclude: a bit mask; queries sharing a bit pass through the triangle",
 )
 FLAG_HI = (255, 255, 65535)
@@ -67,8 +67,8 @@ def _flag_form(boxes: list[QSpinBox]) -> kit.Form:
 
 
 SURFACE_NOTE = (
-    "Vines (material 10) and rock (material 9) both let the hunter climb a near-vertical wall,"
-    " once its area has loaded with the edit; Not climbable makes it plain again."
+    "Takes the whole flat wall the picked triangles are part of. Vines and rock differ only in"
+    " how climbing sounds. In the game: weapon put away, run at the wall and press circle."
 )
 
 
@@ -112,14 +112,10 @@ class SurfaceEdit(QWidget):
         workspace = self.workspace
         if workspace.session is None or workspace.col_sel.empty:
             return
-        warnings = workspace.session.climb_warnings(workspace.col_sel.tris) if enabled else []
-        workspace.perform(
-            "climb",
-            workspace.session.set_climbable,
-            list(workspace.col_sel.tris),
-            enabled,
-            material,
-        )
+        walls = workspace.session.whole_walls(workspace.col_sel.tris)
+        warnings = workspace.session.climb_warnings(walls) if enabled else []
+        workspace.tools.select_collision(CollisionSelection(walls))
+        workspace.perform("climb", workspace.session.set_climbable, walls, enabled, material)
         if warnings:
             workspace.message += "   [!] " + warnings[0]
 
