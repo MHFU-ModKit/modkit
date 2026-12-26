@@ -21,19 +21,22 @@ import heapq
 import itertools
 import math
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Container, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
 from mhfu import addresses, points
 from mhfu.files import Extracted
+from mhfu.memory import Memory
 from mhfu.points import Point, Vec3
 from mhfu.stage import (
+    CLIMB_MAX_UP,
     WALL_CHUNK,
     Exit,
     Floor,
     NotLoaded,
     StageOverlay,
+    StageParams,
     Triangle,
     flat_walls,
     map_manager,
@@ -89,10 +92,6 @@ REPLANS = 4
 """Walks re-planned around a spot that blocked the hunter, per stage."""
 CLIMB_COST = 300.0
 """What a climb counts as in walked units, besides its height."""
-CLIMB_MATERIALS = (9, 10)
-"""Collision materials of a climbable wall: 10 roots and vines, 9 rock (`file-formats`)."""
-VERTICAL = 0.34
-"""A climbable triangle's |normal y| is under this; material 9 is also flat bulk floor."""
 FOOT = 100.0
 """How far in front of a climbable wall its foot is."""
 TOP = 150.0
@@ -281,9 +280,18 @@ class Map:
             except NotLoaded:
                 walls = []
             self._grids[key] = terrain(
-                floor, walls, [climb for climb in climbs if self._is_on_stage(climb, stage)]
+                floor,
+                walls,
+                [climb for climb in climbs if self._is_on_stage(climb, stage)],
+                climb_ids=StageOverlay.read(self.game, stage).climb_ids(),
             )
         return self._grids[key]
+
+    def climb_ids(self, mem: Memory, stage: int) -> tuple[int, ...]:
+        """The climbing surface ids of the stage on screen, a map edit's included; none without
+        the extracted game, which has the address."""
+        params = StageOverlay.read(self.game, stage).params if self.game else None
+        return StageParams(mem, params.base).climb_ids() if params else ()
 
     def _is_on_stage(self, point: Point, stage: int) -> bool:
         try:
@@ -475,19 +483,15 @@ class Face:
     span: tuple[float, float]
 
 
-def faces(walls: Iterable[Triangle]) -> list[Face]:
-    """The climbable walls among `walls`: material 9 or 10 on near-vertical triangles, those of
-    one plane and touching joined into one face."""
+def faces(walls: Iterable[Triangle], climb_ids: Container[int]) -> list[Face]:
+    """The climbable walls among `walls`: near-vertical triangles whose surface is one of
+    `climb_ids`, those of one plane and touching joined into one face."""
     return _faces(
-        [
-            triangle
-            for triangle in walls
-            if triangle.material in CLIMB_MATERIALS and _vertical(triangle)
-        ]
+        [triangle for triangle in walls if triangle.surface in climb_ids and _vertical(triangle)]
     )
 
 
-def ledges(floor: Floor, walls: Iterable[Triangle]) -> list[Climb]:
+def ledges(floor: Floor, walls: Iterable[Triangle], climb_ids: Container[int] = ()) -> list[Climb]:
     """The steps a hunter climbs onto (`navigation.climb`): an unmarked near-vertical face
     between floor in front at its foot and floor behind at its top, a LEDGE above it. A climb
     every LEDGE_EVERY units along a face, LEDGE_EVERY / 2 in from its ends, square on to it;
@@ -497,7 +501,7 @@ def ledges(floor: Floor, walls: Iterable[Triangle]) -> list[Climb]:
         triangle
         for triangle in walls
         if _vertical(triangle)
-        and triangle.material not in CLIMB_MATERIALS
+        and triangle.surface not in climb_ids
         and max(triangle.first_vertex[1], triangle.second_vertex[1], triangle.third_vertex[1])
         - min(triangle.first_vertex[1], triangle.second_vertex[1], triangle.third_vertex[1])
         <= hi_rise + LEVEL
@@ -551,7 +555,7 @@ def _ledge(
 
 
 def _vertical(triangle: Triangle) -> bool:
-    return abs(triangle.normal[1]) < VERTICAL
+    return abs(triangle.normal[1]) < CLIMB_MAX_UP
 
 
 def _faces(tris: Sequence[Triangle]) -> list[Face]:
@@ -576,11 +580,11 @@ def _face(group: Sequence[Triangle]) -> Face:
     return Face(normal, middle, max(offsets) - min(offsets), span)
 
 
-def wall_climbs(floor: Floor, walls: Iterable[Triangle]) -> list[Climb]:
+def wall_climbs(floor: Floor, walls: Iterable[Triangle], climb_ids: Container[int]) -> list[Climb]:
     """A climb per climbable face whose foot and top have floor: the foot FOOT in front at the
     lowest level the wall rises above, the top TOP behind at the highest level it reaches."""
     out = []
-    for face in faces(walls):
+    for face in faces(walls, climb_ids):
         (normal_x, normal_z), (middle_x, middle_z), (low, high) = (
             face.normal,
             face.middle,
@@ -1006,12 +1010,14 @@ def terrain(
     walls: Sequence[Triangle],
     climbs: Iterable[Point] = (),
     avoid: Iterable[Gate] = (),
+    *,
+    climb_ids: Container[int] = (),
 ) -> NavGrid:
-    """A stage's walk planner: its floor and walls, its climbable walls and ledges as climbs,
-    and the hand-set climb points, which replace a found climb within OVERRIDE of them."""
+    """A stage's walk planner: its floor and walls, its climbable walls (`faces`) and ledges as
+    climbs, and the hand-set climb points, which replace a found climb within OVERRIDE of them."""
     grid = NavGrid(floor, walls, avoid=avoid)
     hand = [point.position for point in climbs if point.heading is not None]
-    for climb in (*wall_climbs(floor, walls), *ledges(floor, walls)):
+    for climb in (*wall_climbs(floor, walls, climb_ids), *ledges(floor, walls, climb_ids)):
         if all(math.dist(climb.foot, hand_point) > OVERRIDE for hand_point in hand):
             grid.add_edge(climb)
     for point in climbs:
@@ -1083,6 +1089,7 @@ def _walk_stage(
         walls,
         [climb_point for climb_point in climbs if plan._is_on_stage(climb_point, stage)],
         others,
+        climb_ids=plan.climb_ids(session.mem, stage),
     )
 
     def left() -> bool:
