@@ -41,7 +41,14 @@ from mhfu_map_edit.edit import (
     describe_op,
 )
 from mhfu_map_edit.live import CLIMB, HOLDING, QUEST_CATCH
-from mhfu_map_edit.scene import Key, MapScene, SceneError, group_name, open_stage
+from mhfu_map_edit.scene import (
+    CLASS_NAMES,
+    Key,
+    MapScene,
+    SceneError,
+    group_name,
+    open_stage,
+)
 
 from mhfu_studio.shell import places
 from mhfu_studio.shell.camera import Bounds
@@ -99,6 +106,8 @@ NOUNS = {
     FACE: "a triangle",
     COLLISION: "a collision triangle",
 }
+#: the legend's line height and its distance from the view's corner, in points
+LEGEND_ROW, LEGEND_PAD = 17.0, 12.0
 TOOLS = {tool.id: tool for group in GROUPS for tool in group.tools}
 TRANSFORMS = (MOVE, ROTATE, SCALE)
 
@@ -438,7 +447,20 @@ class MapWorkspace(Workspace):
     def paint(self, overlay: Overlay) -> None:
         self._labels(overlay)
         self._points(overlay)
+        self._legend(overlay)
         self.tools.paint(overlay)
+
+    def _legend(self, overlay: Overlay) -> None:
+        """What the collision's colours mean, bottom left, while the view draws it."""
+        viewport = self._viewport
+        if viewport is None or viewport.collision is None or not viewport.show_collision:
+            return
+        rows = viewport.collision.key()
+        top = overlay.size[1] - LEGEND_ROW * len(rows) - LEGEND_PAD
+        for index, (kind, color) in enumerate(rows):
+            y = top + LEGEND_ROW * index
+            overlay.rect((LEGEND_PAD, y + 2.0), (LEGEND_PAD + 11.0, y + 13.0), fill=color)
+            overlay.text((LEGEND_PAD + 18.0, y), CLASS_NAMES[kind])
 
     def _points(self, overlay: Overlay) -> None:
         """The area's named points: a ring on the ground and the name above it."""
