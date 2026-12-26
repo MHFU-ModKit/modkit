@@ -153,6 +153,8 @@ DOCUMENTS = Place(
     _documents,
 )
 PLACES = (MHFU, MHP3RD, MEMSTICK)
+SAVES = (BRAINS, DOCUMENTS)
+"""Where a save lands by default: an agent session and the tests point them into their folder."""
 
 Source = Literal["lane", "env", "saved", "found", ""]
 

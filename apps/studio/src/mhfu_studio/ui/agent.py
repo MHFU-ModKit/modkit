@@ -191,11 +191,12 @@ def _graph_of(widget: QWidget) -> NodeCanvas | None:
 
 
 def confine(root: Path) -> None:
-    """Places from the environment only, no guess finding the user's; the brains folder, unless
-    the environment names one, in session directory `root`, so a save never lands in the
-    checkout."""
+    """Places from the environment only, no guess finding the user's; the folders of
+    `places.SAVES`, unless the environment names them, in session directory `root`, so a save
+    never lands in the checkout or the user's documents."""
     places.GUESS_FROM = root
-    os.environ.setdefault(places.BRAINS.env, str(root / "brains"))
+    for place in places.SAVES:
+        os.environ.setdefault(place.env, str(root / place.key))
 
 
 def main(root: Path, start: argparse.Namespace) -> int:
