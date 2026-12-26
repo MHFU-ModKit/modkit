@@ -111,8 +111,8 @@ GROUPS = (
             ),
             Tool(
                 COLLISION, "Collision", "4", "ph.wall",
-                "Shows the invisible collision the hunter stands on and bumps into, and a click"
-                " picks its triangles instead of the mesh.",
+                "Shows the invisible collision the hunter stands on, bumps into and climbs. A"
+                " click picks its triangles, to make a wall climbable or to move it.",
             ),
         ),
     ),

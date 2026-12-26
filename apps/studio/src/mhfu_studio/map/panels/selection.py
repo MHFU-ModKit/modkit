@@ -34,7 +34,7 @@ REMOVE_TIP = (
 )
 HINT = (
     "Click something in the view to select it. Shift-click adds; in the Select tool a drag takes"
-    " everything in a box."
+    " everything in a box. To make a wall climbable, choose Pick: Collision first."
 )
 BUDGET_TIP = (
     "An area draws only what its drawing slots already hold; removing an object frees slots,"

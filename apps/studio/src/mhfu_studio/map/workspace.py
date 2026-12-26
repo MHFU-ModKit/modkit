@@ -61,6 +61,7 @@ from mhfu_studio.shell.workspace import (
     ToolGroup,
     Workspace,
     register,
+    save_step,
 )
 
 from .adding import AddForm
@@ -286,10 +287,18 @@ class MapWorkspace(Workspace):
         edits = bool(sess.ops)
         picked = edits or not self.selection.empty or not self.col_sel.empty
         sent = self._sent == (scene.stage, sess.revision)
+        kind = self.tools.kind
+        if edits:  # whatever the edit was
+            change = Step("Change it", True)
+        elif kind == COLLISION:
+            change = Step("Make it climbable or move it")
+        else:
+            change = Step("Move it", key=TOOLS[MOVE].key)
         return (
-            Step("Pick an object", picked),
-            Step("Move it", edits, TOOLS[MOVE].key),
-            Step("Send to game", sent, SEND_KEY),
+            Step(f"Pick {NOUNS[kind]}", picked),
+            change,
+            save_step(edits, self.doc.dirty or self.doc.stage(scene.stage) is None),
+            Step(self.send_label, sent, SEND_KEY),
         )
 
     def docks(self) -> Sequence[Dock]:
@@ -394,9 +403,10 @@ class MapWorkspace(Workspace):
         sel = self.col_sel if tools.kind == COLLISION else self.selection
         if sel.empty:
             if tools.tool == SELECT:
+                then = ", then make it climbable or move it" if tools.kind == COLLISION else ""
                 return (
-                    f"Click {NOUNS[tools.kind]} to select it \u00b7 shift-click adds \u00b7 drag"
-                    " draws a box \u00b7 Alt-drag turns the view \u00b7 right-drag pans"
+                    f"Click {NOUNS[tools.kind]} to select it{then} \u00b7 shift-click adds"
+                    " \u00b7 drag draws a box \u00b7 Alt-drag turns the view \u00b7 right-drag pans"
                 )
             return (
                 f"Click {NOUNS[tools.kind]} to {VERBS[tools.tool]} it \u00b7 drag turns the view"

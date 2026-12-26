@@ -2,16 +2,17 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The map on the start page: its areas, choosing one, the next steps, finding the game."""
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 from mhfu.files import Extracted
 from mhfu_map_edit.atlas import Atlas
-from mhfu_map_edit.edit import OBJECT, Selection
+from mhfu_map_edit.edit import COLLISION, OBJECT, Selection
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell import places
-from mhfu_studio.shell.workspace import SEND_KEY, Job
+from mhfu_studio.shell.workspace import SAVE_KEY, SEND_KEY, Job
 
 
 def test_areas_and_choose(game: Extracted, atlas: Atlas) -> None:
@@ -68,17 +69,35 @@ def test_next_steps(game: Extracted, atlas: Atlas) -> None:
     workspace = MapWorkspace(game, atlas)
     assert workspace.next_steps() == ()
     workspace.choose("area:139:0")
-    assert [step.done for step in workspace.next_steps()] == [False, False, False]
-    assert [step.key for step in workspace.next_steps()] == ["", "W", SEND_KEY]
+    assert [step.done for step in workspace.next_steps()] == [False] * 4
+    assert [step.key for step in workspace.next_steps()] == ["", "W", SAVE_KEY, SEND_KEY]
     workspace.tools.select(Selection(OBJECT, {(0, 0): np.array([0, 1, 2], np.int64)}, {}))
-    assert [step.done for step in workspace.next_steps()] == [True, False, False]
+    assert [step.done for step in workspace.next_steps()] == [True, False, False, False]
     workspace.apply_numeric((0.0, 40.0, 0.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
-    assert [step.done for step in workspace.next_steps()] == [True, True, False]
+    assert [step.done for step in workspace.next_steps()] == [True, True, False, False]
     job = workspace.send()
     workspace.ended(Job("other", ()), True)
-    assert not workspace.next_steps()[2].done
+    assert not workspace.next_steps()[3].done
     job = workspace.send()
     workspace.ended(job, True)
-    assert workspace.next_steps()[2].done
+    assert workspace.next_steps()[3].done
     workspace.apply_numeric((0.0, 40.0, 0.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
-    assert not workspace.next_steps()[2].done  # a later edit is not in the game yet
+    assert not workspace.next_steps()[3].done  # a later edit is not in the game yet
+
+
+def test_steps_of_a_surface_edit(game: Extracted, atlas: Atlas, tmp_path: Path) -> None:
+    """Making a wall climbable never reads as a move, and Save ticks once the file has it."""
+    workspace = MapWorkspace(game, atlas)
+    workspace.choose("area:139:0")
+    workspace.tools.set_kind(COLLISION)
+    before = [step.text for step in workspace.next_steps()]
+    assert before[:2] == ["Pick a collision triangle", "Make it climbable or move it"]
+    assert "climbable" in workspace.hint()
+    assert workspace.session is not None
+    workspace.perform("climb", workspace.session.set_climbable, [(0, 1)], True, 10)
+    steps = workspace.next_steps()
+    assert steps[1].done and "ove" not in steps[1].text
+    assert not steps[2].done
+    workspace.sync_renderer()  # the area joins the document
+    workspace.doc.save(tmp_path / "map.toml")
+    assert workspace.next_steps()[2].done

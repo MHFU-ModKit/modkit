@@ -83,8 +83,15 @@ from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.panels import viewport
 from mhfu_studio.monster.panels.graph import MoveGraph
-from mhfu_studio.monster.parts import PartSession, hitbox_of
+from mhfu_studio.monster.parts import PartSession
 from mhfu_studio.monster.render.preview import MovePreview
+from mhfu_studio.monster.sends import (
+    PUSH_BRAIN,
+    SEND_BRAIN,
+    SEND_BRAIN_TIP,
+    SEND_HITBOXES,
+    SEND_HITBOXES_TIP,
+)
 from mhfu_studio.monster.species_doc import Builds, SpeciesDocument
 from mhfu_studio.monster.tools import HIT, HOST, HURT, NOUN, PORT, VolumeTools, describe
 from mhfu_studio.monster.tools import KEYS as VOLUME_KEYS
@@ -105,6 +112,7 @@ from mhfu_studio.shell.workspace import (
     Warmup,
     Workspace,
     register,
+    save_step,
 )
 
 if TYPE_CHECKING:
@@ -133,9 +141,11 @@ OPEN_TIP = (
     "Choose a port manifest (.toml), a brain file (emNN.toml) or a monster PAC; the monster"
     " workspace opens it"
 )
-SEND_HITBOXES, SEND_BRAIN = "Send hitboxes to game", "Send brain to game"
 SENT = "The monster in the quest keeps the script it started with; yours runs from the next quest."
-PUSHED = "The running monster runs it now, until the next quest load. Send keeps it."
+PUSHED = (
+    "The running monster runs it now, until the next quest load. Send it to the memory stick to"
+    " keep it."
+)
 DEBOUNCE = 0.15
 #: the pools: the host survey and the game reads (Follow, Watch, Count) share one; decodes, scans
 #: and builds have their own, so a decode never queues behind the survey
@@ -300,6 +310,7 @@ class MonsterWorkspace(Workspace):
     name = "monster"
     filters = ("Port manifest or brain file", "*.toml", "Monster PAC", "*.bin *.pac")
     send_label = SEND_HITBOXES
+    send_tip = SEND_HITBOXES_TIP
 
     def __init__(self, data: Data | None = None, intel_root: Path | None = None) -> None:
         self._data = data
@@ -492,6 +503,7 @@ class MonsterWorkspace(Workspace):
         self._words: tuple[tuple[object, ...], cat.Words] | None = None
         #: the build Send last wrote to the stick
         self._sent_brain: int | None = None
+        self._pushed_brain: int | None = None
         #: a node a finding or the outline named, where it is, and how often that happened
         self.brain_focus: str | None = None
         self.brain_routine: str | None = None
@@ -588,7 +600,9 @@ class MonsterWorkspace(Workspace):
         self.species_doc = brain
         if brain is not None:
             brain.extra = self._brain_findings
-        self.send_label = SEND_BRAIN if doc is None and brain is not None else SEND_HITBOXES
+        scripted = doc is None and brain is not None
+        self.send_label = SEND_BRAIN if scripted else SEND_HITBOXES
+        self.send_tip = SEND_BRAIN_TIP if scripted else SEND_HITBOXES_TIP
         self._drop_builds()
         self._reset()
         self._sent = None
@@ -688,31 +702,17 @@ class MonsterWorkspace(Workspace):
     def next_steps(self) -> Sequence[Step]:
         if self.doc is None and self.species_doc is not None:
             return self._brain_steps(self.species_doc)
-        manifest = self.manifest
-        if self.scene is None or manifest is None:
+        doc, manifest = self.doc, self.manifest
+        if self.scene is None or doc is None or manifest is None:
             return ()
+        changed = doc.dirty or doc.can_undo()
+        picked = changed or self.pair is not None or self.edit_slot is not None
+        send = Step(self.send_label, self._sent is manifest, SEND_KEY)
         return (
-            Step("Pick an action", self.pair is not None),
-            Step("Copy the base monster's hitboxes", bool(manifest.hitboxes)),
-            Step("Change one", self._hitboxes_changed(manifest)),
-            Step(self.send_label, self._sent is manifest, SEND_KEY),
-        )
-
-    def _hitboxes_changed(self, manifest: Manifest) -> bool:
-        """One of the port's hitboxes is not a copy of the base monster's."""
-        host = self.host_attacks()
-        if host is None:
-            return False
-        own = {
-            host_set.index: [
-                dataclasses.replace(hitbox_of(sphere, host_set.index), label="")
-                for sphere in host_set.spheres
-            ]
-            for host_set in host.sets
-        }
-        return any(
-            dataclasses.replace(hitbox, label="") not in own.get(hitbox.set, [])
-            for hitbox in manifest.hitboxes
+            Step("Pick an action or a clip", picked),
+            Step("Change its clip, move or hitboxes", changed),
+            save_step(changed, doc.dirty),
+            *([send] if self._tables(manifest) else []),
         )
 
     def docks(self) -> Sequence[Dock]:
@@ -1948,7 +1948,7 @@ class MonsterWorkspace(Workspace):
         return None
 
     def brain_send_blocker(self) -> str | None:
-        """Why Send brain to game cannot run now."""
+        """Why the brain cannot go to the memory stick now."""
         why = self._brain_blocker()
         if why is not None:
             return why
@@ -1978,8 +1978,8 @@ class MonsterWorkspace(Workspace):
         self.message = SENT
 
     def brain_push_blocker(self) -> str | None:
-        """Why Push brain to game cannot run now; a game that is not attached is found by the
-        push."""
+        """Why the brain cannot go into the running game now; one that is not attached is found
+        by the push."""
         return self._brain_blocker()
 
     def push_brain(self) -> None:
@@ -2002,16 +2002,23 @@ class MonsterWorkspace(Workspace):
         ) as error:  # Refused is a ValueError
             self.message = f"push failed: {error}"
             return
-        self.message = done.describe() if done.mismatched else PUSHED
+        if done.mismatched:
+            self.message = done.describe()
+            return
+        self._pushed_brain = held.built.id
+        self.message = PUSHED
 
     def _brain_steps(self, doc: BrainDocument) -> Sequence[Step]:
         row = self.brain_species
         held = None if row is None else self._shown.get(row)
-        sent = held is not None and held.built.id is not None and held.built.id == self._sent_brain
+        build = None if held is None else held.built.id
+        changed = doc.dirty or doc.can_undo()
         return (
-            Step("Pick a node in the Brain tab", self.brain_focus is not None),
-            Step("Change it", doc.dirty or doc.can_undo()),
-            Step(self.send_label, sent, SEND_KEY),
+            Step("Pick a node in the Brain tab", changed or self.brain_focus is not None),
+            Step("Change it", changed),
+            save_step(changed, doc.dirty),
+            Step(PUSH_BRAIN, build is not None and build == self._pushed_brain),
+            Step(self.send_label, build is not None and build == self._sent_brain, SEND_KEY),
         )
 
     # sessions

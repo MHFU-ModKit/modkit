@@ -23,7 +23,7 @@ from mhfu_studio.monster import brain, brain_edit, brain_game, species
 from mhfu_studio.monster import workspace as monster_workspace
 from mhfu_studio.monster.brain import BrainView
 from mhfu_studio.monster.panels import brain_names
-from mhfu_studio.monster.panels.brain import PUSH_TIP, ROW, SEND_TIP, BrainPanel, details
+from mhfu_studio.monster.panels.brain import ROW, BrainPanel, details
 from mhfu_studio.monster.panels.brain_code import (
     COUNT,
     KIND,
@@ -35,6 +35,7 @@ from mhfu_studio.monster.panels.brain_code import (
     TEXT,
     address,
 )
+from mhfu_studio.monster.sends import PUSH_BRAIN_TIP, SEND_BRAIN_TIP
 from mhfu_studio.monster.workspace import BRAIN, READS, MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.studio import Studio
@@ -1374,6 +1375,24 @@ def test_building_is_said_while_it_builds(editor: BrainPanel, clock: Clock) -> N
     assert brain_panel.status.text().startswith("longest run") and not brain_panel.poll.isActive()
 
 
+def test_a_finished_build_reaches_the_window(editor: BrainPanel, clock: Clock) -> None:
+    """The title bar's button and the graph sync with the window, not with this panel's timer."""
+    brain_panel = editor
+    blocked: list[bool] = []
+    brain_panel.studio.listen(
+        lambda: blocked.append("still building" in (brain_panel.workspace.send_blocker() or ""))
+    )
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5)
+    )
+    brain_panel.sync()
+    settle(brain_panel, clock)
+    assert blocked[0] and not blocked[-1]
+    told = len(blocked)
+    brain_panel._pull()
+    assert len(blocked) == told  # nothing new, nothing told
+
+
 def test_a_build_with_errors_is_said(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
     assert brain_panel.workspace.edit_brain(
@@ -1416,11 +1435,11 @@ def test_send_waits_for_a_stick(
     brain_panel.sync()
     assert not brain_panel.send.isEnabled() and "memory stick" in brain_panel.send.toolTip()
     assert (
-        brain_panel.push.isEnabled() and brain_panel.push.toolTip() == PUSH_TIP
+        brain_panel.push.isEnabled() and brain_panel.push.toolTip() == PUSH_BRAIN_TIP
     )  # Push goes to the game, not a stick
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(stick),))
     brain_panel.sync()
-    assert brain_panel.send.isEnabled() and brain_panel.send.toolTip() == SEND_TIP
+    assert brain_panel.send.isEnabled() and (brain_panel.send.toolTip() == SEND_BRAIN_TIP)
 
 
 def test_send_puts_the_build_on_the_stick(editor: BrainPanel, stick: Path, clock: Clock) -> None:

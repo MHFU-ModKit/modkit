@@ -36,7 +36,7 @@ from shiboken6 import getCppPointer
 
 from mhfu_studio.shell.studio import doc_name
 from mhfu_studio.shell.text import plain
-from mhfu_studio.shell.workspace import SEND_KEY, Dock, Tool, ToolGroup, Workspace
+from mhfu_studio.shell.workspace import SAVE_KEY, SEND_KEY, Dock, Tool, ToolGroup, Workspace
 from mhfu_studio.ui import about, chrome, dialogs, kit, steps, theme
 from mhfu_studio.ui import settings as saved
 from mhfu_studio.ui.findings import FindingsPanel
@@ -680,7 +680,7 @@ class Window(QMainWindow):
             "Save",
             "Writes the document back to its file; asks for one the first time",
             studio.save,
-            standard_keys.Save,
+            QKeySequence(SAVE_KEY),
             name="save",
         )
         self.save_as_action = self._action(
@@ -705,8 +705,8 @@ class Window(QMainWindow):
         )
         # tips and states follow the studio (`_sync_send`); Ctrl is Cmd on macOS
         self.send_action = self._action(
-            "Send to game",
-            chrome.SEND_TIP,
+            Workspace.send_label,
+            Workspace.send_tip,
             studio.send,
             QKeySequence(SEND_KEY),
             name="send_to_game",
@@ -860,7 +860,7 @@ class Window(QMainWindow):
         job, why = self.studio.job, self.studio.send_blocker()
         self.send_action.setText(self.studio.active.send_label)
         for action, tip, enabled in (
-            (self.send_action, why or chrome.SEND_TIP, why is None),
+            (self.send_action, why or self.studio.active.send_tip, why is None),
             (self.stop_action, STOP_TIP if job is None else f"Stops {job.title}", job is not None),
         ):
             key = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)

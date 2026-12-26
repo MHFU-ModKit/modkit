@@ -30,6 +30,7 @@ from mhfu_studio.monster import brain_edit, brain_game, brain_graph
 from mhfu_studio.monster import workspace as monster_workspace
 from mhfu_studio.monster.brain import BrainView
 from mhfu_studio.monster.core.scene import Scene
+from mhfu_studio.monster.sends import SEND_BRAIN, SEND_HITBOXES
 from mhfu_studio.monster.workspace import READS, MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.document import Document
@@ -133,10 +134,7 @@ def test_a_monster_pac_takes_its_overlays_file(
     )
     doc: Document = brain_workspace.document  # the shell's protocol: undo, save, dirty
     assert doc.findings() == []
-    assert (
-        brain_workspace.send_label == monster_workspace.SEND_BRAIN
-        and brain_workspace.take_focus() == "Brain"
-    )
+    assert brain_workspace.send_label == SEND_BRAIN and brain_workspace.take_focus() == "Brain"
     assert brain_workspace.shown() == (
         species_doc.path,
         brain_workspace.scene.name if brain_workspace.scene else "",
@@ -174,7 +172,7 @@ def test_a_monster_nothing_serves_has_no_file(game: Extracted) -> None:
         assert (
             workspace.species_doc is None
             and workspace.document is None
-            and workspace.send_label == monster_workspace.SEND_HITBOXES
+            and workspace.send_label == SEND_HITBOXES
         )
         assert not workspace.brain_editable(5) and workspace.brain_built(5) is None
     finally:
@@ -262,7 +260,7 @@ def test_a_port_keeps_its_own_document(
     assert (
         brain_workspace.species_doc is None
         and brain_workspace.document is port_doc
-        and brain_workspace.send_label == monster_workspace.SEND_HITBOXES
+        and brain_workspace.send_label == SEND_HITBOXES
     )
     assert not brain_workspace.brain_editable(75) and brain_workspace.brain_built(75) is None
     assert (
@@ -645,16 +643,16 @@ def test_send_writes_both_files(
     assert "still building" in (brain_workspace.send_blocker() or "")
     built = settle(brain_workspace, clock)
     assert brain_workspace.send_blocker() is None
-    assert not brain_workspace.next_steps()[2].done
+    assert not brain_workspace.next_steps()[4].done
     brain_workspace.send()
     box = stick / inject.BRAIN_SUBDIR / inject.brain_filename(75)
     mod = stick / inject.MODS_SUBDIR / inject.brain_module(75)
     assert brain_workspace.message == monster_workspace.SENT and box.read_bytes() == built.container
     assert f"{built.id:08X}" in mod.read_text()
-    assert [step.done for step in brain_workspace.next_steps()] == [False, True, True]
+    assert [step.done for step in brain_workspace.next_steps()] == [True, True, False, False, True]
     assert pair(brain_workspace, 1, 5)
     settle(brain_workspace, clock)
-    assert not brain_workspace.next_steps()[2].done  # a later build is not the sent one
+    assert not brain_workspace.next_steps()[4].done  # a later build is not the sent one
 
 
 def test_nothing_goes_while_the_build_has_errors(
@@ -706,6 +704,7 @@ def test_push_runs_the_build_in_the_game(brain_workspace: MonsterWorkspace, cloc
     brain_workspace.push_brain()
     assert brain_workspace.message == monster_workspace.PUSHED and sessions == [1]
     assert calls == [("session", built.program, built.image)]
+    assert [step.done for step in brain_workspace.next_steps()] == [True, True, False, True, False]
     brain_workspace.push_script = lambda *args: Pushed(Plan((), ()), 0.01, ["the container"])
     brain_workspace.push_brain()
     assert "read back DIFFERS at the container" in brain_workspace.message
