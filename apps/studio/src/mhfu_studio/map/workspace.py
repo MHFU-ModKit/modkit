@@ -41,7 +41,7 @@ from mhfu_map_edit.edit import (
     count,
     describe_op,
 )
-from mhfu_map_edit.live import CLIMB, HOLDING, QUEST_CATCH, REAPPLIED
+from mhfu_map_edit.live import QUEST_CATCH
 from mhfu_map_edit.scene import WALL, Key, MapScene, SceneError, group_name, open_stage
 
 from mhfu_studio.shell import places
@@ -105,16 +105,6 @@ TOOLS = {tool.id: tool for group in GROUPS for tool in group.tools}
 TRANSFORMS = (MOVE, ROTATE, SCALE)
 
 
-def climbs(ops: Sequence[EditOperation]) -> bool:
-    """A collision op setting a climbable material: read at area load, so the push holds."""
-    for operation in ops:
-        flags = operation.get("flags")
-        if operation.get("op") == "collision" and isinstance(flags, dict):
-            if flags.get("material") in CLIMB:
-                return True
-    return False
-
-
 @dataclass(frozen=True)
 class Sending:
     """A send under way: `mark` is the (stage, revision) it carries, `what` its edits in words."""
@@ -122,7 +112,6 @@ class Sending:
     job: Job
     mark: tuple[int, int]
     what: str
-    climbs: bool
 
 
 class MapWorkspace(Workspace):
@@ -163,9 +152,8 @@ class MapWorkspace(Workspace):
         #: a dock to bring forward, for the window (`take_focus`)
         self._focus: str | None = None
         self._sending: Sending | None = None
-        #: the `Sending.mark` last written into the game, and the last an area then loaded with
+        #: the `Sending.mark` last written into the game
         self._sent: tuple[int, int] | None = None
-        self._loaded: tuple[int, int] | None = None
         #: the op a finding showed, and the control its panel lands on (`land`)
         self.shown_op: int | None = None
         self.landing = ""
@@ -311,11 +299,6 @@ class MapWorkspace(Workspace):
             change,
             save_step(edits, self.doc.dirty or self.doc.stage(scene.stage) is None),
             Step(self.send_label, self._sent == mark, SEND_KEY),
-            *(
-                [Step("Walk out of the area and back in", self._loaded == mark)]
-                if climbs(sess.ops) and not self.in_village()
-                else []
-            ),
         )
 
     def docks(self) -> Sequence[Dock]:
@@ -565,7 +548,7 @@ class MapWorkspace(Workspace):
         scene, sess = self.scene, self.session
         if scene is not None and sess is not None:
             what = describe_op(sess.ops[0]) if len(sess.ops) == 1 else count(len(sess.ops), "edit")
-            self._sending = Sending(job, (scene.stage, sess.revision), what, climbs(sess.ops))
+            self._sending = Sending(job, (scene.stage, sess.revision), what)
         return job
 
     def ended(self, job: Job, ok: bool) -> None:
@@ -573,28 +556,7 @@ class MapWorkspace(Workspace):
         if not ok or sending is None or sending.job is not job:
             return
         self._sent = sending.mark
-        label = stage_name(sending.mark[0])
-        if sending.climbs and self._loaded != sending.mark:
-            self.message = f"{label}: written, but no wall is climbable yet: " + (
-                "the game reads the village only once"
-                if self.in_village()
-                else "the area has not loaded since. Send again, then walk out and back in"
-            )
-        else:
-            self.message = f"{label} is in the game: {sending.what}"
-
-    def heard(self, job: Job, line: str) -> None:
-        sending = self._sending
-        mark = sending.mark if sending is not None and sending.job is job else None
-        if line.startswith(HOLDING):
-            self._sent = mark or self._sent
-            self.message = (
-                f"{job.title}: edit applied. Now walk out of the area and back in: a wall turns"
-                f" climbable only as its area loads; {line}"
-            )
-        elif REAPPLIED in line:
-            self._loaded = mark or self._loaded
-            self.message = f"{job.title}: the area loaded with the edit in it, try the wall"
+        self.message = f"{stage_name(sending.mark[0])} is in the game: {sending.what}"
 
     def push_blocker(self, *, restore: bool = False) -> str | None:
         """Why the loaded section cannot be sent (restored) now; None when it can."""
@@ -633,8 +595,6 @@ class MapWorkspace(Workspace):
         argv += ["--ops", "-", "--catch", catch, *(f"--{half}" for half in halves)]
         if sess.base_dir is not None:
             argv += ["--base", str(sess.base_dir)]
-        if (not halves or "collision" in halves) and climbs(sess.ops):
-            argv += ["--hold", catch]
         what = f"{label}'s {' and '.join(halves)}" if halves else label
         return Job(f"send {what} to the game", tuple(argv), json.dumps(sess.ops).encode())
 

@@ -22,7 +22,7 @@ from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.workspace import Job
 
 MOVE = {"op": "move", "sub": 0, "group": 0, "vertices": [0, 1, 2], "by": [0, 40, 0]}
-CLIMB = {"op": "collision", "group": None, "chunk": 0, "tri": 0, "flags": {"material": 9}}
+CLIMB = {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"climb": True}}
 
 
 def loaded(game: Extracted, atlas: Atlas, stage: int = 139) -> MapWorkspace:
@@ -57,47 +57,17 @@ def test_blockers(game: Extracted, atlas: Atlas, monkeypatch: pytest.MonkeyPatch
         loaded(game, atlas).send()
 
 
-def climb_sent(game: Extracted, atlas: Atlas, stage: int) -> tuple[MapWorkspace, Job]:
-    workspace = loaded(game, atlas, stage)
+@pytest.mark.parametrize("stage", [98, 139])
+def test_a_climb_is_in_the_game_once_sent(game: Extracted, stage: int) -> None:
+    """No area load to wait for, so nothing to hold: the village takes it too."""
+    workspace = loaded(game, Atlas(game, [(139,), (98,)]), stage)
     assert workspace.session is not None
     workspace.perform("climb", workspace.session.set_climbable, [(0, 1)], True, 10)
-    return workspace, workspace.send()
-
-
-def test_a_climb_needs_the_area_to_load(game: Extracted) -> None:
-    """The game reads a climbable wall only as the area loads: written is not yet climbable."""
-    workspace, job = climb_sent(game, Atlas(game, [(139,), (98,)]), 98)
-    walk = "Walk out of the area and back in"
-    assert [step.text for step in workspace.next_steps()][3:] == ["Send to game", walk]
-    workspace.heard(job, live.hold_notice(120))
-    assert [step.done for step in workspace.next_steps()][3:] == [True, False]
-    assert "walk out of the area and back in" in workspace.message
-    workspace.ended(job, True)
-    assert "no wall is climbable yet" in workspace.message
-    assert [step.done for step in workspace.next_steps()][3:] == [True, False]
-
     job = workspace.send()
-    workspace.heard(job, live.hold_notice(120))
-    workspace.heard(job, f"collision: {live.REAPPLIED} its new address")
-    assert "try the wall" in workspace.message
-    assert [step.done for step in workspace.next_steps()][3:] == [True, True]
+    assert "--hold" not in job.argv and workspace.next_steps()[-1].text == "Send to game"
     workspace.ended(job, True)
-    assert workspace.message == "Snowy base camp is in the game: changed 1 wall triangle: climbable"
-
-
-def test_a_stopped_hold_leaves_the_edit_in(game: Extracted) -> None:
-    workspace, job = climb_sent(game, Atlas(game, [(139,), (98,)]), 98)
-    workspace.heard(job, live.hold_notice(120))
-    said = workspace.message
-    workspace.ended(job, False)
-    assert workspace.message == said and workspace.next_steps()[3].done
-
-
-def test_the_village_takes_no_climb(game: Extracted, atlas: Atlas) -> None:
-    workspace, job = climb_sent(game, atlas, 139)
-    assert len(workspace.next_steps()) == 4
-    workspace.ended(job, True)
-    assert workspace.message.endswith("the game reads the village only once")
+    assert workspace.next_steps()[-1].done
+    assert workspace.message.endswith("is in the game: changed 1 wall triangle: climbable")
 
 
 def test_job_round_trips(
@@ -133,14 +103,14 @@ def test_job_follows_the_section(game: Extracted, doc_dir: Path) -> None:
     )
     workspace.session.ops += [MOVE, CLIMB]
     argv = workspace.push_job().argv
-    assert argv[argv.index("--catch") + 1] == "120" and argv[-2:] == ("--hold", "120")
+    assert argv[argv.index("--catch") + 1] == "120"
     workspace.catch = 30
     mesh = workspace.push_job(("mesh",))
-    assert mesh.title == "send Snowy base camp's mesh to the game" and "--hold" not in mesh.argv
+    assert mesh.title == "send Snowy base camp's mesh to the game"
     assert mesh.argv[mesh.argv.index("--catch") + 1] == "30" and "--mesh" in mesh.argv
     workspace.doc.save(doc_dir)
     argv = workspace.push_job(("collision",)).argv
-    assert argv[argv.index("--base") + 1] == str(doc_dir) and argv[-2:] == ("--hold", "30")
+    assert argv[argv.index("--base") + 1] == str(doc_dir)
     back = workspace.push_job(restore=True)
     assert back.title == "restore Snowy base camp in the game" and back.argv[-1] == "--restore"
     assert back.stdin == b"" and "--ops" not in back.argv
