@@ -45,6 +45,7 @@ def test_shown_and_steps(
     sess.drop_set(2)
     assert [step.done for step in loaded_workspace.next_steps()] == [True, True, False, False]
     assert loaded_workspace.next_steps()[3].key == SEND_KEY
+    assert not loaded_workspace.steps_on("Brain")  # a port's steps are not about its brain
     loaded_workspace.select_action(1, 4)
     host = loaded_workspace.host_attacks()
     assert host is not None

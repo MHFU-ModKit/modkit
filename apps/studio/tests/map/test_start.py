@@ -81,6 +81,7 @@ def test_next_steps(game: Extracted, atlas: Atlas) -> None:
     job = workspace.send()
     workspace.ended(job, True)
     assert workspace.next_steps()[3].done
+    assert workspace.message.startswith("Pokke village is in the game: group 0: moved by 0, 40, 0")
     workspace.apply_numeric((0.0, 40.0, 0.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
     assert not workspace.next_steps()[3].done  # a later edit is not in the game yet
 

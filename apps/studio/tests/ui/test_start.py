@@ -179,7 +179,7 @@ def test_done_steps_shrink_when_narrow(qtbot: Any) -> None:
     workspace.add_item()
     step_list = steps.Steps(Studio([workspace]))
     qtbot.addWidget(step_list)
-    step_list.sync(False)
+    step_list.sync(True)
     step_list.resize(1000, 40)
     step_list.show()
     qtbot.waitExposed(step_list)

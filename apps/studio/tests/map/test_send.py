@@ -57,6 +57,49 @@ def test_blockers(game: Extracted, atlas: Atlas, monkeypatch: pytest.MonkeyPatch
         loaded(game, atlas).send()
 
 
+def climb_sent(game: Extracted, atlas: Atlas, stage: int) -> tuple[MapWorkspace, Job]:
+    workspace = loaded(game, atlas, stage)
+    assert workspace.session is not None
+    workspace.perform("climb", workspace.session.set_climbable, [(0, 1)], True, 10)
+    return workspace, workspace.send()
+
+
+def test_a_climb_needs_the_area_to_load(game: Extracted) -> None:
+    """The game reads a climbable wall only as the area loads: written is not yet climbable."""
+    workspace, job = climb_sent(game, Atlas(game, [(139,), (98,)]), 98)
+    walk = "Walk out of the area and back in"
+    assert [step.text for step in workspace.next_steps()][3:] == ["Send to game", walk]
+    workspace.heard(job, live.hold_notice(120))
+    assert [step.done for step in workspace.next_steps()][3:] == [True, False]
+    assert "walk out of the area and back in" in workspace.message
+    workspace.ended(job, True)
+    assert "no wall is climbable yet" in workspace.message
+    assert [step.done for step in workspace.next_steps()][3:] == [True, False]
+
+    job = workspace.send()
+    workspace.heard(job, live.hold_notice(120))
+    workspace.heard(job, f"collision: {live.REAPPLIED} its new address")
+    assert "try the wall" in workspace.message
+    assert [step.done for step in workspace.next_steps()][3:] == [True, True]
+    workspace.ended(job, True)
+    assert workspace.message == "Snowy base camp is in the game: changed 1 wall triangle: climbable"
+
+
+def test_a_stopped_hold_leaves_the_edit_in(game: Extracted) -> None:
+    workspace, job = climb_sent(game, Atlas(game, [(139,), (98,)]), 98)
+    workspace.heard(job, live.hold_notice(120))
+    said = workspace.message
+    workspace.ended(job, False)
+    assert workspace.message == said and workspace.next_steps()[3].done
+
+
+def test_the_village_takes_no_climb(game: Extracted, atlas: Atlas) -> None:
+    workspace, job = climb_sent(game, atlas, 139)
+    assert len(workspace.next_steps()) == 4
+    workspace.ended(job, True)
+    assert workspace.message.endswith("the game reads the village only once")
+
+
 def test_job_round_trips(
     game: Extracted,
     atlas: Atlas,

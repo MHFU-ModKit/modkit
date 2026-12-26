@@ -251,7 +251,8 @@ class Workspace(Protocol):
         return None
 
     def ended(self, job: Job, ok: bool) -> None:
-        """A job this workspace started has ended; `ok` when it exited 0 unstopped."""
+        """A job this workspace started has ended; `ok` when it exited 0 unstopped. A `message`
+        set here replaces the studio's "title: done"."""
 
     def heard(self, job: Job, line: str) -> None:
         """One output line of a job this workspace started, while it runs."""
@@ -278,6 +279,10 @@ class Workspace(Protocol):
     def next_steps(self) -> Sequence[Step]:
         """The task on screen in steps, each ticked once the workspace's state shows it done."""
         return ()
+
+    def steps_on(self, tab: str) -> bool:
+        """Whether `next_steps` are about centre tab `tab`; the 3D view always shows them."""
+        return False
 
     # ---- the Qt shell ------------------------------------------------------------------- #
     def docks(self) -> Sequence[Dock]:

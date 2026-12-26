@@ -58,6 +58,8 @@ def test_collision_hints(panel: SelectionPanel, workspace: MapWorkspace) -> None
     assert workspace.session is not None
     workspace.perform("climb", workspace.session.set_climbable, [(0, 1)], True, 10)
     assert "make it climbable" not in workspace.hint()
+    workspace.tools.select_collision(CollisionSelection([(1, 0)]))
+    assert "make it climbable" not in workspace.hint()  # a floor
 
 
 def test_transform(panel: SelectionPanel, workspace: MapWorkspace) -> None:

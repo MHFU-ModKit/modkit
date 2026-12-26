@@ -67,8 +67,8 @@ def _flag_form(boxes: list[QSpinBox]) -> kit.Form:
 
 
 SURFACE_NOTE = (
-    "Climbable: vines and ivy (material 10). Rock wall: a rock face (material 9). Both let the"
-    " hunter climb a near-vertical wall; Not climbable makes it plain again."
+    "Vines (material 10) and rock (material 9) both let the hunter climb a near-vertical wall,"
+    " once its area has loaded with the edit; Not climbable makes it plain again."
 )
 
 
@@ -80,15 +80,15 @@ class SurfaceEdit(QWidget):
         super().__init__()
         self.workspace = workspace
         self.climb10 = kit.button(
-            "Climbable",
+            "Climbable: vines",
             tip="Makes the selected walls climbable like vines and ivy",
             on=studio.act("climbable", lambda: self.climb(True, 10)),
             name="climb10",
         )
         self.climb9 = kit.button(
-            "Rock wall",
+            "Climbable: rock",
             tip="Makes the selected walls climbable like a rock face",
-            on=studio.act("rock wall", lambda: self.climb(True, 9)),
+            on=studio.act("climbable", lambda: self.climb(True, 9)),
             name="climb9",
         )
         self.unclimb = kit.button(
@@ -98,12 +98,15 @@ class SurfaceEdit(QWidget):
             name="unclimb",
         )
         self.note = kit.label(SURFACE_NOTE, role="muted")
+        self.fit = kit.label("")
         self.warn = kit.Alert()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(kit.row(self.climb10, self.climb9, self.unclimb, stretch=True))
-        lay.addWidget(self.note)
+        lay.addWidget(kit.row(self.climb10, self.climb9, stretch=True))
+        lay.addWidget(kit.row(self.unclimb, stretch=True))
+        lay.addWidget(self.fit)
         lay.addWidget(self.warn)
+        lay.addWidget(self.note)
 
     def climb(self, enabled: bool, material: int = 10) -> None:
         workspace = self.workspace
@@ -121,7 +124,7 @@ class SurfaceEdit(QWidget):
             workspace.message += "   [!] " + warnings[0]
 
     def sync(self) -> None:
-        """Shown with a collision pick; the pick's climb warnings under the buttons."""
+        """Shown with a collision pick; under the buttons, whether the hunter could climb it."""
         sel, session = self.workspace.col_sel, self.workspace.session
         self.setVisible(not sel.empty and session is not None)
         if sel.empty or session is None:
@@ -129,6 +132,9 @@ class SurfaceEdit(QWidget):
         warnings = [plain(warning) for warning in session.climb_warnings(sel.tris)[:4]]
         self.warn.setText("\n".join(warnings))
         self.warn.setVisible(bool(warnings))
+        slope = min(session.scene.chunk(chunk).slope(tri) for chunk, tri in sel.tris)
+        self.fit.setText(f"Steep and tall enough to climb: {slope:.0f} degrees")
+        self.fit.setVisible(not warnings)
 
 
 class CollisionPanel(MapPanel):

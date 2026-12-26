@@ -715,6 +715,9 @@ class MonsterWorkspace(Workspace):
             *([send] if self._tables(manifest) else []),
         )
 
+    def steps_on(self, tab: str) -> bool:
+        return tab == "Brain" and self.doc is None and self.species_doc is not None
+
     def docks(self) -> Sequence[Dock]:
         def build(module: str, panel: str) -> Callable[[Studio], Any]:
             """The panel class imported when its dock is first built (Qt loads only then)."""

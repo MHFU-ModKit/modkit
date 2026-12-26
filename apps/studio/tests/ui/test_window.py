@@ -8,7 +8,7 @@ import pytest
 from mhfu.findings import Finding
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.testing import FakeDocument
-from mhfu_studio.shell.workspace import Dock
+from mhfu_studio.shell.workspace import Dock, Step
 from mhfu_studio.ui import about, chrome, dialogs, kit, theme
 from mhfu_studio.ui.testing import FakeWorkspace, elsewhere, gl_or_skip, qt_gl_or_skip
 from mhfu_studio.ui.window import HOME, STATE_VERSION, DockTitle, Window
@@ -264,6 +264,14 @@ class Centred(FakeWorkspace):
             Dock("Canvas", "centre", lambda _: Canvas(), "A tab of the centre"),
         )
 
+    about = ""
+
+    def next_steps(self) -> tuple[Step, ...]:
+        return (Step("Do it"),)
+
+    def steps_on(self, tab: str) -> bool:
+        return tab == self.about
+
     def reveal(self, target: Hashable, focus: str = "") -> None:
         super().reveal(target, focus)
         self.focus = "Canvas"
@@ -294,7 +302,7 @@ def test_no_tab_bar_without_a_centre_dock(make_window: Make) -> None:
     assert window.centre.currentWidget().isAncestorOf(window.stage)
 
 
-def test_centre_tabs_have_tips_and_the_steps_stay_with_the_view(make_window: Make) -> None:
+def test_centre_tabs_have_tips_and_the_steps_where_they_apply(make_window: Make) -> None:
     window = centred(make_window)
     assert window.tabs.isVisible() and [
         window.tabs.tabText(index) for index in range(window.tabs.count())
@@ -303,11 +311,16 @@ def test_centre_tabs_have_tips_and_the_steps_stay_with_the_view(make_window: Mak
         "Canvas",
     ]
     assert all(window.tabs.tabToolTip(index) for index in range(window.tabs.count()))
-    assert kit.audit(window) == [] and window.centre.widget(0).isAncestorOf(window.steps)
+    assert kit.audit(window) == [] and window.steps.isVisible()
     window.show_tab("Canvas")
-    assert (
-        canvas(window).isVisible() and not window.steps.isVisible() and not window.stage.isVisible()
-    )
+    assert canvas(window).isVisible() and not window.stage.isVisible()
+    assert not window.steps.isVisible()
+    workspace = window.studio.active
+    assert isinstance(workspace, Centred)
+    workspace.about = "Canvas"
+    window.show_tab(HOME)
+    window.show_tab("Canvas")
+    assert window.steps.isVisible()
 
 
 def test_a_centre_tab_has_no_docks_and_the_view_comes_back_exactly(make_window: Make) -> None:
