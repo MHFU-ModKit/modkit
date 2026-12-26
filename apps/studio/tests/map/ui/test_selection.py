@@ -53,8 +53,11 @@ def test_collision_hints(panel: SelectionPanel, workspace: MapWorkspace) -> None
     assert "Pick: Collision" not in panel.hint.text() and "climbable" in panel.hint.text()
     workspace.tools.select_collision(CollisionSelection(((0, 1),)))
     panel.sync()
-    assert "climbable" in workspace.hint()
+    assert "make it climbable" in workspace.hint()
     assert not panel.remove.isEnabled() and "remove" not in workspace.hint()
+    assert workspace.session is not None
+    workspace.perform("climb", workspace.session.set_climbable, [(0, 1)], True, 10)
+    assert "make it climbable" not in workspace.hint()
 
 
 def test_transform(panel: SelectionPanel, workspace: MapWorkspace) -> None:

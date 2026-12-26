@@ -41,6 +41,7 @@ from mhfu_map_edit.edit import (
     describe_op,
 )
 from mhfu_map_edit.live import CLIMB, HOLDING, QUEST_CATCH
+from mhfu_map_edit.scene import CLIMB as CLIMB_CLASS
 from mhfu_map_edit.scene import Key, MapScene, SceneError, group_name, open_stage
 
 from mhfu_studio.shell import places
@@ -413,7 +414,11 @@ class MapWorkspace(Workspace):
                 f"Click {NOUNS[tools.kind]} to {VERBS[tools.tool]} it \u00b7 drag turns the view"
                 " \u00b7 right-drag pans"
             )
-        acts = ["make it climbable in Selection"] if col else []
+        plain_walls = col and any(
+            scene.chunk(chunk_index).klass[tri_index] != CLIMB_CLASS
+            for chunk_index, tri_index in self.col_sel.tris
+        )
+        acts = ["make it climbable in Selection"] if plain_walls else []
         acts += [f"drag a handle to {VERBS[tools.tool]} it"] if tools.gizmo_visible else []
         acts += [f"{TOOLS[x].key} {TOOLS[x].label.lower()}" for x in TRANSFORMS if x != tools.tool]
         acts += [
