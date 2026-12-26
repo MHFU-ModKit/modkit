@@ -72,6 +72,8 @@ QUEST_CATCH = 120.0
 """Seconds a catch waits by default outside the village."""
 HOLDING = "holding"
 """What `hold_notice` starts with: the studio finds the line by it."""
+REAPPLIED = "re-applied at"
+"""In the line of a hold that found the area loaded again and put a half back."""
 CLIMB = (9, 10)
 """Materials that make a near-vertical triangle climbable."""
 
@@ -601,7 +603,7 @@ def hold(
                     if not patch.intact(mem, pac):
                         patch.apply(mem, pac)
                         again += 1
-                        log(f"{patch.name}: re-applied at 0x{pac:08X}")
+                        log(f"{patch.name}: {REAPPLIED} 0x{pac:08X}")
         except (NotThisStage, Unmapped) as error:
             log(f"(waiting: {error})")
         time.sleep(period)

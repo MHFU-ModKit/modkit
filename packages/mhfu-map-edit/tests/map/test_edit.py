@@ -855,7 +855,7 @@ def test_climb_warnings_say_why(scene: MapScene):
     assert sess.climb_warnings([(0, 0)]) == []
     assert sess.climb_warnings([]) == []
     assert sess.climb_warnings([(1, 0)]) == [
-        "floor triangle 0 is too flat to climb",
+        "floor triangle 0 is too flat to climb: 0 degrees, a wall needs 70",
         "floor triangle 0 is only 0 units tall: too short to climb",
     ]
     wall = scene.chunk(0)

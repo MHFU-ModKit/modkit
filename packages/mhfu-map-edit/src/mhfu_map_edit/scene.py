@@ -9,6 +9,7 @@ objects. Mesh and collision share one world frame; the hunter stands 140 above h
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,6 +35,7 @@ __all__ = [
     "CLASS_NAMES",
     "CLIMB",
     "CLIMB_MATERIALS",
+    "CLIMB_SLOPE",
     "CollisionChunk",
     "ExitRecord",
     "FLOOR",
@@ -65,6 +67,8 @@ STANDING_HEIGHT = 140.0
 CLIMB_MATERIALS = (9, 10)
 CLIMB_MAX_UP = 0.34
 """A triangle with |n.y| under this is near-vertical: a wall, climbable with a CLIMB material."""
+CLIMB_SLOPE = math.degrees(math.acos(CLIMB_MAX_UP))
+"""The same as a slope in degrees."""
 BACKDROP_MARGIN = 5000.0
 """A group reaching this far past the floor's box is backdrop: dimmed, never framed."""
 SURF_SINK = 0x20
@@ -223,6 +227,10 @@ class CollisionChunk:
 
     def cells_of(self, tri: int) -> list[int]:
         return [cell for cell, members in enumerate(self.cells) if tri in members]
+
+    def slope(self, tri: int) -> float:
+        """Degrees from flat: 0 a floor, 90 an upright wall."""
+        return math.degrees(math.acos(min(1.0, abs(float(self.normals[tri][1])))))
 
     def vertical(self, tri: int) -> bool:
         return bool(abs(float(self.normals[tri][1])) < CLIMB_MAX_UP)
