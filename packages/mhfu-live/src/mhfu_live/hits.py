@@ -70,7 +70,7 @@ __all__ = [
 Pair = tuple[int, int]
 STATE, SPAWN, NODE, HP, CLIP = "state", "spawn", "node", "hp", "clip"
 KINDS = (STATE, SPAWN, NODE, HP, CLIP)
-FORMAT = 2
+FORMAT = 3
 """The version of `Census.to_json`: a reader of its events asks for this one."""
 REACH = 800.0
 """Units from the monster to the hunter within which a spawn counts as in reach; a charge reaches
@@ -89,7 +89,7 @@ WALL_FACTOR, WALL_SLACK = 4.0, 60.0
 """A window ends after this many wall seconds per emulated one, plus the slack: a game stuck on
 a menu logs nothing and its clock does not move."""
 WRAP, DRAIN = observe.WRAP, observe.DRAIN
-FIELDS = 18
+FIELDS = 19
 """Words of a log line (`log_format`)."""
 
 
@@ -182,6 +182,7 @@ def log_format(entity: int) -> str:
         word(entity + int(addresses.ENTITY.YAW), 2),
         word(hunter, 4),
         word(hunter + 8, 4),
+        word(entity + int(addresses.ENTITY.SIZE_SCALE), 4),
         word(clip + int(addresses.CLIP_BLOCK.NODE), 4),
         word(clip + int(addresses.CLIP_BLOCK.PHASE), 4),
         word(clip + int(addresses.CLIP_BLOCK.END), 4),
@@ -200,6 +201,8 @@ class Place(NamedTuple):
     """The monster's `ENTITY.YAW`, 0x10000 = one turn."""
     hunter_x: float
     hunter_z: float
+    size: float = 1.0
+    """The monster's `ENTITY.SIZE_SCALE`: a clip carries it that many times its own way."""
 
 
 class Playing(NamedTuple):
@@ -258,7 +261,8 @@ class Event:
             node, phase, end, start, blend = self.clip
             out["clip"] = [node, round(phase, 2), round(end, 2), start, blend]
         if self.place is not None:
-            out["at"] = [round(value, 1) for value in self.place]
+            *where, size = self.place
+            out["at"] = [*(round(value, 1) for value in where), round(size, 3)]
         return out
 
 
@@ -272,12 +276,10 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
     kind = kinds.get(hit.pc or hit.address)
     if kind is None or len(words) != FIELDS:
         return None
-    usec, _ra, pair, a0, a1, a2, a3, anim, monster_x, monster_z, yaw, player_x, player_z = words[
-        :13
-    ]
-    playing_node, phase, end, start_frame, blend = words[13:]
-    x, z, hunter_x, hunter_z = map(float_of, (monster_x, monster_z, player_x, player_z))
-    place = Place(x, z, yaw, hunter_x, hunter_z)
+    usec, _ra, pair, a0, a1, a2, a3, anim = words[:8]
+    playing_node, phase, end, start_frame, blend = words[14:]
+    x, z, hunter_x, hunter_z, size = map(float_of, (*words[8:10], *words[11:14]))
+    place = Place(x, z, words[10], hunter_x, hunter_z, size)
     common: dict[str, Any] = {
         "time": ((usec - start) % WRAP) / 1e6,
         "pair": (pair & 0xFF, pair >> 8),
