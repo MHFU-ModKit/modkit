@@ -90,7 +90,7 @@ class PortFacts:
 
 
 def port_module(port: str, kind: str) -> str:
-    """A port's generated library in `LIB`: its `clips`, `moves` or `turns`."""
+    """A port's generated library in `LIB`: its `clips`, `moves`, `turns` or `hit` tables."""
     return f"{port}_{kind}.lua"
 
 

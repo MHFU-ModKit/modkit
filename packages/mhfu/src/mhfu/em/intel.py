@@ -69,6 +69,7 @@ __all__ = [
     "census",
     "describe_guard",
     "hex32",
+    "hits",
     "parts",
     "reachable",
     "summarise",
@@ -561,6 +562,24 @@ class Game:
         return abi.Engine.load(self.game)
 
 
+def hits(game: Game, species: int) -> Doc:
+    """The parts and attacks of `build`'s document alone, in a fraction of its time: what a port's
+    hit tables are planned from."""
+    ovl = game.game.species_overlay(species)
+    code = Code(ovl, ovl.text)
+    return _hits(game, ovl, code, species, Credit.from_code(code))
+
+
+def _hits(game: Game, ovl: Overlay, code: Code, species: int, credit: Credit) -> Doc:
+    task_file = game.game.path(files.GAME_TASK).name
+    return {
+        "schema": SCHEMA,
+        "host_species": species,
+        "parts": parts(game.task, ovl, species, task_file),
+        "attacks": attacks(ovl, code, species, credit),
+    }
+
+
 def build(game: Game, species: int, measured: Measured | None = None, reason: str = "") -> Doc:
     """The species' document; `measured` must come from a log of this species."""
     ovl = game.game.species_overlay(species)
@@ -618,8 +637,7 @@ def build(game: Game, species: int, measured: Measured | None = None, reason: st
         pairs.append(rec)
 
     return {
-        "schema": SCHEMA,
-        "host_species": species,
+        **_hits(game, ovl, code, species, credit),
         "generated_by": "mhfu intel",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "overlay": {
@@ -647,8 +665,6 @@ def build(game: Game, species: int, measured: Measured | None = None, reason: st
         "pairs": pairs,
         "chain": _chain(chain),
         "unattributed_effects": credit.unattributed(),
-        "parts": parts(game.task, ovl, species, game.game.path(files.GAME_TASK).name),
-        "attacks": attacks(ovl, code, species, credit),
         "events": events.document(events.table(code, events_fn, species), events_fn),
     }
 
