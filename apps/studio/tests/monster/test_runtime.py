@@ -11,185 +11,21 @@ from mhfu.hitzone import HitVolume
 from mhfu.memory import Image, Space
 from mhfu.structs import Screen
 from mhfu.writes import Refused, Write, apply
-from mhfu_port import manifest
-from mhfu_port.manifest import Attack, Hitbox, HitzoneState, Hurtbox, ManifestError
+from mhfu_port import hit_tables, manifest
+from mhfu_port.manifest import Attack, HitzoneState
+from mhfu_port.testing import HITZONE_ROW, with_attacks, with_hurtboxes
 from mhfu_sim.world import World
 from mhfu_studio.monster import runtime
 
 FRAMEWORK = Path(__file__).parents[4] / "framework"
-ROW = [100, 75, 65, 40, 0, 15, 5, 30, 20, 110]
-SETS = {index: (0x7000 + 0x100 * index, 10 if index == 2 else 5) for index in range(56)}
-TABLES = runtime.AttackTables(0x5000, 0x6000, 107, 0x7800, SETS)
-HOST = runtime.Host(75, 0x1000, 3, 0x3100, (0x3000, 0x3048), TABLES)
+HOST = hit_tables.Host(75, 0x1000, 3, 0x3100, (0x3000, 0x3048))
 HV = addresses.HIT_VOLUME
 REC = HV.step
 
 
-def hurt(port_manifest):
-    port_manifest.hurtboxes = [
-        Hurtbox(2, 600.0, 1, 0, offset=[0.0, 55.0, 0.0], label="one big sphere"),
-        Hurtbox(6, 65.0, 4, 5, "capsule", [35.0, 0.0, 0.0], [330.0, 0.0, 0.0], 0x101),
-    ]
-    port_manifest.hitzones = [HitzoneState("normal", [list(ROW)] + [[0] * 10 for _ in range(6)])]
-    return port_manifest
-
-
-def hits(port_manifest):
-    port_manifest.hitboxes = [
-        Hitbox(12, 170.0, 2, offset=[0.0, 20.0, 0.0], label="head"),
-        Hitbox(125, 0.0, 2, "capsule", far=[0.0, 0.0, 0.0]),
-        Hitbox(44, 100.0, 2, "capsule", far=[0.0, 0.0, -175.0], label="tail tip"),
-    ]
-    port_manifest.attacks = [Attack(6, power=40, label="softer"), Attack(31, volume=5)]
-    return port_manifest
-
-
-def test_records():
-    volume = HitVolume(Image(runtime.volume(Hurtbox(2, 600.0, 1, 3, offset=[0.0, 55.0, 0.0])), 0))
-    assert (volume.bone, volume.shape, volume.row, volume.part, volume.radius, volume.offset) == (
-        2,
-        0,
-        3,
-        1,
-        600.0,
-        (0, 55, 0),
-    )
-    cap = Hurtbox(6, 65.0, 4, 5, "capsule", [35.0, 0.0, 0.0], [330.0, 0.0, 0.0], 0x101)
-    volume = HitVolume(Image(runtime.volume(cap), 0))
-    assert (volume.shape, volume.flags, volume.far) == (1, 0x101, (330.0, 0.0, 0.0))
-    assert HitVolume(Image(runtime.volume(Hurtbox(1, 1.0, far=[9.0] * 3)), 0)).far == (0, 0, 0)
-    volume = HitVolume(
-        Image(runtime.attack_volume(Hitbox(44, 1.0, 2, "capsule", [1.0] * 3, [0, 0, -5])), 0)
-    )
-    assert (volume.bone, volume.shape, volume.row, volume.part, volume.far) == (
-        44,
-        1,
-        0,
-        0,
-        (0.0, 0.0, -5.0),
-    )
-
-
-def test_plan(make):
-    port_manifest = hits(hurt(make()))
-    plan = runtime.plan(port_manifest, HOST)
-    whats = [write.what for write in plan.writes]
-    assert whats == [
-        "hurtboxes",
-        "grid state 0",
-        "attack set 2",
-        "attack 6 power",
-        "attack 31 volume",
-    ]
-    hurtboxes_write, grid, second_write, power, vol = plan.writes
-    assert (
-        hurtboxes_write.address == 0x1000
-        and len(hurtboxes_write.data) == 3 * REC
-        and hurtboxes_write.data[-REC:] == hitzone.SENTINEL
-    )
-    field = addresses.SPECIES_TABLE + 75 * addresses.SPECIES.stride
-    assert hurtboxes_write.guards == (
-        (field + addresses.SPECIES.HURTBOX_SET, (0x1000).to_bytes(4, "little")),
-        (0x1000 + 3 * REC, b"\xff\xff"),
-    )
-    assert grid.address == 0x3000 and grid.data == bytes(ROW) + bytes(60)
-    assert grid.guards[1] == (0x3100, (0x3000).to_bytes(4, "little"))
-    assert second_write.address == 0x7200 and len(second_write.data) == 4 * REC
-    assert second_write.guards == (
-        (0x7808, (0x7200).to_bytes(4, "little")),
-        (0x7200 + 10 * REC, b"\xff\xff"),
-    )
-    rec = addresses.ATTACK_RECORD
-    assert (power.address, power.data) == (0x6000 + 6 * rec.step + rec.POWER, bytes([40]))
-    assert (vol.address, vol.data) == (0x6000 + 31 * rec.step + rec.VOLUME_SET, bytes([5]))
-    assert power.guards == ((0x5000, (0x6000).to_bytes(4, "little")),)
-    assert plan.notes == ("grid: 1 state(s), host em75 has 2: 1 written",)
-
-
-def test_plan_carries_a_spare_record(make):
-    port_manifest = make()
-    port_manifest.hitboxes = [Hitbox(9, 130.0, 19, offset=[0.0, 1.0, 2.0], label="donor 26")]
-    port_manifest.attacks = [Attack(34, power=18, volume=19, kind=2, active=59, label="donor 26")]
-    plan = runtime.plan(port_manifest, HOST)
-    assert [write.what for write in plan.writes] == [
-        "attack set 19",
-        "attack 34 power",
-        "attack 34 volume",
-        "attack 34 kind",
-        "attack 34 active",
-    ]
-    rec = addresses.ATTACK_RECORD
-    base = 0x6000 + 34 * rec.step
-    got = {write.what: (write.address - base, write.data) for write in plan.writes[1:]}
-    assert got == {
-        "attack 34 power": (rec.POWER, bytes([18])),
-        "attack 34 volume": (rec.VOLUME_SET, bytes([19])),
-        "attack 34 kind": (rec.KIND, bytes([2])),
-        "attack 34 active": (rec.UNKNOWN_01, bytes([59])),
-    }
-
-
-def test_plan_leaves_out(make):
-    port_manifest = hurt(make())
-    port_manifest.hurtboxes *= 2
-    plan = runtime.plan(port_manifest, HOST)
-    assert len(plan.writes[0].data) == 4 * REC, "three fit, then the sentinel"
-    assert "hurtboxes: 4 volume(s), the host's set holds 3" in plan.notes[0]
-
-
-def test_module(make):
-    port_manifest = hits(hurt(make()))
-    text = runtime.lua_hit_module(port_manifest, HOST, source="ports/t.toml")
-    assert 'require("mhfu_port").mod("t_hit"' in text
-    assert 'port.hit("t", {' in text and "species = 75," in text and "ports/t.toml" in text
-    assert 'what = "hurtboxes", at = 0x00001000, guard = {' in text
-    assert '{ 0x00001078, "FFFF" }' in text
-    assert '"02000000 00000100 00000000 00001644 00000000 00005C42 00000000 00000000' in text
-    assert "-- one big sphere" in text and "-- head" in text and "-- softer" in text
-    assert text.count('what = "') == 5
-    assert 'notes = { "grid: 1 state(s), host em75 has 2: 1 written" },' in text
-
-
-def test_refused(make):
-    with pytest.raises(ManifestError, match="no hurtbox"):
-        runtime.plan(make(), HOST)
-    port_manifest = hits(make())
-    with pytest.raises(ManifestError, match="attack table addresses are unknown"):
-        runtime.plan(port_manifest, runtime.Host(75))
-    port_manifest.hitboxes.append(Hitbox(1, 1.0, 56))
-    with pytest.raises(ManifestError, match="0..55"):
-        runtime.plan(port_manifest, HOST)
-    port_manifest.hitboxes.pop()
-    port_manifest.attacks.append(Attack(107, power=1))
-    with pytest.raises(ManifestError, match="107 record"):
-        runtime.plan(port_manifest, HOST)
-    with pytest.raises(ManifestError, match="hurtboxes but the set host em75 walks"):
-        runtime.plan(hurt(make()), runtime.Host(75))
-    with pytest.raises(ManifestError, match="intel"):
-        runtime.plan(hurt(make()), None)
-
-
-def test_content_id(make):
-    port_manifest = hits(hurt(make()))
-    ids = [runtime.content_id(port_manifest)]
-    port_manifest.hurtboxes[0].radius = 2.0
-    ids.append(runtime.content_id(port_manifest))
-    port_manifest.attacks[0] = Attack(6, power=41)
-    ids.append(runtime.content_id(port_manifest))
-    port_manifest.hitboxes[0] = Hitbox(13, 170.0, 2)
-    ids.append(runtime.content_id(port_manifest))
-    port_manifest.hitboxes[0].label = "renamed"
-    ids.append(runtime.content_id(port_manifest))
-    assert len(set(ids)) == 4 and all(len(content_id) == 8 for content_id in ids)
-    port_manifest.attacks[0] = Attack(6, power=41, kind=2)
-    second_manifest = runtime.content_id(port_manifest)
-    port_manifest.attacks[0] = Attack(6, power=41, active=9)
-    assert len({ids[2], second_manifest, runtime.content_id(port_manifest)}) == 3
-
-
 def test_export_and_deploy(make, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    port_manifest = hurt(make())
+    port_manifest = with_hurtboxes(make())
     path = runtime.export(port_manifest, None, HOST)
     assert path == Path("t_hit.lua") and path.read_text().startswith("-- t_hit.lua, GENERATED")
     lib = tmp_path / "mhfu_port.lua"
@@ -199,11 +35,13 @@ def test_export_and_deploy(make, tmp_path, monkeypatch):
         runtime.deploy(path, mods, lib)
     (mods / "lib").mkdir(parents=True)
     (mods / "lib" / "mhfu_port.lua").write_text("-- older\n")
-    (mods / "mhfu_port.lua").write_text("-- where it ran as a mod\n")
+    for name in ("mhfu_port.lua", "t_hit.lua"):
+        (mods / name).write_text("-- where it ran as a mod\n")
     dep = runtime.deploy(path, mods, lib)
-    assert (mods / "t_hit.lua").read_text() == path.read_text() and "was stale" in dep.describe()
+    assert (mods / "lib" / "t_hit.lua").read_text() == path.read_text()
+    assert "was stale" in dep.describe()
     assert (mods / "lib" / "mhfu_port.lua").read_text() == "-- the library\n"
-    assert not (mods / "mhfu_port.lua").exists()
+    assert not list(mods.glob("*.lua"))
     assert runtime.deploy(path, mods, lib).library is None
 
 
@@ -212,7 +50,7 @@ def boom() -> None:
 
 
 def test_only_a_port_with_own_moves_to_derive_is_expanded(make):
-    port_manifest = hits(make())
+    port_manifest = with_attacks(make())
     assert not runtime.derives(port_manifest) and runtime.expanded(
         port_manifest, boom, "ports/t.toml"
     ) == (
@@ -233,7 +71,7 @@ def test_library():
 
 
 def test_host(intel75):
-    host = runtime.host(intel75)
+    host = hit_tables.host(intel75)
     assert host is not None and (host.species, host.hurtboxes, host.capacity) == (75, 0x1000, 3)
     assert host.grids == (0x3000,) and host.attacks is not None
     table = host.attacks
@@ -244,7 +82,7 @@ def test_host(intel75):
         8,
     )
     assert table.sets[2] == (0x7000, 2) and table.set_count == 4
-    assert runtime.host(None) is None
+    assert hit_tables.host(None) is None
 
 
 # the generated module under mhfu_port.lua, over the real em75 bytes
@@ -262,7 +100,7 @@ AY, BZ = HV.OFFSET_A + 4, HV.OFFSET_B + 8
 
 
 def run(world: World, text: str) -> list[str]:
-    world.lua.execute(text)
+    world.lua.globals().package.loaded.t_hit = world.lua.execute(text)
     world.lua.execute(
         'port = require("mhfu_port").define{ name = "t", species = 75, replace = {77} }'
     )
@@ -290,8 +128,8 @@ def seed(memory: Space, space: Any, writes: tuple[Write, ...]) -> None:
 
 
 def full(make):
-    port_manifest = hits(hurt(make()))
-    grid = [list(ROW)] + [[0] * 10 for _ in range(6)]
+    port_manifest = with_attacks(with_hurtboxes(make()))
+    grid = [list(HITZONE_ROW)] + [[0] * 10 for _ in range(6)]
     grid[0][1:4] = [255] * 3
     port_manifest.hitzones = [
         HitzoneState("normal", grid),
@@ -302,14 +140,14 @@ def full(make):
 
 def test_both_routes_write_the_same_bytes(world, make, games, em75):
     """The stick's module under mhfu_port.lua and the debugger push leave the game alike."""
-    port_manifest, host = full(make), runtime.host(em75)
-    plan = runtime.plan(port_manifest, host)
+    port_manifest, host = full(make), hit_tables.host(em75)
+    plan = hit_tables.plan(port_manifest, host)
     space = game(games)
     memory = world.memory
     seed(memory, space, plan.writes)
     done = apply(space, plan)
     assert not done.mismatched and not plan.notes
-    (line,) = applied(run(world, runtime.lua_hit_module(port_manifest, host)))
+    (line,) = applied(run(world, hit_tables.lua(port_manifest, host)))
     assert f"{len(plan.writes)} write(s), {plan.size} byte(s)" in line
     for write in plan.writes:
         assert (
@@ -326,9 +164,9 @@ def test_both_routes_write_the_same_bytes(world, make, games, em75):
 
 
 def test_a_failing_guard_writes_nothing(world, make, games, em75):
-    port_manifest, host = full(make), runtime.host(em75)
+    port_manifest, host = full(make), hit_tables.host(em75)
     assert host is not None and host.attacks is not None
-    plan = runtime.plan(port_manifest, host)
+    plan = hit_tables.plan(port_manifest, host)
     space = game(games)
     memory = world.memory
     seed(memory, space, plan.writes)
@@ -339,8 +177,8 @@ def test_a_failing_guard_writes_nothing(world, make, games, em75):
     before = [space.read(write.address, len(write.data)) for write in plan.writes]
     with pytest.raises(Refused, match="attack set 2: .* reads 0000000A"):
         apply(space, plan)
-    logs = run(world, runtime.lua_hit_module(port_manifest, host))
-    assert not applied(logs) and any("NOT written: attack set 2" in x for x in logs), logs
+    logs = run(world, hit_tables.lua(port_manifest, host))
+    assert not applied(logs) and any("FAILED, not written: attack set 2" in x for x in logs), logs
     for write, byte in zip(plan.writes, before, strict=True):
         assert (
             memory.read(write.address, len(write.data))
@@ -349,18 +187,20 @@ def test_a_failing_guard_writes_nothing(world, make, games, em75):
         ), write.what
 
 
-def test_old_export_is_ignored(world):
-    world.lua.execute('require("mhfu_port").hit("t", { species = 75, volumes = {} }); mhfu_tick()')
-    assert any("re-export" in x for x in world.log)
+def test_an_older_studio_s_mod_is_ignored(world):
+    world.lua.execute('require("mhfu_port").hit("t", { species = 75, writes = {} }); mhfu_tick()')
+    assert any("mods/t_hit.lua is ignored, delete it" in x for x in world.log)
 
 
 def test_notes_reach_the_log(world, make):
-    port_manifest = hurt(make())
+    port_manifest = with_hurtboxes(make())
     port_manifest.hurtboxes *= 2
     mapped = replace(HOST, hurtboxes=addresses.RAM.start + 0x1000)  # inside the world's RAM
-    logs = run(world, runtime.lua_hit_module(port_manifest, mapped))
+    logs = run(world, hit_tables.lua(port_manifest, mapped))
     assert any("hit tables: hurtboxes: 4 volume(s), the host's set holds 3" in x for x in logs)
-    assert any("NOT written: hurtboxes: 0x" in x for x in logs), "the empty game fails a guard"
+    assert any("FAILED, not written: hurtboxes: 0x" in x for x in logs), (
+        "the empty game fails a guard"
+    )
 
 
 # a port with a [brain]: the spare record its own moves play ships with the tables
@@ -369,7 +209,7 @@ def test_notes_reach_the_log(world, make):
 @pytest.fixture(scope="module")
 def brute(games: Any, ports: Path) -> tuple[Any, str]:
     port_manifest = manifest.load(ports / "brute_tigrex.toml")
-    assert not runtime.has_tables(port_manifest), (
+    assert not hit_tables.has_tables(port_manifest), (
         "every table of the plan comes from the derivation"
     )
     return runtime.expanded(port_manifest, lambda: games)
@@ -383,23 +223,22 @@ def feet(port_manifest: Any) -> Attack:
 def test_the_hit_plan_of_a_brain_port_carries_its_spare_records(brute, em75):
     port_manifest, source = brute
     assert source == "ports/brute_tigrex.toml + the donor's spare attack records"
-    host = runtime.host(em75)
-    plan = runtime.plan(port_manifest, host, source)
-    levers = ("power", "volume", "kind", "active")
+    host = hit_tables.host(em75)
+    plan = hit_tables.plan(port_manifest, host, source)
     assert len(port_manifest.attacks) == 5 and {write.what for write in plan.writes} == {
         *(f"attack set {spare.volume}" for spare in port_manifest.attacks),
-        *(f"attack {spare.id} {lever}" for spare in port_manifest.attacks for lever in levers),
+        *(f"attack {spare.id}" for spare in port_manifest.attacks),
     }
-    assert not plan.notes and "donor 26" in runtime.lua_hit_module(port_manifest, host, source)
+    assert not plan.notes and "donor 26" in hit_tables.lua(port_manifest, host, source)
 
 
 def test_the_spare_record_lands_in_the_game(brute, games, em75):
     port_manifest, _ = brute
-    host = runtime.host(em75)
+    host = hit_tables.host(em75)
     assert host is not None and host.attacks is not None
     spare = feet(port_manifest)
     space = game(games)
-    done = apply(space, runtime.plan(port_manifest, host))
+    done = apply(space, hit_tables.plan(port_manifest, host))
     assert not done.mismatched
     rec = addresses.ATTACK_RECORD
     record_address = host.attacks.records_va + spare.id * rec.step
@@ -419,13 +258,13 @@ def test_the_spare_record_lands_in_the_game(brute, games, em75):
 def test_the_stick_writes_the_spare_record_as_the_push_does(world, brute, games, em75):
     port_manifest, source = copy.deepcopy(brute[0]), brute[1]
     port_manifest.port.name = "t"  # the port `run` defines
-    host = runtime.host(em75)
-    plan = runtime.plan(port_manifest, host, source)
+    host = hit_tables.host(em75)
+    plan = hit_tables.plan(port_manifest, host, source)
     space = game(games)
     memory = world.memory
     seed(memory, space, plan.writes)
     assert not apply(space, plan).mismatched
-    (line,) = applied(run(world, runtime.lua_hit_module(port_manifest, host, source)))
+    (line,) = applied(run(world, hit_tables.lua(port_manifest, host, source)))
     assert f"{len(plan.writes)} write(s), {plan.size} byte(s)" in line
     for write in plan.writes:
         assert (

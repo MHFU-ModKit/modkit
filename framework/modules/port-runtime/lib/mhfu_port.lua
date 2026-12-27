@@ -267,6 +267,7 @@ port.is_own = is_own
 -- Returns a port handle. Safe to call again (hot reload): the injector is armed once per boot.
 function port.define(spec)
   local previous = port.ports[spec.name]
+  port.hit_tables(spec.name)   -- before the moves: the VM's free memory stays in one piece
   local made = (spec.moves == nil or spec.rules == nil) and port.behaviour(spec.name) or {}
   local self = setmetatable({
     name    = spec.name,
@@ -881,18 +882,16 @@ function Port:hold_pin()
 end
 
 -- ------------------------------------------------------------- hit tables
--- A port's hurtboxes, hitzone grid and attacks, written into the game. The studio exports them
--- as a generated `<name>_hit.lua` calling port.hit(name, tbl), where `tbl.writes` is the whole plan
--- (mhfu_studio.monster.runtime.plan, which also feeds the studio's debugger push): each `data`
--- goes at `at` once every `guard` reads back as given. Where a record goes, how many fit and what
--- is refused are decided there; this only writes what it is given.
+-- A port's hurtboxes, hitzone grid and attacks, written into the game: port.hit_tables(name), whose
+-- `writes` are the whole plan (mhfu_port.hit_tables.plan, which also feeds the studio's debugger
+-- push): each `data` goes at `at` once every `guard` reads back as given. Where a record goes, how
+-- many fit and what is refused are decided there; this only writes what it is given.
 --
 -- Species data is map-wide per species id: beside a native of the same species this re-skins
 -- the native too.
 --
 -- Applied once the port is live in-area, compared byte for byte every tick, and re-applied with a
--- log line when the live bytes change (an overlay reload) or a re-export registers a new id.
-port._hit = port._hit or {}         -- port name -> table, from the generated module
+-- log line when the live bytes change (an overlay reload) or a re-run module has a new id.
 
 local function unhex(text)
   return (text:gsub("%s", ""):gsub("%x%x", function(pair) return string.char(tonumber(pair, 16)) end))
@@ -941,15 +940,14 @@ local function live(address, length)
   return table.concat(out)
 end
 
---- Register a port's hit tables: `plan` = { species, id, notes, writes = {{ what, at,
---- guard = {{at, hex}, ...}, data = {hex, ...} }, ...} }. Keyed by PORT name so the data module
---- and the brain module can load in either order; the tick joins them.
-function port.hit(name, plan)
-  if not plan.writes then
-    log("[port:%s] hit tables ignored: an export without `writes`, from an older studio; "
-        .. "re-export it", name)
-    return
-  end
+--- An older studio's mods/<name>_hit.lua calls this with tables of an older build.
+function port.hit(name)
+  log("[port:%s] mods/%s_hit.lua is ignored, delete it: the port's build brings its hit tables "
+      .. "(mods/lib/%s_hit.lua)", name, name, name)
+end
+
+--- `plan`'s writes as bytes in place of their hex: the VM's memory need not hold both.
+local function prepare(name, plan)
   local writes, size = {}, 0
   for index, write in ipairs(plan.writes) do
     local guards = {}
@@ -960,11 +958,26 @@ function port.hit(name, plan)
                       guards = guards }
     size = size + #writes[index].bin
   end
-  plan._w = writes
-  port._hit[name] = plan           -- a new id applies on the next tick (hit_tick)
+  plan._w, plan.writes = writes, nil
   log("[port:%s] hit tables registered: %d write(s), %d byte(s), id %s", name, #writes, size,
       tostring(plan.id))
   for _, note in ipairs(plan.notes or {}) do log("[port:%s] hit tables: %s", name, note) end
+end
+
+--- A port's hit tables from mods/lib/<name>_hit.lua, which `mhfu-port inject` and the studio
+--- generate from the manifest: { species, id, notes, writes = {{ what, at, guard = {{at, hex}, ...},
+--- data = {hex, ...} }, ...} }. The tick reads the module where `require` keeps it, so a changed
+--- file applies once lua_host re-ran it. Without it the host's own hitboxes and damage stay and
+--- nothing on screen says so: logged once.
+function port.hit_tables(name)
+  local ok, loaded = pcall(require, name .. "_hit")
+  if ok and type(loaded) == "table" then
+    if loaded.writes then prepare(name, loaded) end
+  elseif not port._once["hit:" .. name] then
+    port._once["hit:" .. name] = true
+    log("[port:%s] hit tables FAILED, the host's stay (mhfu-port inject writes %s_hit.lua): %s",
+        name, name, tostring(loaded))
+  end
 end
 
 --- The first guard that does not hold, with what it reads.
@@ -972,7 +985,7 @@ local function failing(writes)
   for _, write in ipairs(writes) do
     for _, guard in ipairs(write.guards) do
       if not holds(guard.at, guard.bin) then
-        return string.format("%s: 0x%08X reads %s, the export expected %s", write.what, guard.at,
+        return string.format("%s: 0x%08X reads %s, the build expected %s", write.what, guard.at,
                              live(guard.at, #guard.bin), hex(guard.bin))
       end
     end
@@ -982,8 +995,10 @@ end
 --- Called from the tick for a live, in-area port. Applies on the first opportunity, on a new
 --- export id and whenever the live bytes stop matching; all or nothing.
 local function hit_tick(handle)
-  local plan = port._hit[handle.name]
-  if not plan then return end
+  local plan = package.loaded[handle.name .. "_hit"]
+  if type(plan) ~= "table" then return end
+  if plan.writes then prepare(handle.name, plan) end
+  if #plan._w == 0 then return end
   local intact = true
   for _, write in ipairs(plan._w) do
     if not holds(write.at, write.bin) then intact = false; break end
@@ -999,7 +1014,7 @@ local function hit_tick(handle)
     if failure then
       handle._hit_id = nil
       if (handle._hit_fail or 0) % 20 == 0 then
-        log("[port:%s] hit tables NOT written: %s (not the table the export was built "
+        log("[port:%s] hit tables FAILED, not written: %s (not the table they were built "
             .. "against: another overlay, or a relocated one)", handle.name, failure)
       end
       handle._hit_fail = (handle._hit_fail or 0) + 1

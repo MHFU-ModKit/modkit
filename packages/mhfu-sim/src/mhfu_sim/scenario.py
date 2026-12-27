@@ -285,7 +285,7 @@ def run_file(path: str | Path, *, root: Path | None = None) -> Result:
     final = {text: _read(expression, scope) for text, expression in expressions.items()}
     checks = evaluate(scenario, samples, counts, final)
     for line in log:
-        if any(fault in line for fault in names.FAULT_LINES):
+        if names.is_fault(line):
             run.trip("G4", line)
     return Result(
         scenario=ScenarioRef(str(path), _file_hash(path), scenario.name),

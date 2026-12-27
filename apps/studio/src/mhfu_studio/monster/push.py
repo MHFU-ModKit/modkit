@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Push a port's hit tables into the running game through the debugger: `runtime.plan`, the
+"""Push a port's hit tables into the running game through the debugger: `hit_tables.plan`, the
 writes the memory stick's module carries, written and read back by `mhfu.writes.apply`.
 Nothing goes on the stick.
 
@@ -19,10 +19,11 @@ from pathlib import Path
 
 from mhfu.structs import Game
 from mhfu.writes import Pushed, Refused, apply
+from mhfu_port import hit_tables
+from mhfu_port.hit_tables import Host
 from mhfu_port.manifest import Manifest
 
 from . import runtime, species
-from .runtime import Host
 
 ATTACH_TIMEOUT = 5.0
 """Seconds to wait for the debugger before a push gives up."""
@@ -59,7 +60,7 @@ def attach() -> Iterator[tuple[Game, str]]:
 
 def to_game(manifest: Manifest, host: Host | None, source: str = "") -> Pushed:
     """`manifest`'s plan into the running game; `Refused` (or `ManifestError`) says why not."""
-    module_plan = runtime.plan(manifest, host, source)
+    module_plan = hit_tables.plan(manifest, host, source)
     assert host is not None
     with attach() as (game, where):
         if not present(game, host):
@@ -76,12 +77,12 @@ ID = re.compile(r'^\s*id = "([0-9a-f]{8})",', re.M)
 def stick_differs(manifest: Manifest, mods: Path) -> str:
     """A note when the stick carries this port's module with other tables: in a framework boot
     it puts its own back while the port is in the area."""
-    path = mods / runtime.module_name(manifest)
+    path = mods / runtime.LIB_SUBDIR / hit_tables.module_name(manifest)
     try:
         found = ID.search(path.read_text(encoding="utf-8"))
     except OSError:
         return ""
-    if found is None or found[1] == runtime.content_id(manifest):
+    if found is None or found[1] == hit_tables.content_id(manifest):
         return ""
     return (
         f"; the memory stick's {path.name} (id {found[1]}) puts its own tables back while the"

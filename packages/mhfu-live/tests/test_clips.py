@@ -208,6 +208,9 @@ def test_deploy(tmp_path):
     lib = stick / "PLUGINS/mhfu_framework/mods/lib"
     lib.mkdir(parents=True)
     (lib / "zin_clips.lua").write_text("return {}\n")
+    with pytest.raises(FileNotFoundError, match="zin_hit.lua"):
+        clips.deploy("zin", stick=stick)
+    (lib / "zin_hit.lua").write_text("return {}\n")
     wrote = clips.deploy("zin", stick=stick)
     assert sorted(path.name for path in wrote) == ["cli_bridge.lua", "mhfu_port.lua", "zin_rig.lua"]
     mods = stick / "PLUGINS/mhfu_framework/mods"

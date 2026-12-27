@@ -119,6 +119,8 @@ def test_game(game):
 
 def test_build(game, tmp_path):
     doc = intel.build(intel.Game(game), 33)
+    hits = intel.hits(intel.Game(game), 33)
+    assert hits == {key: doc[key] for key in ("schema", "host_species", "parts", "attacks")}
     assert doc["schema"] == intel.SCHEMA and doc["host_species"] == 33
     assert not doc["census"]["present"] and doc["census"]["reason"]
     handled = [pair_doc for pair_doc in doc["pairs"] if pair_doc["handler"]]

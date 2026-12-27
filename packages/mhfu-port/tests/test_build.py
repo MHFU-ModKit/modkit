@@ -5,7 +5,7 @@ import json
 
 import pytest
 from mhfu import checkout, codec, inject
-from mhfu_port import build, constraints, layout, manifest, moves, verify
+from mhfu_port import build, constraints, hit_tables, layout, manifest, moves, verify
 from mhfu_port.cli import main
 from mhfu_port.manifest import Build
 from mhfu_port.mesh import Part
@@ -189,6 +189,7 @@ def test_cli(data, tmp_path):
         layout.module_name(port_manifest),
         layout.turns_module_name(port_manifest),
         moves.module_name(port_manifest),
+        hit_tables.module_name(port_manifest),
     ):
         assert (lib / module).read_text() == (out.parent / module).read_text()
     assert (

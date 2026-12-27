@@ -45,6 +45,7 @@ __all__ = [
     "ActionSpec",
     "address_keys",
     "attributes",
+    "is_fault",
     "is_label",
     "species_names",
     "writable",
@@ -59,8 +60,14 @@ SOURCE_KINDS: Final = ("log", "executes", "writes", "monster_events", "hits", "c
 """The event sources of a count."""
 MAX_WRITE_SOURCES: Final = 2
 """A `writes` source slows the whole game while armed."""
-FAULT_LINES: Final = ("compile FAILED", "exec entry not original")
-"""Log lines that make a run an `error` (guard G4)."""
+FAULT_LINES: Final = (
+    "compile FAILED",
+    "run FAILED",
+    "setup FAILED",
+    "hit tables FAILED",
+    "exec entry not original",
+)
+"""What `is_fault` looks for: a mod, or a port's hit tables, that is not in the game."""
 SUMMON_DISTANCE: Final = 600.0
 """The rig's default summon distance."""
 READ_FUNCTIONS: Final = ("u8", "u16", "u32", "s16", "s32", "f32")
@@ -133,6 +140,11 @@ def address_keys() -> frozenset[str]:
 def species_names() -> frozenset[str]:
     """The names a `[[monster]]` species may take."""
     return frozenset(SPECIES_IDS.values())
+
+
+def is_fault(line: str) -> bool:
+    """`line` of framework.log makes a run an `error` (guard G4), or its start fail."""
+    return any(marker in line for marker in FAULT_LINES)
 
 
 def is_label(text: str) -> bool:

@@ -13,7 +13,8 @@ from mhfu import addresses
 from mhfu.em.intel import SpeciesIntel
 from mhfu.memory import Memory
 from mhfu.writes import Plan
-from mhfu_studio.monster import push, runtime
+from mhfu_port import hit_tables
+from mhfu_studio.monster import push
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -73,7 +74,7 @@ def push_workspace(
 def game(push_workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> Game:
     """The fake game `push.attach` hands over, never a real PPSSPP."""
     port_manifest, host, _ = push_workspace._module()()
-    fake_game = Game(memory(runtime.plan(port_manifest, host)))
+    fake_game = Game(memory(hit_tables.plan(port_manifest, host)))
 
     @contextmanager
     def attach() -> Iterator[tuple[Any, str]]:
@@ -87,11 +88,11 @@ def test_push(push_workspace: MonsterWorkspace, game: Game) -> None:
     assert push_workspace.push_blocker() is None
     push_workspace.push()
     await_errand(push_workspace)
-    assert push_workspace.message.startswith("pushed 4 write(s), 202 bytes, into lane 9's game in ")
+    assert push_workspace.message.startswith("pushed 3 write(s), 224 bytes, into lane 9's game in ")
     assert push_workspace.message.endswith("read back matches")
     assert (
         game.mem.read(0x1000, 2 * REC)
-        == runtime.plan(*push_workspace._module()()[:2]).writes[0].data[: 2 * REC]
+        == hit_tables.plan(*push_workspace._module()()[:2]).writes[0].data[: 2 * REC]
     )
 
 
@@ -141,9 +142,11 @@ def test_blockers(push_workspace: MonsterWorkspace) -> None:
 def test_stick_differs(push_workspace: MonsterWorkspace, tmp_path: Path) -> None:
     port_manifest = push_workspace._module()()[0]
     assert push.stick_differs(port_manifest, tmp_path) == ""
-    (tmp_path / "t_hit.lua").write_text('    id = "0badf00d",\n')
+    module = tmp_path / "lib" / "t_hit.lua"
+    module.parent.mkdir()
+    module.write_text('    id = "0badf00d",\n')
     assert "t_hit.lua (id 0badf00d) puts its own tables back" in push.stick_differs(
         port_manifest, tmp_path
     )
-    (tmp_path / "t_hit.lua").write_text(f'    id = "{runtime.content_id(port_manifest)}",\n')
+    module.write_text(f'    id = "{hit_tables.content_id(port_manifest)}",\n')
     assert push.stick_differs(port_manifest, tmp_path) == ""
