@@ -212,6 +212,13 @@ class Clip:
     """Height over rest, one value per clip frame of the entry, added to joint 0's translation y
     in the built entry (the engine puts the monster's Y back on the floor every frame): a derived
     one-shot copy of its source, in an entry of its own."""
+    copy: bool = False
+    """A cut beside its source, which keeps the entry it has without this clip."""
+
+    @property
+    def beside(self) -> bool:
+        """Whether the clip leaves its source where it is: a copy, lifted or not."""
+        return self.copy or self.lift is not None
 
     @property
     def cut(self) -> tuple[int, int] | None:
@@ -852,7 +859,9 @@ def _validate(port_manifest: Manifest) -> None:
                 where,
                 f"lift is within {LIFT_RANGE} units",
             )
-            continue  # a copy beside its source: it does not place the source
+        _need(not clip.copy or clip.start is not None, where, "copy goes with start: it is a cut")
+        if clip.beside:
+            continue  # it does not place the source
         held = sources.get(cid)
         cuts = (
             held is not None

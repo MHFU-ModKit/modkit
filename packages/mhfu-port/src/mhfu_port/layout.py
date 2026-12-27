@@ -149,6 +149,7 @@ def plan(
     cap = capacity(host, species)
     part = partial(host, cap)
     pins: dict[int, int] = {}
+    beside: set[int] = set()
     cuts: dict[int, tuple[int, int]] = {}
     copies: dict[int, tuple[str, manifest.Clip]] = {}
     for name, clip in sorted(clips.items()):
@@ -167,10 +168,12 @@ def plan(
         pins[clip.slot] = clip.id
         if clip.cut is not None:
             cuts[clip.slot] = clip.cut
+        if clip.copy:
+            beside.add(clip.slot)
     asked = set(filled(host))
     packed, left = _pack(ids, cap, part, asked)
     home = {cid: entry for entry, cid in packed.items()}
-    pinned = set(pins.values())
+    pinned = {cid for entry, cid in pins.items() if entry not in beside}
     entries = dict(pins)
     entries.update(
         (entry, cid) for entry, cid in packed.items() if entry not in pins and cid not in pinned
@@ -183,7 +186,7 @@ def plan(
         cid = packed.get(entry)
         if cid is None or cid in pinned:
             continue
-        freed = _freed(entry, pins, home)
+        freed = None if entry in beside else _freed(entry, pins, home)
         if freed is None or freed in entries or freed in copies:
             displaced.append(cid)
         else:
@@ -314,12 +317,12 @@ def clips(placed: Layout, donor: Mapping[int, Clip]) -> dict[int, Clip]:
 
 
 def holder(port_manifest: manifest.Manifest, cid: int) -> str | None:
-    """The name of the manifest clip that names donor clip `cid`, a lifted copy of it apart."""
+    """The name of the manifest clip that names donor clip `cid`, its copies apart."""
     return next(
         (
             clip_name
             for clip_name, clip in port_manifest.clips.items()
-            if clip.id == cid and clip.lift is None
+            if clip.id == cid and not clip.beside
         ),
         None,
     )

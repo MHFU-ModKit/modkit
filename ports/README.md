@@ -66,6 +66,9 @@ start = 2
 frames = 284
 ```
 
+With `copy = true` a cut stands beside its source, which keeps its entry; the clip it displaces
+takes a free one.
+
 `<name>_clips.lua` maps each clip's name (the manifest's, else `clip_<entry>`) to its entry, and
 `mhfu_port.lua`'s `P.define` reads it as the port's clips, so no mod keeps a copy of the layout.
 `mhfu-port pose` checks that each entry plays its clip. `<name>_turns.lua` holds each entry's turn

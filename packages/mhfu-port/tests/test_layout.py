@@ -233,9 +233,20 @@ def test_a_copy_refuses_an_entry_that_is_taken(copy, why):
         layout.plan({"air": copy}, {1, 2, 4}, host({1, 2}, {4}), TIGREX)
 
 
-def test_the_holder_of_a_clip_is_never_its_lifted_copy():
-    port_manifest = manifest.loads(HEAD + COPY.replace("air", "a") + "[clips.whole]\nsource = 2\n")
+@pytest.mark.parametrize("copy", [COPY, COPY.split("lift")[0] + "copy = true\n"])
+def test_the_holder_of_a_clip_is_never_its_copy(copy):
+    port_manifest = manifest.loads(HEAD + copy.replace("air", "a") + "[clips.whole]\nsource = 2\n")
     assert layout.holder(port_manifest, 2) == "whole"
+
+
+def test_a_copy_displaces_the_clip_in_its_entry_and_leaves_its_source():
+    ids, host_info = {1, 2, 100, 205}, host({1, 2, 3})
+    base = layout.plan({}, ids, host_info, TIGREX)
+    taken = base.ids[205]
+    copy = Named(taken, source=2, start=0, frames=10, copy=True)
+    got = layout.plan({"rest": copy, "whole": Named(source=2)}, ids, host_info, TIGREX)
+    assert (got.entries[taken], got.cuts[taken], got.ids[2]) == (2, (0, 10), base.ids[2])
+    assert got.ids[205] not in base.entries and got.unplaced == ()
 
 
 HEAD = '[port]\nname = "t"\nhost_species = 75\npac = "t.bin"\n[source]\nmodel = 5248\n'
@@ -287,7 +298,7 @@ def test_ports(data, name, clips, odd):
     donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
     got = build.layout(port_manifest, donor_info, host_info)
     held = list(got.entries.values())
-    cut = len(got.cuts) - len({got.entries[entry] for entry in got.cuts})
+    cut = len(held) - len(set(held))
     assert (len(donor_info.clips), len(held) - cut, got.unplaced) == (clips, clips, ())
     assert set(held) == set(donor_info.clips) and got.placed == pins
     assert got.partial == {24, 25} and not got.partial & set(got.entries)
