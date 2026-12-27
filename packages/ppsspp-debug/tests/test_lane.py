@@ -3,9 +3,10 @@
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
-from ppsspp_debug import Lane, _lane, emulators, hold_lock
+from ppsspp_debug import CACHE_ENV, Lane, _lane, emulators, hold_lock
 from ppsspp_debug._lane import settings
 
 
@@ -80,10 +81,20 @@ def test_processes_are_found_by_their_game_image(tmp_path):
 def test_lane_processes_are_not_free_emulators(monkeypatch, tmp_path):
     import ppsspp_debug._launch as launch
 
-    monkeypatch.setattr(launch, "LANES", tmp_path / "lanes")
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path))
     assert launch._in_lane(["PPSSPPSDL", str(tmp_path / "lanes/1/game.iso")])
+    assert launch._in_lane(["PPSSPPSDL", str(launch.CACHE / "lanes/1/game.iso")])
     assert not launch._in_lane(["PPSSPPSDL", str(tmp_path / "game.iso")])
     assert all(process.pid for process in emulators())
+
+
+def test_a_lane_moves_with_the_cache_and_no_test_sees_the_machines(monkeypatch, tmp_path):
+    usual = Path("~/.cache/modkit").expanduser()
+    assert not Lane(1).home.is_relative_to(usual)
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path))
+    assert Lane(1).home == tmp_path / "lanes/1"
+    monkeypatch.delenv(CACHE_ENV)
+    assert Lane(1).home == usual / "lanes/1"
 
 
 def test_hide_without_osascript(monkeypatch):

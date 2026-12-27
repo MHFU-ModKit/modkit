@@ -13,7 +13,8 @@ from mhfu import checkout, codec, inject
 from mhfu.scenario import model
 from mhfu_ai_script import brainfile
 from mhfu_live import stick
-from mhfu_live.scenario import cache, run
+from mhfu_live.scenario import run
+from ppsspp_debug import CACHE_ENV
 
 SCENARIO = textwrap.dedent(
     """
@@ -80,7 +81,7 @@ def test_a_missing_file_is_a_run_error(root, tmp_path):
 
 
 def test_cache_key_follows_the_deployed_bytes(root, tmp_path, monkeypatch):
-    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path / "cache"))
     monkeypatch.setenv("MHFU_PPSSPP", sys.executable)
     launcher = run.Launcher(docker=True)
     (tmp_path / "stick").mkdir()
@@ -109,7 +110,7 @@ def test_check_names_what_the_model_cannot(root):
 @pytest.fixture
 def ports(root, tmp_path, monkeypatch):
     """A port manifest and a builder that records its calls and reports `facts`."""
-    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path / "cache"))
     (root / "ports").mkdir()
     manifest = root / "ports/zin.toml"
     manifest.write_text("schema = 2\n")
@@ -314,7 +315,7 @@ def test_check_wants_the_start_point_in_the_points_document(root):
 
 
 def test_editing_the_points_document_gives_a_new_cache_key(root, tmp_path, monkeypatch):
-    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path / "cache"))
     monkeypatch.setenv("MHFU_PPSSPP", sys.executable)
     (tmp_path / "stick").mkdir()
     scenario = model.loads(POINTED)
@@ -363,7 +364,7 @@ def test_native_mods_must_exist(root):
 
 
 def test_a_build_is_staged_per_port_and_lane(tmp_path, monkeypatch):
-    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path / "cache"))
     scenario = model.loads(PORT_MONSTER)
     places = {
         run.work_dir(scenario),

@@ -8,7 +8,7 @@ from mhfu.cli import main
 from mhfu.scenario import verdict
 from mhfu_live.cli import scenario as cli
 from mhfu_live.scenario import cache, run, suite
-from ppsspp_debug import Lane
+from ppsspp_debug import CACHE_ENV, Lane
 
 GOOD = """
 schema = 1
@@ -26,7 +26,7 @@ always = "t >= 0.0"
 
 @pytest.fixture
 def files(tmp_path, no_launcher_env, monkeypatch):
-    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path / "cache"))
     monkeypatch.setattr(cli, "Lane", lambda number: Lane(number, tmp_path / "lanes"))
     (tmp_path / "good.toml").write_text(GOOD)
     (tmp_path / "bad.toml").write_text(GOOD.replace("rank = 1", "rank = 99"))

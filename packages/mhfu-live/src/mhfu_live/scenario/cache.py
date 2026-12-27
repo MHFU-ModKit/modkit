@@ -25,6 +25,7 @@ from typing import Final, Literal
 from mhfu import addresses, codec
 from mhfu.points import Point
 from mhfu.scenario.model import Start
+from ppsspp_debug import cache_home
 
 from mhfu_live.session import Launcher
 
@@ -49,7 +50,6 @@ __all__ = [
 CAP_BYTES: Final = 2 * 1024**3
 STATE_SUFFIX: Final = ".ppst"
 SIDECAR_SUFFIX: Final = ".json"
-CACHE_ENV: Final = "MODKIT_CACHE"
 
 
 @dataclass(frozen=True)
@@ -79,9 +79,8 @@ class Entry:
 
 
 def cache_root() -> Path:
-    """`~/.cache/modkit/scenarios`, or under `$MODKIT_CACHE`."""
-    base = os.environ.get(CACHE_ENV)
-    return (Path(base) if base else Path("~/.cache/modkit").expanduser()) / "scenarios"
+    """The scenarios' folder in `ppsspp_debug.cache_home`."""
+    return cache_home() / "scenarios"
 
 
 def state_dir(launcher: Launcher) -> Path:

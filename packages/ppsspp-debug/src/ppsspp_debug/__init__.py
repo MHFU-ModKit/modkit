@@ -15,7 +15,14 @@ with Client.connect() as ppsspp:
 from ._client import AsyncClient, Stream
 from ._errors import DebuggerError, Disconnected, NotStarted, Unsupported
 from ._lane import AppEmulator, Lane, hold_lock
-from ._launch import DockerEmulator, LocalEmulator, emulators, find_debuggers
+from ._launch import (
+    CACHE_ENV,
+    DockerEmulator,
+    LocalEmulator,
+    cache_home,
+    emulators,
+    find_debuggers,
+)
 from ._sync import Client, SyncStream
 from ._types import (
     BUTTONS,
@@ -42,6 +49,7 @@ from ._types import (
 
 __all__ = [
     "BUTTONS",
+    "CACHE_ENV",
     "AppEmulator",
     "AsyncClient",
     "Breakpoint",
@@ -72,6 +80,7 @@ __all__ = [
     "Thread",
     "Unsupported",
     "Watchpoint",
+    "cache_home",
     "emulators",
     "find_debuggers",
     "hold_lock",

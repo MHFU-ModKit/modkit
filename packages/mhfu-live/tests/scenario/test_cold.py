@@ -8,6 +8,7 @@ from mhfu.scenario import model
 from mhfu_live import quests
 from mhfu_live.scenario import cache, run
 from mhfu_live.session import Launcher, Session
+from ppsspp_debug import CACHE_ENV
 
 TEXT = """
 schema = 1
@@ -25,7 +26,7 @@ always = "t >= 0"
 
 @pytest.fixture
 def cold(fake, live_session, clock, monkeypatch, tmp_path):
-    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path))
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path))
     taken = []
     monkeypatch.setattr(Session, "launch", lambda *args, **kwargs: live_session)
     monkeypatch.setattr(quests, "go_on_quest", lambda session, **kwargs: taken.append(kwargs))
