@@ -49,6 +49,7 @@ from mhfu_live import script_push
 from mhfu_live.script import Trace
 from mhfu_port import continuity, layout, sequence, slots
 from mhfu_port.behaviour import Trigger
+from mhfu_port.build import Built as PortBuilt
 from mhfu_port.data import Data
 from mhfu_port.manifest import MOVE_ATTACKS, AttackWindow, Manifest, ManifestError, Move
 from mhfu_port.manifest import Clip as ManifestClip
@@ -69,10 +70,13 @@ from mhfu_studio.monster import (
     clip_browser,
     clip_game,
     clips,
+    errands,
     inputs,
     move_game,
     previews,
+    push,
     rule_game,
+    runtime,
     sequences,
     species,
 )
@@ -81,6 +85,7 @@ from mhfu_studio.monster.brain import BrainView
 from mhfu_studio.monster.clip_browser import ClipBrowser, SourceClip
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
+from mhfu_studio.monster.errands import Errand, Errands
 from mhfu_studio.monster.panels import viewport
 from mhfu_studio.monster.panels.graph import MoveGraph
 from mhfu_studio.monster.parts import PartSession, hitbox_of
@@ -141,6 +146,8 @@ DEBOUNCE = 0.15
 #: and builds have their own, so a decode never queues behind the survey
 READS, BRAIN = "reads", "brain"
 """Seconds after the last change before the script builds again."""
+NOT_PLAYED = "not played in the game"
+FIRST = " (the first time works out the port's own moves: up to a minute)"
 BRAIN_HINT = (
     "Edit the script in the Brain tab: pick a node, then change it in the bar or the palette"
 )
@@ -339,6 +346,8 @@ class MonsterWorkspace(Workspace):
         self._survey: Task[list[HostSummary]] | None = None
         #: its own until a studio hands it the studio's
         self.workers = Workers()
+        #: what goes to the game with the port's own moves worked out
+        self.errands = Errands()
         #: the running game, for Play in game
         self.game_session: Callable[[], AbstractContextManager[Session]] = clip_game.attached
         #: asks the running port for an own move (Play in game in Moves)
@@ -548,7 +557,9 @@ class MonsterWorkspace(Workspace):
             self.load(got.scene, brain=got.doc)
         if self.species_doc is not None:
             self.focus("Brain")
-        self.message = f"opened {path.name}" + (f"; {note}" if note else "")
+        stopped = self.errands.drop()
+        notes = (note, f"no longer {stopped}" if stopped else "")
+        self.message = "; ".join([f"opened {path.name}", *filter(None, notes)])
 
     def _attach(self, path: Path) -> _WarmBrain:
         """The monster PAC at `path` and, for a big monster, the brain file of the overlay that
@@ -978,7 +989,8 @@ class MonsterWorkspace(Workspace):
         if self._viewport is not None:
             self._viewport.release()
             self._viewport = None
-        self.workers.shutdown(READS, BRAIN)
+        self.errands.drop()
+        self.workers.shutdown(READS, BRAIN, errands.POOL)
 
     # what the document says
 
@@ -1054,45 +1066,72 @@ class MonsterWorkspace(Workspace):
 
     @staticmethod
     def _tables(manifest: Manifest) -> bool:
-        from mhfu_studio.monster import runtime
-
         return runtime.has_tables(manifest) or runtime.derives(manifest)
 
-    def _module(self) -> tuple[Manifest, Host | None, str]:
-        """What `runtime.export` takes for the document as it is now: with a `[brain]`, the
-        spare attack records its own moves play are derived from the games (a few seconds)."""
-        from mhfu_studio.monster import runtime
-
+    def _module(self) -> Callable[[], tuple[Manifest, Host | None, str]]:
+        """Takes the document as it is now. Called, it returns what `runtime.export` takes: with a
+        `[brain]`, the spare attack records its own moves play are derived from the games, so
+        only an errand's `make` calls it."""
         if self.doc is None:
             raise ValueError("no port manifest open")
-        manifest, intel = self.doc.manifest, self.host_intel()
+        manifest, host = self.doc.manifest, runtime.host(self.host_intel())
         source = f"{runtime.source_of(manifest)}, unsaved edits" if self.doc.dirty else ""
-        manifest, source = runtime.expanded(manifest, self.games, source)
-        return manifest, runtime.host(intel), source
+        if not runtime.derives(manifest):
+            return lambda: (manifest, host, source)
+        games = self.games()
+
+        def derive() -> tuple[Manifest, Host | None, str]:
+            full, said = runtime.expanded(manifest, lambda: games, source)
+            return full, host, said
+
+        return derive
+
+    def _start(self, errand: Errand[Any]) -> None:
+        """Runs `errand` on its worker unless one is under way; `finished` takes what came of
+        it."""
+        if self.errands.busy is not None:
+            self.message = f"{errand.failed}: {self.errands.busy}"
+            return
+        self.errands.start(self.workers, errand)
+        first = self.manifest is not None and runtime.derives(self.manifest)
+        self.message = f"{errand.what}\u2026{FIRST if first else ''}"
+
+    def finished(self) -> Callable[[], object] | None:
+        return self._take_errand if self.errands.done() else None
+
+    def _take_errand(self) -> None:
+        self.message = self.errands.take()
 
     def export_hit(self) -> None:
         """`<name>_hit.lua` in the working directory."""
-        from mhfu_studio.monster import runtime
 
-        manifest, host, source = self._module()
-        path = runtime.export(manifest, None, host, source).resolve()
-        self.message = f"wrote {path} (id {runtime.content_id(manifest)})"
+        def send(module: tuple[Manifest, Host | None, str]) -> str:
+            manifest, host, source = module
+            path = runtime.export(manifest, None, host, source).resolve()
+            return f"wrote {path} (id {runtime.content_id(manifest)})"
+
+        self._start(Errand("writing the hitboxes to a file", "not written", self._module(), send))
 
     def deploy_hit(self) -> None:
         """Exported fresh into the studio's cache, then copied with a stale `mhfu_port.lua`
         to the memory stick's mods folder."""
-        from mhfu_studio.monster import runtime
+        mods, shown = self.mods_dir(), self.manifest
 
-        manifest, host, source = self._module()
-        out = runtime.cache_dir() / runtime.module_name(manifest)
-        dep = runtime.ship(manifest, out, host, mods_dir=self.mods_dir(), source=source)
-        self._sent = self.manifest  # not `manifest`: with a `[brain]` that is a derived copy
-        lib = "" if dep.library is None else f" and {runtime.LIB_SUBDIR}/{runtime.LIBRARY}"
-        self.message = (
-            f"sent {dep.module.name}{lib} to {_home(dep.module.parent)}; it applies when a mod"
-            f" defines the port '{manifest.port.name}' and the monster is in the area (id"
-            f" {runtime.content_id(manifest)})"
-        )
+        def send(module: tuple[Manifest, Host | None, str]) -> str:
+            manifest, host, source = module
+            out = runtime.cache_dir() / runtime.module_name(manifest)
+            dep = runtime.ship(manifest, out, host, mods_dir=mods, source=source)
+            lib = "" if dep.library is None else f" and {runtime.LIB_SUBDIR}/{runtime.LIBRARY}"
+            return (
+                f"sent {dep.module.name}{lib} to {_home(dep.module.parent)}; it applies when a mod"
+                f" defines the port '{manifest.port.name}' and the monster is in the area (id"
+                f" {runtime.content_id(manifest)})"
+            )
+
+        def sent() -> None:
+            self._sent = shown  # not `send`'s: with a `[brain]` that is a derived copy
+
+        self._start(Errand("sending the hitboxes", "send failed", self._module(), send, sent))
 
     @staticmethod
     def mods_dir() -> Path:
@@ -1100,11 +1139,11 @@ class MonsterWorkspace(Workspace):
         return places.mods_dir()
 
     def send_blocker(self) -> str | None:
-        from mhfu_studio.monster import runtime
-
         manifest = self.manifest
         if manifest is None and self.species_doc is not None:
             return self.brain_send_blocker()
+        if self.errands.busy is not None:
+            return self.errands.busy
         if manifest is None:
             if self.scene is None:
                 return "no port open: open a port manifest (ports/<name>.toml)"
@@ -1135,7 +1174,7 @@ class MonsterWorkspace(Workspace):
             return
         try:
             self.deploy_hit()
-        except (OSError, ValueError) as error:  # ManifestError is a ValueError
+        except (OSError, ValueError) as error:
             self.message = f"send failed: {error}"
 
     def _cannot(self, verb: str, manifest: Manifest, error: ManifestError) -> str:
@@ -1147,10 +1186,8 @@ class MonsterWorkspace(Workspace):
 
     def push_blocker(self) -> str | None:
         """Why "Push to game" cannot run now; a game not attached is found by the push."""
-        from mhfu_studio.monster import runtime
-
         manifest = self.manifest
-        if manifest is None or not self._tables(manifest):
+        if self.errands.busy is not None or manifest is None or not self._tables(manifest):
             return self.send_blocker()
         try:
             if runtime.has_tables(manifest):
@@ -1161,19 +1198,22 @@ class MonsterWorkspace(Workspace):
 
     def push(self) -> None:
         """The hit tables straight into the running game, read back; no save, no stick."""
-        from mhfu_studio.monster import push
-
         try:
-            manifest, host, source = self._module()
-            done = push.to_game(manifest, host, source)
-        except (OSError, ValueError) as error:  # Refused and ManifestError are ValueErrors
+            make = self._module()
+        except (OSError, ValueError) as error:
             self.message = f"push failed: {error}"
             return
-        try:
-            stale = push.stick_differs(manifest, self.mods_dir())
-        except OSError:  # no stick: nothing there to fight the push
-            stale = ""
-        self.message = done.describe() + stale
+        mods_dir = self.mods_dir
+
+        def send(module: tuple[Manifest, Host | None, str]) -> str:
+            done = push.to_game(*module)
+            try:
+                stale = push.stick_differs(module[0], mods_dir())
+            except OSError:  # no stick: nothing there to fight the push
+                stale = ""
+            return done.describe() + stale
+
+        self._start(Errand("pushing the hitboxes into the game", "push failed", make, send))
 
     # the games and the intel
 
@@ -1192,6 +1232,7 @@ class MonsterWorkspace(Workspace):
         if self._handed or found == self._found:
             return
         self._found, self._data = found, None
+        self.errands.drop()
         self._drop_builds()
         for held in (self._shown, self._past, self._making, self._failed, self._build_errors):
             held.clear()
@@ -3247,40 +3288,52 @@ class MonsterWorkspace(Workspace):
             return f"the framework is not on the memory stick ({error}): install it there first"
         if not self.game_running():
             return "no game running: start PPSSPP with the port in a quest"
-        return None
+        return self.errands.busy
 
     def play_move_in_game(self, force: bool = False) -> None:
         """Saves, sends the port's clips and moves modules to the memory stick
         (`move_game.deploy`) and asks the running port to play the selected own move; `force`
-        plays it at once even before combat."""
+        plays it at once even before combat. All but the save in the background."""
         why = self.play_move_blocker()
         doc, name = self.doc, self.move
         if why is not None or doc is None or name is None:
-            self.message = f"not played in the game: {why}"
+            self.message = f"{NOT_PLAYED}: {why}"
             return
         clip = doc.manifest.moves[name].clip
         try:
             if clip is not None:
                 self.entry_in_game(doc.manifest.clips[clip].id)
             doc.save()
-            sent, build = move_game.deploy(doc.manifest, self.games(), self.mods_dir())
-            with self.game_session() as session:
-                took = self.play_own(session, name, force, build)
-        except (LookupError, OSError, ValueError, DebuggerError) as error:
-            self.message = f"not played in the game: {error}"
+            manifest, games, mods = doc.manifest, self.games(), self.mods_dir()
+        except (LookupError, OSError, ValueError) as error:
+            self.message = f"{NOT_PLAYED}: {error}"
             return
-        if not took:
-            self.message = (
-                f"the game did not take {name}: no port rides its big monster, or the port has no"
-                " own move by that name"
+        attach, play_own = self.game_session, self.play_own
+
+        def send(made: tuple[Manifest, PortBuilt]) -> str:
+            sent, module = move_game.deploy(*made, games, mods)
+            with attach() as session:
+                took = play_own(session, name, force, module)
+            if not took:
+                return (
+                    f"the game did not take {name}: no port rides its big monster, or the port has"
+                    " no own move by that name"
+                )
+            news = (
+                f"{', '.join(path.name for path in sent)} sent to {_home(sent[0].parent)}"
+                if sent
+                else "the memory stick's modules were current"
             )
-            return
-        news = (
-            f"{', '.join(path.name for path in sent)} sent to {_home(sent[0].parent)}"
-            if sent
-            else "the memory stick's modules were current"
+            return f"{name} plays in the game; saved, {news}"
+
+        self._start(
+            Errand(
+                f"playing {name} in the game",
+                NOT_PLAYED,
+                lambda: move_game.make(manifest, games),
+                send,
+            )
         )
-        self.message = f"{name} plays in the game; saved, {news}"
 
 
 def _roots() -> tuple[Path | None, ...]:

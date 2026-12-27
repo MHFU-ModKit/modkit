@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu import inject
-from mhfu_port import build, layout, moves
+from mhfu_port import build, layout, lua_modules, moves
+from mhfu_port.brain import own
+from mhfu_port.build import Built
 from mhfu_port.data import Data
 from mhfu_port.manifest import Manifest
 
@@ -21,19 +23,20 @@ if TYPE_CHECKING:
     from mhfu_live.session import Session
 
 
-def deploy(manifest: Manifest, games: Data, mods: Path) -> tuple[list[Path], int]:
-    """`manifest` built as it is, its modules written into `mods/lib` where they changed, and
+def make(manifest: Manifest, games: Data) -> tuple[Manifest, Built]:
+    """`manifest` with its own moves derived, the lifted copies of its jumps being clips of the
+    build, and that build."""
+    full = own.expanded(manifest, games)
+    return full, build.build(full, games)
+
+
+def deploy(full: Manifest, built: Built, games: Data, mods: Path) -> tuple[list[Path], int]:
+    """What `make` made, its modules written into `mods/lib` where they changed, and
     `mhfu_port.lua` kept in step: what was written, and the build of the moves module now on the
     stick, the one the port must run. The game re-runs a changed module."""
-    from mhfu_port import lua_modules  # the writer `mhfu-port inject` uses
-    from mhfu_port.brain import own
-
-    manifest = own.expanded(
-        manifest, games
-    )  # the lifted copies of its jumps are clips of the build
-    out = lua_modules.write(manifest, build.build(manifest, games), mods / layout.LIB, games)
+    out = lua_modules.write(full, built, mods / layout.LIB, games)
     lib = runtime.sync_library(mods, runtime.library())
-    text = (mods / layout.LIB / moves.module_name(manifest)).read_text(encoding="utf-8")
+    text = (mods / layout.LIB / moves.module_name(full)).read_text(encoding="utf-8")
     return (out if lib is None else [*out, lib]), moves.build_of(text)
 
 

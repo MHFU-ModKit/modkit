@@ -1,15 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import threading
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 import pytest
 from mhfu_port.behaviour import KINDS
 from mhfu_port.manifest import Steer
+from mhfu_studio.monster.errands import Errand
 from mhfu_studio.monster.panels.moves import MovesPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
 from mhfu_studio.ui.testing import show_panel
+
+from ..conftest import until_done
 
 make = partial(show_panel, cls=MovesPanel, size=(460, 900))
 
@@ -150,6 +156,33 @@ def test_the_behaviour_button_opens_the_tab(panel: MovesPanel, workspace: Monste
 
 def test_force_says_what_the_block_says(panel: MovesPanel) -> None:
     assert panel.force.toolTip() == KINDS["force"].tip
+
+
+def test_play_in_game_waits_for_what_is_on_its_way(
+    qtbot: Any, workspace: MonsterWorkspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace.play_slot(1)
+    studio, gate = Studio([workspace]), threading.Event()
+    panel = make(qtbot, workspace, studio=studio)
+    panel.new.click()
+    monkeypatch.setattr(workspace, "games", lambda: None)
+    monkeypatch.setattr(workspace, "mods_dir", lambda: tmp_path)
+    workspace.game_running = lambda: True
+    panel.sync()
+    assert workspace.move == "walk" and panel.in_game.isEnabled()
+    held = Errand("playing walk in the game", "not played", gate.wait, lambda _: "walk plays")
+    try:
+        studio.act("play", lambda: workspace.errands.start(workspace.workers, held))()
+        assert not panel.in_game.isEnabled() and not panel.force.isEnabled()
+        assert panel.game_hint.text() == "Play in game: busy: playing walk in the game"
+        panel.length.setValue(40)  # the port stays editable meanwhile
+        assert workspace.own_move().length == 40  # type: ignore[union-attr]
+    finally:
+        gate.set()  # a worker left waiting holds the interpreter at exit
+    until_done(workspace)
+    studio.poll()
+    assert studio.message == "walk plays" and panel.in_game.isEnabled()
+    assert not panel.game_hint.isVisible()
 
 
 def test_play_in_game_button(qtbot: Any, workspace: MonsterWorkspace) -> None:

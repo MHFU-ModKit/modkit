@@ -14,6 +14,8 @@ from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
 
+from .conftest import await_errand
+
 
 @pytest.fixture
 def mods(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -42,25 +44,30 @@ def test_send_copies_the_module_and_the_library(
 ) -> None:
     assert loaded_workspace.send_blocker() is None
     loaded_workspace.send()
+    await_errand(loaded_workspace)
     text = (mods / "t_hit.lua").read_text()
     assert "GENERATED" in text and (mods / "lib" / "mhfu_port.lua").is_file()
     assert loaded_workspace.message.startswith("sent t_hit.lua and lib/mhfu_port.lua to ")
     assert "port 't' and the monster is in the area" in loaded_workspace.message
     assert not Path("t_hit.lua").exists(), "nothing lands in the working directory"
     loaded_workspace.send()
+    await_errand(loaded_workspace)
     assert loaded_workspace.message.startswith("sent t_hit.lua to "), "the library is in step now"
 
 
 def test_send_is_the_document_now(loaded_workspace: MonsterWorkspace, mods: Path) -> None:
     assert loaded_workspace.doc is not None
     loaded_workspace.export_hit()
+    await_errand(loaded_workspace)
     assert str(Path("t_hit.lua").resolve()) in loaded_workspace.message
     radius(loaded_workspace, 77.0)
     loaded_workspace.save()
     loaded_workspace.send()
+    await_errand(loaded_workspace)
     assert f32(77.0) in (mods / "t_hit.lua").read_text(), "not the earlier export"
     radius(loaded_workspace, 55.0)
     loaded_workspace.send()
+    await_errand(loaded_workspace)
     text = (mods / "t_hit.lua").read_text()
     assert f32(55.0) in text and "t.toml, unsaved edits" in text and loaded_workspace.doc.dirty
 
@@ -101,6 +108,7 @@ def test_blockers(
 def test_send_failure_is_a_message(loaded_workspace: MonsterWorkspace, mods: Path) -> None:
     mods.rmdir()
     loaded_workspace.send()
+    await_errand(loaded_workspace)
     assert loaded_workspace.message.startswith("send failed: ")
 
 
@@ -118,6 +126,7 @@ def test_send_derives_the_spare_records_of_a_brain_port(
         and workspace.push_blocker() is None
     )
     workspace.send()
+    await_errand(workspace)
     text = (mods / "brute_tigrex_hit.lua").read_text()
     assert workspace.message.startswith("sent brute_tigrex_hit.lua and lib/mhfu_port.lua to ")
     assert "ports/brute_tigrex.toml + the donor's spare attack records" in text

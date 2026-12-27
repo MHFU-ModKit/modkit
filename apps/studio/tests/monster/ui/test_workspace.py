@@ -16,6 +16,8 @@ from mhfu_studio.ui import kit
 from mhfu_studio.ui.testing import elsewhere, gl_or_skip, qt_gl_or_skip
 from PySide6.QtWidgets import QDockWidget
 
+from ..conftest import await_errand
+
 DOCKS = (
     "Actions",
     "Clips",
@@ -319,4 +321,5 @@ def test_attacks_resolve_and_export(
     assert workspace.pair_sets() == [2]
     monkeypatch.chdir(tmp_path)
     workspace.export_hit()
+    await_errand(workspace)
     assert (tmp_path / "t_hit.lua").is_file() and "t_hit.lua (id " in workspace.message

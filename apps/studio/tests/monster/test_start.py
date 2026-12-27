@@ -13,7 +13,7 @@ from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.workspace import SEND_KEY
 
-from .conftest import warm_up
+from .conftest import await_errand, warm_up
 
 
 def test_ports(ports: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -57,6 +57,7 @@ def test_shown_and_steps(
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     places.remember(places.MEMSTICK, stick)
     loaded_workspace.send()
+    await_errand(loaded_workspace)
     assert loaded_workspace.next_steps()[3].done, loaded_workspace.message
     sess.edit_volume(0, radius=56.0)
     assert not loaded_workspace.next_steps()[3].done

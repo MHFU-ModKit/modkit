@@ -243,6 +243,11 @@ class Workspace(Protocol):
         already (the outcome in `message`). Called only while `send_blocker()` is None."""
         return None
 
+    def finished(self) -> Callable[[], object] | None:
+        """What takes the outcome of background work that has ended, for the studio to run on the
+        GUI thread (`Studio.poll`); None while there is none."""
+        return None
+
     def ended(self, job: Job, ok: bool) -> None:
         """A job this workspace started has ended; `ok` when it exited 0 unstopped."""
 
