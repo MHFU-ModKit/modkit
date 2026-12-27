@@ -8,6 +8,7 @@ from mhfu.points import Point
 from mhfu.scenario.model import Start
 from mhfu_live.scenario import cache
 from mhfu_live.session import DOCKER_STICK, Launcher
+from ppsspp_debug import CACHE_ENV
 
 MANIFEST = {"mods/a.lua": "aa", "mhfu_framework.prx": "bb"}
 EMULATOR = ("commit", "stamp")
@@ -77,7 +78,7 @@ def test_emulator_identity_reads_the_build_the_script_made(tmp_path):
 
 
 def test_state_dir_per_launcher(monkeypatch, tmp_path):
-    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path))
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path))
     assert cache.state_dir(Launcher(lane=2)) == tmp_path / "scenarios/states"
     monkeypatch.setenv("MHFU_MEMSTICK", str(tmp_path))
     docker = Launcher(docker=True)

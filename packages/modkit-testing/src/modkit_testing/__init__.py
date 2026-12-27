@@ -3,6 +3,7 @@
 """Pytest plugin with the fixtures every modkit package's tests share."""
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,15 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     if _profile(config) == DEEP_PROFILE:
         for item in items:
             item.add_marker(pytest.mark.timeout(0), append=False)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def modkit_cache(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """A MODKIT_CACHE of the tests' own: the machine's lanes and states may be in use by a game."""
+    folder = tmp_path_factory.mktemp("modkit-cache")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("MODKIT_CACHE", str(folder))
+        yield folder
 
 
 def _game_data(var: str) -> Path:

@@ -6,6 +6,7 @@ import pytest
 from mhfu.scenario import model
 from mhfu_live.scenario import cache, run
 from mhfu_live.session import Launcher
+from ppsspp_debug import CACHE_ENV
 
 TEXT = """
 schema = 1
@@ -39,7 +40,7 @@ class FakeRig:
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path))
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path))
     FakeRig.opened = []
     colds = []
     monkeypatch.setattr(run, "Rig", FakeRig)
