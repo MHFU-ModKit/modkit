@@ -11,6 +11,7 @@ reads the games, the second is plain data.
 
 from __future__ import annotations
 
+import statistics
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -71,6 +72,8 @@ class Facts:
     brain: list[Finding] = field(default_factory=list)
     """The splice's findings, the script analysis' among them: `brain_splice` whatever their
     codes."""
+    volumes: list[own.Share] = field(default_factory=list)
+    """How much of the donor's volumes each damaging window of the own moves hits with."""
 
 
 def pac_facts(pac: bytes, host: bytes | None = None) -> Facts:
@@ -153,6 +156,7 @@ def gather(
         unsynced=full.build.source_skeleton and not (full.attacks or full.hitzones),
         aligned=_aligned(full, intel, pac, placed.entries),
         brain=brain,
+        volumes=own.volume_shares(full, games),
     )
 
 
@@ -217,6 +221,7 @@ def metrics(rubric: Rubric, facts: Facts) -> list[Metric]:
         "brain_splice": lambda rule: _findings(rule, facts.has_brain, by_metric),
         "own_moves": lambda rule: _own_moves(rule, facts, by_metric),
         "own_motion": lambda rule: _own_motion(facts),
+        "hit_volume": lambda rule: _volumes(facts),
         "hitbox_sync": lambda rule: _hitbox(rule, facts, by_metric),
         "clip_health": lambda rule: _findings(rule, True, by_metric),
     }
@@ -303,6 +308,18 @@ def _own_motion(facts: Facts) -> Made:
         return None, "n/a", "no own moves", []
     followed = 100.0 * (facts.own_total - facts.own_flagged) / facts.own_total
     return followed, None, f"{facts.own_flagged} of {facts.own_total} own moves flagged", []
+
+
+def _volumes(facts: Facts) -> Made:
+    if not facts.volumes:
+        return None, "n/a", "no own move takes an attack from the donor", []
+    worst = min(facts.volumes, key=lambda share: share.overlap)
+    detail = (
+        f"{len(facts.volumes)} windows, the worst {worst.move}: donor record {worst.record} on "
+        f"host record {worst.host}, {worst.overlap:.0%}"
+    )
+    mean = statistics.fmean(share.overlap for share in facts.volumes)
+    return 100.0 * mean, None, detail, []
 
 
 def _hitbox(rule: MetricRule, facts: Facts, by_metric: dict[str, list[Finding]]) -> Made:

@@ -18,6 +18,7 @@ from mhfu.scenario.result import (
     ScenarioRef,
     StartRef,
 )
+from mhfu_live import hits
 from mhfu_live.scenario.run import CENSUS_FILE, SERIES_FILE
 from mhfu_studio.rating import live
 from mhfu_studio.rating.live import Run
@@ -80,7 +81,7 @@ def make_run(
 
 
 def census(pairs: dict[str, dict]) -> dict[str, Any]:
-    return {"label": "port", "seconds": 300.0, "pairs": pairs}
+    return {"label": "port", "format": hits.FORMAT, "seconds": 300.0, "pairs": pairs}
 
 
 def row(seconds: float, **values: Any) -> dict[str, Any]:

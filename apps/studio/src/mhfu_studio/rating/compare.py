@@ -28,7 +28,7 @@ TOLERANCES: dict[str, float] = {
     "stretch": 25.0,
     "pose": 0.5,
     "clip_coverage": 1.0,
-    "own_motion": 5.0,
+    "hit_volume": 5.0,
 }
 """How far a static number may worsen before it is a regression, by metric; 0 for the others."""
 IOU_DROP = 0.02

@@ -52,7 +52,7 @@ from ui_driver.outdir import outside_repos
 
 from mhfu_studio.monster import clips, species
 from mhfu_studio.monster.render import sheets as sheet_module
-from mhfu_studio.rating import compare, live, render, static
+from mhfu_studio.rating import compare, flow, live, render, static
 
 __all__ = [
     "CARD",
@@ -316,9 +316,10 @@ def rate(
                 rubric, full, games, directory, built, manifest, build_id, previous
             )
             artifacts += drawn
-    if "live" in options.parts:
+        fighters = flow.fighters(full, games, pac) if "live" in options.parts else None
+    if fighters is not None:
         plan = _plan(
-            manifest_path, options, directory, root.parent, len(pac), full, staged or _staged
+            manifest_path, options, directory, root.parent, pac, full, fighters, staged or _staged
         )
         evidence = live.collect(plan, waiting(run_seeds), rubric)
         capped = len(evidence.fights) >= options.max_runs
@@ -371,8 +372,9 @@ def _plan(
     options: Options,
     directory: Path,
     ratings: Path,
-    pac_size: int,
+    pac: bytes,
     full: Manifest,
+    fighters: tuple[flow.Monster, flow.Monster],
     staged: live.Staged,
 ) -> live.Plan:
     scenarios = options.scenarios or manifest_path.resolve().parent.parent / "scenarios"
@@ -387,8 +389,9 @@ def _plan(
         staged,
         options.runs,
         options.max_runs,
-        pac_size,
+        len(pac),
         sum(move.played for move in full.moves.values()),
+        *fighters,
     )
 
 

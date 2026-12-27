@@ -24,17 +24,14 @@ from typing import Any
 import numpy as np
 from mhfu import addresses
 from mhfu.em.intel import MIN_DWELL_TICKS
-from mhfu.entries import PART_STREAMS
 from mhfu.scenario import Result, load_result
+from mhfu_live import hits
 from mhfu_live.scenario.run import CENSUS_FILE, SERIES_FILE
-from mhfu_port.fk import entry_of
-from mhfu_port.model import ANIMATION
 from mhfu_port.rating.model import Metric, MetricVerdict, Scalar
 from mhfu_port.rating.rubric import MetricRule, Rubric
 from mhfu_port.rating.score import rule_text, verdict_of
-from mhp_formats.anim import EMPTY, slot_offsets
-from mhp_formats.pac import Pac
 
+from mhfu_studio.rating import flow
 from mhfu_studio.rating.stats import summarise, verdict_over_runs
 
 __all__ = [
@@ -108,6 +105,9 @@ class Evidence:
     """Own moves the manifest declares."""
     sources: Mapping[str, str] = field(default_factory=dict)
     """Scenario file name -> its sha256: what a comparison needs to know the runs are alike."""
+    port: flow.Monster | None = None
+    host: flow.Monster | None = None
+    """What the clips of the port's and of the native fights are read with."""
 
 
 def read_run(out: Path, seed: int, result: Result | None = None) -> Run:
@@ -200,36 +200,25 @@ def _own_played(run: Run) -> float | None:
     return 100.0 * sum(ended.get(name, 0) for name in PLAYED_ENDS) / total if total > 0 else 0.0
 
 
-def _clip_runs(run: Run) -> list[list[tuple[int, float, float]]]:
-    """Part 0's clip as runs of (node, phase, end) samples: a run ends where the node changes or
-    the phase restarts."""
-    runs: list[list[tuple[int, float, float]]] = []
-    for node, phase, end, _speed in _column(run, "port.clip_player"):
+def _clip_nodes(run: Run) -> list[int]:
+    """The node of each clip part 0's samples show, in order: a clip ends where the node changes
+    or the phase restarts."""
+    nodes: list[int] = []
+    last = 0.0
+    for node, phase, _end, _speed in _column(run, "port.clip_player"):
         if not node:
             continue
-        if not runs or runs[-1][-1][0] != node or phase < runs[-1][-1][1] - RESTART:
-            runs.append([])
-        runs[-1].append((node, phase, end))
-    return runs
-
-
-def _playthrough(clip_run: list[tuple[int, float, float]]) -> bool:
-    """The last sample is within one sample's advance of the clip's end."""
-    _, phase, end = clip_run[-1]
-    advance = phase - clip_run[-2][1] if len(clip_run) > 1 else 0.0
-    return phase + max(advance, 0.0) >= end - RESTART
-
-
-def _clip_playthrough(run: Run) -> float | None:
-    runs = _clip_runs(run)
-    return 100.0 * sum(map(_playthrough, runs)) / len(runs) if runs else None
+        if not nodes or nodes[-1] != node or phase < last - RESTART:
+            nodes.append(node)
+        last = phase
+    return nodes
 
 
 def _clip_provenance(run: Run, pac_size: int) -> float | None:
-    runs = _clip_runs(run)
+    nodes = _clip_nodes(run)
     base = int(addresses.INJECT_XRAM)
-    inside = sum(base <= clip_run[0][0] < base + pac_size for clip_run in runs)
-    return 100.0 * inside / len(runs) if runs and pac_size else None
+    inside = sum(base <= node < base + pac_size for node in nodes)
+    return 100.0 * inside / len(nodes) if nodes and pac_size else None
 
 
 def _clearance(run: Run) -> list[float]:
@@ -256,25 +245,10 @@ def _own_variety(runs: Sequence[Run], own_total: int) -> float | None:
 
 def played(runs: Sequence[Run], pac: bytes) -> Counter[int]:
     """Samples per executor entry whose clip part 0 was playing in `runs` of the port `pac`.
-
-    A run does not record where its PAC lay: it is the address that puts the most clip nodes on
-    slots of the pack. ValueError when that is not one address, or not most of the nodes."""
-    tables = slot_offsets(Pac.from_bytes(pac).entries[ANIMATION])
-    entries: dict[int, int] = {}
-    for stream, table in enumerate(tables[:PART_STREAMS]):
-        for slot, offset in enumerate(table):
-            if offset != EMPTY:
-                entries.setdefault(offset, entry_of(stream, slot))
+    ValueError as `flow.entries_at` raises it."""
     nodes = Counter(row[0] for run in runs for row in _column(run, "port.clip_player") if row[0])
-    if not nodes:
-        return Counter()
-    places = Counter(node - offset for node in nodes for offset in entries).most_common(2)
-    (pack, hits), *others = places or [(0, 0)]
-    if 2 * hits <= len(nodes) or any(count == hits for _, count in others):
-        raise ValueError("the runs' clips are not this PAC's")
-    return Counter(
-        {entries[node - pack]: count for node, count in nodes.items() if node - pack in entries}
-    )
+    entries = flow.entries_at(nodes, pac)
+    return Counter({entries[node]: count for node, count in nodes.items() if node in entries})
 
 
 Measure = Callable[[Run], float | None]
@@ -283,7 +257,6 @@ MEASURES: dict[str, Measure] = {
     "moves_rate": lambda run: _per_minute(run, "moves"),
     "pairs_held": _pairs_held,
     "own_played": _own_played,
-    "clip_playthrough": _clip_playthrough,
     "hits_rate": lambda run: _census_rate(run, "hits"),
     "damage_rate": lambda run: _census_rate(run, "damage"),
     "hit_share": _hit_share,
@@ -291,6 +264,22 @@ MEASURES: dict[str, Measure] = {
     "stand": _stand,
 }
 """The statistical metrics a native run has too; `clip_provenance` needs the port's PAC size."""
+FLOW: dict[str, Callable[[flow.Fight], float | None]] = {
+    "join_jump": flow.join_jump,
+    "cut_short": flow.cut_short,
+    "hit_window": flow.hit_window,
+    "silent_attack": flow.silent_attack,
+}
+"""The metrics of the clips a census logged; all but `join_jump` need own moves."""
+
+
+def _fights(runs: Sequence[Run], monster: flow.Monster | None) -> list[flow.Fight]:
+    """The clips of every valid run whose census logged clip starts."""
+    return [
+        monster.fight(run.census)
+        for run in runs
+        if monster is not None and run.valid and run.census and run.census.get("events")
+    ]
 
 
 def _values(runs: Sequence[Run], measure: Measure) -> list[float]:
@@ -334,12 +323,31 @@ def _metric(rule: MetricRule, evidence: Evidence, cap: bool) -> Metric:
         return _statistical(
             rule, _values(fights, lambda run: _clip_provenance(run, evidence.pac_size)), None, cap
         )
+    if rule.id in FLOW:
+        return _flow(rule, evidence, cap)
     if rule.id == "own_played" and not evidence.own_total:
         return Metric(rule.id, "n/a", unit=rule.unit, detail="the port declares no own moves")
     values = _values(fights, MEASURES[rule.id])
     if rule.id == "drawn":
         return _drawn_metric(rule, values, len(fights))
     return _statistical(rule, values, _reference(rule, evidence), cap)
+
+
+def _flow(rule: MetricRule, evidence: Evidence, cap: bool) -> Metric:
+    if rule.id != "join_jump" and evidence.port is not None and not evidence.port.own:
+        return Metric(rule.id, "n/a", unit=rule.unit, detail="the port declares no own moves")
+    measure = FLOW[rule.id]
+    fights = _fights(evidence.fights, evidence.port)
+    values, native = (
+        [value for fight in found if (value := measure(fight)) is not None]
+        for found in (fights, _fights(evidence.native_fights, evidence.host))
+    )
+    reference = statistics.median(native) if native and rule.scale != "absolute" else None
+    metric = _statistical(rule, values, reference, cap)
+    if rule.id != "join_jump" or not values:
+        return metric
+    worst = ", ".join(flow.worst_joins(fights))
+    return replace(metric, detail=f"{metric.detail}; most from entries {worst}".lstrip("; "))
 
 
 def _crashes(rule: MetricRule, runs: Sequence[Run]) -> Metric:
@@ -442,6 +450,9 @@ class Plan:
     max_runs: int = 9
     pac_size: int = 0
     own_total: int = 0
+    port: flow.Monster | None = None
+    host: flow.Monster | None = None
+    """`flow.fighters`: what the fights' clips are read with."""
 
 
 def _sha(path: Path) -> str:
@@ -449,8 +460,13 @@ def _sha(path: Path) -> str:
 
 
 def _fresh(run: Run, stick: Mapping[str, str], source: str) -> bool:
-    """A run of the scenario file of sha256 `source` on `stick`: nothing but the seed to repeat."""
-    return run.result.scenario.sha256 == source and run.result.build.manifest == stick
+    """A run of the scenario file of sha256 `source` on `stick`, its census as it is written now:
+    nothing but the seed to repeat."""
+    return (
+        run.result.scenario.sha256 == source
+        and run.result.build.manifest == stick
+        and (run.census is None or run.census.get("format") == hits.FORMAT)
+    )
 
 
 def _runs_of(
@@ -532,6 +548,8 @@ def collect(plan: Plan, run_seeds: RunSeeds, rubric: Rubric) -> Evidence:
         plan.pac_size,
         plan.own_total,
         {path.name: _sha(path) for path in (fights_path, sever_path)},
+        plan.port,
+        plan.host,
     )
     while undecided(metrics(rubric, evidence)) and len(evidence.fights) < plan.max_runs:
         first = len(evidence.fights) + 1

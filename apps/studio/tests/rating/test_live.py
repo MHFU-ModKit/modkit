@@ -5,9 +5,15 @@ from typing import Any
 
 import pytest
 from mhfu import addresses
+from mhfu_live import hits
+from mhfu_port.model import ANIMATION
 from mhfu_port.rating.model import Metric
 from mhfu_port.rating.rubric import default_rubric
-from mhfu_studio.rating import live
+from mhfu_port.testing import model_pac
+from mhfu_studio.rating import flow, live
+from mhfu_studio.rating.live import Run
+from mhp_formats.anim import slot_offsets
+from mhp_formats.pac import Pac
 
 from .conftest import BASE, census, make_result, make_run, pair, row, write_run
 
@@ -145,19 +151,6 @@ def clip(seconds: float, node: int, phase: float, end: float = 10.0) -> dict[str
     return row(seconds, clip=[node, phase, end, 1.0])
 
 
-def test_a_clip_that_reaches_its_end_played_through():
-    series = [
-        clip(0, BASE + 8, 0.0),
-        clip(1, BASE + 8, 4.0),
-        clip(2, BASE + 8, 9.0),
-        clip(3, BASE + 16, 0.0),
-        clip(4, BASE + 16, 2.0),
-    ]
-    found = rated([make_run(1, series=series)], pac_size=1000)
-    assert found["clip_playthrough"].value == 50.0
-    assert found["clip_provenance"].value == 100.0
-
-
 def test_a_restarted_clip_is_a_new_run_and_a_node_outside_the_pac_is_no_provenance():
     series = [
         clip(0, BASE + 8, 9.0),
@@ -167,14 +160,13 @@ def test_a_restarted_clip_is_a_new_run_and_a_node_outside_the_pac_is_no_provenan
         clip(4, NATIVE_NODE, 1.0),
     ]
     found = rated([make_run(1, series=series)], pac_size=1000)
-    assert found["clip_playthrough"].value == pytest.approx(100 / 3, abs=1e-3)
     assert found["clip_provenance"].value == pytest.approx(200 / 3, abs=1e-3)
 
 
-def test_no_clip_node_means_no_clip_run():
+def test_no_clip_node_means_no_provenance():
     series = [clip(0, 0, 0.0), clip(1, 0, 1.0)]
     found = rated([make_run(1, series=series)], pac_size=1000)
-    assert found["clip_playthrough"].verdict == "absent"
+    assert found["clip_provenance"].verdict == "absent"
 
 
 def test_sink_and_stand_read_the_clearance_against_the_native():
@@ -262,3 +254,52 @@ def test_the_native_key_changes_with_every_identity():
     assert live.native_key(make_result()) == base
     assert live.native_key(make_result(prx="q" * 64)) != base
     assert live.native_key(make_result(scenario="a" * 64)) != base
+
+
+PACK_AT = 0x9A00000
+PAC = model_pac(carried=True)
+TURN = slot_offsets(Pac.from_bytes(PAC).entries[ANIMATION])[0][1]
+BITES = {1: [flow.OwnPlay("bite", 0.0, 60.0, (flow.Spawn(7, 20.0),))]}
+
+
+def fought(spawn_at: float, left: float) -> Run:
+    """A run that played `TURN` twice, its attack at `spawn_at`, and left it at `left`."""
+
+    def event(kind: str, seconds: float, node: int, frame: float, **more: Any) -> dict[str, Any]:
+        return {"k": kind, "t": seconds, "clip": [node, frame, 90.0, 0, 1], **more}
+
+    turn = PACK_AT + TURN
+    events = [event(hits.CLIP, 1.0, 0, 0.0)]
+    for start in (1.0, 9.0):
+        events += [
+            event(hits.SPAWN, start + 1, turn, spawn_at, id=7),
+            event(hits.CLIP, start + 2, turn, left),
+        ]
+    return make_run(census=census({}) | {"events": events})
+
+
+@pytest.mark.parametrize(
+    ("spawn_at", "left", "verdicts"),
+    [
+        (20.0, 60.0, ("pass", "pass")),
+        (40.0, 60.0, ("fail", "pass")),
+        (20.0, 30.0, ("pass", "fail")),
+    ],
+    ids=["as-the-donor", "late", "cut"],
+)
+def test_the_clip_metrics_read_the_census(spawn_at, left, verdicts):
+    port = flow.Monster.read(PAC, BITES)
+    native = flow.Monster.read(PAC)
+    found = rated(
+        [fought(spawn_at, left)] * 5, port=port, host=native, native_fights=[fought(20, 60)]
+    )
+    assert (found["hit_window"].verdict, found["cut_short"].verdict) == verdicts
+    assert found["silent_attack"].value == 0.0
+    assert found["join_jump"].detail.startswith("native median")
+
+
+def test_the_clip_metrics_need_own_moves_and_a_census_with_clips():
+    bare = flow.Monster.read(PAC)
+    found = rated([fought(20.0, 60.0)], port=bare)
+    assert {found[name].verdict for name in ("hit_window", "cut_short", "silent_attack")} == {"n/a"}
+    assert rated([make_run()], port=bare)["join_jump"].verdict == "absent"
