@@ -8,9 +8,9 @@ import pytest
 from mhfu import addresses
 from mhfu.scenario import ScenarioError, load_result, model, verdict
 from mhfu_live import framework as framework_status
-from mhfu_live.scenario import cache, run
+from mhfu_live.scenario import run
 from mhfu_live.session import Launcher
-from ppsspp_debug import DebuggerError
+from ppsspp_debug import CACHE_ENV, DebuggerError
 
 TEXT = """
 schema = 1
@@ -256,7 +256,7 @@ def filed(tmp_path, monkeypatch):
     stick = tmp_path / "stick"
     stick.mkdir()
     monkeypatch.setenv("MHFU_MEMSTICK", str(stick))
-    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path / "cache"))
     path = tmp_path / "filed.toml"
     path.write_text(TEXT.replace("[rng]", '[build]\nprx = "none"\n[rng]'))
     client = SimpleNamespace(
