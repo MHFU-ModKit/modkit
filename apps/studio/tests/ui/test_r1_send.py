@@ -50,7 +50,8 @@ def test_a_holding_send_says_it_landed(
             if "edit applied" in shown:
                 break
             driver.raw("wait", {"for": "idle", "timeout": 0.2})
-        assert "edit applied, holding 120 s for the next area load (Stop ends it)" in shown
+        assert "edit applied. Now walk out of the area and back in" in shown
+        assert "holding 120 s for the next area load (Stop ends it)" in shown
         window.studio.stop()
 
 

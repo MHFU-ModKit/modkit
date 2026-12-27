@@ -644,6 +644,7 @@ def test_send_writes_both_files(
     built = settle(brain_workspace, clock)
     assert brain_workspace.send_blocker() is None
     assert not brain_workspace.next_steps()[4].done
+    assert brain_workspace.steps_on("Brain") and not brain_workspace.steps_on("Behaviour")
     brain_workspace.send()
     box = stick / inject.BRAIN_SUBDIR / inject.brain_filename(75)
     mod = stick / inject.MODS_SUBDIR / inject.brain_module(75)

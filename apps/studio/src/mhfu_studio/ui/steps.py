@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The next-steps line over the view: the workspace's `next_steps`, each ticked once done."""
+"""The next-steps line under the tabs: the workspace's `next_steps`, each ticked once done."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def text(number: int, step: Step) -> str:
 
 
 class Steps(QWidget):
-    """Shown while the view shows a document and its workspace has steps, unless hidden."""
+    """Shown while a document with steps is open, on the tabs they are about, unless hidden."""
 
     def __init__(self, studio: Studio) -> None:
         super().__init__()
@@ -61,12 +61,12 @@ class Steps(QWidget):
     def _hide(self) -> None:
         self.studio.act("hide next steps", lambda: hide(self.studio.active))()
 
-    def steps(self, on_start: bool) -> tuple[Step, ...]:
+    def steps(self, here: bool) -> tuple[Step, ...]:
         workspace = self.studio.active
-        return () if on_start or hidden(workspace) else tuple(workspace.next_steps())
+        return tuple(workspace.next_steps()) if here and not hidden(workspace) else ()
 
-    def sync(self, on_start: bool) -> None:
-        steps = self.steps(on_start)
+    def sync(self, here: bool) -> None:
+        steps = self.steps(here)
         self.setVisible(bool(steps))
         if steps == self._shown:
             return

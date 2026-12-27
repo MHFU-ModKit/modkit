@@ -21,6 +21,7 @@ class Fresh(FakeWorkspace):
         self.gate = threading.Event()
         self.warmed: list[object] = []
         self.ends: list[tuple[Job, bool]] = []
+        self.outcome = ""
         self.need: places.Place | None = None
 
     def shown(self) -> Hashable | None:
@@ -46,6 +47,8 @@ class Fresh(FakeWorkspace):
 
     def ended(self, job: Job, ok: bool) -> None:
         self.ends.append((job, ok))
+        if ok and self.outcome:
+            self.message = self.outcome
 
 
 @pytest.fixture
@@ -142,3 +145,7 @@ def test_jobs_end_in_their_workspace(studio: Studio) -> None:
     job = Job("x", ("--help",))
     studio.start(job)
     assert studio.workspace("map").ends == [(job, True)]  # type: ignore[attr-defined]
+    assert studio.message == "x: done"
+    studio.workspace("map").outcome = "x is in the game"  # type: ignore[attr-defined]
+    studio.start(job)
+    assert studio.message == "x is in the game"  # the workspace's word over ours

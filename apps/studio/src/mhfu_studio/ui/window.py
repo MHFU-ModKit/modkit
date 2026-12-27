@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 STATE_VERSION = 4
 #: the centre's first tab, the 3D view; a workspace's `centre` docks are the others
 HOME = "3D view"
-HOME_TIP = "The 3D view, the next steps and the panels you left open around it"
+HOME_TIP = "The 3D view and the panels you left open around it"
 FINDINGS = "Findings"
 FINDINGS_TIP = "What the checks found in the document: errors, warnings and notes"
 STOP_TIP = "Stops the running Send to game job; nothing runs now"
@@ -144,16 +144,9 @@ class Window(QMainWindow):
         self.stage.addWidget(self.view)
         self.stage.addWidget(self.start_page)
         self.steps = steps.Steps(studio)
-        home = QWidget()  # the 3D view tab: the next steps over the stage
-        home_lay = QVBoxLayout(home)
-        home_lay.setContentsMargins(0, 0, 0, 0)
-        home_lay.setSpacing(0)
-        home_lay.addWidget(self.steps)
-        home_lay.addWidget(self.stage)
         #: the centre's pages: the 3D view's, then a workspace's `centre` panels as built
         self.centre = QStackedWidget()
-        self.centre.addWidget(home)
-        self._home = home
+        self.centre.addWidget(self.stage)
         #: one tab for the 3D view and one per `centre` dock of the shown workspace
         self.tabs = QTabBar()
         self.tabs.setObjectName("tabs")
@@ -166,6 +159,7 @@ class Window(QMainWindow):
         lay.setContentsMargins(4, 0, 4, 2)
         lay.setSpacing(0)
         lay.addWidget(self.tabs)
+        lay.addWidget(self.steps)
         lay.addWidget(self.centre, 1)
         self.setCentralWidget(card)
         self.bar = chrome.TitleBar(self, studio, native)
@@ -547,7 +541,7 @@ class Window(QMainWindow):
         self._layouts[name, self._tab] = self.saveState(STATE_VERSION)
         findings = self.findings_dock.isVisible()
         self._tab = label
-        self.centre.setCurrentWidget(self._home if label == HOME else centres[label].panel)
+        self.centre.setCurrentWidget(self.stage if label == HOME else centres[label].panel)
         with QSignalBlocker(self.tabs):
             self.tabs.setCurrentIndex(([HOME, *centres]).index(label))
         for tab, centre in centres.items():
@@ -560,7 +554,13 @@ class Window(QMainWindow):
         self._show_toolbar()
         if label == HOME:
             self.view.setFocus()
+        self._sync_steps()
         self._sync_tab()
+
+    def _sync_steps(self) -> None:
+        """The next steps over the 3D view and the tabs they are about."""
+        here = self._tab == HOME or self.studio.active.steps_on(self._tab)
+        self.steps.sync(here and not self.studio.on_start())
 
     def _show_toolbar(self) -> None:
         """The tools are the 3D view's: on its tab, and not on the start page."""
@@ -750,7 +750,7 @@ class Window(QMainWindow):
         self.camera_action.setCheckable(True)
         self.steps_action = self._action(
             "Next steps",
-            "Shows the steps of the task at hand over the view, each ticked once done",
+            "Shows the steps of the task at hand under the tabs, each ticked once done",
             lambda: steps.hide(studio.active, not self.steps_action.isChecked()),
             name="next_steps",
         )
@@ -987,7 +987,7 @@ class Window(QMainWindow):
         self.view.update()
 
     def _sync_start(self) -> None:
-        """The start page or the view; the next steps over the view."""
+        """The start page or the view, and the next steps."""
         visible = self.studio.on_start()
         want = self.start_page if visible else self.view
         self._show_toolbar()  # nothing to work on yet, on the start page
@@ -1000,7 +1000,7 @@ class Window(QMainWindow):
                 self.view.setFocus()
         if visible:
             self.start_page.sync()
-        self.steps.sync(visible)
+        self._sync_steps()
         self.steps_action.setChecked(not steps.hidden(self.studio.active))
 
     def _sync_panel(self, dock: QDockWidget) -> None:

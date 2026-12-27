@@ -26,6 +26,7 @@ from mhfu_map_edit import ops as stage_ops
 from mhfu_map_edit.scene import (
     CLASS_NAMES,
     CLIMB_MATERIALS,
+    CLIMB_SLOPE,
     Array,
     Key,
     MapScene,
@@ -947,7 +948,10 @@ class EditSession:
         for chunk_index, tri_index in tris:
             chunk = self.scene.chunk(chunk_index)
             if not chunk.vertical(tri_index):
-                out.append(f"{triangle_name(chunk_index, tri_index)} is too flat to climb")
+                out.append(
+                    f"{triangle_name(chunk_index, tri_index)} is too flat to climb:"
+                    f" {chunk.slope(tri_index):.0f} degrees, a wall needs {CLIMB_SLOPE:.0f}"
+                )
             height = float(chunk.verts[tri_index][:, 1].max() - chunk.verts[tri_index][:, 1].min())
             if height < SHORT_WALL:
                 out.append(

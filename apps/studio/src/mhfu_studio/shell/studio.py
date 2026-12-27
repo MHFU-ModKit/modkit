@@ -562,9 +562,6 @@ class Studio:
     def _ended(self, code: int) -> None:
         job, self.job = self.job, None
         self.heard(f"[exit {code}]")
-        if job is not None:
-            workspace, ok = self.workspace(self._sender), code == 0 and not self._stopped
-            self.guard("job ended", lambda: workspace.ended(job, ok))()
         title = job.title if job is not None else "job"
         if code != 0 and not self._stopped:
             self.failures += 1  # a failed job is an error to a driver, as a raised action is
@@ -572,6 +569,9 @@ class Studio:
             "stopped" if self._stopped else "done" if code == 0 else f"failed ({code}), see the log"
         )
         self._messages[self._sender] = f"{title}: {how}"
+        if job is not None:  # after ours: what the workspace says of it is the better word
+            workspace, ok = self.workspace(self._sender), code == 0 and not self._stopped
+            self.guard("job ended", lambda: workspace.ended(job, ok))()
         self.changed()
 
     def undo(self) -> None:
