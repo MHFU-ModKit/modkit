@@ -236,8 +236,9 @@ class MapViewport(Viewport):
                 ctx.disable(ctx.DEPTH_TEST)
             with depth_write_off(ctx):
                 self.collision.render(mvp, fill=self.collision_fill, edges=self.collision_edges)
-            if self.collision_xray:
-                ctx.enable(ctx.DEPTH_TEST)
+            ctx.disable(ctx.DEPTH_TEST)
+            self.collision.render_outline(mvp)
+            ctx.enable(ctx.DEPTH_TEST)
         layers = (
             (self.show_lattice, self._lattice),
             (self.show_exits, self._exits),
