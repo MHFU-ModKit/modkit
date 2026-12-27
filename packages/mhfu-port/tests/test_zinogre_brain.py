@@ -80,15 +80,13 @@ def test_the_manifest_carries_its_brain(zinogre):
     assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
     assert (
         len(port_brain.pairs) == 107
-        and len(port_brain.derived()) == len(own.pairs(port_brain)) == 91
+        and len(port_brain.derived()) == len(own.pairs(port_brain)) == 93
     )
 
 
 def test_a_donor_pair_plays_the_authored_move_where_it_is_the_donors(zinogre):
     port_brain = zinogre.manifest.brain
-    assert port_brain.targets((1, 16)) == ["charge_up"] and port_brain.targets((1, 15)) == [
-        "p3_1_15"
-    ]
+    assert port_brain.targets((1, 16)) == ["p3_1_16"] and port_brain.targets((1, 15)) == ["p3_1_15"]
     assert port_brain.targets((1, 2)) == ["break_howl"]
     assert [port_brain.targets(pair) for pair in [(2, 3), (2, 4)]] == [["dash_stop"], ["dash"]]
     assert [port_brain.targets((7, 29)), port_brain.targets((7, 30))] == [
@@ -124,7 +122,7 @@ def test_a_wrapper_turns_and_plays_the_move_of_the_pair_it_leads_to(zinogre):
 
 WALKS = {
     (2, 12): "p3_2_12",
-    (2, 13): "p3_2_12",
+    (2, 13): "p3_2_13",
     (2, 14): "p3_2_12",
     (2, 16): "p3_2_16",
     (2, 17): "p3_2_17",
@@ -171,6 +169,25 @@ def test_the_d2_steps_start_where_the_donor_did_and_stop_past_their_attack(zinog
         assert attack.frame <= attack.end <= move.stop and move.stop > attack.frame, name
 
 
+def test_a_charge_up_repeats_as_often_as_its_pair_counts(zinogre):
+    """Clip 18 to frame 212, again from 36, the last round to its end or to a gauge filled at 190:
+    the pair of one repeat as MHP3rd's recorded fights play it."""
+    made, rounds = zinogre.manifest.moves, {}
+    for sub in (6, 15, 16, 17):
+        name, rounds[sub] = f"p3_1_{sub}", []
+        while name:
+            rounds[sub].append((made[name].start, made[name].stop))
+            name = made[name].after
+    again = (36, 212)
+    assert rounds == {
+        6: [(0, 0)],
+        15: [(0, 212), (36, 0)],
+        16: [(0, 212), again, (36, 0)],
+        17: [(0, 212), again, again, (36, 190)],
+    }
+    assert [made[f"p3_2_{sub}"].length for sub in (12, 13)] == [60, 117], "steps count there too"
+
+
 def test_every_derived_window_lies_inside_its_move_s_frames(zinogre, module_text):
     _, built = module_text
     made = {
@@ -178,9 +195,9 @@ def test_every_derived_window_lies_inside_its_move_s_frames(zinogre, module_text
         for name, move in zinogre.manifest.moves.items()
         if name.startswith("p3_") and move.played
     }
-    assert sum(bool(move.start) for move in made.values()) == 26
-    assert sum(bool(move.stop) for move in made.values()) == 44
-    assert sum(move.length is not None for move in made.values()) == 2
+    assert sum(bool(move.start) for move in made.values()) == 31
+    assert sum(bool(move.stop) for move in made.values()) == 48
+    assert sum(move.length is not None for move in made.values()) == 3
     for name, move in made.items():
         frames = built.layout.frames[moves.entry(zinogre.manifest, name, built.layout)]
         assert move.start < frames and move.stop <= frames, name
@@ -382,7 +399,7 @@ def test_the_pairs_that_share_a_move_derive_the_same_one(zinogre, data):
         for key, value in port_brain.pairs.items()
         if isinstance(value, str) and value in port_brain.derived()
     }
-    assert len(twins) == 11
+    assert len(twins) == 10
     twins |= LEADS
     apart = manifest.load(PORT)
     apart.brain.pairs |= {key: manifest.OWN for key in twins}
@@ -563,7 +580,7 @@ def test_zinogre_enters_its_own_moves(zinogre):
     assert {target for _, target in splice_result.uses if isinstance(target, str)} <= set(
         zinogre.slots
     )
-    assert {"p3_7_0", "p3_7_12", "p3_1_19", "charge_up", "dash", "break_howl"} <= set(
+    assert {"p3_7_0", "p3_7_12", "p3_1_19", "p3_1_15", "dash", "break_howl"} <= set(
         splice_result.slots
     )
 
@@ -734,7 +751,7 @@ def test_the_module_the_check_and_the_ids_agree_on_the_variants_and_combos(zinog
     port_manifest = zinogre.manifest
     assert not moves.problems(port_manifest, built.layout, moves.records(Data.find().mhfu, 75))
     slotted = moves.slots(port_manifest)
-    assert len(slotted) == 137 and "p3_7_23" not in slotted and "p3_7_23_a0" in slotted
+    assert len(slotted) == 143 and "p3_7_23" not in slotted and "p3_7_23_a0" in slotted
     assert "    p3_7_23 = " not in text and "    p3_7_23_a0 = " in text
     combos = [line for line in text.splitlines() if line.startswith("  combos = ")]
     (line,) = combos
@@ -792,7 +809,7 @@ def test_the_moves_module_carries_fatigue_and_charge(module_text):
     lines = {line.split(" = ")[0].strip(): line for line in text.splitlines()}
     assert "fatigue" in lines and "calm = true" in lines["fatigue"]
     assert lines["charge"].strip() == (
-        "charge = { ups = { charge_up = { 40, 55, 65, 100 }, p3_1_15 = { 25, 35, 40, 55 }, "
+        "charge = { ups = { p3_1_15 = { 25, 35, 40, 55 }, p3_1_16 = { 40, 55, 65, 100 }, "
         "p3_1_17 = { 55, 75, 100, 100 }, p3_1_20 = { 50, 50, 50, 50 }, "
         "p3_1_3 = { 50, 50, 50, 50 }, p3_1_6 = { 10, 15, 15, 20 } }, "
         'transform = "p3_1_4", chip_gauge = 5, chip_durability = 5, cooldown_up = 420, '
@@ -805,7 +822,7 @@ def test_the_own_moves_fit_the_framework(zinogre, module_text):
     _, built = module_text
     names = [name for name, move in zinogre.manifest.moves.items() if move.played]
     held = moves.pools(zinogre.manifest, built.layout)
-    assert len(names) == 137 and len(moves.combos(zinogre.manifest)) == 88
+    assert len(names) == 143 and len(moves.combos(zinogre.manifest)) == 88
     assert (len(held.keys), len(held.samples), len(held.turns), len(held.lunges)) == (
         4711,
         1447,
@@ -820,7 +837,7 @@ def test_the_cli_splices_the_port(data, capsys):
     assert main(["splice", str(PORT), *args]) == 0
     out = capsys.readouterr().out
     assert "routines added" in out and "worst run" in out
-    assert "  charge: charge_up 40/55/65/100, p3_1_15 25/35/40/55, " in out
+    assert "  charge: p3_1_15 25/35/40/55, p3_1_16 40/55/65/100, " in out
     assert "  pair 2,12 -> own p3_2_12 (slot " in out and "  pair 2,25 -> own p3_2_23 (slot " in out
     assert (
         "  pair 7,23 -> own p3_7_23_a0 (slot " in out and "  pair 7,23 -> own p3_7_0 (slot " in out

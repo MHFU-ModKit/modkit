@@ -81,7 +81,7 @@ FATIGUE_BASE = {
 
 ZINOGRE_UPS = {
     "p3_1_6": (10, 15, 15, 20),
-    "charge_up": (40, 55, 65, 100),
+    "p3_1_16": (40, 55, 65, 100),
     "p3_1_17": (55, 75, 100, 100),
 }
 """The Zinogre charge-up ladders every derivation names."""

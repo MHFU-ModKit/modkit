@@ -695,13 +695,12 @@ def test_zinogre(data):
         "topple_right": 104,
         "topple_right_2": 117,
         "topple_right_3": 107,
-        "charge_up": 18,
     }
     assert built.layout.frames[46] == 228 and 6 in moves.records(data.mhfu, 75)
     assert f'curve = "{built.layout.turns[46].lua()}"' in text
     slots_by_name = moves.slots(port_manifest)
-    assert sorted(slots_by_name.values()) == list(range(len(own))) and slots_by_name["stamp"] == 6
-    stamp = 'stamp = { entry = 46, slot = 6, clip = "stamp_right_claw", attacks = { { 56, 6, 80 } }'
+    assert sorted(slots_by_name.values()) == list(range(len(own))) and slots_by_name["stamp"] == 5
+    stamp = 'stamp = { entry = 46, slot = 5, clip = "stamp_right_claw", attacks = { { 56, 6, 80 } }'
     assert stamp + ", carrier = { 0, 2 }" in text
     assert 'turn = "fixed", total = 90.0, frames = 50' in text and "claim" not in text
     dash = next(line for line in text.splitlines() if line.strip().startswith("dash = {"))

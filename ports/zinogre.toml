@@ -684,13 +684,6 @@ label = "gets up, then the stamp"
 [moves.topple_right_3.steer]
 walls = false
 
-[moves.charge_up]
-clip = "crouch_charge_up"
-label = "crouches and charges up"
-
-[moves.charge_up.steer]
-walls = false
-
 [parts.head]
 index = 0
 hitzone_row = 0
@@ -1103,7 +1096,7 @@ charge = true
 "1,4" = "own"
 "1,6" = "own"
 "1,15" = "own"
-"1,16" = "charge_up"
+"1,16" = "own"
 "1,17" = "own"
 "1,19" = "own"
 "1,20" = "own"
@@ -1114,7 +1107,7 @@ charge = true
 "2,10" = "own"
 "2,11" = "p3_2_10"
 "2,12" = "own"
-"2,13" = "p3_2_12"
+"2,13" = "own"
 "2,14" = "p3_2_12"
 "2,16" = "own"
 "2,17" = "own"

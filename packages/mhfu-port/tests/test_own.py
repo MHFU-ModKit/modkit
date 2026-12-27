@@ -3,7 +3,7 @@
 import dataclasses
 from collections.abc import Sequence
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -170,6 +170,18 @@ def test_a_loop_stops_where_the_donor_left_it():
         spans(port_manifest) == (0, 114, None)
         and port_manifest.moves["p3_7_13"].attacks[0].end == 114
     )
+
+
+@pytest.mark.parametrize("charge", [True, False])
+def test_a_charge_ups_repeats_are_counted_where_the_port_charges(monkeypatch, charge):
+    monkeypatch.setattr(own.p3charge, "walk_of", lambda *_: "counting")
+    monkeypatch.setattr(own.Walk, "from_monster", lambda *_: "plain")
+    own._walk.cache_clear()
+    port_manifest = SimpleNamespace(
+        brain=SimpleNamespace(donor=40, slot=0, charge=charge), source=SimpleNamespace(anim=1)
+    )
+    assert own._donor_walk(port_manifest, Mock()) == ("counting" if charge else "plain")
+    own._walk.cache_clear()
 
 
 def test_a_start_is_carried_and_the_clip_plays_on_to_its_end():

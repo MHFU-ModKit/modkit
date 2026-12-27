@@ -50,7 +50,7 @@ from mhfu_ai_script.check import finding_at
 from mhp_formats import fu
 from numpy.typing import NDArray
 
-from .. import build, fk, layout, moves, p3hits, p3motion, p3moveset, sequence
+from .. import build, fk, layout, moves, p3charge, p3hits, p3motion, p3moveset, sequence
 from ..data import Data
 from ..manifest import (
     MOVE_ATTACKS,
@@ -953,10 +953,16 @@ def share(port_manifest: Manifest, derived: Iterable[str]) -> dict[str, str]:
 
 
 @lru_cache(maxsize=1)
-def _donor_walk(p3rd: Extracted, monster: int, anim: bytes, slot: int) -> Walk:
+def _walk(p3rd: Extracted, monster: int, anim: bytes, slot: int, charge: bool) -> Walk:
     """The donor's walk, which nothing in a port changes: a port derived again, edited or not, has
     its pairs planned already."""
-    return Walk.from_monster(p3rd, monster, anim, slot)
+    return (p3charge.walk_of if charge else Walk.from_monster)(p3rd, monster, anim, slot)
+
+
+def _donor_walk(port_manifest: Manifest, data: Data) -> Walk:
+    brain, anim = port_manifest.brain, port_manifest.source.anim
+    assert brain is not None
+    return _walk(data.p3rd, brain.donor, data.p3rd.read(anim), brain.slot, brain.charge)
 
 
 def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
@@ -975,12 +981,7 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
     assert port_manifest.brain is not None
     found: list[Finding] = []
     out = copy.deepcopy(port_manifest)
-    walk = _donor_walk(
-        data.p3rd,
-        port_manifest.brain.donor,
-        data.p3rd.read(port_manifest.source.anim),
-        port_manifest.brain.slot,
-    ).again()
+    walk = _donor_walk(port_manifest, data).again()
     cache: list[Matcher] = []
 
     def matcher() -> Matcher:
@@ -1038,8 +1039,7 @@ def volume_shares(port_manifest: Manifest, data: Data) -> list[Share]:
     ]
     if port_manifest.brain is None or not windows:
         return []
-    brain, source = port_manifest.brain, port_manifest.source
-    walk = _donor_walk(data.p3rd, brain.donor, data.p3rd.read(source.anim), brain.slot)
+    walk = _donor_walk(port_manifest, data)
     matcher = Matcher(port_manifest, data, walk.hits)
     return [
         Share(name, record, host, matcher.share(record, host))

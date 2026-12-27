@@ -34,7 +34,7 @@ from mhfu.mips import Code
 from . import p3hits, p3moveset
 from .p3hits import Walk
 
-__all__ = ["Chip", "Donor", "Gains", "read"]
+__all__ = ["Chip", "Donor", "Gains", "read", "walk_of"]
 
 Pair = tuple[int, int]
 Gains = tuple[int, int, int, int]
@@ -140,11 +140,17 @@ def _pairs(moveset: p3moveset.Moveset) -> dict[str, list[p3moveset.Pair]]:
     return out
 
 
+def walk_of(p3rd: Extracted, monster: int, anim: bytes, slot: int = 0) -> Walk:
+    """The walk of a monster with a charge state: its charge-ups count their repeats, from an empty
+    gauge."""
+    return Walk.from_monster(p3rd, monster, anim, slot, track=TRACK, facts=START)
+
+
 @lru_cache(maxsize=1)
 def read(p3rd: Extracted, anim: bytes, monster: int, slot: int = 0) -> Donor:
     """The charge state of `monster`'s overlay `slot`, with `anim` its animation file (clip
     lengths); ValueError where the species has none or its code is not laid out as expected."""
-    walk = Walk.from_monster(p3rd, monster, anim, slot, track=TRACK, facts=START)
+    walk = walk_of(p3rd, monster, anim, slot)
     moveset = walk.moveset
     ins = moveset.code.instruction_at(CHARGE_ADD) if CHARGE_ADD in moveset.code.text else None
     if ins is None or ins.getProcessedImmediate() != GAUGE or not ins.doesLoad():
