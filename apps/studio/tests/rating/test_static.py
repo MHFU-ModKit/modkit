@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from mhfu.findings import Finding
 from mhfu_port import constraints, fidelity, verify
+from mhfu_port.brain import own
 from mhfu_port.rating.model import Metric
 from mhfu_port.rating.rubric import default_rubric
 from mhfu_port.rating.score import score_part
@@ -130,13 +131,24 @@ def test_skin_is_n_a_unless_the_source_skin_is_built():
     assert found.value == 2
 
 
-@pytest.mark.parametrize(
-    ("flagged", "verdict"), [(0, "pass"), (2, "pass"), (3, "warn"), (6, "warn"), (7, "fail")]
-)
-def test_own_motion_is_the_share_of_moves_the_builder_followed(flagged, verdict):
-    found = metric(replace(CLEAN, own_flagged=flagged), "own_motion")
+def test_own_motion_reports_the_share_of_moves_the_builder_followed():
+    found = metric(replace(CLEAN, own_flagged=3), "own_motion")
+    assert (found.verdict, found.value) == ("n/a", 70.0)
+
+
+@pytest.mark.parametrize(("other", "verdict"), [(1.0, "pass"), (0.1, "warn"), (0.0, "warn")])
+def test_hit_volume_is_the_mean_overlap_with_the_donors_volumes(other, verdict):
+    shares = [own.Share("bite", 1, 36, 1.0), own.Share("slam", 4, 12, other)]
+    found = metric(replace(CLEAN, volumes=shares), "hit_volume")
     assert found.verdict == verdict
-    assert found.value == 100.0 * (10 - flagged) / 10
+    assert found.value == pytest.approx(50.0 * (1 + other))
+
+
+def test_hit_volume_names_the_worst_window():
+    shares = [own.Share("bite", 1, 36, 1.0), own.Share("slam", 4, 12, 0.1)]
+    found = metric(replace(CLEAN, volumes=shares), "hit_volume")
+    assert "slam: donor record 4 on host record 12, 10%" in found.detail
+    assert metric(CLEAN, "hit_volume").verdict == "n/a"
 
 
 def test_own_motion_is_n_a_without_own_moves():

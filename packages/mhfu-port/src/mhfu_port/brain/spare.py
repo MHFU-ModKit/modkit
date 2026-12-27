@@ -86,6 +86,17 @@ def family(record: Record) -> Family:
     return "weak" if record.kind == WEAK else "hit"
 
 
+def record_label(record: int) -> str:
+    """The label of what donor record `record` was turned into."""
+    return f"donor {record}"
+
+
+def labelled_record(label: str) -> int | None:
+    """The donor record `record_label` named; None for any other label."""
+    name, _, number = label.partition(" ")
+    return int(number) if name == "donor" and number.isdigit() else None
+
+
 class Row(NamedTuple):
     """One donor volume on the port's rig."""
 
@@ -184,7 +195,7 @@ class Spares:
             host_set = min(fits)[1]
             self._shared[donor.volumes] = host_set
             del self._sets[host_set]
-            label = f"donor {record}"
+            label = record_label(record)
             self.manifest.hitboxes += [
                 Hitbox(row.joint, row.radius, host_set, row.shape, row.offset, row.far, 0, label)
                 for row in rows
@@ -194,7 +205,8 @@ class Spares:
         self._ids.remove(set_index)
         power = 0 if fam == "roar" else max(1, min(255, round(donor.power * self.scale)))
         active = max(1, min(MAX_ACTIVE, donor.length))
-        attack = Attack(set_index, power, None, host_set, HOST_KIND[fam], active, f"donor {record}")
+        label = record_label(record)
+        attack = Attack(set_index, power, None, host_set, HOST_KIND[fam], active, label)
         self.manifest.attacks.append(attack)
         return Spare(set_index, host_set, fam, len(rows), attack, tuple(row.joint for row in rows))
 

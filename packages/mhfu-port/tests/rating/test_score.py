@@ -46,10 +46,10 @@ def unweighted(rubric, name):
         ("clip_coverage", 100, "pass"),
         ("clip_coverage", 95, "warn"),
         ("clip_coverage", 89.9, "fail"),
-        ("own_motion", 80, "pass"),
-        ("own_motion", 50, "warn"),
-        ("own_motion", 40, "warn"),
-        ("own_motion", 39, "fail"),
+        ("own_motion", 39, "n/a"),
+        ("hit_volume", 80, "pass"),
+        ("hit_volume", 50, "warn"),
+        ("hit_volume", 49, "fail"),
         ("tip", True, "pass"),
         ("tip", False, "fail"),
         ("fork_tear", None, "absent"),
@@ -118,13 +118,14 @@ def test_all_passing_static_part_scores_100(rubric, synthetic):
 
 def test_a_warn_costs_half_a_metric_and_n_a_is_left_out(rubric, synthetic):
     part = score_part(rubric, "static", synthetic.passing("static", fork_tear="warn", skin="n/a"))
-    scored = len(rubric.static) - 1
+    scored = sum(rule.weight for rule in rubric.static) - 1
     assert part.score == pytest.approx(100 * (scored - 0.5) / scored, abs=1e-3)
 
 
 def test_undecided_earns_half_a_point(rubric, synthetic):
     part = score_part(rubric, "live", synthetic.passing("live", moves_rate="undecided"))
-    assert part.score == pytest.approx(100 * (13.5 / 14), abs=1e-3)
+    scored = sum(rule.weight for rule in rubric.live)
+    assert part.score == pytest.approx(100 * (scored - 0.5) / scored, abs=1e-3)
 
 
 def test_a_report_only_metric_has_no_weight(rubric, synthetic):

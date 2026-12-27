@@ -107,6 +107,9 @@ def register(groups: Groups) -> None:
     parser.add_argument("--against", type=Path, metavar="CARD", help="compare with this card")
     parser.add_argument("--partial", action="store_true", help="an incomplete part is no exit 2")
     parser.add_argument("--scenarios", type=Path, help="default: scenarios/ beside ports/")
+    parser.add_argument(
+        "--original", type=Path, metavar="DIR", help="hit censuses of the original's fights"
+    )
     _intel_arguments(parser)
     data.add_arguments(parser)
     parser.set_defaults(run=run_rate)
@@ -310,6 +313,7 @@ def run_rate(args: argparse.Namespace) -> int:
         partial=args.partial,
         scenarios=args.scenarios,
         intel=args.intel,
+        original=args.original,
     )
     try:
         outcome = rate.rate(args.manifest, options, _games(args))

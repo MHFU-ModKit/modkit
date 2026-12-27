@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The rubric: metrics, marks, criteria, weights and the finding-code prefix map, as data.
 
-    rubric = default_rubric()                  # rubric.toml, version 1
+    rubric = default_rubric()                  # rubric.toml
     rubric.metric_for("HITBOX_RADIUS")         # "hitbox_sync"
     ref = rubric.ref()                         # what a card records as its rubric
 
@@ -121,7 +121,7 @@ class RenderRules:
 
 @dataclass(frozen=True)
 class Rubric:
-    """Rubric version 1 as loaded from `rubric.toml`; `sha256` is of the file's text."""
+    """A rubric as loaded from `rubric.toml`; `sha256` is of the file's text."""
 
     version: int
     points: Points

@@ -161,7 +161,11 @@ studio port rate ports/zinogre.toml --parts static,live --lanes 4,5 --out worksp
 One scorecard per build under `OUT/<port>/<build id>/` (`scorecard.json`, `scorecard.md`): the
 static checks in process, the donor-against-port sheets with a `judge_request.json` for the render
 judges, and the live fights (5 runs, 2 more while a metric is undecided, up to 9) against a native
-baseline. The rubric is `mhfu_port.rating`'s `rubric.toml`. Run it from the modkit root, with the
+baseline. `--original DIR` adds how the port behaves beside three or more recorded fights of the
+original: which moves, in what order, their way and the pace, over how far the original's own fights
+lie apart. `DIR` holds one hit census a fight, MHP3rd clip ids for its nodes
+(`mhfu_studio.rating.original`); a recording is game data, keep it out of any repository. The rubric
+is `mhfu_port.rating`'s `rubric.toml`. Run it from the modkit root, with the
 ports and the scenarios in place. Exit 0 pass or warn, 1 a fail or a regression, 2 incomplete
 (`--partial` lets a part that is not there yet pass), 3 an error. Read a card anywhere with
 `mhfu-port scorecard show CARD`. `studio port pick ports/zinogre.toml --out workspace/ratings`

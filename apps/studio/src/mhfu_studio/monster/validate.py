@@ -109,6 +109,7 @@ FIX = {
     "ATTACK_JOIN_INFERRED": "Nothing to change: only em75's attack join is traced in game.",
     "OWN_ATTACKS_UNCHECKED": "Open the studio with your base monster's data (--intel).",
     "OWN_MOVE_REFUSED": "Change it in Moves: mhfu-port writes no moves module while it stands.",
+    "HUB_PLAYS_A_MOVE": MANIFEST + "give a quiet [clips] entry that anim as its slot.",
 }
 
 
@@ -156,6 +157,7 @@ def validate(
         *_moves(manifest, intel),
         *_behaviour(manifest),
         *own_moves(manifest, pac, intel, sources or {}),
+        *_hub(manifest, intel, sources or {}),
         *_parts(manifest, intel),
         *_attacks(manifest, intel),
     ]
@@ -464,6 +466,32 @@ def _moves(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
                         f"yours is cut short. {how}",
                     )
                 )
+    return out
+
+
+def _hub(
+    manifest: Manifest, intel: SpeciesIntel | None, sources: Mapping[int, int]
+) -> list[Finding]:
+    """The hub plays its own anim once an own move is over: a move's clip there, unless pinned,
+    was put there by the layout and shows as that move, without its attacks."""
+    host = manifest.port.host_species
+    pair = moves.hub(host)
+    known = None
+    if intel is not None and intel.host_species == host and pair is not None:
+        known = intel.pair(*pair)
+    pinned = {clip.slot for clip in manifest.clips.values()}
+    out = []
+    for entry in known.a1 if known is not None else ():
+        users = sorted(
+            name
+            for name, move_def in manifest.moves.items()
+            if move_def.played
+            and move_def.clip is not None
+            and manifest.clips[move_def.clip].id == sources.get(entry)
+        )
+        if users and entry not in pinned:
+            msg = f"the hub {pair} plays anim {entry} between moves, and it holds {users[0]}'s clip"
+            out.append(_finding("warning", "HUB_PLAYS_A_MOVE", f"moves.{users[0]}", msg))
     return out
 
 

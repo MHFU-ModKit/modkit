@@ -227,6 +227,11 @@ def test_a_species_without_spare_records():
     assert spares(port_manifest, donor(rec(1))).take(1) == "the host's table has no spare record"
 
 
+def test_the_label_names_the_donor_record():
+    assert spare.labelled_record(spare.record_label(26)) == 26
+    assert [spare.labelled_record(text) for text in ("", "donor", "left claw")] == [None] * 3
+
+
 def test_family():
     assert spare.family(rec(1, power=0, kind=2)) == "roar"
     assert spare.family(rec(1, power=9, kind=spare.NO_DAMAGE)) == "roar"

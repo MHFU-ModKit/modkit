@@ -86,9 +86,9 @@ retries an `invalid` run once and writes `summary.json`.
 
 `mhfu hits` attaches to a game already in a quest (`--lane N` or `MHFU_LANE`; it never starts
 one) and watches the first big monster (`--slot N` for another) for `--seconds` of emulated time
-with four log-only breakpoints, so the game keeps running: the pair change, the species' attack
-spawner, the attack table setter (which node a hit came from) and the engine's HP change of the
-hunter. It prints one line per pair, with how many entries, spawns, hits and points of damage
+with five log-only breakpoints, so the game keeps running: the pair change, the species' attack
+spawner, the attack table setter (which node a hit came from), the engine's HP change of the
+hunter and the clip start. It prints one line per pair, with how many entries, spawns, hits and points of damage
 were in reach (`--reach`, units from the hunter at the spawn), and writes the census with every
 event under `--json`.
 

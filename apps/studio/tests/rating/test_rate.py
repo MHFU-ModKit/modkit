@@ -8,12 +8,13 @@ from types import SimpleNamespace
 
 import pytest
 from mhfu_live.scenario import suite
+from mhfu_port.continuity import Poses
 from mhfu_port.rating.markdown import markdown
 from mhfu_port.rating.model import dumps_scorecard, load_scorecard
 from mhfu_port.rating.rubric import default_rubric
-from mhfu_port.testing import Synthetic, manifest_head
+from mhfu_port.testing import Synthetic, manifest_head, skeleton
 from mhfu_studio.monster.render import sheets as sheet_module
-from mhfu_studio.rating import live, rate, render, static
+from mhfu_studio.rating import flow, live, rate, render, static
 
 from .conftest import Fake, staged
 from .test_static import CLEAN
@@ -46,6 +47,8 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     facts = []
     monkeypatch.setattr(rate.static, "gather", lambda *args: facts.append(args) or CLEAN)
     monkeypatch.setattr(rate.species, "find", lambda *args: None)
+    monster = flow.Monster(PAC, Poses({}, skeleton()))
+    monkeypatch.setattr(rate.flow, "fighters", lambda *args: (monster, monster))
 
     def draw(full, games, out, *, pac, **kwargs):
         folder = out / sheet_module.FOLDER

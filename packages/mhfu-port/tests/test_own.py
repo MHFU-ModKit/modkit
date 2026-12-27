@@ -1173,8 +1173,20 @@ def test_brute_records_match_by_volume(data):
 
 def spare_of(port_manifest: manifest.Manifest, record: int) -> int:
     """The spare host record donor `record` plays."""
-    (found,) = [attack.id for attack in port_manifest.attacks if attack.label == f"donor {record}"]
+    (found,) = [
+        attack.id
+        for attack in port_manifest.attacks
+        if spare.labelled_record(attack.label) == record
+    ]
     return found
+
+
+def test_every_attack_hits_with_the_donors_volumes(derived, data):
+    port_manifest, _ = derived
+    shares = own.volume_shares(port_manifest, data)
+    assert len(shares) == 13 and min(share.overlap for share in shares) == pytest.approx(1.0)
+    hosts = dataclasses.replace(port_manifest, attacks=[], hitboxes=[])
+    assert max(share.overlap for share in own.volume_shares(hosts, data)) < 0.5
 
 
 def test_brute_charge(derived):

@@ -14,22 +14,26 @@ from ppsspp_debug import Hit
 ENT = addresses.RAM.start + 0x90_0000  # the monster, in `fake`
 PLAYER = int(addresses.PLAYER_ENTITY)
 SPAWNER = int(addresses.TIGREX_ATTACK_SPAWN)
-STATE, SETTER, HP = (
+STATE, SETTER, HP, EXECUTOR = (
     int(addresses.SET_AI_STATE),
     int(addresses.ATTACK_TABLE_SETTER),
     int(addresses.APPLY_HP_DELTA),
+    int(addresses.ACTION_EXECUTOR),
 )
 PRIMARY, OTHER, SHARED = 0x0900_1000, 0x0900_2000, 0x0900_3000  # noaddr: synthetic tables
 TAGS = {PRIMARY: "", OTHER: "@t1"}
 AREA = 109
 START = 5_000_000
+CLIP = hits.Playing(0x0900_A000, 12.5, 90.0, 4, 3)  # noaddr: a synthetic clip
+YAW = 0x4000
+SIZE = 0.875
 
 
 def bits(value: float) -> int:
     return struct.unpack("<I", struct.pack("<f", value))[0]
 
 
-def line(address: int, timestamp: float, pair, args, entry=46, dist=300.0) -> Hit:
+def line(address: int, timestamp: float, pair, args, entry=46, dist=300.0, clip=CLIP) -> Hit:
     """A line in `log_format` `timestamp` seconds into the window, the monster `dist` west of
     the hunter."""
     words = [
@@ -40,8 +44,15 @@ def line(address: int, timestamp: float, pair, args, entry=46, dist=300.0) -> Hi
         ACTION_INPUT_BASE + entry,
         bits(1000.0),
         bits(2000.0),
+        YAW,
         bits(1000.0 + dist),
         bits(2000.0),
+        bits(SIZE),
+        clip.node,
+        bits(clip.phase),
+        bits(clip.end),
+        clip.start,
+        clip.blend,
     ]
     return Hit("exec", address, address, False, message=" ".join(f"{word:08x}" for word in words))
 
@@ -63,7 +74,17 @@ def damage(timestamp, pair, delta, **kwargs):
     return line(HP, timestamp, pair, (PLAYER, delta & 0xFFFF_FFFF, 0, 0), **kwargs)
 
 
-KINDS = {STATE: hits.STATE, SPAWNER: hits.SPAWN, SETTER: hits.NODE, HP: hits.HP}
+def start(timestamp, pair, action, **kwargs):
+    return line(EXECUTOR, timestamp, pair, (ENT, action, 0, 0), **kwargs)
+
+
+KINDS = {
+    STATE: hits.STATE,
+    SPAWNER: hits.SPAWN,
+    SETTER: hits.NODE,
+    HP: hits.HP,
+    EXECUTOR: hits.CLIP,
+}
 
 
 def parsed(*raw):
@@ -74,13 +95,21 @@ def parsed(*raw):
 
 def test_parse():
     event = hits.parse(state(1.5, (0, 2), (1, 4), dist=400.0), START, ENT, KINDS)
-    assert event == hits.Event(hits.STATE, 1.5, (0, 2), 46, 400.0, entered=(1, 4))
+    place = hits.Place(1000.0, 2000.0, YAW, 1400.0, 2000.0, SIZE)
+    common = {"entered": (1, 4), "clip": CLIP, "place": place}
+    assert event == hits.Event(hits.STATE, 1.5, (0, 2), 46, 400.0, **common)
     assert hits.parse(spawn(2, (1, 4), 6), START, ENT, KINDS).id == 6
     node_event = hits.parse(node(2, (1, 4), 6, OTHER), START, ENT, KINDS)
     assert (node_event.id, node_event.table, node_event.pair) == (6, OTHER, (1, 4))
     assert hits.parse(damage(3, (1, 4), -77), START, ENT, KINDS).delta == -77
     assert hits.parse(damage(3, (1, 4), 20), START, ENT, KINDS).delta == 20
     assert hits.parse(spawn(2, (1, 4), 6, entry=-1000), START, ENT, KINDS).entry is None
+
+
+def test_a_clip_start_shows_the_clip_it_ends():
+    event = hits.parse(start(2.0, (0, 2), 51), START, ENT, KINDS)
+    assert (event.kind, event.entry, event.clip) == (hits.CLIP, 46, CLIP)
+    assert event.to_json()["clip"] == [CLIP.node, 12.5, 90.0, 4, 3]
 
 
 def test_parse_wraps_the_clock():
@@ -116,6 +145,7 @@ def window():
         damage(8.0, (0, 3), -9, dist=50),
         damage(9.0, (0, 3), -40, dist=50),
         damage(9.5, (0, 3), 20, dist=50),
+        start(9.8, (0, 3), 51),
     )
 
 
@@ -143,7 +173,7 @@ def test_census_accounts_per_pair():
     assert census.to_json()["pairs"]["0,3"]["durations_s"] == [7.0]
     assert dict(census.trips) == {(0, 3): 1}
     assert [(event.time, event.delta) for event in census.loose] == [(9.0, -40)]
-    assert dict(census.fired) == {"state": 2, "spawn": 2, "node": 3, "hp": 4}
+    assert dict(census.fired) == {"state": 2, "spawn": 2, "node": 3, "hp": 4, "clip": 1}
     assert (census.total("hits"), census.total("damage"), census.total("entries")) == (3, 126, 2)
     assert census.warnings == []
 
@@ -184,12 +214,14 @@ def test_no_events_is_an_empty_census():
         "spawn",
         "node",
         "hp",
+        "clip",
     ]
 
 
 def test_warnings_name_each_breakpoint_that_logged_nothing():
     only_state = hits.census(parsed(state(1, (0, 2), (1, 4))), 5.0)
-    assert [warning.split(" ")[1] for warning in only_state.warnings] == ["spawn", "node", "hp"]
+    silent = [warning.split(" ")[1] for warning in only_state.warnings]
+    assert silent == ["spawn", "node", "hp", "clip"]
     assert "no attack spawned in 5 s, or it did not take" in only_state.warnings[0]
     nodes = hits.census(parsed(state(1, (0, 2), (1, 4)), node(2, (1, 4), 6, PRIMARY)), 5.0)
     assert any(
@@ -223,9 +255,9 @@ def test_report():
     assert lines[2].split()[:9] == ["(0,3)", "1", "7.0s", "1", "0", "2", "2", "49", "2@t1x1"]
     assert lines[4].startswith("10 s (time), reach 800: 2 entries, 2 spawns (1 in reach, median")
     assert lines[4].endswith("3 hits for 126, 1 trip(s)")
-    assert lines[5] == "lines: state 2, spawn 2, node 3, hp 4; 0 skipped, 0 dropped"
+    assert lines[5] == "lines: state 2, spawn 2, node 3, hp 4, clip 1; 0 skipped, 0 dropped"
     assert len(lines) == 6
-    assert hits.report(hits.census([], 5.0)).splitlines()[-1].startswith("! the hp breakpoint")
+    assert hits.report(hits.census([], 5.0)).splitlines()[-1].startswith("! the clip breakpoint")
 
 
 def test_json_round():
@@ -234,7 +266,8 @@ def test_json_round():
     doc = json.loads(json.dumps(census.to_json()))
     assert doc["pairs"]["1,4"]["damage"] == 77 and doc["pairs"]["0,3"]["hit_deltas"] == [-40, -9]
     assert doc["pairs"]["0,3"]["node_ids"] == {"2@t1": 1, "5@shared": 1}
-    assert doc["fired"] == {"state": 2, "spawn": 2, "node": 3, "hp": 4}
+    assert doc["fired"] == {"state": 2, "spawn": 2, "node": 3, "hp": 4, "clip": 1}
+    assert doc["format"] == hits.FORMAT
     assert doc["trips"] == {"0,3": 1} and doc["skipped"] == 2 and doc["warnings"] == []
     assert doc["events"][0] == {
         "k": "state",
@@ -243,6 +276,8 @@ def test_json_round():
         "entry": 46,
         "dist": 300.0,
         "to": [1, 4],
+        "clip": [*CLIP],
+        "at": [1000.0, 2000.0, YAW, 1300.0, 2000.0, SIZE],
     }
     assert doc["loose_hits"][0]["delta"] == -40
 
@@ -250,7 +285,7 @@ def test_json_round():
 def test_target_for_em75_needs_no_game():
     target = hits.target(int(addresses.TIGREX_VTABLE))
     assert target.spawner == SPAWNER and target.species == 75
-    assert target.kinds == {STATE: "state", SPAWNER: "spawn", SETTER: "node", HP: "hp"}
+    assert target.kinds == KINDS
     assert target.tag(PRIMARY) == "@09001000"  # noaddr: a synthetic handle
     with pytest.raises(hits.NoSpawner, match="not em75's.*--data"):
         hits.target(int(addresses.POPO_VTABLE))
@@ -310,7 +345,7 @@ def quest(fake):
     return fake
 
 
-def test_run_arms_four_breakpoints_and_counts_what_they_log(live_session, quest, monkeypatch):
+def test_run_arms_its_breakpoints_and_counts_what_they_log(live_session, quest, monkeypatch):
     monkeypatch.setattr(hits, "DRAIN", 0.02)
     monster = BigMonster(live_session.mem, ENT)
     seen = {}
@@ -325,11 +360,12 @@ def test_run_arms_four_breakpoints_and_counts_what_they_log(live_session, quest,
             await bkp(quest, SETTER, node(0.4, (1, 4), 6, PRIMARY, dist=500))
             await bkp(quest, HP, damage(0.5, (1, 4), -77, dist=100))
             await bkp(quest, HP, line(HP, 0.5, (1, 4), (ENT, 0xFFFF_FFB3, 0, 0)))  # its own
+            await bkp(quest, EXECUTOR, start(0.6, (1, 4), 51))
             await quest.log(f"BKP PC={SPAWNER:08x}: garbage")
 
     emulated_clock(quest, script)
     census = hits.run(live_session, monster, hits.Target(SPAWNER, 75, TAGS), 2.0)
-    assert sorted(seen) == sorted([STATE, SPAWNER, SETTER, HP])
+    assert sorted(seen) == sorted(KINDS)
     condition = f"a0 == {ENT:#x} || a1 == {ENT:#x} || a0 == {PLAYER:#x}"
     assert {armed_breakpoint["condition"] for armed_breakpoint in seen.values()} == {condition}
     assert not any(armed_breakpoint["enabled"] for armed_breakpoint in seen.values())
@@ -445,6 +481,7 @@ def cli(quest, clock, monkeypatch, tmp_path):
             await bkp(quest, SPAWNER, spawn(0.4, (1, 4), 6, dist=500))
             await bkp(quest, SETTER, node(0.4, (1, 4), 6, PRIMARY, dist=500))
             await bkp(quest, HP, damage(0.5, (1, 4), -77, dist=100))
+            await bkp(quest, EXECUTOR, start(0.6, (1, 4), 51))
 
     emulated_clock(quest, script)
     return lambda *argv: main(["hits", "--lane", "1", "--seconds", "1.5", *argv])

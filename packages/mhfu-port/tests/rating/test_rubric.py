@@ -13,12 +13,14 @@ RUBRIC_TEXT = files("mhfu_port.rating").joinpath("rubric.toml").read_text(encodi
 
 STATIC_IDS = [
     "crash_rules", "verify", "fork_tear", "stretch", "skin", "pose", "tip", "clip_coverage",
-    "behaviour", "brain_splice", "own_moves", "own_motion", "hitbox_sync", "clip_health",
+    "behaviour", "brain_splice", "own_moves", "own_motion", "hit_volume", "hitbox_sync",
+    "clip_health",
 ]  # fmt: skip
 LIVE_IDS = [
     "no_crash", "valid_runs", "drawn", "moves_rate", "pairs_held", "own_played", "own_variety",
-    "clip_playthrough", "clip_provenance", "hits_rate", "damage_rate", "hit_share", "sink",
-    "stand", "sever",
+    "cut_short", "join_jump", "clip_provenance", "hits_rate", "damage_rate", "hit_share",
+    "hit_window", "silent_attack", "move_mix", "move_order", "move_path", "pace",
+    "sink", "stand", "sever",
 ]  # fmt: skip
 CONSTRAINT_CODES = [
     "SCALE_CHANNEL", "PARTITION", "STREAM_RUNS", "STREAM_SUBTREE", "ANIMATED_COUNT",
@@ -27,8 +29,8 @@ CONSTRAINT_CODES = [
 ]  # fmt: skip
 
 
-def test_version_two_lists_its_metrics(rubric):
-    assert rubric.version == 2
+def test_version_three_lists_its_metrics(rubric):
+    assert rubric.version == 3
     assert [rule.id for rule in rubric.static] == STATIC_IDS
     assert [rule.id for rule in rubric.live] == LIVE_IDS
     assert [criterion.id for criterion in rubric.render.criteria] == [
@@ -38,7 +40,7 @@ def test_version_two_lists_its_metrics(rubric):
 
 def test_the_hash_is_of_the_files_text(rubric):
     assert rubric.sha256 == hashlib.sha256(RUBRIC_TEXT.encode()).hexdigest()
-    assert rubric.ref().version == 2
+    assert rubric.ref().version == rubric.version
 
 
 def test_parts_have_the_drafts_weights(rubric):

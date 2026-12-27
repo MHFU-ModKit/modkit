@@ -1,6 +1,6 @@
-# The port rating rubric, version 2: every metric, mark, criterion and weight the scorer applies.
+# The port rating rubric, version 3: every metric, mark, criterion and weight the scorer applies.
 # A change to a number here is a new rubric version and a reviewed change.
-version = 2
+version = 3
 
 # Points a metric verdict earns; `n/a` is left out and `absent` makes its part incomplete.
 [points]
@@ -147,10 +147,19 @@ source = "own.expand, moves.problems"
 id = "own_motion"
 definition = "own moves whose motion the builder followed (no P3_OWN_MOTION finding)"
 unit = "%"
+better = "report"
+weight = 0.0
+source = "build findings"
+
+[[static]]
+id = "hit_volume"
+definition = "overlap of the volumes an attack hits with and the donor's, the mean over the own moves' damaging windows"
+unit = "%"
 better = "higher"
 pass = 80
-warn = 40
-source = "build findings"
+warn = 50
+source = "own.volume_shares"
+applies = "own moves that attack"
 
 [[static]]
 id = "hitbox_sync"
@@ -271,13 +280,24 @@ weight = 0.0
 source = "series of own.tag_slot"
 
 [[live]]
-id = "clip_playthrough"
-definition = "part 0 clip runs whose last sample is within one sample of the end over clip runs"
+id = "cut_short"
+definition = "own moves' clips left before the frame the donor leaves them over own moves' clips"
 unit = "%"
-better = "higher"
-pass = 80
-warn = 60
-source = "series of clip"
+better = "lower"
+pass = 5
+warn = 15
+source = "clip starts of the census"
+applies = "own moves"
+
+[[live]]
+id = "join_jump"
+definition = "degrees an AI frame the joints turn from the pose a clip is left in to the next move's, over its blend; a donor may cut harder than the native host, the marks leave room for one"
+unit = "deg"
+better = "lower"
+scale = "ratio"
+pass = 3.0
+warn = 3.5
+source = "clip starts of the census"
 
 [[live]]
 id = "clip_provenance"
@@ -314,6 +334,66 @@ better = "higher"
 scale = "ratio"
 pass = 0.5
 source = "census"
+
+[[live]]
+id = "hit_window"
+definition = "attacks whose node was built within 4 clip frames of the donor's frame, over the attack frames passed and the nodes built besides"
+unit = "%"
+better = "higher"
+pass = 95
+warn = 80
+source = "clip starts and spawns of the census"
+applies = "own moves"
+
+[[live]]
+id = "silent_attack"
+definition = "fight time in a donor attack clip, past its first attack, that built no node"
+unit = "%"
+better = "lower"
+pass = 1
+warn = 4
+source = "clip starts and spawns of the census"
+applies = "own moves"
+
+[[live]]
+id = "move_mix"
+definition = "share of the donor clips, by the hunter's distance, that differ from the original's fights, over how far the original's oddest fight lies from its others"
+unit = "x"
+better = "lower"
+pass = 1
+warn = 1.5
+source = "hit censuses of the original's fights (--original)"
+applies = "three recorded fights of the original"
+
+[[live]]
+id = "move_order"
+definition = "share of the steps from one donor clip to the next that differ from the original's fights, over how far the original's oddest fight lies from its others"
+unit = "x"
+better = "lower"
+pass = 1
+warn = 1.5
+source = "hit censuses of the original's fights (--original)"
+applies = "three recorded fights of the original"
+
+[[live]]
+id = "move_path"
+definition = "way and turn of a donor clip to the nearest play of it in the original's fights, the mean, over how far the original's oddest fight lies from its others"
+unit = "x"
+better = "lower"
+pass = 1
+warn = 1.5
+source = "hit censuses of the original's fights (--original)"
+applies = "three recorded fights of the original"
+
+[[live]]
+id = "pace"
+definition = "donor clips, attacks and seconds standing still a minute against the original's fights, over how far the original's oddest fight lies from its others"
+unit = "x"
+better = "lower"
+pass = 1
+warn = 1.5
+source = "hit censuses of the original's fights (--original)"
+applies = "three recorded fights of the original"
 
 [[live]]
 id = "sink"
