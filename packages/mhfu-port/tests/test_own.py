@@ -3,6 +3,7 @@
 import dataclasses
 from collections.abc import Sequence
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -33,15 +34,15 @@ HOSTS = {21: 7, 28: 8, 19: 15, 20: 7}
 
 
 def sphere(offset: float, radius: float) -> own.Prim:
-    point = np.array([offset, 0.0, 0.0])
-    return point, point, radius
+    return (offset, 0.0, 0.0), (offset, 0.0, 0.0), radius
 
 
 def test_overlap():
-    assert own.overlap([sphere(0, 100)], [sphere(0, 100)]) == pytest.approx(1.0)
-    assert own.overlap([sphere(0, 100)], [sphere(500, 100)]) == 0.0
-    assert own.overlap([sphere(0, 100)], [sphere(0, 200)]) == pytest.approx(0.125, abs=0.01)
-    assert own.overlap([], [sphere(0, 1)]) == 0.0
+    ball = (sphere(0, 100),)
+    assert own.overlap(ball, ball) == pytest.approx(1.0)
+    assert own.overlap(ball, (sphere(500, 100),)) == 0.0
+    assert own.overlap(ball, (sphere(0, 200),)) == pytest.approx(0.125, abs=0.01)
+    assert own.overlap((), ball) == 0.0
 
 
 class Fake:
@@ -1258,6 +1259,12 @@ def test_brute_pairs_without_attacks(derived):
         "p3_110",
         "p3_111",
     ]
+
+
+def test_a_port_derived_again_walks_nothing(data):
+    first = own.expand(brute(), data)
+    with patch.object(p3hits.Walk, "_run", side_effect=AssertionError("walked again")):
+        assert own.expand(brute(), data) == first
 
 
 def test_an_attacks_override_beats_the_match(data):

@@ -248,18 +248,11 @@ class StageMesh:
             backdrop = [key for key in keys if key[1]] if self.show_backdrop else []
             if backdrop:
                 ctx.disable(ctx.DEPTH_TEST)
-                ctx.depth_mask = False  # type: ignore[attr-defined]  # not in the stubs
                 for key in backdrop:
                     self._draw(key)
-                ctx.depth_mask = True  # type: ignore[attr-defined]
                 ctx.enable(ctx.DEPTH_TEST)
-            for key in opaque:
+            for key in opaque + blended:  # blended is unsorted foliage: it needs its depth
                 self._draw(key)
-            if blended:
-                ctx.depth_mask = False  # type: ignore[attr-defined]
-                for key in blended:
-                    self._draw(key)
-                ctx.depth_mask = True  # type: ignore[attr-defined]
         finally:
             ctx.wireframe = was
 

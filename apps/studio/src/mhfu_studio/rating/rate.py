@@ -54,7 +54,18 @@ from mhfu_studio.monster import clips, species
 from mhfu_studio.monster.render import sheets as sheet_module
 from mhfu_studio.rating import compare, live, render, static
 
-__all__ = ["DEFAULT_OUT", "Options", "Outcome", "PARTS", "exit_code", "rate"]
+__all__ = [
+    "CARD",
+    "DEFAULT_OUT",
+    "Filed",
+    "LIVE_DIR",
+    "Options",
+    "Outcome",
+    "PARTS",
+    "exit_code",
+    "filed",
+    "rate",
+]
 
 PARTS: tuple[PartName, ...] = ("static", "render", "live")
 DEFAULT_OUT = Path("~/.cache/modkit/ratings")
@@ -92,6 +103,29 @@ class Outcome:
     directory: Path
     exit_code: int
     notes: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Filed:
+    """A port as it is built now and where its rating goes."""
+
+    built: Path
+    pac: bytes
+    build_id: str
+    root: Path
+    """The port's folder: one folder per build."""
+    directory: Path
+
+
+def filed(
+    manifest_path: Path, manifest: Manifest, out: Path, build: Callable[[Path], Path]
+) -> Filed:
+    """Build the port of `manifest_path` and name its folder under `out`."""
+    built = build(manifest_path.resolve())
+    pac = (built / INJECT_DIR / manifest.port.pac).read_bytes()
+    build_id = clips.build_id(manifest.port.pac, pac)
+    root = outside_repos(out.expanduser() / manifest.port.name)
+    return Filed(built, pac, build_id, root, outside_repos(root / build_id))
 
 
 def exit_code(card: Scorecard, *, partial: bool) -> int:
@@ -248,11 +282,9 @@ def rate(
     manifest = manifest_module.load(manifest_path)
     notes: list[str] = []
     with _heavy():
-        built = build(manifest_path.resolve())
-        pac = (built / INJECT_DIR / manifest.port.pac).read_bytes()
-        build_id = clips.build_id(manifest.port.pac, pac)
-        root = outside_repos(options.out.expanduser() / manifest.port.name)
-        directory = outside_repos(root / build_id)
+        port = filed(manifest_path, manifest, options.out, build)
+        built, pac, build_id = port.built, port.pac, port.build_id
+        root, directory = port.root, port.directory
         previous = _previous(root, build_id, options.against)
         who = identity(manifest_path, manifest, games, built, pac, build_id)
         full, derived = own.expand(manifest, games)

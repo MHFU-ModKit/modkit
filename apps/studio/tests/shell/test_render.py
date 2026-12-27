@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import contextlib
 from typing import Any
 
 import moderngl
@@ -14,6 +15,7 @@ from mhfu_studio.shell.target import Target, write_png
 from mhfu_studio.shell.viewport import Viewport, depth_write_off
 
 RED = (1.0, 0.0, 0.0, 1.0)
+BLUE = (0.0, 0.0, 1.0, 1.0)
 
 
 class Upper(Viewport):
@@ -80,10 +82,30 @@ def test_program_cache(gl_context: Any) -> None:
         program(gl_context, LINE_VS, "#version 330 core\nvoid main() { nope; }")
 
 
-def test_depth_write_off(gl_context: Any) -> None:
-    with depth_write_off(gl_context):
-        assert not gl_context.depth_mask
-    assert gl_context.depth_mask
+def centre(target: Target) -> tuple[int, ...]:
+    height, width = (size // 2 for size in target.read().shape[:2])
+    return tuple(int(value) for value in target.read()[height, width, :3])
+
+
+def test_depth_write_off_lets_what_is_behind_show(gl_context: Any) -> None:
+    """A near layer drawn first hides a far one only while depth is written."""
+    near, far = (Lines(gl_context, gl_context.TRIANGLES) for _ in range(2))
+    corners = np.array([[-1.0, -1.0], [3.0, -1.0], [-1.0, 3.0]])
+    for layer, depth, colour in ((near, 0.0, RED), (far, 0.5, BLUE)):
+        layer.set(*tinted(np.column_stack([corners, np.full(3, depth)]), colour))
+    target = Target(gl_context, (8, 8), 0)
+    gl_context.enable(gl_context.DEPTH_TEST)
+    seen = []
+    for writes in (contextlib.nullcontext(), depth_write_off(gl_context)):
+        target.use()
+        target.clear((0.0, 0.0, 0.0, 1.0))
+        with writes:
+            near.render(np.eye(4))
+        far.render(np.eye(4))
+        seen.append(centre(target))
+    assert seen == [(255, 0, 0), (0, 0, 255)]
+    for resource in (near, far, target):
+        resource.release()
 
 
 def test_selftest_draws(gl_context: Any, tmp_path: Any) -> None:

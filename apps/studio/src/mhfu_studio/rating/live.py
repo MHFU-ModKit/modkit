@@ -15,6 +15,7 @@ import hashlib
 import json
 import shutil
 import statistics
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -23,11 +24,16 @@ from typing import Any
 import numpy as np
 from mhfu import addresses
 from mhfu.em.intel import MIN_DWELL_TICKS
+from mhfu.entries import PART_STREAMS
 from mhfu.scenario import Result, load_result
 from mhfu_live.scenario.run import CENSUS_FILE, SERIES_FILE
+from mhfu_port.fk import entry_of
+from mhfu_port.model import ANIMATION
 from mhfu_port.rating.model import Metric, MetricVerdict, Scalar
 from mhfu_port.rating.rubric import MetricRule, Rubric
 from mhfu_port.rating.score import rule_text, verdict_of
+from mhp_formats.anim import EMPTY, slot_offsets
+from mhp_formats.pac import Pac
 
 from mhfu_studio.rating.stats import summarise, verdict_over_runs
 
@@ -38,7 +44,9 @@ __all__ = [
     "collect",
     "metrics",
     "native_key",
+    "played",
     "read_run",
+    "runs_under",
     "undecided",
 ]
 
@@ -246,6 +254,29 @@ def _own_variety(runs: Sequence[Run], own_total: int) -> float | None:
     return 100.0 * len(seen) / own_total
 
 
+def played(runs: Sequence[Run], pac: bytes) -> Counter[int]:
+    """Samples per executor entry whose clip part 0 was playing in `runs` of the port `pac`.
+
+    A run does not record where its PAC lay: it is the address that puts the most clip nodes on
+    slots of the pack. ValueError when that is not one address, or not most of the nodes."""
+    tables = slot_offsets(Pac.from_bytes(pac).entries[ANIMATION])
+    entries: dict[int, int] = {}
+    for stream, table in enumerate(tables[:PART_STREAMS]):
+        for slot, offset in enumerate(table):
+            if offset != EMPTY:
+                entries.setdefault(offset, entry_of(stream, slot))
+    nodes = Counter(row[0] for run in runs for row in _column(run, "port.clip_player") if row[0])
+    if not nodes:
+        return Counter()
+    places = Counter(node - offset for node in nodes for offset in entries).most_common(2)
+    (pack, hits), *others = places or [(0, 0)]
+    if 2 * hits <= len(nodes) or any(count == hits for _, count in others):
+        raise ValueError("the runs' clips are not this PAC's")
+    return Counter(
+        {entries[node - pack]: count for node, count in nodes.items() if node - pack in entries}
+    )
+
+
 Measure = Callable[[Run], float | None]
 MEASURES: dict[str, Measure] = {
     "drawn": _drawn,
@@ -436,7 +467,7 @@ def _runs_of(
     stick, source = dict(plan.staged(path, port)), _sha(path)
     have = {
         seed: run
-        for seed, run in _have(out).items()
+        for seed, run in runs_under(out).items()
         if seed in seeds and _fresh(run, stick, source)
     }
     missing = [seed for seed in seeds if seed not in have]
@@ -449,7 +480,7 @@ def _runs_of(
     return [have[seed] for seed in sorted(have)]
 
 
-def _have(out: Path) -> dict[int, Run]:
+def runs_under(out: Path) -> dict[int, Run]:
     """The runs already under `out`."""
     found = {}
     for folder in sorted(out.glob("seed-*")) if out.is_dir() else []:
