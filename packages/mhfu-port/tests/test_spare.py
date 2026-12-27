@@ -273,22 +273,26 @@ def derive(hits: Hits, hosts: dict[int, int], spawns: list[Hit], tbl=None):
     return port_manifest, found
 
 
-def test_a_donor_record_without_a_match_plays_its_spare():
+def test_a_donor_record_that_hurts_plays_its_spare_and_a_match_only_scales_it():
     hits = donor(rec(1, power=40), rec(2, power=100), rec(3, power=60, length=40))
     spawns = [Hit(0, 1, 0, 135.0, 165.0), Hit(1, 2, 0, 135.0, 165.0), Hit(0, 3, 0, 140.0, 170.0)]
     port_manifest, found = derive(hits, {1: 7, 2: 8}, spawns)
     attacks = port_manifest.moves["p3_7_13"].attacks
     assert attacks == [
-        AttackWindow(7, 135, 165, label="donor 1"),
-        AttackWindow(8, 135, 165, label="donor 2"),
-        AttackWindow(34, 140, 170, label="donor 3"),
+        AttackWindow(34, 135, 165, label="donor 1"),
+        AttackWindow(35, 135, 165, label="donor 2"),
+        AttackWindow(36, 140, 170, label="donor 3"),
     ]
     # host power 50 against donor 40 and 100: ratios 1.25 and 0.5, median 0.875
-    (attack,) = port_manifest.attacks
-    assert (attack.id, attack.power, attack.kind, attack.active) == (34, round(60 * 0.875), 2, 40)
-    (note,) = [finding for finding in found if finding.code == "P3_OWN_SPARE"]
-    assert note.level == "info" and note.where == "p3_7_13"
-    assert "donor record 3" in note.message and "spare record 34 on set 18" in note.message
+    assert [attack.power for attack in port_manifest.attacks] == [
+        round(power * 0.875) for power in (40, 100, 60)
+    ]
+    attack = port_manifest.attacks[-1]
+    assert (attack.id, attack.kind, attack.active) == (36, 2, 40)
+    notes = [finding for finding in found if finding.code == "P3_OWN_SPARE"]
+    assert [(note.level, note.where) for note in notes] == [("info", "p3_7_13")] * 3
+    assert "donor record 1 plays its own volumes (host 25: 0.50)" in notes[0].message
+    assert "spare record 34 on set 18" in notes[0].message
     assert "P3_OWN_ATTACK" not in [finding.code for finding in found]
     manifest.check(port_manifest)
 
@@ -320,13 +324,28 @@ def test_the_scale_reads_the_pairs_a_handler_hands_over_to():
     derivation = own.Derivation(port_manifest, stub, lambda: stub, [].append, [(7, 13)])  # type: ignore[arg-type]
     derivation.run((7, 13))
     assert port_manifest.moves["p3_7_13"].after == "p3_7_14"
-    (attack,) = port_manifest.attacks
+    attack = port_manifest.attacks[0]
     assert attack.power == round(60 * 0.875), "the ratios 1.25 and 0.5 are the follow-up's"
 
 
 def test_the_scale_falls_back_where_nothing_matched():
     port_manifest, _ = derive(donor(rec(1, power=100)), {}, [Hit(0, 1, 0, 10.0, 20.0)])
     assert port_manifest.attacks[0].power == round(100 * spare.POWER_SCALE)
+
+
+def test_a_record_that_hurts_nobody_plays_its_match():
+    port_manifest, found = derive(donor(rec(1, power=0)), {1: 8}, [Hit(0, 1, 0, 10.0, 20.0)])
+    assert port_manifest.moves["p3_7_13"].attacks == [AttackWindow(8, 10, 20, label="donor 1")]
+    assert port_manifest.attacks == [] and not found
+
+
+def test_a_refused_spare_falls_back_on_the_match_with_a_warning():
+    port_manifest, found = derive(
+        donor(rec(1)), {1: 7}, [Hit(0, 1, 0, 10.0, 20.0)], table(records=34)
+    )
+    assert port_manifest.moves["p3_7_13"].attacks == [AttackWindow(7, 10, 20, label="donor 1")]
+    (warning,) = [finding for finding in found if finding.code == "P3_OWN_ATTACK"]
+    assert warning.level == "warning" and warning.message.endswith("on host record 7")
 
 
 def test_a_refused_spare_is_a_warning_and_the_attack_is_left_out():

@@ -25,10 +25,11 @@ the variant ends where the donor hands over, the residual angle slid into that m
 (`Move.aim_out`). A pair another chain hands over to is one move, not a picker. A turn by code is
 the step's `code_turn`, an `aim` one where it goes by the bearing.
 
-A donor record becomes the host record whose volumes overlap it most on the port's rig
-(`[brain.attacks]` names one instead), and the node plays with the host record's power and life. A
-record nothing matches gets a spare host record (`brain.spare`), added to the returned manifest as
-`[[attack]]` and `[[hitbox]]`; the studio's hit tables write it into the game.
+A donor record that hurts plays its own volumes: a spare host record (`brain.spare`), added to the
+returned manifest as `[[attack]]` and `[[hitbox]]`, which the studio's hit tables write into the
+game. `[brain.attacks]` names a host record instead. One that hurts nobody, and one the host has no
+spare left for, becomes the host record whose volumes overlap it most on the port's rig and plays
+with that record's volumes, power and life; the matches also give the scale of the spares' power.
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ from ..manifest import (
 from ..p3hits import Arm, Plan, Step, Walk
 from ..travel import KEY_STEP
 from ._report import hand_over
-from .spare import HOST_NO_DAMAGE, NO_DAMAGE, POWER_SCALE, Spare, Spares
+from .spare import HOST_NO_DAMAGE, NO_DAMAGE, POWER_SCALE, Spare, Spares, family
 
 __all__ = [
     "Derivation",
@@ -469,7 +470,7 @@ class Derivation:
                 self.find(
                     "info",
                     "P3_OWN_SPARE",
-                    f"donor record {record} has no host record{near}: spare record {got.id} on "
+                    f"donor record {record} plays its own volumes{near}: spare record {got.id} on "
                     f"set {got.set} ({got.volumes} volume(s) on joint(s) {joints}), power "
                     f"{attack.power}, {got.family}, active {attack.active} frames",
                 )
@@ -667,15 +668,10 @@ class Derivation:
                 self.find(
                     "info", "P3_OWN_SPLIT", f"record {hit.record} spans clips: split per clip"
                 )
-            match = self.matcher().match(hit.record)
-            host, life = match.host, None
-            if host is None:
-                spare = self._spare(hit.record, match, end - frame)
-                if spare is None:
-                    continue
-                host, life = spare.id, spare.attack.active
-            elif (active := self.matcher().attack(host)) is not None:
-                life = active.unknown_01
+            node = self._node(hit.record, end - frame)
+            if node is None:
+                continue
+            host, life = node
             if life is not None and end - frame > life > 0:
                 self.find(
                     "info",
@@ -701,22 +697,29 @@ class Derivation:
             out = out[:MOVE_ATTACKS]
         return out
 
-    def _spare(self, record: int, match: Match, frames: int) -> Spare | None:
-        """The spare host record for a donor record nothing matches; None, with the warning,
-        when there is none."""
-        got = self._pool().take(record, frames)
-        near = ""
-        if match.best is not None:
-            near = f" (closest {match.best}, overlap {match.overlap:.2f})"
-        if isinstance(got, str):
+    def _node(self, record: int, frames: int) -> tuple[int, int | None] | None:
+        """The host record a donor record plays as for `frames` frames, and its life; None, with
+        the warning, when there is none."""
+        matcher = self.matcher()
+        match, records = matcher.match(record), matcher.hits.records
+        hurts = 0 <= record < len(records) and family(records[record]) != "roar"
+        if match.host is None or (hurts and not match.given):
+            got = self._pool().take(record, frames)
+            if isinstance(got, Spare):
+                near = "" if match.best is None else f" (host {match.best}: {match.overlap:.2f})"
+                self._near.setdefault(record, (near, self.item))
+                return got.id, got.attack.active
+            fallback = "left out" if match.host is None else f"on host record {match.host}"
             self.find(
                 "warning",
                 "P3_OWN_ATTACK",
-                f"donor record {record} has no host record{near} and no spare ({got}): left out",
+                f"donor record {record} has no spare ({got}), closest host record {match.best}, "
+                f"overlap {match.overlap:.2f}: {fallback}",
             )
-            return None
-        self._near.setdefault(record, (near, self.item))
-        return got
+            if match.host is None:
+                return None
+        active = matcher.attack(match.host)
+        return match.host, None if active is None else active.unknown_01
 
     def _pool(self) -> Spares:
         if self._spares is None:

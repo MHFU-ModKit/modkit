@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Spare host attack records for the donor records no host record matches.
+"""Spare host attack records for the donor records that play their own volumes.
 
 em75's record table holds two more species' records (`hitbox.ID_OFFSETS`), on volume sets of
-their own, which a species-75 port never spawns. A donor record with no match takes one of them:
+their own, which a species-75 port never spawns. A donor record takes one of them:
 `[[attack]]` sets its power, kind and active frames from the donor's and points it at one of
 those sets, and `[[hitbox]]` makes that set the donor's volumes on the port's joints. `Spares`
 allocates and appends both to the manifest it is given (`brain.own.expand` hands it the copy it

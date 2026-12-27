@@ -213,8 +213,8 @@ def test_the_cli_lists_the_moves(data, capsys):
     assert (
         "2,19  p3_2_19: picks by the target's bearing" in out and "0-63 p3_2_19_a0, 64-255" in out
     )
-    assert "donor 21 -> host record 7, frames 135-165" in out
-    assert "donor 26 -> host record 34 (spare), frames 85-144" in out
+    assert "donor 21 -> host record 34 (spare), frames 135-165" in out
+    assert "donor 28 -> host record 8, frames 138-148" in out
 
 
 def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
@@ -229,7 +229,7 @@ def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
     entry = placed.ids[59]
     assert f'p3_7_14_a0 = {{ entry = {entry}, slot = 10, clip = "p3_59"' in text
     assert "p3_7_14 = " not in text, "a picker has no slot, and no cost: its variants do"
-    assert "attacks = { { 135, 7, 165 }, { 138, 8, 148 } }" in text
+    assert "attacks = { { 135, 34, 165 }, { 138, 8, 148 } }" in text
     assert 'turn = "hunter", rate = 546, window = { 10, 40 }' in text
     assert 'after = "p3_7_14_a0_2"' in text and any(
         finding.code == "P3_OWN_SPARE" for finding in seen
