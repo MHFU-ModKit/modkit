@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, TypeVar
 
@@ -47,10 +47,12 @@ __all__ = [
     "StageParams",
     "Triangle",
     "WALL_CHUNK",
+    "climb_ids",
     "exit_fault",
     "find_spawns",
     "find_spots",
     "fix_up",
+    "flat_walls",
     "map_manager",
     "map_table",
     "maps_of",
@@ -70,6 +72,10 @@ MAP_ROWS = 32
 """Rows in MAP_TABLE; unused rows have no stages."""
 SURFACE_IDS = 8
 """A triangle's surface id is 3 bits, so a surface table has at most this many entries."""
+CLIMB_CLASS = 0x01
+"""The STAGE_PARAMS.WALL_CLASSES bit of a wall the hunter climbs."""
+CLIMB_MAX_UP = 0.34
+"""A triangle whose normal has |y| under this is near-vertical: a wall that can be climbed."""
 NO_SLOT = 0xFFFF
 SLOT_LIMIT = 0x40
 """STAGE_PARAMS.SLOTS entries are NO_SLOT or below this; the parameter object's signature."""
@@ -79,6 +85,8 @@ FREE_FILE = 0xFFFF
 """RESOURCE_SLOT.FILE_ID of a free slot."""
 LOADED = 0x0002
 """RESOURCE_SLOT.FLAGS bit of a slot whose file is in."""
+BUCKET = 500.0
+"""Cell size of the spatial buckets that join wall triangles into flat walls."""
 CHUNK = 1 << 20
 """Bytes per read when scanning live memory."""
 
@@ -117,6 +125,16 @@ class StageParams(View):
         """The class the wall resolver reads for a triangle's surface id: byte 0 of the word at
         4 * surface, past WALL_CLASSES for an id over 2 as the engine reads it."""
         return self.mem.u8(self.base + addresses.STAGE_PARAMS.WALL_CLASSES + 4 * surface)
+
+    def climb_ids(self) -> tuple[int, ...]:
+        """The surface ids that climb on this stage (`climb_ids`)."""
+        return climb_ids(self.wall_classes)
+
+
+def climb_ids(wall_classes: Iterable[int]) -> tuple[int, ...]:
+    """The surface ids that make a near-vertical triangle (CLIMB_MAX_UP) climbable, whatever its
+    material: those whose wall class has CLIMB_CLASS."""
+    return tuple(surface for surface, word in enumerate(wall_classes) if word & CLIMB_CLASS)
 
 
 class Exit(View):
@@ -191,6 +209,10 @@ class StageOverlay:
     def spheres(self) -> list[Sphere]:
         params = self.params
         return _records(Sphere, self.mem, params.spheres, params.sphere_count) if params else []
+
+    def climb_ids(self) -> tuple[int, ...]:
+        """The surface ids that climb; none without a parameter object."""
+        return self.params.climb_ids() if self.params else ()
 
     def surface_table(self, count: int | None = None) -> list[int] | None:
         """The raw surface-property masks, or None without a parameter object.
@@ -344,13 +366,16 @@ class ResourceSlot(View):
 
 
 def resident_files(mem: Memory) -> dict[int, ResourceSlot]:
-    """The loaded files by extracted file id: slots flagged LOADED, with a buffer."""
+    """The loaded files by extracted file id: slots flagged LOADED, with a buffer. A copy, read
+    in one go: on a running game every read stops the CPU for some 10 ms."""
     base = mem.u32(addresses.RESOURCE_TABLE)
     if not base:
         return {}
+    step = addresses.RESOURCE_SLOT.step
+    table = Image(mem.read(base, RESOURCE_SLOTS * step), base)
     out = {}
     for slot_index in range(RESOURCE_SLOTS):
-        slot = ResourceSlot(mem, base + slot_index * addresses.RESOURCE_SLOT.step)
+        slot = ResourceSlot(table, base + slot_index * step)
         if slot.file_id != FREE_FILE and slot.data and slot.flags & LOADED:
             out[slot.file_id - files.ENGINE_SKEW] = slot
     return out
@@ -553,7 +578,7 @@ class Triangle(NamedTuple):
     surface: int
     """Index into the stage overlay's surface table."""
     material: int
-    """Footstep/effect class; 9 or 10 on a near-vertical triangle is a climbable wall."""
+    """Footstep/effect class; the shipped climbable walls wear 9 (rock) or 10 (vines)."""
     exclude: int
     """Query mask: a query sharing a bit skips the triangle."""
     first_vertex: tuple[float, float, float]
@@ -562,6 +587,54 @@ class Triangle(NamedTuple):
     normal: tuple[float, float, float]
     plane_offset: float
     address: int
+
+    @property
+    def corners(self) -> tuple[tuple[float, float, float], ...]:
+        return self.first_vertex, self.second_vertex, self.third_vertex
+
+
+def flat_walls(triangles: Sequence[Triangle]) -> list[list[int]]:
+    """The flat walls `triangles` make, coplanar and touching, each as indices into them."""
+    parent = list(range(len(triangles)))
+
+    def root(node: int) -> int:
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    buckets: dict[tuple[int, int], list[int]] = {}
+    for index, triangle in enumerate(triangles):
+        x_values, _, z_values = zip(*triangle.corners, strict=True)
+        for bucket_x in range(int(min(x_values) // BUCKET), int(max(x_values) // BUCKET) + 1):
+            for bucket_z in range(int(min(z_values) // BUCKET), int(max(z_values) // BUCKET) + 1):
+                buckets.setdefault((bucket_x, bucket_z), []).append(index)
+    for members in buckets.values():
+        for position, index in enumerate(members):
+            for other_index in members[position + 1 :]:
+                if root(index) != root(other_index) and _same_wall(
+                    triangles[index], triangles[other_index]
+                ):
+                    parent[root(index)] = root(other_index)
+    walls: dict[int, list[int]] = {}
+    for index in range(len(triangles)):
+        walls.setdefault(root(index), []).append(index)
+    return list(walls.values())
+
+
+def _same_wall(triangle: Triangle, other: Triangle) -> bool:
+    """Coplanar (normals within ~10 degrees, the planes within 30 units) and touching."""
+    normal, (corner_x, corner_y, corner_z) = triangle.normal, other.first_vertex
+    if normal[0] * other.normal[0] + normal[2] * other.normal[2] < 0.985:
+        return False
+    distance = normal[0] * corner_x + normal[1] * corner_y + normal[2] * corner_z
+    if abs(distance + triangle.plane_offset) > 30:
+        return False
+    return any(
+        math.dist(corner, other_corner) < 60
+        for corner in triangle.corners
+        for other_corner in other.corners
+    )
 
 
 def fix_up(chunk: bytes, address: int) -> bytes:

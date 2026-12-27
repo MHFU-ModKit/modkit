@@ -9,6 +9,7 @@ objects. Mesh and collision share one world frame; the hunter stands 140 above h
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,7 +18,7 @@ import numpy as np
 import numpy.typing as npt
 from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
-from mhfu.stage import stage_name, stage_title
+from mhfu.stage import CLIMB_MAX_UP, climb_ids, stage_name, stage_title
 from mhp_formats import Vec3
 from mhp_formats.fu.stage import Hits, Tri
 from mhp_formats.pmo import Block, Budget, Material, Pmo
@@ -33,7 +34,7 @@ __all__ = [
     "CLASSES",
     "CLASS_NAMES",
     "CLIMB",
-    "CLIMB_MATERIALS",
+    "CLIMB_SLOPE",
     "CollisionChunk",
     "ExitRecord",
     "FLOOR",
@@ -62,9 +63,8 @@ Key = tuple[int, int]
 
 STANDING_HEIGHT = 140.0
 """The hunter's position sits this far above the floor he stands on."""
-CLIMB_MATERIALS = (9, 10)
-CLIMB_MAX_UP = 0.34
-"""A triangle with |n.y| under this is near-vertical: a wall, climbable with a CLIMB material."""
+CLIMB_SLOPE = math.degrees(math.acos(CLIMB_MAX_UP))
+"""How steep a wall has to be to be climbed, in degrees."""
 BACKDROP_MARGIN = 5000.0
 """A group reaching this far past the floor's box is backdrop: dimmed, never framed."""
 SURF_SINK = 0x20
@@ -224,6 +224,18 @@ class CollisionChunk:
     def cells_of(self, tri: int) -> list[int]:
         return [cell for cell, members in enumerate(self.cells) if tri in members]
 
+    def slope(self, tri: int) -> float:
+        """Degrees from flat: 0 a floor, 90 an upright wall."""
+        return math.degrees(math.acos(min(1.0, abs(float(self.normals[tri][1])))))
+
+    def triangle(self, tri: int) -> mhfu_stage.Triangle:
+        """The triangle as `mhfu.stage` has one, its index for an address."""
+        first, second, third = (tuple(corner) for corner in self.verts[tri].tolist())
+        flags = int(self.surface_id[tri]), int(self.material[tri]), int(self.exclude[tri])
+        normal = tuple(self.normals[tri].tolist())
+        offset = float(self.plane_offsets[tri])
+        return mhfu_stage.Triangle(*flags, first, second, third, normal, offset, int(tri))
+
     def vertical(self, tri: int) -> bool:
         return bool(abs(float(self.normals[tri][1])) < CLIMB_MAX_UP)
 
@@ -367,11 +379,17 @@ class MapScene:
     def replace_collision(self, plan: Plan | None) -> None:
         """The file's collision, or the file's with a plan applied."""
         if plan is None:
-            self.collision = _decode_collision(self.file.chunks, self.surface_table)
+            self.collision = _decode_collision(
+                self.file.chunks, self.surface_table, climb_ids(self.file.wall_classes)
+            )
             return
         shipped = [len(chunk.tris) for chunk in self.file.chunks]
         self.collision = _decode_collision(
-            plan.collision().chunks, self.surface_table, shipped, set(plan.deleted)
+            plan.collision().chunks,
+            self.surface_table,
+            plan.climb_ids,
+            shipped,
+            set(plan.deleted),
         )
 
     def _playable(self) -> tuple[Array, Array] | None:
@@ -583,13 +601,16 @@ def _decode_textures(blob: bytes, notes: list[str]) -> list[TextureImage]:
 
 
 def classify(
-    chunk: int, normals: Array, flags: Array, surface_table: Sequence[int] | None
+    chunk: int,
+    normals: Array,
+    flags: Array,
+    surface_table: Sequence[int] | None,
+    climbing: Sequence[int] = (),
 ) -> Array:
-    """Per-triangle class. Sink and wade describe what the hunter stands in (flat surfaces),
-    so they never outrank a wall; CLIMB is assigned last."""
+    """Per-triangle class; `climbing` are the surface ids that climb. Sink and wade describe
+    what the hunter stands in (flat surfaces), so they never outrank a wall; CLIMB is last."""
     tri_count = len(flags)
     sid = (flags & 0xFF).astype(np.uint8)
-    mat = ((flags >> 8) & 0xFF).astype(np.uint8)
     klass = np.full(tri_count, WALL, dtype="<U5")
     vertical = np.abs(normals[:, 1]) < CLIMB_MAX_UP if tri_count else np.zeros(0, bool)
     if chunk == 1:
@@ -601,13 +622,14 @@ def classify(
         )
         klass[~vertical & ((bits & SURF_WADE) != 0)] = WADE
         klass[~vertical & ((bits & SURF_SINK) != 0) & ((bits & SURF_WADE) == 0)] = SINK
-    klass[vertical & np.isin(mat, CLIMB_MATERIALS)] = CLIMB
+    klass[vertical & np.isin(sid, climbing)] = CLIMB
     return klass
 
 
 def _decode_collision(
     chunks: Sequence[Hits],
     surface_table: Sequence[int] | None,
+    climbing: Sequence[int] = (),
     shipped: Sequence[int] | None = None,
     deleted: set[tuple[int, int]] | None = None,
 ) -> list[CollisionChunk]:
@@ -635,7 +657,7 @@ def _decode_collision(
                 (flags & 0xFF).astype(np.uint8),
                 ((flags >> 8) & 0xFF).astype(np.uint8),
                 (flags >> 16).astype(np.uint16),
-                classify(chunk_index, normals, flags, surface_table),
+                classify(chunk_index, normals, flags, surface_table, climbing),
                 hits.grid,
                 hits.cell,
                 hits.origin,
@@ -663,7 +685,7 @@ def build(
     env = stage_data.environment
     fog = env.fog_rgba if env is not None else [0, 0, 0, 255]
     table = list(surface_table) if surface_table is not None else None
-    collision = _decode_collision(file.chunks, table)
+    collision = _decode_collision(file.chunks, table, climb_ids(file.wall_classes))
     floor = next((chunk for chunk in collision if chunk.index == 1 and chunk.triangle_count), None)
     playable = (
         None
@@ -710,7 +732,7 @@ def open_stage(game: Extracted, stage: int) -> MapScene:
     spheres: list[Sphere] = []
     table = None
     try:
-        overlay = mhfu_stage.StageOverlay.read(game, stage)
+        overlay = file.overlay
         ids = [tri.flags.surface_id for hits in file.chunks for tri in hits.tris]
         table = overlay.surface_table(count=max(ids) + 1 if ids else 1)
         exits = [

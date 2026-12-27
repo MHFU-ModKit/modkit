@@ -45,7 +45,7 @@ TEXTURE = ("texture",)
 KINDS = MESH + COLLISION + TEXTURE
 RETIRED = {
     "add": "the editor's Add panel writes `pack`: an OBJ packed into a group's primitives",
-    "climb": "a climbable wall is a `collision` op with flags.material 9 or 10",
+    "climb": "a climbable wall is a `collision` op with flags.climb true",
 }
 """Kinds older lists name that no writer acts on, and what to write instead."""
 SUBS = (0, 2)
@@ -130,8 +130,12 @@ def _matrix(value: Any) -> str | None:
 def _flags(value: Any) -> str | None:
     if _int(value, 0, 0xFFFFFFFF):
         return None
-    if not isinstance(value, Mapping) or set(value) - set(FLAG_LIMITS):
-        return "is {surface, material, exclude} or the whole word"
+    if not isinstance(value, Mapping) or set(value) - {*FLAG_LIMITS, "climb"}:
+        return "is {climb, surface, material, exclude} or the whole word"
+    if not isinstance(value.get("climb", False), bool):
+        return "has climb neither true nor false"
+    if "climb" in value and "surface" in value:
+        return "has both climb and surface: climb picks the surface"
     bad = [
         name
         for name, high in FLAG_LIMITS.items()

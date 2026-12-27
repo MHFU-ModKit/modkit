@@ -6,8 +6,15 @@ import pytest
 from mhfu import addresses, files, mips
 from mhfu import stage as mhfu_stage
 from mhfu.memory import Image, Space
-from mhfu.overlay import TEXT, Overlay
-from mhfu.testing import overlay_image, words_text, write_game
+from mhfu.overlay import Overlay
+from mhfu.testing import (
+    CountedStops,
+    overlay_image,
+    stage_exit,
+    stage_overlay,
+    words_text,
+    write_game,
+)
 from modkit_testing import mips as asm
 
 LOAD = 0x0010_0000
@@ -17,32 +24,14 @@ def overlay(text: bytes, data: bytes, bss: int = 0, tail: bytes = b"") -> Overla
     return overlay_image("stage001.ovl", text, data, bss=bss, tail=tail)
 
 
-def stage_overlay(data_offset: int = 0x40) -> tuple[Overlay, int]:
-    """Text: one constant getter returning the parameter object at data + p_off."""
-    text_size = 0x20
-    data_start = LOAD + TEXT + text_size
-    data_address = data_start + data_offset
-    text = words_text(
-        [
-            asm.lui("v0", asm.hi(data_address)),
-            asm.RET,
-            asm.addiu("v0", "v0", asm.lo(data_address)),
-            *[0] * 5,
-        ]
+def params_overlay() -> Overlay:
+    exit_record = stage_exit(99, (1, 2, 3), 500, 1000, (4, 5, 6), 0x4000)
+    return stage_overlay(
+        exits=[exit_record] * 2,
+        spheres=[struct.pack("<HH3ffI", 0, 7, 1, 2, 3, 50, 9)],
+        wall_classes=[0, 5, 2],
+        tail=b"\xff" * 0x40,
     )
-    data = bytearray(0x200)
-    exits, spheres, table = 0x100, 0x180, 0x1E0
-    fields = addresses.STAGE_PARAMS
-    struct.pack_into("<I", data, data_offset + fields.SURFACES, data_start + table)
-    struct.pack_into("<I", data, data_offset + fields.SPHERES, data_start + spheres)
-    struct.pack_into("<10H", data, data_offset + fields.SLOTS, 1, 2, 3, *[mhfu_stage.NO_SLOT] * 7)
-    struct.pack_into("<I", data, data_offset + fields.EXITS, data_start + exits)
-    struct.pack_into("<BBB", data, data_offset + fields.ENV, 0, 2, 1)
-    exit_rec = struct.pack("<HH3f2f12x3fH2x", 99, 0, 1, 2, 3, 500, 1000, 4, 5, 6, 0x4000)
-    data[exits : exits + 2 * len(exit_rec)] = exit_rec * 2
-    data[spheres : spheres + 0x18] = struct.pack("<HH3ffI", 0, 7, 1, 2, 3, 50, 9)
-    data[table : table + 8] = words_text([0x1, 0x80])
-    return overlay(text, bytes(data), bss=0x40, tail=b"\xff" * 0x40), data_address
 
 
 def test_stage_files():
@@ -61,7 +50,7 @@ def test_stage_files():
 
 
 def test_loaded_zeroes_bss_not_slack():
-    ovl, _ = stage_overlay()
+    ovl = params_overlay()
     mem = ovl
     assert mem.end == ovl.bss.stop
     assert mem.read(ovl.bss.start, len(ovl.bss)) == bytes(len(ovl.bss))
@@ -86,9 +75,12 @@ def test_returned_constants_sign_extend():
 
 
 def test_stage_overlay():
-    ovl, data_address = stage_overlay()
+    ovl = params_overlay()
     parsed_stage = mhfu_stage.StageOverlay.parse(ovl)
-    assert parsed_stage.params is not None and parsed_stage.params.base == data_address
+    assert parsed_stage.params is not None
+    assert parsed_stage.params.base == ovl.initialised.start + 0x40
+    assert parsed_stage.params.wall_classes == (0, 5, 2)
+    assert parsed_stage.climb_ids() == (1,) == mhfu_stage.climb_ids([0, 5, 2])
     (first_exit, second_exit) = parsed_stage.exits()
     assert (
         first_exit.target,
@@ -159,7 +151,9 @@ def test_resident_files_and_map_manager():
     mem.write(base, struct.pack("<HHII", 2, files.engine_id(5905), 0x1234, 0))
     mem.write(base + 12, struct.pack("<HHII", 0, mhfu_stage.FREE_FILE, 0, 0))
     mem.write(base + 24, struct.pack("<HHII", 0, files.engine_id(5906), 0x5678, 0))
-    (slot,) = mhfu_stage.resident_files(mem).items()
+    game = CountedStops([mem])
+    (slot,) = mhfu_stage.resident_files(game).items()
+    assert game.stops == 2
     assert slot[0] == 5905 and slot[1].data == 0x1234
     mgr_mem = Image(bytes(0x400), addresses.MAP_MANAGER_PTR)
     mgr_mem.write_u32(addresses.MAP_MANAGER_PTR, addresses.MAP_MANAGER_PTR + 0x10)
@@ -523,3 +517,30 @@ def test_an_unnamed_stage_says_its_id_once():
 
 def test_maps_of():
     assert mhfu_stage.maps_of([(1, 2), (), (2, 3, 2)]) == {1: (0,), 2: (0, 2), 3: (2,)}
+
+
+def upright(x: float, z: float, facing: float = 1.0) -> list[mhfu_stage.Triangle]:
+    """Two triangles of a 200 wide, 300 tall wall in the plane `z`, from `x` on."""
+    foot, far, top, far_top = (x, 0.0, z), (x + 200, 0.0, z), (x, 300.0, z), (x + 200, 300.0, z)
+    normal, offset = (0.0, 0.0, facing), -facing * z
+    return [
+        mhfu_stage.Triangle(0, 0, 0, *corners, normal, offset, 0)
+        for corners in ((foot, far, top), (far, far_top, top))
+    ]
+
+
+def test_flat_walls_join_what_is_coplanar_and_touches():
+    beside, away, behind, facing_back = (
+        upright(200, 0),
+        upright(900, 0),
+        upright(0, 100),
+        upright(0, 0, facing=-1.0),
+    )
+    triangles = upright(0, 0) + beside + away + behind + facing_back
+    assert sorted(sorted(wall) for wall in mhfu_stage.flat_walls(triangles)) == [
+        [0, 1, 2, 3],
+        [4, 5],
+        [6, 7],
+        [8, 9],
+    ]
+    assert mhfu_stage.flat_walls([]) == []

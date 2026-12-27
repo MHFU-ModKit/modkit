@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 from mhfu_studio.monster import validate
 from mhfu_studio.monster.attacks import LEVERS
 from mhfu_studio.monster.render.hitboxes import set_color
+from mhfu_studio.monster.sends import SEND_HITBOXES
 from mhfu_studio.monster.tools import HIT, PORT
 from mhfu_studio.ui import findings, kit
 
@@ -236,7 +237,7 @@ class HitboxesPanel(VolumePanel):
         lay.addWidget(edit)
 
         ship = kit.Section(
-            f"4  {workspace.send_label}",
+            f"4  {SEND_HITBOXES}",
             tip="Your hitboxes onto the memory stick, or into the game",
         )
         self.send = SendRow(workspace, studio)

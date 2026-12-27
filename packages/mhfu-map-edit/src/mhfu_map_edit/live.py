@@ -5,10 +5,9 @@
 The three halves land differently. The visible mesh is compiled when an area loads, so a
 mesh write shows only after the next load; a quest area evicts and re-reads its PAC on that
 load, so the write has to land again while the loader puts the file down (`catch`, a write
-watchpoint on the tail of the last edited entry). The village never re-reads, and an armed
-watchpoint slows the whole game, so there the write alone is enough. Collision and textures
-are read live and land at once, but a reload undoes them too (`hold` re-applies); a
-climbable material is read at area load, so a climb edit needs a hold across the entry.
+watchpoint on the tail of the last edited entry). The village never re-reads, so there the
+write alone is enough. Collision and textures are read live and land at once, a climbable
+wall's class in the stage overlay with them, but a reload undoes them too (`hold` re-applies).
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ from mhfu import addresses, files, inject
 from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
 from mhfu.findings import Finding
-from mhfu.memory import Memory, Unmapped
+from mhfu.memory import Image, Memory, Unmapped
 from mhp_formats.fu.stage import BASE, GRID_POINTER, TERM, TRI_SIZE, TRIS_POINTER
 from ppsspp_debug import Client
 
@@ -37,7 +36,6 @@ from mhfu_map_edit.mesh import MeshEdit, diff_runs, edits
 from mhfu_map_edit.textures import TextureEdit, build
 
 __all__ = [
-    "CLIMB",
     "IDENT_AT",
     "IDENT_SIZE",
     "NotThisStage",
@@ -45,7 +43,6 @@ __all__ = [
     "QUEST_CATCH",
     "ScratchError",
     "catch",
-    "climbs",
     "connect",
     "default_catch",
     "describe",
@@ -70,10 +67,6 @@ GAP = 64
 """Diff runs closer than this are written as one."""
 QUEST_CATCH = 120.0
 """Seconds a catch waits by default outside the village."""
-HOLDING = "holding"
-"""What `hold_notice` starts with: the studio finds the line by it."""
-CLIMB = (9, 10)
-"""Materials that make a near-vertical triangle climbable."""
 
 
 class NotThisStage(ValueError):
@@ -161,7 +154,8 @@ class ScratchError(ValueError):
 @dataclass
 class Collision:
     """A collision plan written into the running game: moved records where they are, added
-    records and the changed cell lists in `scratch`, one grid word per changed cell.
+    records and the changed cell lists in `scratch`, one grid word per changed cell, and the
+    wall classes in the stage overlay's parameter object.
 
     The scratch is written only where it is zero or holds what this document's last push
     wrote there (`owned`), never over anything else."""
@@ -173,11 +167,23 @@ class Collision:
     """Bytes the push may use from `scratch`."""
     name: str = "collision"
     undo: list[tuple[int, bytes, bytes]] = field(default_factory=list)
-    """(address, the bytes there before, what the push wrote) of every write into the PAC."""
+    """(address, the bytes there before, what the push wrote) of every write but the scratch."""
     owned: bytes = b""
     """What this document last wrote at `scratch`: the one non-zero content it may replace."""
     _probe: tuple[int, int, int, bytes] | None = None
     """(chunk, GRID_POINTER or TRIS_POINTER, offset from that pointer, what we wrote there)."""
+
+    def class_writes(self, mem: Memory) -> list[tuple[int, bytes]]:
+        """The parameter object with the plan's wall classes in, whole: an undo then never takes
+        another stage's bytes for its own."""
+        if not self.plan.wall_classes:
+            return []
+        params = shipped_params(mem, self.stage)
+        if params is None:
+            raise NotThisStage(f"{self.stage.label}'s overlay is not loaded")
+        for surface, word in self.plan.wall_classes.items():
+            params.write_u32(params.base + addresses.STAGE_PARAMS.WALL_CLASSES + 4 * surface, word)
+        return [(params.base, bytes(params.data))]
 
     def pointers(self, mem: Memory, pac: int, chunk: int) -> tuple[int, int, int]:
         return chunk_pointers(mem, self.stage, pac, chunk)
@@ -231,7 +237,7 @@ class Collision:
         )
         live = {chunk_index: self.pointers(mem, pac, chunk_index) for chunk_index in chunks}
         self.check_scratch(mem)
-        writes: list[tuple[int, bytes]] = []
+        writes = self.class_writes(mem)
         for chunk_index, tri_index, tri in collision_plan.moved:
             writes.append((live[chunk_index][2] + TRI_SIZE * tri_index, tri.to_bytes()))
         blob = bytearray()
@@ -276,14 +282,27 @@ class Collision:
             return True
         chunk, pointer, offset, data = self._probe
         _, grid, tris = self.pointers(mem, pac, chunk)
-        address = (grid if pointer == GRID_POINTER else tris) + offset
-        return mem.read(address, len(data)) == data
+        written = [((grid if pointer == GRID_POINTER else tris) + offset, data)]
+        written += self.class_writes(mem)
+        return all(mem.read(address, len(data)) == data for address, data in written)
 
     def save_undo(self, path: Path, pac: int) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         undo = [[addr, old.hex(), new.hex()] for addr, old, new in self.undo]
         saved = {"stage": self.stage.number, "pac": pac, "undo": undo}
         path.write_text(json.dumps(saved | {"scratch": [self.scratch, self.owned.hex()]}))
+
+
+def shipped_params(mem: Memory, stage: StageFile) -> Image | None:
+    """The stage overlay's parameter object as the file has it, at its address; None unless the
+    game holds that overlay (its wall classes, the first field, may be a push's)."""
+    params, fields = stage.overlay.params, addresses.STAGE_PARAMS
+    if params is None:
+        return None
+    shipped = params.mem.read(params.base, fields.step)
+    loaded = mem.read(params.base, fields.step)
+    same = loaded[fields.SURFACES :] == shipped[fields.SURFACES :]
+    return Image(shipped, params.base) if same else None
 
 
 def chunk_pointers(mem: Memory, stage: StageFile, pac: int, chunk: int) -> tuple[int, int, int]:
@@ -300,10 +319,11 @@ def undo(mem: Memory, path: Path) -> int:
     """Take an undo file's writes back out, newest first, where each still holds what the push
     wrote (a reload or another push has replaced the rest); returns how many."""
     restored_count = 0
-    for addr, old, new in reversed(json.loads(path.read_text())["undo"]):
-        if mem.read(addr, len(new) // 2) == bytes.fromhex(new):
-            mem.write(addr, bytes.fromhex(old))
-            restored_count += 1
+    with mem.paused():
+        for addr, old, new in reversed(json.loads(path.read_text())["undo"]):
+            if mem.read(addr, len(new) // 2) == bytes.fromhex(new):
+                mem.write(addr, bytes.fromhex(old))
+                restored_count += 1
     return restored_count
 
 
@@ -400,11 +420,6 @@ def collision_summary(collision_plan: Plan) -> str:
     )
 
 
-def hold_notice(seconds: float) -> str:
-    """The line a push prints once everything is written and it starts to hold."""
-    return f"{HOLDING} {seconds:.0f} s for the next area load (Stop ends it)"
-
-
 def default_catch(push: Push, log: Log = print) -> float:
     """No catch in the village or without a mesh edit; QUEST_CATCH elsewhere."""
     game = push.stage.game
@@ -417,12 +432,6 @@ def default_catch(push: Push, log: Log = print) -> float:
         )
         return 0.0
     return QUEST_CATCH
-
-
-def climbs(plan: Plan) -> int:
-    """Triangles the plan makes climbable: what only an area load picks up."""
-    tris = [tri for _, _, tri in plan.moved] + [tri for _, tri in plan.added]
-    return sum(tri.flags.material in CLIMB for tri in tris)
 
 
 def run(
@@ -441,25 +450,26 @@ def run(
     last push back out of `undo_path` and leaves this one's there."""
     stage = push.stage
     undo_file = undo_path(stage.number) if keep_undo else None
-    here = mhfu_stage.map_manager(mem).stage
-    if here != stage.number:
-        log(f"[!] the game shows st{here:03d}; walk to {stage.label} first")
-    pac = pac_address(mem, stage.number)
-    if pac is None:
-        raise ValueError(f"{stage.label}.pac is not resident: stand in the area first")
     saved = None
-    if push.collision:
-        if undo_file is not None and undo_file.exists():
-            saved = json.loads(undo_file.read_text())
-            if saved.get("stage") == stage.number:
-                push.collision.adopt(saved)
-        push.collision.check_scratch(mem)  # before anything is written
-    for patch in push.mesh:
-        patch.apply(mem, pac)
-        log(
-            f"{patch.name}: written at 0x{pac + patch.offset:08X}, verified "
-            f"{patch.verify(mem, pac)}"
-        )
+    with mem.paused():
+        here = mhfu_stage.map_manager(mem).stage
+        if here != stage.number:
+            log(f"[!] the game shows st{here:03d}; walk to {stage.label} first")
+        pac = pac_address(mem, stage.number)
+        if pac is None:
+            raise ValueError(f"{stage.label}.pac is not resident: stand in the area first")
+        if push.collision:
+            if undo_file is not None and undo_file.exists():
+                saved = json.loads(undo_file.read_text())
+                if saved.get("stage") == stage.number:
+                    push.collision.adopt(saved)
+            push.collision.check_scratch(mem)  # before anything is written
+        for patch in push.mesh:
+            patch.apply(mem, pac)
+            log(
+                f"{patch.name}: written at 0x{pac + patch.offset:08X}, verified "
+                f"{patch.verify(mem, pac)}"
+            )
     if push.mesh and catch_for:
         if lost := shadowed(push):
             log(
@@ -468,21 +478,24 @@ def run(
             )
         catch(client, mem, push, catch_for, log)
         pac = pac_address(mem, stage.number) or pac
-    if push.collision:
-        if saved is not None and undo_file is not None and (restored_count := undo(mem, undo_file)):
-            log(f"collision: took the last push's {restored_count} writes back out")
-        push.collision.apply(mem, pac)
-        log(f"collision: applied at 0x{pac:08X}")
-        if undo_file is not None:
-            push.collision.save_undo(undo_file, pac)
-            log(f"collision: undo in {undo_file}")
-        if climbs(push.collision.plan) and not hold_for:
-            log("[!] a climbable material is read at area load: hold the push and walk out and in")
-    if push.textures:
-        push.textures.apply(mem, pac)
-        log(f"textures: written, verified {push.textures.verify(mem, pac)}")
+    with mem.paused():
+        if push.collision:
+            if (
+                saved is not None
+                and undo_file is not None
+                and (restored_count := undo(mem, undo_file))
+            ):
+                log(f"collision: took the last push's {restored_count} writes back out")
+            push.collision.apply(mem, pac)
+            log(f"collision: applied at 0x{pac:08X}")
+            if undo_file is not None:
+                push.collision.save_undo(undo_file, pac)
+                log(f"collision: undo in {undo_file}")
+        if push.textures:
+            push.textures.apply(mem, pac)
+            log(f"textures: written, verified {push.textures.verify(mem, pac)}")
     if hold_for:
-        log(hold_notice(hold_for))
+        log(f"holding {hold_for:.0f} s for the next area load (Stop ends it)")
         hold(mem, stage.number, push.patches, hold_for, log)
 
 
@@ -515,10 +528,7 @@ def catch(
         return False
     label = push.stage.label
     deadline = time.monotonic() + seconds
-    log(
-        f"watching the tail of {label}.pac for {seconds:.0f} s: take the transition now"
-        " (the game runs slower while it is armed)"
-    )
+    log(f"watching the tail of {label}.pac for {seconds:.0f} s: take the transition now")
     while time.monotonic() < deadline:
         addr = pac_address(mem, push.stage.number)
         if addr is None:
@@ -579,29 +589,27 @@ def hold(
     patches: Sequence[Patch],
     seconds: float,
     log: Log = print,
-    period: float = 0.03,
+    period: float = 0.25,
 ) -> tuple[int, int]:
-    """Re-apply every patch a reload undid, for `seconds`. Returns (PAC moves, re-applies)."""
+    """Re-apply every patch a reload undid, for `seconds`. Returns (PAC moves, re-applies).
+    Each look is one pause: request by request it would take the game most of its speed."""
     deadline = time.monotonic() + seconds
     last = pac_address(mem, stage)
     moves = again = 0
     while time.monotonic() < deadline:
         try:
-            pac = pac_address(mem, stage)
-            if pac is not None:
-                if pac != last:
-                    moves += 1
-                    log(
-                        f"the PAC moved to 0x{pac:08X}"
-                        if last
-                        else f"the PAC is back at 0x{pac:08X}"
-                    )
-                    last = pac
-                for patch in patches:
-                    if not patch.intact(mem, pac):
-                        patch.apply(mem, pac)
-                        again += 1
-                        log(f"{patch.name}: re-applied at 0x{pac:08X}")
+            with mem.paused():
+                pac = pac_address(mem, stage)
+                if pac is not None:
+                    if pac != last:
+                        moves += 1
+                        log(f"the PAC {'moved to' if last else 'is back at'} 0x{pac:08X}")
+                        last = pac
+                    for patch in patches:
+                        if not patch.intact(mem, pac):
+                            patch.apply(mem, pac)
+                            again += 1
+                            log(f"{patch.name}: re-applied at 0x{pac:08X}")
         except (NotThisStage, Unmapped) as error:
             log(f"(waiting: {error})")
         time.sleep(period)
@@ -610,18 +618,22 @@ def hold(
 
 
 def restore(mem: Memory, stage: StageFile, log: Log = print) -> None:
-    """The file's meshes, bank, grid words and triangle records back, whatever was pushed."""
-    pac = pac_address(mem, stage.number)
-    if pac is None:
-        raise ValueError(f"{stage.label}.pac is not resident")
-    for sub in (TERRAIN, TEXTURES, PROPS):
-        off, size = stage.table[sub]
-        if size:
-            mem.write(pac + off, stage.data[off : off + size])
-    for chunk_index, hits in enumerate(stage.chunks):
-        base, grid, tris = chunk_pointers(mem, stage, pac, chunk_index)
-        heads = b"".join((base + head).to_bytes(4, "little") for head in hits.heads())
-        mem.write(grid, heads)
-        address = stage.tri_offset(chunk_index, 0)
-        mem.write(tris, stage.data[address : address + TRI_SIZE * len(hits.tris)])
+    """The file's meshes, bank, grid words, triangle records and wall classes back, whatever was
+    pushed."""
+    with mem.paused():
+        pac = pac_address(mem, stage.number)
+        if pac is None:
+            raise ValueError(f"{stage.label}.pac is not resident")
+        if stage.game is not None and (params := shipped_params(mem, stage)) is not None:
+            mem.write(params.base, bytes(params.data))
+        for sub in (TERRAIN, TEXTURES, PROPS):
+            off, size = stage.table[sub]
+            if size:
+                mem.write(pac + off, stage.data[off : off + size])
+        for chunk_index, hits in enumerate(stage.chunks):
+            base, grid, tris = chunk_pointers(mem, stage, pac, chunk_index)
+            heads = b"".join((base + head).to_bytes(4, "little") for head in hits.heads())
+            mem.write(grid, heads)
+            address = stage.tri_offset(chunk_index, 0)
+            mem.write(tris, stage.data[address : address + TRI_SIZE * len(hits.tris)])
     log(f"{stage.label}: the file's meshes, textures and collision are back")

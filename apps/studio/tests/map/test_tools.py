@@ -479,7 +479,7 @@ def test_open_and_reveal(workspace: MapWorkspace, doc_dir: Path) -> None:
     document.ensure_stage(98).ops.extend(
         [
             {"op": "transform", "sub": 0, "group": 1, "vertices": [0, 1, 2], "by": [0, 9, 0]},
-            {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"material": 10}},
+            {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"climb": True}},
         ]
     )
     document.save()

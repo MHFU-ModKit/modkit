@@ -28,17 +28,17 @@ if TYPE_CHECKING:
 
 HOW = (
     "Send to game (top right) puts this area's edits into the game running in PPSSPP; nothing"
-    " on disk changes and you need not save. Stand in this area in the game first. Collision"
-    " and textures show at once; the scenery and new climbable walls after the area loads"
-    " again: walk out and back in."
+    " on disk changes and you need not save. Stand in this area in the game first. Collision,"
+    " climbable walls and textures show at once; the scenery after the area loads again: walk"
+    " out and back in."
 )
 CATCH_TIP = (
     "How long a send waits for the area to load again, to write the scenery then. A quest area"
     " needs it; the village never reloads, so 0 there."
 )
 VILLAGE_WARNING = (
-    "This is the village: set the wait to 0. The village never reloads its files, so waiting"
-    " only slows the game down."
+    "This is the village: set the wait to 0. The village never reloads its files, so there is"
+    " nothing to wait for."
 )
 #: (label, part, tip) per button that sends one part alone
 PARTS: tuple[tuple[str, str, str], ...] = (

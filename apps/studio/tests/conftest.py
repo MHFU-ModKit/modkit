@@ -40,7 +40,8 @@ def _places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(places, "GUESS_FROM", tmp_path / "guess")
     monkeypatch.delenv(inject.MEMSTICK_ENV, raising=False)
     monkeypatch.delenv(inject.LANE_ENV, raising=False)
-    monkeypatch.setenv(places.BRAINS.env, str(tmp_path / "brains"))
+    for place in places.SAVES:
+        monkeypatch.setenv(place.env, str(tmp_path / place.key))
 
 
 @pytest.fixture(scope="session")

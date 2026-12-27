@@ -100,9 +100,13 @@ def bound_framebuffer(ctx: moderngl.Context) -> moderngl.Framebuffer | None:
 
 @contextmanager
 def depth_write_off(ctx: moderngl.Context) -> Iterator[None]:
-    """Draws inside test depth without writing it: translucent layers, overlays."""
-    ctx.depth_mask = False  # type: ignore[attr-defined]  # missing from moderngl's stubs
+    """Draws inside test depth without writing it: translucent layers, overlays. The mask is
+    the bound framebuffer's; moderngl's context has none."""
+    target = bound_framebuffer(ctx)
+    if target is None:
+        raise RuntimeError("no framebuffer is bound")
+    target.depth_mask = False
     try:
         yield
     finally:
-        ctx.depth_mask = True  # type: ignore[attr-defined]
+        target.depth_mask = True

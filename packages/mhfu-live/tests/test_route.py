@@ -205,7 +205,7 @@ def test_goto_this_stage_teleports(live_session, fake, monkeypatch):
     assert route.goto(live_session, Point("p", 1, (1.0, 2.0, 3.0)), plan) == (1.0, 2.0, 3.0)
 
 
-def quad(x, z_start, z_end, y_start, y_end, normal_x=-1.0, material=0):
+def quad(x, z_start, z_end, y_start, y_end, normal_x=-1.0, surface=0):
     """Two triangles of a wall in the plane x = `x`, its normal along x."""
     first_corner, second_corner, third_corner, fourth_corner = (
         (x, y_start, z_start),
@@ -216,10 +216,10 @@ def quad(x, z_start, z_end, y_start, y_end, normal_x=-1.0, material=0):
     normal = (normal_x, 0.0, 0.0)
     return [
         Triangle(
-            0, material, 0, first_corner, second_corner, third_corner, normal, -normal_x * x, 0
+            surface, 0, 0, first_corner, second_corner, third_corner, normal, -normal_x * x, 0
         ),
         Triangle(
-            0, material, 0, first_corner, third_corner, fourth_corner, normal, -normal_x * x, 0
+            surface, 0, 0, first_corner, third_corner, fourth_corner, normal, -normal_x * x, 0
         ),
     ]
 
@@ -230,14 +230,14 @@ def cliff(height):
 
 
 def test_climbable_wall_is_a_climb():
-    walls = quad(2000.0, 900.0, 1100.0, -50.0, 900.0, material=10)
-    (face,) = route.faces(walls)
+    walls = quad(2000.0, 900.0, 1100.0, -50.0, 900.0, surface=1)
+    (face,) = route.faces(walls, [1])
     assert face.normal == pytest.approx((-1.0, 0.0)) and face.middle == pytest.approx((2000, 1000))
-    (climb,) = route.wall_climbs(cliff(900.0), walls)
+    (climb,) = route.wall_climbs(cliff(900.0), walls, [1])
     assert climb.foot == pytest.approx((1900.0, 0.0, 1000.0)) and climb.heading == pytest.approx(90)
     assert climb.top == pytest.approx((2150.0, 900.0, 1000.0)) and climb.height == 900
     assert climb.kind == "wall"
-    assert route.wall_climbs(cliff(900.0), quad(2000.0, 900.0, 1100.0, -50.0, 900.0)) == []
+    assert route.wall_climbs(cliff(900.0), walls, [2]) == []
 
 
 def test_ledge_is_a_climb_and_a_tall_wall_is_not():
@@ -252,8 +252,8 @@ def test_ledge_is_a_climb_and_a_tall_wall_is_not():
 
 def test_terrain_climbs_the_cliff():
     walls = quad(2000.0, 0.0, 4000.0, -50.0, 900.0)
-    walls += quad(2000.0, 900.0, 1100.0, -50.0, 900.0, material=10)
-    grid = route.terrain(cliff(900.0), walls)
+    walls += quad(2000.0, 900.0, 1100.0, -50.0, 900.0, surface=1)
+    grid = route.terrain(cliff(900.0), walls, climb_ids=[1])
     steps = route.plan_walk(grid, (1000.0, 0.0, 1000.0), Point("top", 1, (3000.0, 900.0, 1000.0)))
     (climb,) = [step for step in steps if isinstance(step, route.Climb)]
     assert climb.heading == pytest.approx(90) and steps[-1] == (3000.0, 900.0, 1000.0)

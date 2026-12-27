@@ -15,11 +15,11 @@ prepare = ["uv run mhfu scenario start scenarios/boot_core.toml --lane {lane}"]
 
 [[success]]
 schema = "map-document"
-file = "{session}/map.toml"
+file = "{session}/documents/map/st098/map.toml"
 
 [[success]]
-file = "{session}/st098.json"
-holds = "any([op for op in doc if op['op'] == 'collision' and op['flags']['material'] in (9, 10)])"
+file = "{session}/documents/map/st098/st098.json"
+holds = "any([op for op in doc if op['op'] == 'collision' and op['flags'].get('climb')])"
 
 [[success]]
 command = "uv run python apps/studio/tasks/readback_collision.py 98 {lane}"
@@ -53,8 +53,8 @@ method = "click"
 params = { target = "studio/menu_file/save_as" }
 
 [[step]]
-method = "type"
-params = { target = "studio/save_document/fileNameEdit", text = "{session}/map.toml", submit = true }
+method = "key"
+params = { target = "studio/save_document/fileNameEdit", keys = "Return" }
 
 [[step]]
 method = "click"

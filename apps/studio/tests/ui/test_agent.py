@@ -218,12 +218,16 @@ def test_reset_builds_the_window_anew_on_cleared_settings(
         adapter.reset(["--nope"])
 
 
-def test_the_agent_keeps_brain_files_in_its_session(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("place", "folder"), [(places.BRAINS, "brains"), (places.DOCUMENTS, "documents")]
+)
+def test_the_agent_keeps_its_saves_in_its_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, place: places.Place, folder: str
 ) -> None:
-    monkeypatch.delenv(places.BRAINS.env)
+    for each in places.SAVES:
+        monkeypatch.delenv(each.env)
     confine(tmp_path / "session")
-    assert places.path(places.BRAINS) == tmp_path / "session" / "brains"
+    assert places.path(place) == tmp_path / "session" / folder
     assert places.GUESS_FROM == tmp_path / "session"
 
 

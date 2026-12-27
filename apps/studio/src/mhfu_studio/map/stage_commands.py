@@ -32,7 +32,7 @@ def add_push_options(parser: argparse.ArgumentParser) -> None:
         "--catch",
         type=float,
         help="seconds to watch for the area reload and re-apply the mesh on it (default: none"
-        " in the village, 120 in a quest area); the game runs slower meanwhile",
+        " in the village, 120 in a quest area)",
     )
     parser.add_argument(
         "--hold", type=float, default=0.0, help="seconds to re-apply what an area load undoes"

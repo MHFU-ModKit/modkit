@@ -29,15 +29,15 @@ if TYPE_CHECKING:
 CLASS_TIPS = {
     "floor": "Ground the hunter stands and walks on",
     "wall": "Walls and ceilings the hunter bumps into",
-    "climb": "Walls the hunter can climb: material 9 or 10 on a near-vertical triangle",
+    "climb": "Walls the hunter can climb",
     "sink": "Ground the hunter sinks into, such as deep snow or mud",
     "wade": "Ground the hunter wades through, such as shallow water",
 }
 CHUNKS = (("auto", "By slope"), ("0", "Walls (chunk 0)"), ("1", "Floor (chunk 1)"))
 FLAG_FIELDS = ("surface", "material", "exclude")
 FLAG_TIPS = (
-    "Surface: which row of the area's surface table applies (sinking, sliding and the like)",
-    "Material: the footstep sound and effects; 9 or 10 on a steep triangle makes it climbable",
+    "Surface: which row of the area's surface table applies (sinking, sliding, climbing)",
+    "Material: the footstep sound and effects",
     "Exclude: a bit mask; queries sharing a bit pass through the triangle",
 )
 FLAG_HI = (255, 255, 65535)
@@ -67,8 +67,8 @@ def _flag_form(boxes: list[QSpinBox]) -> kit.Form:
 
 
 SURFACE_NOTE = (
-    "Climbable: vines and ivy (material 10). Rock wall: a rock face (material 9). Both let the"
-    " hunter climb a near-vertical wall; Not climbable makes it plain again."
+    "Takes the whole flat wall the picked triangles are part of. Vines and rock differ only in"
+    " how climbing sounds. In the game: weapon put away, run at the wall and press circle."
 )
 
 
@@ -80,15 +80,15 @@ class SurfaceEdit(QWidget):
         super().__init__()
         self.workspace = workspace
         self.climb10 = kit.button(
-            "Climbable",
+            "Climbable: vines",
             tip="Makes the selected walls climbable like vines and ivy",
             on=studio.act("climbable", lambda: self.climb(True, 10)),
             name="climb10",
         )
         self.climb9 = kit.button(
-            "Rock wall",
+            "Climbable: rock",
             tip="Makes the selected walls climbable like a rock face",
-            on=studio.act("rock wall", lambda: self.climb(True, 9)),
+            on=studio.act("climbable", lambda: self.climb(True, 9)),
             name="climb9",
         )
         self.unclimb = kit.button(
@@ -98,30 +98,29 @@ class SurfaceEdit(QWidget):
             name="unclimb",
         )
         self.note = kit.label(SURFACE_NOTE, role="muted")
+        self.fit = kit.label("")
         self.warn = kit.Alert()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(kit.row(self.climb10, self.climb9, self.unclimb, stretch=True))
-        lay.addWidget(self.note)
+        lay.addWidget(kit.row(self.climb10, self.climb9, stretch=True))
+        lay.addWidget(kit.row(self.unclimb, stretch=True))
+        lay.addWidget(self.fit)
         lay.addWidget(self.warn)
+        lay.addWidget(self.note)
 
     def climb(self, enabled: bool, material: int = 10) -> None:
         workspace = self.workspace
         if workspace.session is None or workspace.col_sel.empty:
             return
-        warnings = workspace.session.climb_warnings(workspace.col_sel.tris) if enabled else []
-        workspace.perform(
-            "climb",
-            workspace.session.set_climbable,
-            list(workspace.col_sel.tris),
-            enabled,
-            material,
-        )
+        walls = workspace.session.whole_walls(workspace.col_sel.tris)
+        warnings = workspace.session.climb_warnings(walls) if enabled else []
+        workspace.tools.select_collision(CollisionSelection(walls))
+        workspace.perform("climb", workspace.session.set_climbable, walls, enabled, material)
         if warnings:
             workspace.message += "   [!] " + warnings[0]
 
     def sync(self) -> None:
-        """Shown with a collision pick; the pick's climb warnings under the buttons."""
+        """Shown with a collision pick; under the buttons, whether the hunter could climb it."""
         sel, session = self.workspace.col_sel, self.workspace.session
         self.setVisible(not sel.empty and session is not None)
         if sel.empty or session is None:
@@ -129,6 +128,9 @@ class SurfaceEdit(QWidget):
         warnings = [plain(warning) for warning in session.climb_warnings(sel.tris)[:4]]
         self.warn.setText("\n".join(warnings))
         self.warn.setVisible(bool(warnings))
+        slope = min(session.scene.chunk(chunk).slope(tri) for chunk, tri in sel.tris)
+        self.fit.setText(f"Steep and tall enough to climb: {slope:.0f} degrees")
+        self.fit.setVisible(not warnings)
 
 
 class CollisionPanel(MapPanel):
