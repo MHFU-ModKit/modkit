@@ -167,6 +167,15 @@ loop = true
 label = "the faster walk; under entry 100, the only entries a village NPC plays"
 labelled_build = "zinogre.bin@22ca7afc"
 
+[clips.alert_idle]
+slot = 51
+source = 1
+start = 0
+frames = 56
+loop = false
+label = "the donor's rest between moves: em75's alert hub (0,2) plays entry 51 and hands off when it ends"
+copy = true
+
 [clips.idle]
 source = 1
 frames = 220
