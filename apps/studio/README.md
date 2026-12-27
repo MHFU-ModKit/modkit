@@ -170,8 +170,8 @@ each.
 window offscreen, whatever the environment says, and serves it to `ui-driver` on a socket in
 the session directory `DIR` (outside any repository, e.g. `~/.cache/modkit/agent/NAME`).
 Settings start empty in `DIR/settings.ini`, places come from the environment only, brain files
-go to `DIR/brains` unless `MHFU_BRAINS` names a folder, and every request and reply lands in
-`DIR/transcript.jsonl`:
+go to `DIR/brains` and new documents to `DIR/documents` unless `MHFU_BRAINS` and `MHFU_DOCUMENTS`
+name folders, and every request and reply lands in `DIR/transcript.jsonl`:
 
 ```bash
 studio --agent ~/.cache/modkit/agent/one &
