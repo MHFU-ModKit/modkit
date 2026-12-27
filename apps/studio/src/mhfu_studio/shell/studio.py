@@ -296,7 +296,12 @@ class Studio:
         return False
 
     def poll(self) -> None:
-        """Opens the document `open_later` waits for, once its warm-up is done."""
+        """Takes what ended in the background: each workspace's work (`Workspace.finished`), and
+        the warm-up of the document `open_later` waits for, which opens."""
+        for workspace in self.workspaces:
+            take = workspace.finished()
+            if take is not None:
+                self.act(workspace.name, take)()
         job = self.opening
         if job is None or not job.task.done():
             return

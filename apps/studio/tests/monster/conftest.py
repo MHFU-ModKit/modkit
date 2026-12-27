@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Synthetic manifests, intel documents and PACs, and the real games and builds."""
 
+import time
 import typing
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -394,6 +395,21 @@ def warm_up(workspace: MonsterWorkspace, path: Path) -> None:
     warm = workspace.warmup(path)
     assert warm is not None and warm.done is not None
     warm.done(warm.run())
+
+
+def until_done(workspace: MonsterWorkspace) -> None:
+    """Waits for what is on its way to the game, and leaves taking it to the caller."""
+    while workspace.errands.busy is not None and not workspace.errands.done():
+        time.sleep(0.005)
+
+
+def await_errand(workspace: MonsterWorkspace) -> None:
+    """Waits for what is on its way to the game and takes what came of it, as `Studio.poll`
+    does; nothing when it was refused before it left."""
+    until_done(workspace)
+    take = workspace.finished()
+    if take is not None:
+        take()
 
 
 def load_port(

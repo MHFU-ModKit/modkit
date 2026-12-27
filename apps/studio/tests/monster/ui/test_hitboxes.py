@@ -11,6 +11,8 @@ from mhfu_studio.ui.testing import show_panel
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
 
+from ..conftest import await_errand
+
 
 def on_port(workspace: MonsterWorkspace, qtbot: Any, set_index: int = 2) -> HitboxesPanel:
     """The port's hitboxes shown, set `set_index` picked."""
@@ -130,6 +132,7 @@ def test_export_and_deploy(
     panel.sync()
     assert panel.send.send.isEnabled() and not panel.send.hint.isVisibleTo(panel)
     panel.send.send.click()
+    await_errand(workspace)
     assert (mods / "t_hit.lua").is_file() and not (tmp_path / "t_hit.lua").exists()
     assert workspace.message.startswith("sent t_hit.lua")
 
@@ -142,6 +145,7 @@ def test_push(workspace: MonsterWorkspace, qtbot: Any, monkeypatch: pytest.Monke
     panel = on_port(workspace, qtbot)
     assert panel.push.push.isEnabled() and not panel.push.hint.isVisibleTo(panel)
     panel.push.push.click()
+    await_errand(workspace)
     assert (
         workspace.message
         == "push failed: no game attached: no PPSSPP with its debugger runs on lane 9"

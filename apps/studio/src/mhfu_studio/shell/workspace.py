@@ -246,8 +246,14 @@ class Workspace(Protocol):
         return "nothing here goes to the game"
 
     def send(self) -> Job | None:
-        """Sends the edits to the game: a `Job` for the window to run, or None when it is done
-        already (the outcome in `message`). Called only while `send_blocker()` is None."""
+        """Sends the edits to the game: a `Job` for the window to run, or None when the workspace
+        does it itself (the outcome in `message`, at once or through `finished`). Called only
+        while `send_blocker()` is None."""
+        return None
+
+    def finished(self) -> Callable[[], object] | None:
+        """What takes the outcome of background work that has ended, for the studio to run on the
+        GUI thread (`Studio.poll`); None while there is none."""
         return None
 
     def ended(self, job: Job, ok: bool) -> None:

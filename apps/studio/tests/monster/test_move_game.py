@@ -15,6 +15,11 @@ from mhfu_port.data import Data
 from mhfu_studio.monster import move_game, runtime
 from mhfu_studio.monster.workspace import MonsterWorkspace
 
+from .conftest import await_errand
+
+#: the first test derives every move of the Zinogre: 25 s alone, past a minute on a busy machine
+pytestmark = pytest.mark.timeout(240)
+
 
 @pytest.fixture
 def mods(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -68,6 +73,7 @@ def test_saves_deploys_and_asks(
     assert workspace.set_move(label="edited, unsaved") and doc.dirty
     assert workspace.play_move_blocker() is None
     workspace.play_move_in_game()
+    await_errand(workspace)
     assert asked == [(name, False)] and not doc.dirty, workspace.message
     port_manifest = manifest.load(doc.path)  # type: ignore[arg-type]
     assert port_manifest.moves[name].label == "edited, unsaved"
@@ -79,6 +85,7 @@ def test_saves_deploys_and_asks(
     assert workspace.message.startswith(f"{name} plays in the game; saved, ")
     assert moves.module_name(port_manifest) in workspace.message
     workspace.play_move_in_game(force=True)
+    await_errand(workspace)
     assert asked[-1] == (name, True)
     assert workspace.message.endswith("saved, the memory stick's modules were current")
 
@@ -88,6 +95,7 @@ def test_not_taken(zinogre: MonsterWorkspace) -> None:
     zinogre.select_move(name)
     zinogre.play_own = lambda session, move, force, build: False
     zinogre.play_move_in_game()
+    await_errand(zinogre)
     assert zinogre.message.startswith(f"the game did not take {name}: no port rides")
 
 
@@ -98,6 +106,7 @@ def test_bridge_missing(zinogre: MonsterWorkspace) -> None:
     zinogre.select_move(own_and_pair(zinogre)[0])
     zinogre.play_own = play_own
     zinogre.play_move_in_game()
+    await_errand(zinogre)
     assert zinogre.message == "not played in the game: no ack from cli_bridge.lua"
 
 
@@ -107,6 +116,7 @@ def test_blocked(zinogre: MonsterWorkspace, mods: Path, monkeypatch: pytest.Monk
     workspace.select_move(pair)
     assert "rides the base monster's" in (workspace.play_move_blocker() or "")
     workspace.play_move_in_game()
+    await_errand(workspace)
     assert (
         workspace.message.startswith("not played in the game: ")
         and "rides the base" in workspace.message
@@ -137,6 +147,7 @@ def test_moved_clip_refused(zinogre: MonsterWorkspace, asked: list[tuple[str, bo
     workspace.place_clip(other)
     workspace.select_move(name)
     workspace.play_move_in_game()
+    await_errand(workspace)
     assert "in the saved manifest: save, then build and inject" in workspace.message
     assert asked == [] and doc.dirty
 
@@ -164,6 +175,7 @@ def test_a_stale_module(zinogre: MonsterWorkspace) -> None:
     zinogre.select_move(own_and_pair(zinogre)[0])
     zinogre.play_own = play_own
     zinogre.play_move_in_game()
+    await_errand(zinogre)
     assert zinogre.message.startswith("not played in the game: the port does not run moves")
 
 

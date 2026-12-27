@@ -25,6 +25,11 @@ def surface_format() -> QSurfaceFormat:
     return fmt
 
 
+SWITCH = 0.001
+"""Seconds a worker computing in Python keeps the interpreter while the window waits for it. At
+Python's 5 ms one tick in twenty came over 100 ms late while a port's moves were worked out."""
+
+
 def prepare() -> None:
     """Before the QApplication exists (macOS shares GL contexts only then): `surface_format`
     for every QOpenGLWidget, and the C locale, so a number reads 9.0 on every system."""
@@ -81,6 +86,7 @@ def main(
     path: Path | None = None, workspace: str | None = None, size: tuple[int, int] | None = None
 ) -> int:
     """Runs the window until it closes."""
+    sys.setswitchinterval(SWITCH)
     app = application()
     window = build(path, workspace, size)
     window.show()
