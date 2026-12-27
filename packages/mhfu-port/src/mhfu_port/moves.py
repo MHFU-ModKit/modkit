@@ -305,9 +305,9 @@ def pools(port_manifest: Manifest, layout: Layout) -> Pools:
 def motion_problems(move: Move, frames: int | None) -> list[tuple[str, str]]:
     """What the move player cannot carry of an own move's travel, code turn, lunge, aim and fixed
     turn window, as (where under the move, text): travel samples or code-turn values past its
-    capacity, its reach or the clip's `frames`; an aim with no code turn or an `aim_out` that is
-    not a byte; a lunge or window outside `[start, stop]` (the clip's end for no stop) or with a
-    distance that is not a length."""
+    capacity, its reach or the clip's `frames`; an aim with neither code turn nor window or an
+    `aim_out` that is not a byte; a lunge or fixed window outside `[start, stop]` (the clip's end
+    for no stop) or with a distance that is not a length."""
     out: list[tuple[str, str]] = []
     end = move.stop or frames
     try:
@@ -334,8 +334,8 @@ def motion_problems(move: Move, frames: int | None) -> list[tuple[str, str]]:
                 f"its {len(move.code_turn)} values reach frame {last}, past the clip's {frames}",
             )
         )
-    if move.steer.turn == "aim" and not move.code_turn:
-        out.append((".steer", "turn = aim needs a code_turn"))
+    if move.steer.turn == "aim" and not move.code_turn and move.steer.window is None:
+        out.append((".steer", "turn = aim needs a code_turn or a window"))
     if not 0 <= move.aim_out <= 0xFF:
         out.append((".aim_out", f"{move.aim_out} is not 0 to 255 AI frames"))
     if (lunge := move.lunge) is not None:
@@ -366,10 +366,10 @@ def problems(
     entry, a start or stop past its clip or an attack outside them (`manifest.span_problems`), an
     attack past its clip or with no record in `known` (the host's, when given), more turn keys,
     travel samples, code-turn values or lunges than the framework holds (`Pools`: a run it holds
-    twice is held once), travel or a code turn past the clip, an aim without a code turn, a lunge
-    or fixed turn window outside `[start, stop]`, no carrier; more combos than the framework
-    holds, a combo whose first move does not ride the hub; rules on the flinch whose moves ride
-    different carriers."""
+    twice is held once), travel or a code turn past the clip, an aim with neither code turn nor
+    window, a lunge or fixed turn window outside `[start, stop]`, no carrier; more combos than the
+    framework holds, a combo whose first move does not ride the hub; rules on the flinch whose
+    moves ride different carriers."""
     out: list[str] = []
     if (slot_count := sum(move.played for move in port_manifest.moves.values())) > SLOTS:
         out.append(f"moves: {slot_count} own moves, the framework holds {SLOTS}")
@@ -499,6 +499,10 @@ def _steer(port_manifest: Manifest, name: str, layout: Layout) -> dict[str, Any]
         )
     elif steer.turn == "aim":
         out["turn"] = "aim"
+        if steer.window is not None:
+            out["window"] = list(steer.window)
+        if steer.angle is not None:
+            out["total"] = steer.angle
     if (keys := curve(port_manifest, name, layout)) is not None:
         out["curve"] = keys
     move = port_manifest.moves[name]

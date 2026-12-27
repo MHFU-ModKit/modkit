@@ -91,6 +91,14 @@ DESCRIBED = [
         {"steer": manifest.Steer(turn="aim"), "code_turn": [100, 16384]},
         HEAD + "  turns to the target along its code turn  code turn +90 degrees",
     ),
+    (
+        {"steer": manifest.Steer(turn="aim", angle=120.0, window=(10, 22))},
+        HEAD + "  turns to the target in frames 10-22, at most 120 degrees",
+    ),
+    (
+        {"steer": manifest.Steer(turn="aim", angle=-360.0, window=(14, 40))},
+        HEAD + "  turns to the target in frames 14-40, always to the right",
+    ),
     ({"aim_out": 12}, HEAD + "  slides the rest of the angle over 12 AI frames after"),
     ({"travel": [(0.0, 0.0), (2.0, -5.5), (3.0, 4.0)]}, HEAD + "  travels 3, 4 over 3 samples"),
     ({"length": 90}, HEAD + "  90 AI frames"),

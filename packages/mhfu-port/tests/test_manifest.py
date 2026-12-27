@@ -551,6 +551,7 @@ def _steer(**fields: str) -> str:
 
 
 FIXED = {"turn": "'fixed'", "angle": "5", "frames": "4"}
+ANGLE_GOES = "moves.o.steer: angle goes with turn = fixed, or aim across a window"
 OWN_REFUSED = [
     ("hold_max = 5\n", "moves.o: an own move has no claim or hold_max"),
     (_attacks(5, id=1, frame=1), "moves.o: the move player holds 4 attacks"),
@@ -561,8 +562,8 @@ OWN_REFUSED = [
     ("start = 5\nstop = 5\n", "moves.o: stop 5 is not after start 5"),
     ("start = 70000\n", "moves.o: start and stop are clip frames, 0 to 65535"),
     ("carrier = [8, 0]\n", "moves.o: carrier main is a main state"),
-    (_steer(angle="5"), "moves.o.steer: angle goes with turn = fixed"),
-    (_steer(turn="'fixed'", frames="4"), "moves.o.steer: angle goes with turn = fixed"),
+    (_steer(angle="5"), ANGLE_GOES),
+    (_steer(turn="'fixed'", frames="4"), ANGLE_GOES),
     (_steer(frames="4"), "moves.o.steer: frames goes with turn = fixed"),
     (
         _steer(**FIXED, window="[1, 2]"),
@@ -575,16 +576,20 @@ OWN_REFUSED = [
     (_steer(**{**FIXED, "angle": "-360"}), "moves.o.steer: angle is under one turn"),
     (_steer(rate="0"), "moves.o.steer: rate is 1..65535"),
     (_steer(rate="65536"), "moves.o.steer: rate is 1..65535"),
-    (_steer(turn="'aim'"), "moves.o.steer: turn = aim needs a code_turn"),
+    (_steer(turn="'aim'"), "moves.o.steer: turn = aim needs a code_turn or a window"),
+    (
+        "code_turn = [1]\n" + _steer(turn="'aim'", angle="90"),
+        ANGLE_GOES,
+    ),
+    (
+        _steer(turn="'aim'", window="[1, 2]", angle="361"),
+        "moves.o.steer: angle is under one turn",
+    ),
     ("code_turn = [-32769]\n", "moves.o: code_turn values are signed 16 bits"),
     ("code_turn = [32768]\n", "moves.o: code_turn values are signed 16 bits"),
     ("aim_out = 256\n", "moves.o: aim_out is 0 to 255 AI frames"),
     ("aim_out = -1\n", "moves.o: aim_out is 0 to 255 AI frames"),
-    (
-        "code_turn = [1]\n" + _steer(turn="'aim'", window="[1, 2]"),
-        "moves.o.steer: window goes with turn = hunter, away or fixed",
-    ),
-    (_steer(window="[1, 2]"), "moves.o.steer: window goes with turn = hunter, away or fixed"),
+    (_steer(window="[1, 2]"), "moves.o.steer: window goes with turn = hunter, away, fixed or aim"),
     (
         _steer(turn="'hunter'", window="[3, 3]"),
         "moves.o.steer: window is 0 <= from < to",

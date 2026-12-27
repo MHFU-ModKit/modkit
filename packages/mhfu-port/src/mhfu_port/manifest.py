@@ -271,19 +271,32 @@ class Steer:
     """`clip` follows the clip's turn, `hunter` and `away` turn toward or away from the target
     (what the monster aims at: its AI target, the player without one) at `rate`, `fixed` turns
     `angle` degrees over `frames` AI frames or across `window` by cursor, `still` not at all.
-    `aim` scales the move's `code_turn` to turn exactly the angle to the target (the AI target's, as
-    for `hunter`) at its first playing frame, and needs one."""
+    `aim` turns the angle to the target (the AI target's, as for `hunter`) at its first playing
+    frame: across `window`, or without one along the move's `code_turn` scaled to it."""
     rate: int | None = None
     """YAW units an AI frame at clip speed 1 for `hunter` and `away`, times the speed / 2 in play;
     None: the host charge's."""
     angle: float | None = None
+    """For an `aim` across a window the most it turns, the short way (None: any angle); over 180
+    it always turns to the side of its sign."""
     frames: int | None = None
     walls: bool = True
     dir: float = 0.0
     """Degrees of the travel against the facing, which walls count as ahead (180: backwards)."""
     window: tuple[int, int] | None = None
-    """Clip frames `[from, to)` `hunter` and `away` turn in, `fixed` turns across; None: the
-    whole move."""
+    """Clip frames `[from, to)` `hunter` and `away` turn in, `fixed` and `aim` turn across; None:
+    the whole move."""
+
+    @property
+    def path(self) -> str:
+        """How an `aim` gets to the target, in words."""
+        if self.window is None:
+            return "along its code turn"
+        most = 180.0 if self.angle is None else self.angle
+        way = f"at most {abs(most):g} degrees"
+        if abs(most) > 180:
+            way = f"always to the {'left' if most > 0 else 'right'}"
+        return f"in frames {self.window[0]}-{self.window[1]}, {way}"
 
 
 @dataclass
@@ -333,7 +346,7 @@ class Move:
     """An own move's code turn, the donor's entity-yaw curve: cumulative YAW units (a signed 16
     bits each) every 2 clip frames from `start`. Each AI frame the entity's own yaw moves by the
     curve's change since the last cursor, as `travel` moves it, the clip's facing riding on top;
-    `steer.turn = "aim"` scales it to the angle to the target."""
+    `steer.turn = "aim"` without a window scales it to the angle to the target."""
     aim_out: int = 0
     """AI frames: when this move hands over to its `after` in place, the angle still to turn to the
     target at the switch is spread over the successor's first `aim_out` AI frames; 0: none."""
@@ -737,7 +750,12 @@ def _own_move(move: Move, where: str) -> None:
     )
     steer = move.steer
     fixed = steer.turn == "fixed"
-    _need(fixed == (steer.angle is not None), f"{where}.steer", "angle goes with turn = fixed")
+    aims = steer.turn == "aim" and steer.window is not None
+    _need(
+        steer.angle is not None if fixed else aims or steer.angle is None,
+        f"{where}.steer",
+        "angle goes with turn = fixed, or aim across a window",
+    )
     _need(fixed or steer.frames is None, f"{where}.steer", "frames goes with turn = fixed")
     _need(
         not fixed or (steer.frames is None) != (steer.window is None),
@@ -748,13 +766,15 @@ def _own_move(move: Move, where: str) -> None:
         steer.frames is None or 1 <= steer.frames <= 0x7FFF, f"{where}.steer", "frames is 1..32767"
     )
     _need(
-        steer.angle is None or abs(steer.angle) < 360, f"{where}.steer", "angle is under one turn"
+        steer.angle is None or abs(steer.angle) < 360 or (aims and abs(steer.angle) == 360),
+        f"{where}.steer",
+        "angle is under one turn",
     )
     _need(steer.rate is None or 1 <= steer.rate <= 0xFFFF, f"{where}.steer", "rate is 1..65535")
     _need(
-        steer.turn != "aim" or bool(move.code_turn),
+        steer.turn != "aim" or aims or bool(move.code_turn),
         f"{where}.steer",
-        "turn = aim needs a code_turn",
+        "turn = aim needs a code_turn or a window",
     )
     _need(
         move.code_turn is None or all(-0x8000 <= value < 0x8000 for value in move.code_turn),
@@ -764,9 +784,9 @@ def _own_move(move: Move, where: str) -> None:
     _need(0 <= move.aim_out <= 0xFF, where, "aim_out is 0 to 255 AI frames")
     if steer.window is not None:
         _need(
-            steer.turn in ("hunter", "away", "fixed"),
+            steer.turn in ("hunter", "away", "fixed", "aim"),
             f"{where}.steer",
-            "window goes with turn = hunter, away or fixed",
+            "window goes with turn = hunter, away, fixed or aim",
         )
         _need(0 <= steer.window[0] < steer.window[1], f"{where}.steer", "window is 0 <= from < to")
 

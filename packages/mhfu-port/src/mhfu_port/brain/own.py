@@ -824,8 +824,8 @@ class Derivation:
         return Steer(turn="hunter", rate=rate, walls=walls, window=window)
 
     def _spread(self, step: Step, walls: bool, off: int, played: tuple[int, int]) -> Steer:
-        """The turn of a fixed total across a window: the longest of the step's, if it has more
-        than one."""
+        """The turn of a fixed total, or an aim, across a window: the longest of the step's, if
+        it has more than one."""
         spread = max(step.spreads, key=lambda candidate: candidate.window[1] - candidate.window[0])
         if len(step.spreads) > 1:
             self.find("info", "P3_OWN_MOTION", f"{len(step.spreads)} fixed turns: kept the longest")
@@ -833,10 +833,15 @@ class Derivation:
             self.find(
                 "info", "P3_OWN_MOTION", "a fixed turn and a turn toward the hunter: kept the fixed"
             )
+        if spread.aims and spread.window[0] >= off:
+            # not cut: the player turns the share of it that the frames it plays hold
+            window = (round(spread.window[0]) - off, round(spread.window[1]) - off)
+            return Steer(turn="aim", angle=round(spread.degrees, 1), walls=walls, window=window)
         inside = self._inside("a fixed turn", spread.window, off, played)
-        if inside is None or not -p3motion.TURN < spread.total < p3motion.TURN:
+        total = spread.total
+        if inside is None or spread.aims or total is None or abs(total) >= p3motion.TURN:
             if inside is not None:
-                self.find("info", "P3_OWN_MOTION", f"a turn of {spread.total} units is left out")
+                self.find("info", "P3_OWN_MOTION", f"a turn of {total} units is left out")
             return Steer(walls=walls)
         low, high, share = inside
         return Steer(turn="fixed", angle=spread.degrees * share, walls=walls, window=(low, high))
