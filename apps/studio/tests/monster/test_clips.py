@@ -257,7 +257,7 @@ def test_zinogre(games, built, ports):
     cov = clips.coverage(port, host, donor, layout.for_manifest(port_manifest, donor, host))
     count = cov.counts()
     assert (
-        len(cov.slots) == count[clips.CARRIED] == 103
+        len(cov.slots) == count[clips.CARRIED] == 104
         and count[clips.FILLER] == count[clips.DROPPED] == 0
     )
     assert all(
