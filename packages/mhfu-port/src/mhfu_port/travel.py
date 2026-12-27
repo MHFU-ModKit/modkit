@@ -46,6 +46,7 @@ __all__ = [
     "Turn",
     "body_turn",
     "carry",
+    "hipped",
     "measure",
     "path",
     "raised",
@@ -171,11 +172,13 @@ def carry(anim: fu.Anim, skeleton: Skeleton) -> fu.Anim:
     Travel: a clip whose root holds a height (a donor's hip, which the FK drops) has its x and
     z swapped with joint 0's and its height added to joint 0's; both joints only translate, so
     their locations add and the pose is unchanged. A native's or a retarget's root holds none,
-    nor does a carried one. Turn: the root's rotation
-    turns everything below it back by `body_turn`'s curve, and joint 0's sway and the root's
-    travel turn with it (baked every KEY_STEP frames), so the clip played with YAW following
-    `turns` draws the source's pose and path. Raises ValueError where joint 0 rotates, is not
-    the root's parent or sits off the origin, or where the root already rotates."""
+    nor does a carried one, nor a donor's clip that moves joint 0 alone (`hipped` first).
+
+    Turn: the root's rotation turns everything below it back by `body_turn`'s curve, and joint
+    0's sway and the root's travel turn with it (baked every KEY_STEP frames), so the clip played
+    with YAW following `turns` draws the source's pose and path. Raises ValueError where joint 0
+    rotates, is not the root's parent or sits off the origin, or where the root already
+    rotates."""
     root_joint = root(skeleton)
     bones = skeleton.bones
     if bones[root_joint].parent != 0 or any(
@@ -205,6 +208,34 @@ def carry(anim: fu.Anim, skeleton: Skeleton) -> fu.Anim:
             continue
         turned[id(own)] = _turned(own, whole, rig, skeleton, pad_track, root_track)
     return _each(swapped, streams, lambda clip: turned.get(id(clip), clip))
+
+
+def hipped(clips: Mapping[int, Clip], pad_track: int, root_track: int) -> dict[int, Clip]:
+    """A donor's `clips`, the height of one that holds all its motion on joint 0 (track `pad_track`)
+    moved to the root's track, where the donor's other clips have it and `carry` looks for it."""
+    done: dict[int, Clip] = {}
+    return {
+        key: done.setdefault(id(clip), _hipped(clip, pad_track, root_track))
+        for key, clip in clips.items()
+    }
+
+
+def _hipped(clip: Clip, pad_track: int, root_track: int) -> Clip:
+    if len(clip.tracks) <= max(pad_track, root_track):
+        return clip
+    base, top = clip.tracks[pad_track], clip.tracks[root_track]
+    base_locs, top_locs = _locs(base), _locs(top)
+    if _keyed(top_locs.get(Y)) or not _keyed(base_locs.get(Y)):
+        return clip
+    span = motion.frames(clip) or 2
+    tracks = list(clip.tracks)
+    tracks[pad_track] = _track(base, {**base_locs, Y: None}, span)
+    tracks[root_track] = _track(top, {**top_locs, Y: base_locs[Y]}, span)
+    return Clip(tracks, clip.loop, clip.loop_start)
+
+
+def _keyed(channel: Channel | None) -> bool:
+    return channel is not None and any(keyframe.value for keyframe in channel.keyframes)
 
 
 def raised(anim: fu.Anim, skeleton: Skeleton, lifts: Mapping[int, Sequence[float]]) -> fu.Anim:
@@ -535,8 +566,7 @@ def _carried(clip: Clip, pad_track: int, root_track: int) -> Clip:
     ):
         raise ValueError("joint 0 rotates, so its travel cannot move to the root")
     base_locs, top_locs = _locs(base), _locs(top)
-    height = top_locs.get(Y)
-    if height is None or not any(keyframe.value for keyframe in height.keyframes):
+    if not _keyed(top_locs.get(Y)):
         return clip
     span = motion.frames(clip) or 2
     new_base = _track(

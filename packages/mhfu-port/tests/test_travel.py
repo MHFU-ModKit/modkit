@@ -88,6 +88,30 @@ def test_carry_moves_travel_to_root_and_height_to_joint0():
     assert positions[:, 0].tolist() == [[-30.0, 365.0, 0.0], [-30.0, 385.0, 0.0]]
 
 
+def test_a_clip_that_moves_joint0_alone_is_carried_too():
+    """The travel ends on the root and the height on joint 0, as with a height on the hip."""
+    clip = dash([loc(0, (0, 540), (40, 930)), HIP, loc(2, (0, 0), (40, 360))], [])
+    hipped = travel.hipped({3: clip, 4: clip}, 0, 1)
+    assert hipped[3] is hipped[4]
+    after = travel.carry(pack(hipped[3]), rig())
+    (travel_info,) = travel.measure(after, rig())
+    assert (travel_info.carried, travel_info.drawn) == ((390.0, 360.0), (0.0, 0.0))
+    frames = np.array([0.0, 20.0, 40.0])
+    moved = after.streams[0][0]
+    assert moved is not None
+    source = engine_pose(clip, frames)
+    source[..., [0, 2]] -= source[:, :1, [0, 2]]
+    assert np.allclose(engine_pose(moved, frames), source, atol=0.1)
+
+
+@pytest.mark.parametrize("base", [[], [loc(2, (0, 0), (40, 9))], [loc(1, (0, 0), (40, 0))]])
+def test_hipped_leaves_a_clip_with_no_height_on_joint0(base):
+    clip = dash(base, [loc(2, (0, 0), (40, 300))])
+    assert travel.hipped({1: clip}, 0, 1)[1] is clip
+    held = dash([loc(1, (0, 5), (40, 9))], [HIP])
+    assert travel.hipped({1: held}, 0, 1)[1] is held
+
+
 def test_carry_takes_the_turn_out():
     clip = dash([loc(2, (0, 0), (40, 600)), loc(0, (0, 20), (13, -25), (40, 10))], [HIP], 60.0)
     built_rig = rig()

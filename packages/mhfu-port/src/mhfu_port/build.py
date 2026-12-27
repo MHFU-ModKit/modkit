@@ -291,6 +291,10 @@ def animation(
         joint: record_of.get(bone) for joint, bone in bind.bone_of.items() if bone is not None
     }
     keep = bind.mode == "retarget"
+    if not keep:
+        pad_track, root_track = track_of.get(0), track_of.get(travel.root(bind.rig.skeleton))
+        if pad_track is not None and root_track is not None:
+            clips = travel.hipped(clips, pad_track, root_track)
     played = layouts.clips(placed, clips)
     out = motion.build(
         played,
