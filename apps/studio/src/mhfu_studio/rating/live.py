@@ -31,7 +31,7 @@ from mhfu_port.rating.model import Metric, MetricVerdict, Scalar
 from mhfu_port.rating.rubric import MetricRule, Rubric
 from mhfu_port.rating.score import rule_text, verdict_of
 
-from mhfu_studio.rating import flow
+from mhfu_studio.rating import flow, original
 from mhfu_studio.rating.stats import summarise, verdict_over_runs
 
 __all__ = [
@@ -108,6 +108,8 @@ class Evidence:
     port: flow.Monster | None = None
     host: flow.Monster | None = None
     """What the clips of the port's and of the native fights are read with."""
+    originals: Sequence[original.Shown] = ()
+    """Recorded fights of the original."""
 
 
 def read_run(out: Path, seed: int, result: Result | None = None) -> Run:
@@ -325,6 +327,8 @@ def _metric(rule: MetricRule, evidence: Evidence, cap: bool) -> Metric:
         )
     if rule.id in FLOW:
         return _flow(rule, evidence, cap)
+    if rule.id in original.MEASURES:
+        return _likeness(rule, evidence, cap)
     if rule.id == "own_played" and not evidence.own_total:
         return Metric(rule.id, "n/a", unit=rule.unit, detail="the port declares no own moves")
     values = _values(fights, MEASURES[rule.id])
@@ -348,6 +352,20 @@ def _flow(rule: MetricRule, evidence: Evidence, cap: bool) -> Metric:
         return metric
     worst = ", ".join(flow.worst_joins(fights))
     return replace(metric, detail=f"{metric.detail}; most from entries {worst}".lstrip("; "))
+
+
+def _likeness(rule: MetricRule, evidence: Evidence, cap: bool) -> Metric:
+    if len(evidence.originals) < original.FEWEST:
+        why = f"needs {original.FEWEST} recorded fights of the original"
+        return Metric(rule.id, "n/a", unit=rule.unit, detail=why)
+    fights = [
+        original.shown(fight.plays, fight.seconds, fight.monster.placed)
+        for fight in _fights(evidence.fights, evidence.port)
+    ]
+    if not fights:
+        return _statistical(rule, [], None, cap)
+    found = original.likeness(rule.id, fights, evidence.originals)
+    return replace(_statistical(rule, found.values, None, cap), detail=found.detail)
 
 
 def _crashes(rule: MetricRule, runs: Sequence[Run]) -> Metric:
@@ -453,6 +471,7 @@ class Plan:
     port: flow.Monster | None = None
     host: flow.Monster | None = None
     """`flow.fighters`: what the fights' clips are read with."""
+    originals: Sequence[original.Shown] = ()
 
 
 def _sha(path: Path) -> str:
@@ -550,6 +569,7 @@ def collect(plan: Plan, run_seeds: RunSeeds, rubric: Rubric) -> Evidence:
         {path.name: _sha(path) for path in (fights_path, sever_path)},
         plan.port,
         plan.host,
+        plan.originals,
     )
     while undecided(metrics(rubric, evidence)) and len(evidence.fights) < plan.max_runs:
         first = len(evidence.fights) + 1

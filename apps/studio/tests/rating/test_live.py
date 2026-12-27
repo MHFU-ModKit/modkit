@@ -6,11 +6,12 @@ from typing import Any
 import pytest
 from mhfu import addresses
 from mhfu_live import hits
+from mhfu_port.layout import Layout
 from mhfu_port.model import ANIMATION
 from mhfu_port.rating.model import Metric
 from mhfu_port.rating.rubric import default_rubric
 from mhfu_port.testing import model_pac
-from mhfu_studio.rating import flow, live
+from mhfu_studio.rating import flow, live, original
 from mhfu_studio.rating.live import Run
 from mhp_formats.anim import slot_offsets
 from mhp_formats.pac import Pac
@@ -266,7 +267,8 @@ def fought(spawn_at: float, left: float) -> Run:
     """A run that played `TURN` twice, its attack at `spawn_at`, and left it at `left`."""
 
     def event(kind: str, seconds: float, node: int, frame: float, **more: Any) -> dict[str, Any]:
-        return {"k": kind, "t": seconds, "clip": [node, frame, 90.0, 0, 1], **more}
+        where = [0.0, 100.0 * seconds, 0, 0.0, 0.0]
+        return {"k": kind, "t": seconds, "clip": [node, frame, 90.0, 0, 1], "at": where, **more}
 
     turn = PACK_AT + TURN
     events = [event(hits.CLIP, 1.0, 0, 0.0)]
@@ -275,7 +277,7 @@ def fought(spawn_at: float, left: float) -> Run:
             event(hits.SPAWN, start + 1, turn, spawn_at, id=7),
             event(hits.CLIP, start + 2, turn, left),
         ]
-    return make_run(census=census({}) | {"events": events})
+    return make_run(census=census({}) | {"events": events, "seconds": 300.0})
 
 
 @pytest.mark.parametrize(
@@ -296,6 +298,20 @@ def test_the_clip_metrics_read_the_census(spawn_at, left, verdicts):
     assert (found["hit_window"].verdict, found["cut_short"].verdict) == verdicts
     assert found["silent_attack"].value == 0.0
     assert found["join_jump"].detail.startswith("native median")
+
+
+def test_the_original_is_what_the_behaviour_metrics_compare_with():
+    port = flow.Monster.read(PAC, BITES, placed=Layout({1: 200}))
+    fights = [fought(20.0, 60.0)] * 5
+    steps = original.shown(port.fight(fights[0].census or {}).plays, 300.0, port.placed)
+    assert [step.clip for step in steps.steps] == [200, 200]
+    found = rated(fights, port=port, originals=[steps] * 3)
+    assert {found[name].verdict for name in original.MEASURES} == {"pass"}
+    other = original.Shown([step._replace(clip=9) for step in steps.steps], 300.0)
+    found = rated(fights, port=port, originals=[other] * 3)
+    assert (found["move_mix"].verdict, found["move_order"].verdict) == ("fail", "fail")
+    few = rated(fights, port=port, originals=[steps] * 2)["move_mix"]
+    assert (few.verdict, few.detail) == ("n/a", "needs 3 recorded fights of the original")
 
 
 def test_the_clip_metrics_need_own_moves_and_a_census_with_clips():

@@ -20,6 +20,7 @@ from typing import Any, NamedTuple
 
 from mhfu.entries import PART_STREAMS
 from mhfu_live import hits
+from mhfu_live.hits import Place
 from mhfu_port import build, verify
 from mhfu_port.continuity import Poses
 from mhfu_port.data import Data
@@ -57,6 +58,9 @@ NEAR = 4.0
 move's frames are whole."""
 
 
+NOWHERE = Place(0.0, 0.0, 0, 0.0, 0.0)
+
+
 class Spawn(NamedTuple):
     """An attack node the monster built."""
 
@@ -83,6 +87,10 @@ class ClipPlay:
     left: float = 0.0
     """The clip frame it stood at when the next clip started."""
     spawns: list[Spawn] = field(default_factory=list)
+    place: Place = NOWHERE
+    """Where the monster and the hunter stood when it started."""
+    leaves: Place = NOWHERE
+    """The same when the next clip started."""
 
     @property
     def seconds(self) -> float:
@@ -139,6 +147,8 @@ class Monster:
     """`own_plays`; empty for the native host."""
     chained: frozenset[tuple[int | None, int | None]] = frozenset()
     """`chains`: the clip changes the donor makes itself."""
+    placed: Layout | None = None
+    """Which donor clip each entry holds; None for the native host."""
 
     @classmethod
     def read(
@@ -146,10 +156,11 @@ class Monster:
         pac: bytes,
         own: Mapping[int, Sequence[OwnPlay]] | None = None,
         chained: Iterable[tuple[int | None, int | None]] = (),
+        placed: Layout | None = None,
     ) -> Monster:
         port = verify.Port(pac)
         clips = {slot: clip for slot in port.slots() if (clip := port.clip(slot)) is not None}
-        return cls(pac, Poses(clips, port.skeleton), own or {}, frozenset(chained))
+        return cls(pac, Poses(clips, port.skeleton), own or {}, frozenset(chained), placed)
 
     def fight(self, census: Mapping[str, Any]) -> Fight:
         """The fight a run's `census` recorded. ValueError when its clips are not this PAC's."""
@@ -171,7 +182,7 @@ def fighters(manifest: Manifest, games: Data, pac: bytes) -> tuple[Monster, Mons
     """The port `pac` of `manifest`, already expanded, and its native host."""
     placed = build.layout(manifest, build.donor(manifest, games), build.host(manifest, games))
     host = games.mhfu.read(manifest.port.host_frame)
-    port = Monster.read(pac, own_plays(manifest, placed), chains(manifest, placed))
+    port = Monster.read(pac, own_plays(manifest, placed), chains(manifest, placed), placed)
     return port, Monster.read(host)
 
 
@@ -312,17 +323,19 @@ def clip_plays(events: Iterable[Mapping[str, Any]], entries: Mapping[int, int]) 
     out: list[ClipPlay] = []
     playing: ClipPlay | None = None
     began: float | None = None
+    place = NOWHERE
     for event in events:
         node, phase, end, start, blend = event["clip"]
         if began is not None:
-            playing = ClipPlay(entries.get(node), float(start), float(end), int(blend), began)
+            entry = entries.get(node)
+            playing = ClipPlay(entry, float(start), float(end), int(blend), began, place=place)
             began = None
         if event["k"] == hits.SPAWN and playing is not None:
             playing.spawns.append(Spawn(int(event["id"]), float(phase)))
         if event["k"] == hits.CLIP:
-            began = float(event["t"])
+            began, place = float(event["t"]), Place(*event["at"])
             if playing is not None:
-                playing.left, playing.ended = float(phase), began
+                playing.left, playing.ended, playing.leaves = float(phase), began, place
                 out.append(playing)
                 playing = None
     return [play for play in out if play.seconds >= SHOWN]

@@ -52,7 +52,7 @@ from ui_driver.outdir import outside_repos
 
 from mhfu_studio.monster import clips, species
 from mhfu_studio.monster.render import sheets as sheet_module
-from mhfu_studio.rating import compare, flow, live, render, static
+from mhfu_studio.rating import compare, flow, live, original, render, static
 
 __all__ = [
     "CARD",
@@ -93,6 +93,8 @@ class Options:
     partial: bool = False
     scenarios: Path | None = None
     intel: Path | None = None
+    original: Path | None = None
+    """A folder of recorded fights of the original (`original.recorded`)."""
 
 
 @dataclass
@@ -392,6 +394,7 @@ def _plan(
         len(pac),
         sum(move.played for move in full.moves.values()),
         *fighters,
+        () if options.original is None else original.recorded(options.original),
     )
 
 

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from mhfu_live import hits
+from mhfu_live.hits import Place
 from mhfu_port import manifest
 from mhfu_port.continuity import Poses
 from mhfu_port.layout import Layout
@@ -18,11 +19,13 @@ from mhp_formats import anim
 
 IDLE, BITE, LEAP = 0x1000, 0x2000, 0x3000
 ENTRIES = {IDLE: 51, BITE: 6, LEAP: 0}
+THERE = Place(0.0, 0.0, 0, 9.0, 0.0)
 
 
 def event(kind: str, seconds: float, node: int, frame: float, *, blend=0, start=0, **more: Any):
     clip = [node, frame, 90.0, start, blend]
-    return {"k": kind, "t": seconds, "pair": [0, 2], "entry": 1, "dist": 9.0, "clip": clip, **more}
+    where = {"dist": 9.0, "at": [*THERE]}
+    return {"k": kind, "t": seconds, "pair": [0, 2], "entry": 1, "clip": clip, **where, **more}
 
 
 def play(entry: int | None, left: float, *spawns: Spawn, start=0.0, seconds=1.0, end=90.0):
@@ -42,8 +45,8 @@ def test_a_clip_runs_from_its_start_to_the_next_one():
         ENTRIES,
     )
     assert plays == [
-        ClipPlay(51, 0.0, 90.0, 3, 1.0, 2.0, 40.0, []),
-        ClipPlay(6, 8.0, 90.0, 0, 2.0, 3.0, 88.0, [Spawn(7, 21.0)]),
+        ClipPlay(51, 0.0, 90.0, 3, 1.0, 2.0, 40.0, [], THERE, THERE),
+        ClipPlay(6, 8.0, 90.0, 0, 2.0, 3.0, 88.0, [Spawn(7, 21.0)], THERE, THERE),
     ]
 
 
