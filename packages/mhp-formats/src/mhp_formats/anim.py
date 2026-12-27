@@ -34,6 +34,7 @@ __all__ = [
     "dequantize",
     "quantize",
     "read_keyframes",
+    "slot_offsets",
     "sniff_pack",
     "write_keyframes",
 ]
@@ -252,10 +253,7 @@ class AnimPack:
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Self:
-        layout = _layout(data)
-        if layout is None:
-            raise FormatError("not an animation pack: the header does not describe its tables")
-        tables, cursor = layout
+        tables, cursor = _checked_layout(data)
         view = memoryview(data)
         clips: dict[int, Clip] = {}
         streams: list[Stream] = []
@@ -297,6 +295,11 @@ class AnimPack:
         return bytes(out) + self.tail
 
 
+def slot_offsets(data: bytes) -> list[list[int]]:
+    """Each stream's slot table: where a slot's clip starts in the pack, EMPTY without one."""
+    return _checked_layout(data)[0]
+
+
 def sniff_pack(data: bytes, is_clip: Callable[[int], bool]) -> bool:
     """A pack header whose first clip starts with a word `is_clip` accepts."""
     layout = _layout(data)
@@ -306,6 +309,13 @@ def sniff_pack(data: bytes, is_clip: Callable[[int], bool]) -> bool:
     if all(off == EMPTY for table in tables for off in table):
         return True
     return len(data) >= start + 4 and is_clip(int.from_bytes(data[start : start + 4], "little"))
+
+
+def _checked_layout(data: bytes) -> tuple[list[list[int]], int]:
+    layout = _layout(data)
+    if layout is None:
+        raise FormatError("not an animation pack: the header does not describe its tables")
+    return layout
 
 
 def _layout(data: bytes) -> tuple[list[list[int]], int] | None:
