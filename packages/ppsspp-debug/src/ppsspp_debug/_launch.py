@@ -15,8 +15,21 @@ import psutil
 
 StrPath = str | os.PathLike[str]
 
-LANES = Path("~/.cache/modkit/lanes").expanduser()
-"""Where each `Lane` keeps its HOME; a process whose arguments point in here belongs to one."""
+CACHE_ENV = "MODKIT_CACHE"
+"""The variable that moves `cache_home`."""
+CACHE = Path("~/.cache/modkit").expanduser()
+
+
+def cache_home() -> Path:
+    """Where modkit keeps lanes, cached states and builds: `$MODKIT_CACHE`, else
+    `~/.cache/modkit`."""
+    given = os.environ.get(CACHE_ENV)
+    return Path(given) if given else CACHE
+
+
+def lanes_root() -> Path:
+    """Where each `Lane` keeps its HOME."""
+    return cache_home() / "lanes"
 
 
 def find_debuggers() -> list[int]:
@@ -42,7 +55,9 @@ def emulators() -> list[psutil.Process]:
 
 
 def _in_lane(cmdline: Sequence[str] | None) -> bool:
-    return any(arg.startswith(f"{LANES}{os.sep}") for arg in cmdline or ())
+    """An argument points into a lane, of this process's cache or of the machine's usual one."""
+    roots = tuple(f"{root}{os.sep}" for root in (lanes_root(), CACHE / "lanes"))
+    return any(arg.startswith(roots) for arg in cmdline or ())
 
 
 def _listening(proc: psutil.Process) -> set[int]:

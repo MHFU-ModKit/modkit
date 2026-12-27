@@ -20,13 +20,13 @@ import sys
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
 
 import psutil
 
-from ._launch import LANES, LocalEmulator, StrPath, _listening, _wait_for_port
+from ._launch import LocalEmulator, StrPath, _listening, _wait_for_port, lanes_root
 
 PORT = 45100
 """Lane n listens on PORT + n."""
@@ -48,7 +48,7 @@ SETTINGS = {
 @dataclass(frozen=True)
 class Lane:
     number: int
-    root: Path = LANES
+    root: Path = field(default_factory=lanes_root)
 
     @property
     def home(self) -> Path:
