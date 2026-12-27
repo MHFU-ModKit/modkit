@@ -24,6 +24,7 @@ from __future__ import annotations
 import struct
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from mhfu import addresses
@@ -184,10 +185,16 @@ def _charge(code: Code, start: int) -> int | None:
     return None
 
 
+@lru_cache(maxsize=1)
+def _quest_code(p3rd: Extracted) -> Code:
+    """The donor game's quest engine."""
+    task = p3rd.overlay(GAME_TASK)
+    return Code(task, task.text)
+
+
 def reaction_costs(p3rd: Extracted) -> dict[int, int]:
     """The stamina a reaction costs, by sub: each case of `REACTION_COST`'s jump table."""
-    task = p3rd.overlay(GAME_TASK)
-    code = Code(task, task.text)
+    code = _quest_code(p3rd)
     handler = code.function(REACTION_COST)
     table = next(
         (switch for switch in code.switches.values() if switch.jump_address in handler), None
@@ -204,8 +211,7 @@ def reaction_costs(p3rd: Extracted) -> dict[int, int]:
 
 def stamina_max(p3rd: Extracted) -> int:
     """The maximum `STAMINA_RESET` gives a new monster."""
-    task = p3rd.overlay(GAME_TASK)
-    code = Code(task, task.text)
+    code = _quest_code(p3rd)
     for ins in code.span(code.function(STAMINA_RESET)):
         if ins.uniqueId == InstrId.cpu_sh and ins.getProcessedImmediate() == STAMINA_MAX_AT:
             if (value := code.constant(ins.vram, ins.rt)) is not None:
@@ -221,6 +227,7 @@ def _starts(row: tuple[int, int, int, int, int]) -> tuple[tuple[int, int], bool]
     return (first_stamina, second_stamina), first == 50 and second >= 100
 
 
+@lru_cache(maxsize=1)
 def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> Donor:
     """The fatigue row of `monster`'s overlay `slot`; ValueError where the species has none."""
     found = Species.read(p3rd).slots.get(monster, ())
@@ -320,7 +327,8 @@ def classify(codes: Entered, clips: Mapping[Pair, int]) -> dict[Pair, str]:
     return out
 
 
-def host_reactions(game: Extracted, species: int) -> dict[Pair, str]:
+@lru_cache(maxsize=1)
+def host_reactions(game: Extracted, species: int) -> Mapping[Pair, str]:
     """The reaction pairs of host `species` by class; none for a species whose reaction table is
     not known (`HOSTS`)."""
     if species not in HOSTS:

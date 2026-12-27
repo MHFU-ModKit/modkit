@@ -24,6 +24,7 @@ from __future__ import annotations
 import struct
 from collections.abc import Collection
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import NamedTuple
 
 from mhfu.em.moveset import Walker, known
@@ -139,6 +140,7 @@ def _pairs(moveset: p3moveset.Moveset) -> dict[str, list[p3moveset.Pair]]:
     return out
 
 
+@lru_cache(maxsize=1)
 def read(p3rd: Extracted, anim: bytes, monster: int, slot: int = 0) -> Donor:
     """The charge state of `monster`'s overlay `slot`, with `anim` its animation file (clip
     lengths); ValueError where the species has none or its code is not laid out as expected."""
