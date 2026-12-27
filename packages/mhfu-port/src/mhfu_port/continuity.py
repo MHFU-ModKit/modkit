@@ -26,7 +26,17 @@ from .data import Data
 from .manifest import Manifest
 from .motion import SOURCE_BANK
 
-__all__ = ["Ends", "GOOD", "Poses", "donor_ends", "ends", "fits_after", "neighbours", "word"]
+__all__ = [
+    "Ends",
+    "GOOD",
+    "Poses",
+    "donor_ends",
+    "donor_poses",
+    "ends",
+    "fits_after",
+    "neighbours",
+    "word",
+]
 
 GOOD, FAIR = 10.0, 20.0
 """Degrees. An eighth to a fifth of a donor's clip pairs lie within GOOD (clips that start and
@@ -88,9 +98,17 @@ class Poses:
         """`(frames, joints, 3, 3)`: every joint's rotation, the body's without its heading."""
         rotation, location = self.curves[clip_id].pose(np.asarray(frames, dtype=np.float64))
         pose = fk.euler_xyz(rotation)
-        world = self._rig.world(rotation, location)[..., self._body, :3, :3]
-        pose[..., self._body, :, :] = _unturned(world)
+        pose[..., self._body, :, :] = _unturned(self._turning(rotation, location))
         return pose
+
+    def heading(self, clip_id: int, frame: float) -> float:
+        """Radians about y the body faces off YAW at `frame`: the turn the clip itself holds."""
+        rotation, location = self.curves[clip_id].pose(np.array([frame], dtype=np.float64))
+        return float(_heading(self._turning(rotation, location))[0])
+
+    def _turning(self, rotation: fk.Floats, location: fk.Floats) -> fk.Floats:
+        out: fk.Floats = self._rig.world(rotation, location)[..., self._body, :3, :3]
+        return out
 
     def apart(self, left: tuple[int, float], right: tuple[int, float]) -> float:
         """Mean degrees between the driven joints of two clips, each `(clip id, clip frame)`."""
@@ -105,7 +123,10 @@ def ends(
 ) -> Ends:
     """The end poses of `clips` (by id) on `skeleton`. `record_of` maps a donor's bones to its
     clips' tracks (`build.record_map`); without it, track i drives joint i."""
-    poses = Poses(clips, skeleton, record_of)
+    return _ends(Poses(clips, skeleton, record_of))
+
+
+def _ends(poses: Poses) -> Ends:
     ids = tuple(poses.curves)
     if not ids:
         return Ends(ids, np.zeros((0, 0, 3, 3)), np.zeros((0, 0, 3, 3)))
@@ -116,12 +137,18 @@ def ends(
     return Ends(ids, pose[:, 0, moving], pose[:, 1, moving])
 
 
-def _unturned(body: fk.Floats) -> fk.Floats:
-    """`(..., body, 3, 3)` rotations with the heading about y they share taken out."""
-    heading = np.arctan2(
+def _heading(body: fk.Floats) -> fk.Floats:
+    """The heading about y, radians, that `(..., body, 3, 3)` rotations share."""
+    out: fk.Floats = np.arctan2(
         (body[..., 0, 2] - body[..., 2, 0]).sum(axis=-1),
         (body[..., 0, 0] + body[..., 2, 2]).sum(axis=-1),
     )
+    return out
+
+
+def _unturned(body: fk.Floats) -> fk.Floats:
+    """`(..., body, 3, 3)` rotations with the heading they share taken out."""
+    heading = _heading(body)
     cosine, sine = np.cos(heading), np.sin(heading)
     back = np.zeros((*heading.shape, 3, 3))  # a turn of -heading about y
     back[..., 0, 0] = back[..., 2, 2] = cosine
@@ -130,10 +157,15 @@ def _unturned(body: fk.Floats) -> fk.Floats:
     return out
 
 
-def donor_ends(port_manifest: Manifest, data: Data) -> Ends:
-    """The end poses of the manifest's donor moveset, on the donor's own skeleton."""
+def donor_poses(port_manifest: Manifest, data: Data) -> Poses:
+    """The poses of the manifest's donor moveset, on the donor's own skeleton."""
     donor = build.donor(port_manifest, data)
-    return ends(donor.clips, donor.skeleton, build.record_map(donor, port_manifest.build))
+    return Poses(donor.clips, donor.skeleton, build.record_map(donor, port_manifest.build))
+
+
+def donor_ends(port_manifest: Manifest, data: Data) -> Ends:
+    """The end poses of `donor_poses`."""
+    return _ends(donor_poses(port_manifest, data))
 
 
 def fits_after(ends: Ends, clip_id: int, *, top: int | None = None, itself: bool = False) -> Scores:

@@ -85,6 +85,13 @@ def test_a_clip_is_posed_at_the_frame_it_stands_at():
     assert 0 < half < whole and poses.apart((2, 0), (1, 4)) == pytest.approx(half)
 
 
+def test_the_heading_is_the_turn_a_clip_holds():
+    faced = clip([turn(0, 30), turn(1, 70)], [turn(0, 10)])
+    poses = continuity.Poses({1: clip([turn(0, 30)], [turn(0, 10)]), 2: faced}, skeleton())
+    assert math.degrees(poses.heading(1, 0)) == pytest.approx(0.0, abs=0.1)
+    assert math.degrees(poses.heading(2, 0)) == pytest.approx(70.0, abs=0.1)
+
+
 def test_curves_stand_in_for_clips_and_an_unknown_clip_is_refused():
     clips = moveset(c1=(0, 0), c2=(0, 40))
     rig = fk.Rig.from_skeleton(skeleton())
