@@ -165,6 +165,17 @@ INLINE int16_t aim_of(const volatile float *pos, const mhfu_vec3_t *target, uint
     return (int16_t)(uint16_t)(bearing(delta_x, delta_z) - base);
 }
 
+/* What a windowed aim turns `angle` away from the target: the short way and at most `most`, or,
+ * past half a turn, always to the side of `most`'s sign. */
+INLINE int32_t aim_total(int32_t angle, int32_t most)
+{
+    const int32_t half = MHFU_STEER_TURN / 2;
+    if (most > half && angle < 0) angle += MHFU_STEER_TURN;
+    if (most < -half && angle > 0) angle -= MHFU_STEER_TURN;
+    const int32_t size = most < 0 ? -most : most;
+    return angle > size ? size : angle < -size ? -size : angle;
+}
+
 /* A turn rate at clip speed 1 as it is at `speed` (the donor's ent[0xAC4]): CLIP_BLOCK.SPEED is 2
  * a frame calm, so the rate is times speed / 2. */
 INLINE uint16_t paced(uint16_t rate, float speed)
@@ -262,7 +273,9 @@ int mhfu_steer_move(void *entity, const mhfu_vec3_t *target, volatile mhfu_steer
         state->wall = MHFU_STEER_GO;
         before = start;
         state->turn_scale = 1;
-        if (spec->steer.turn == MHFU_STEER_AIM) {
+        if (spec->steer.turn == MHFU_STEER_AIM && spec->steer.win_to) {
+            spec->steer.total = aim_total(aim_of(pos, target, state->base), spec->steer.total);
+        } else if (spec->steer.turn == MHFU_STEER_AIM) {
             float total = code_turn_total(spec);
             state->turn_scale = total != 0 ? (float)aim_of(pos, target, state->base) / total : 0.0f;
         }
@@ -298,7 +311,7 @@ int mhfu_steer_move(void *entity, const mhfu_vec3_t *target, volatile mhfu_steer
         uint16_t want = bearing(target->x - pos[0], target->z - pos[2]);
         if (mode == MHFU_STEER_AWAY) want = (uint16_t)(want + MHFU_STEER_TURN / 2);
         state->base = toward(state->base, want, paced(spec->steer.rate, clip->speed));
-    } else if (mode == MHFU_STEER_FIXED && spec->steer.win_to) {
+    } else if ((mode == MHFU_STEER_FIXED || mode == MHFU_STEER_AIM) && spec->steer.win_to) {
         uint16_t low = spec->steer.win_from, high = spec->steer.win_to;
         float total = (float)spec->steer.total;
         if (high > low && spec->steer.total < MHFU_STEER_TURN && spec->steer.total > -MHFU_STEER_TURN) {

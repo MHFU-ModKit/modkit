@@ -191,9 +191,10 @@ a value, signed 16 bits, at most `STEER_TURNS` a move; `mhfu.steering`). Each AI
 own YAW (the base the clips' facing rides on) moves by the curve's change since the cursor's last
 frame, as travel does, a loop included. `turn = "aim"` scales it by the angle to the target on the
 move's first playing frame over the curve's total, so the move turns exactly that angle along the
-curve's shape. A move's `aim_out` (AI frames) makes a hand-over in place carry what is still to
-turn to the target at the switch into the successor's own YAW, linearly over its first `aim_out`
-AI frames, on top of its own steering.
+curve's shape; with a `window` it spreads that angle across it instead, at most `total` degrees, a
+`total` over 180 always to the side of its sign. A move's `aim_out` (AI frames) makes a hand-over
+in place carry what is still to turn to the target at the switch into the successor's own YAW,
+linearly over its first `aim_out` AI frames, on top of its own steering.
 
 An AI script plays own move k with `enter 16 k 0` (`mhfu.addr.OWN_MOVE_MAIN`): the enter-action
 stub enters the slot's carrier (the hub `(0,2)` for an empty slot, the game never sees main 16),
