@@ -144,8 +144,8 @@ species or version ends Follow.
 With a brain file open (`studio open brains/em75.toml`), the tab edits it: an outline of the
 routines by meaning, the script as a graph and as code linked by node, the edits in the code's
 context menu and on a node (a Pick one's weights), and Count. File > Save writes the brain file.
-Send brain puts the script on the memory stick as a mod, so the next quest runs it; Push brain
-writes it into the running game, where its monsters run it until the next quest load.
+Send brain to memory stick puts the script there as a mod, so the next quest runs it; Send brain to
+running game writes it into the game, where its monsters run it until the next quest load.
 `mhfu brain` builds and deploys the same file.
 
 ## Rating a port
@@ -160,7 +160,9 @@ judges, and the live fights (5 runs, 2 more while a metric is undecided, up to 9
 baseline. The rubric is `mhfu_port.rating`'s `rubric.toml`. Run it from the modkit root, with the
 ports and the scenarios in place. Exit 0 pass or warn, 1 a fail or a regression, 2 incomplete
 (`--partial` lets a part that is not there yet pass), 3 an error. Read a card anywhere with
-`mhfu-port scorecard show CARD`.
+`mhfu-port scorecard show CARD`. `studio port pick ports/zinogre.toml --out workspace/ratings`
+names the clips to rate by hand against the judges: played most, judged lowest and random, four
+each.
 
 ## Driving it
 

@@ -66,7 +66,7 @@ def test_metrics_of_a_synthetic_transcript() -> None:
     assert got.actions == 8  # clicks 3,4,6,7,8,9,13 and the key
     assert got.lookups == 3  # tree, shot, state
     assert got.errors == {"not_found": 2}
-    assert got.app_errors == 2
+    assert got.app_errors == 3  # two raised, and the click the app died in
     assert got.undos == 2  # Ctrl+Z, and Edit > Undo
     assert got.silent == 2  # requests 4 and 6; a change, a message or a modal is not silent
     assert got.seconds == pytest.approx(12.0)
@@ -190,15 +190,15 @@ def test_the_report_writes_the_evidence(tmp_path: Path, root: Path) -> None:
     session = tmp_path / "session"
     (session / "shots").mkdir(parents=True)
     (session / "shots" / "a.png").write_bytes(b"png")
-    lines = [entry.line() for entry in transcript()]
+    lines = [entry.line() for entry in transcript()[:-1]]  # answered to the end
     (session / "transcript.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (session / "ok.json").write_text("{}", encoding="utf-8")
     task = make_task(Success(file="{session}/ok.json", holds="doc == {}"), actions=5)
     out = tmp_path / "out"
     got = report.report(session, task, out, root=root)
-    assert got.passed and not got.within_budget  # 8 actions against a budget of 5
+    assert got.passed and not got.within_budget  # 7 actions against a budget of 5
     written = json.loads((out / "report.json").read_text(encoding="utf-8"))
-    assert written["metrics"]["actions"] == 8 and written["passed"] and not written["within_budget"]
+    assert written["metrics"]["actions"] == 7 and written["passed"] and not written["within_budget"]
     assert (out / "transcript.jsonl").is_file() and (out / "shots" / "a.png").read_bytes() == b"png"
 
 
@@ -221,6 +221,29 @@ def test_the_out_dir_guard_refuses_a_work_tree(tmp_path: Path, root: Path) -> No
     with pytest.raises(ValueError, match="git work tree"):
         report.report(session, make_task(Success(command="true")), repository / "out", root=root)
     assert not (repository / "out").exists()
+
+
+def test_an_app_that_died_fails_the_run(tmp_path: Path, root: Path) -> None:
+    """Each `ui-driver call` numbers its request 1, so only the order tells them apart."""
+    ended = [
+        sent(1.0, 1, "click", target="studio/save"),
+        answered(1.1, 1, events=OK_EVENTS),
+        sent(2.0, 1, "click", target="studio/send"),
+    ]
+    assert [request["params"] for request in report.unanswered(ended)] == [
+        {"target": "studio/send"}
+    ]
+    closed = [*ended, answered(2.1, 1, events=OK_EVENTS), sent(3.0, 1, "quit")]
+    assert report.unanswered(closed) == []
+    for entries, passed in ((ended, False), (closed, True)):
+        session = tmp_path / str(passed)
+        session.mkdir()
+        (session / "transcript.jsonl").write_text(
+            "".join(entry.line() + "\n" for entry in entries), encoding="utf-8"
+        )
+        out = tmp_path / f"out_{passed}"
+        got = report.report(session, make_task(Success(command="true")), out, root=root)
+        assert got.passed is passed and got.metrics.app_errors == (not passed)
 
 
 def test_errors_shown_by_a_wait_count_as_app_errors() -> None:

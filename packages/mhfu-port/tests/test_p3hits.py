@@ -3,8 +3,10 @@
 import struct
 from collections.abc import Callable, Mapping
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
+from mhfu.em.moveset import Walker
 from mhfu.files import Extracted
 from mhfu.memory import Image
 from mhfu.mips import Code
@@ -306,6 +308,39 @@ def test_a_wait_on_something_unknown_lasts_until_the_clip_ends():
     (step,) = plan.steps
     assert plan.complete and step.ticks == 50 and step.hits == (Hit(0, 6, 0, 60, 70),)
     assert "until the clip ends" in plan.notes[0].text
+
+
+def walks_of(code: Code, ask: Callable[[Walk], object]) -> int:
+    """How many functions `ask` has a walk of `code` interpret."""
+    walker = walk(code)
+    with patch.object(Walker, "_walk", autospec=True, side_effect=Walker._walk) as walked:
+        ask(walker)
+    return walked.call_count
+
+
+def test_the_runs_of_a_pair_walk_the_ai_frames_they_share_once():
+    def first(assembler: Asm) -> None:
+        for branch in range(10):  # ten the walk cannot decide, tried three ways each
+            assembler(asm.lbu("v0", 0x2000 + branch, "s0"))
+            assembler.branch("bne", "v0", "zero", f"past{branch}")
+            assembler.label(f"past{branch}")
+        play(assembler, 61)
+
+    def second(assembler: Asm) -> None:
+        assembler(asm.addu("a0", "s0", "zero"))
+        assembler.call(p3motion.VEL_ACC)  # it moves: no AI frame is like the one before
+        wait_for_the_clip(assembler)
+
+    one = walks_of(species(second, first), lambda walker: walker.settle(pair()))
+    # thirty runs more: a first AI frame for each branch taken, the frames after it shared
+    assert walks_of(species(second, first), lambda walker: walker.plan(pair())) < 10 * one
+
+
+def test_a_walk_runs_a_pair_once():
+    walker = walk(species(wait_for_the_clip, sides), SIDES)
+    arms = walker.arms(pair())
+    with patch.object(Walk, "_run", side_effect=AssertionError("run again")):
+        assert walker.arms(pair()) == walker.again().arms(pair()) == arms
 
 
 def test_a_clip_the_donor_lacks_ends_the_walk():

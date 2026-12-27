@@ -22,7 +22,7 @@ from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.workspace import Job
 
 MOVE = {"op": "move", "sub": 0, "group": 0, "vertices": [0, 1, 2], "by": [0, 40, 0]}
-CLIMB = {"op": "collision", "group": None, "chunk": 0, "tri": 0, "flags": {"material": 9}}
+CLIMB = {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"climb": True}}
 
 
 def loaded(game: Extracted, atlas: Atlas, stage: int = 139) -> MapWorkspace:
@@ -55,6 +55,19 @@ def test_blockers(game: Extracted, atlas: Atlas, monkeypatch: pytest.MonkeyPatch
     assert studio.send_blocker() == "busy: x"
     with pytest.raises(ValueError, match="no edits"):
         loaded(game, atlas).send()
+
+
+@pytest.mark.parametrize("stage", [98, 139])
+def test_a_climb_is_in_the_game_once_sent(game: Extracted, stage: int) -> None:
+    """No area load to wait for, so nothing to hold: the village takes it too."""
+    workspace = loaded(game, Atlas(game, [(139,), (98,)]), stage)
+    assert workspace.session is not None
+    workspace.perform("climb", workspace.session.set_climbable, [(0, 1)], True, 10)
+    job = workspace.send()
+    assert "--hold" not in job.argv and workspace.next_steps()[-1].text == "Send to game"
+    workspace.ended(job, True)
+    assert workspace.next_steps()[-1].done
+    assert workspace.message.endswith("is in the game: changed 1 wall triangle: climbable")
 
 
 def test_job_round_trips(
@@ -90,14 +103,14 @@ def test_job_follows_the_section(game: Extracted, doc_dir: Path) -> None:
     )
     workspace.session.ops += [MOVE, CLIMB]
     argv = workspace.push_job().argv
-    assert argv[argv.index("--catch") + 1] == "120" and argv[-2:] == ("--hold", "120")
+    assert argv[argv.index("--catch") + 1] == "120"
     workspace.catch = 30
     mesh = workspace.push_job(("mesh",))
-    assert mesh.title == "send Snowy base camp's mesh to the game" and "--hold" not in mesh.argv
+    assert mesh.title == "send Snowy base camp's mesh to the game"
     assert mesh.argv[mesh.argv.index("--catch") + 1] == "30" and "--mesh" in mesh.argv
     workspace.doc.save(doc_dir)
     argv = workspace.push_job(("collision",)).argv
-    assert argv[argv.index("--base") + 1] == str(doc_dir) and argv[-2:] == ("--hold", "30")
+    assert argv[argv.index("--base") + 1] == str(doc_dir)
     back = workspace.push_job(restore=True)
     assert back.title == "restore Snowy base camp in the game" and back.argv[-1] == "--restore"
     assert back.stdin == b"" and "--ops" not in back.argv

@@ -10,13 +10,15 @@ one and every changed cell list go anywhere in RAM, and one grid word per cell l
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import numpy as np
+from mhfu import addresses
 from mhfu.findings import Finding, Level
+from mhfu.stage import CLIMB_CLASS, CLIMB_MAX_UP, climb_ids
 from mhp_formats import Vec3
 from mhp_formats.fu.stage import Collision, Hits, Tri, TriFlags, cells_for_tri
 
@@ -26,6 +28,7 @@ from mhfu_map_edit.mesh import select, transform_matrix
 from mhfu_map_edit.obj import read_obj
 
 __all__ = [
+    "CLIMB_MATERIALS",
     "FLOOR",
     "Plan",
     "Ref",
@@ -37,6 +40,10 @@ __all__ = [
 
 LIST_CAP = 124
 """The longest cell list retail ships; whether the engine minds a longer one is unknown."""
+CLIMB_MATERIALS = (9, 10)
+"""What the shipped climbable walls wear, rock and vines: how they sound, not what climbs."""
+SURFACES = addresses.STAGE_PARAMS.WALL_CLASSES.count or 0
+"""Surface ids that have a wall class."""
 FLOOR = 1
 """The chunk an added triangle goes to when it faces up (|n.y| > 0.5); walls go to 0."""
 
@@ -61,6 +68,10 @@ class Plan:
     cells: dict[int, dict[int, list[Ref]]] = field(default_factory=dict)
     log: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
+    shipped_classes: tuple[int, ...] = ()
+    """The stage overlay's wall class per surface id."""
+    wall_classes: dict[int, int] = field(default_factory=dict)
+    """Surface id -> the wall class the overlay has to hold for the plan's climbable walls."""
 
     @property
     def chunks(self) -> list[Hits]:
@@ -69,6 +80,14 @@ class Plan:
     @property
     def empty(self) -> bool:
         return not (self.moved or self.added or any(self.cells.values()))
+
+    @property
+    def climb_ids(self) -> tuple[int, ...]:
+        """The surface ids that climb once the plan is in."""
+        shipped = self.shipped_classes or (0,) * SURFACES
+        return climb_ids(
+            self.wall_classes.get(surface, word) for surface, word in enumerate(shipped)
+        )
 
     def collision(self) -> Collision:
         """The edited collision as a file: added triangles appended, deleted ones unlisted."""
@@ -125,7 +144,8 @@ def box_tris(
 
 
 def flags_of(operation: stage_ops.EditOperation, base: TriFlags | None = None) -> TriFlags:
-    """An op's `flags` over `base`: the fields it names change, the others stay."""
+    """An op's `flags` over `base`: the fields it names change, the others stay. `climb` takes
+    the stage to resolve (`_Planner.flags`)."""
     flag_values = operation.get("flags", {})
     if isinstance(flag_values, int):
         return TriFlags.from_word(flag_values)
@@ -184,7 +204,11 @@ def _bbox(points: Any) -> tuple[list[float], list[float]] | None:
 class _Planner:
     def __init__(self, stage: StageFile, base_dir: Path, pad: float) -> None:
         self.stage, self.base_dir, self.pad = stage, base_dir, pad
-        self.out = Plan(stage.number, stage.stage.collision or Collision())
+        self.out = Plan(
+            stage.number,
+            stage.stage.collision or Collision(),
+            shipped_classes=stage.wall_classes,
+        )
         self.chunks = self.out.chunks
         self.shipped = [len(chunk.tris) for chunk in self.chunks]
         self.live: dict[tuple[int, int], Tri] = {
@@ -253,6 +277,47 @@ class _Planner:
 
     def log(self, line: str) -> None:
         self.out.log.append(f"{stage_ops.place(self.stage.label, self.operation_index)}: {line}")
+
+    # flags
+
+    def flags(self, operation: stage_ops.EditOperation, base: TriFlags | None = None) -> TriFlags:
+        """`flags_of` with `climb` made the surface id that climbs (true) or 0 (false)."""
+        flags = flags_of(operation, base)
+        named = operation.get("flags")
+        climb = named.get("climb") if isinstance(named, Mapping) else None
+        if climb:
+            return replace(flags, surface_id=self.climb_surface())
+        if climb is not None and flags.surface_id in self.out.climb_ids:
+            return replace(flags, surface_id=0)
+        return flags
+
+    def climb_surface(self) -> int:
+        """The surface id a climbable wall gets: one that climbs already, else the first no
+        near-vertical triangle of the file wears, whose wall class the plan then sets."""
+        if self.out.climb_ids:
+            return self.out.climb_ids[0]
+        worn = {
+            tri.flags.surface_id
+            for chunk in self.chunks
+            for tri in chunk.tris
+            if abs(tri.normal[1]) < CLIMB_MAX_UP
+        }
+        shipped = self.out.shipped_classes or (0,) * SURFACES
+        for surface, word in enumerate(shipped):
+            if surface and not word and surface not in worn:
+                self.out.wall_classes[surface] = CLIMB_CLASS
+                return surface
+        raise ValueError(f"{self.stage.label} has no surface id left for a climbable wall")
+
+    def only_sounds_climbable(self, operation: stage_ops.EditOperation, tri: Tri) -> bool:
+        """The op gives a wall a climbing material and nothing that lets the hunter climb it."""
+        named = operation.get("flags")
+        return (
+            isinstance(named, Mapping)
+            and named.get("material") in CLIMB_MATERIALS
+            and abs(tri.normal[1]) < CLIMB_MAX_UP
+            and tri.flags.surface_id not in self.out.climb_ids
+        )
 
     # cell bookkeeping
 
@@ -372,7 +437,7 @@ class _Planner:
     def add_box(
         self, operation: stage_ops.EditOperation, low: Sequence[float], high: Sequence[float]
     ) -> None:
-        for tri in box_tris(low, high, flags_of(operation), operation.get("inflate", 0.0)):
+        for tri in box_tris(low, high, self.flags(operation), operation.get("inflate", 0.0)):
             self.add(self.sort(operation, tri), tri)
         size = " x ".join(f"{high[axis] - low[axis]:.0f}" for axis in range(3))
         self.log(f"collision box {size}")
@@ -385,11 +450,13 @@ class _Planner:
             box = operation["solid_box"]
             self.add_box(operation, box[:3], box[3:])
             added_count += 12
+        mute = False
         for corners in operation.get("add", []):
-            tri = self._tri(corners, flags_of(operation))
+            tri = self._tri(corners, self.flags(operation))
             if tri is not None:
                 self.add(self.sort(operation, tri), tri)
                 added_count += 1
+                mute = mute or self.only_sounds_climbable(operation, tri)
         chunk_index = operation.get("chunk", FLOOR)
         for triangle in ([operation["tri"]] if "tri" in operation else []) + list(
             operation.get("tris", [])
@@ -402,13 +469,20 @@ class _Planner:
                 deleted_count += 1
                 continue
             old = self.live[(chunk_index, triangle)]
-            tri = self._tri(
-                operation.get("verts") or (old.first_vertex, old.second_vertex, old.third_vertex),
-                flags_of(operation, old.flags),
-            )
+            flags = self.flags(operation, old.flags)
+            corners = operation.get("verts")
+            # its own plane: a derived one rounds differently, which would count as a move
+            tri = self._tri(corners, flags) if corners else replace(old, flags=flags)
             if tri is not None:
                 self.set(chunk_index, triangle, tri)
                 set_count += 1
+                mute = mute or self.only_sounds_climbable(operation, tri)
+        if mute:
+            self.say(
+                "warning",
+                "climb-material",
+                "material 9 or 10 is only how a wall sounds: mark it climbable to have it climbed",
+            )
         self.log(f"collision {set_count} set, {deleted_count} deleted, {added_count} added")
 
     def _tri(self, corners: Any, flags: TriFlags) -> Tri | None:
@@ -494,7 +568,7 @@ class _Planner:
             return
         count = 0
         for triangle in corners:
-            tri = self._tri(triangle, flags_of(operation))
+            tri = self._tri(triangle, self.flags(operation))
             if tri is not None:
                 self.add(self.sort(operation, tri), tri)
                 count += 1
@@ -542,4 +616,5 @@ def serialise(plan: Plan) -> dict[str, Any]:
             }
             for chunk_index, cells in plan.cells.items()
         },
+        "wall_classes": {str(surface): word for surface, word in plan.wall_classes.items()},
     }

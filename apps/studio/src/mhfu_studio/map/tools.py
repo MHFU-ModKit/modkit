@@ -111,8 +111,8 @@ GROUPS = (
             ),
             Tool(
                 COLLISION, "Collision", "4", "ph.wall",
-                "Shows the invisible collision the hunter stands on and bumps into, and a click"
-                " picks its triangles instead of the mesh.",
+                "Shows the invisible collision the hunter stands on, bumps into and climbs. A"
+                " click picks its triangles, to make a wall climbable or to move it.",
             ),
         ),
     ),
@@ -133,8 +133,9 @@ GROUPS = (
             ),
             Tool(
                 LAYER, "Show collision", "C", "ph.eye",
-                "Draws the invisible floors and walls over the mesh, coloured by what they do."
-                " Picking Collision turns it on, and picking something else puts it back.",
+                "Draws the invisible floors and walls over the mesh, coloured by what they do; the"
+                " view names the colours. Picking Collision turns it on, and picking something"
+                " else puts it back.",
             ),
         ),
         toggles=True,

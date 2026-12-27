@@ -42,7 +42,8 @@ def test_shows(panel: CollisionPanel, workspace: MapWorkspace) -> None:
         panel.classes["climb"].text() == "climbable  (1)"
         and not panel.classes["climb"].icon().isNull()
     )
-    assert panel.climb_text.text() == "1 climbable triangle" and panel.surface.isHidden()
+    assert panel.climb_text.text() == "1 climbable triangle"
+    assert panel.surface.text() == "Surface table: 0x00 0x20 0x00"
     more = panel.findChild(kit.More)
     assert more is not None and all(
         more.isAncestorOf(widget) for widget in (panel.chunk_box, *panel.flags)
@@ -85,10 +86,15 @@ def test_one_triangle(panel: CollisionPanel, workspace: MapWorkspace) -> None:
         and panel.what.text() == "1 collision triangle: wall"
     )
     assert panel.verts[0].value() == pytest.approx([1500.0, 0.0, 300.0])
-    click_button(panel, "Climbable")
+    assert panel.surface_edit.fit.text() == "Steep and tall enough to climb: 90 degrees"
+    click_button(panel, "Climbable: vines")
     assert (0, 1) in workspace.scene.climbable() and panel.flags[1].value() == 10
+    wall = workspace.col_sel.tris
+    assert len(wall) > 1 and set(wall) <= set(workspace.scene.climbable())
     click_button(panel, "Not climbable")
-    assert (0, 1) not in workspace.scene.climbable()
+    assert not set(wall) & set(workspace.scene.climbable())
+    pick(workspace, (0, 1))
+    panel.sync()
     panel.verts[1].boxes[1].setValue(900.0)
     click_button(panel, "Apply corners")
     assert workspace.scene.chunk(0).verts[1][1][1] == pytest.approx(900.0)
@@ -104,11 +110,12 @@ def test_flags_on_many(panel: CollisionPanel, workspace: MapWorkspace) -> None:
     pick(workspace, (1, 0), (1, 1))
     panel.sync()
     assert panel.one.isHidden() and "2 triangles; materials [3]" in panel.info.text()
-    assert "too flat to climb" in panel.surface_edit.warn.text()
+    assert "too flat to climb: 0 degrees, a wall needs 70" in panel.surface_edit.warn.text()
+    assert panel.surface_edit.fit.isHidden()
     panel.flags[1].setValue(7)
     click_button(panel, "Apply flags")
     assert workspace.scene.chunk(1).material[0] == 7 and workspace.scene.chunk(1).material[1] == 7
-    click_button(panel, "Rock wall")
+    click_button(panel, "Climbable: rock")
     assert "too flat to climb" in workspace.message
 
 

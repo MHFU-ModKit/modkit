@@ -1,7 +1,7 @@
 schema = 1
 name = "push_brain"
 app = "studio"
-goal = "In the open brain file of the Tigrex (em75), change the weights of one 'Pick one' (random) block in the script, save the brain file, and make sure Push brain is available."
+goal = "In the open brain file of the Tigrex (em75), change the weights of one 'Pick one' (random) block in the script, save the brain file, and make sure it can be sent to the running game."
 needs = ["mhfu_data"]
 transient = ["studio/monster/Brain/crumb.*", "studio/monster/Brain/weight.*"]
 budget = { actions = 40, minutes = 20 }

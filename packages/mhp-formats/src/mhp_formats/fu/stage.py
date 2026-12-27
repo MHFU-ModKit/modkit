@@ -121,7 +121,7 @@ class TriFlags:
     surface_id: int = 0
     """Index into the stage overlay's surface-property table (`SURFACE_BITS`)."""
     material: int = 0
-    """Footstep/effect class; 9 or 10 on a near-vertical triangle is a climbable wall."""
+    """Footstep/effect class; the shipped climbable walls wear 9 (rock) or 10 (vines)."""
     exclude: int = 0
     """Query mask: a query sharing a bit skips the triangle."""
 

@@ -14,6 +14,7 @@ import dataclasses
 import json
 import time
 from collections.abc import Callable, Hashable, Sequence
+from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,8 +41,8 @@ from mhfu_map_edit.edit import (
     count,
     describe_op,
 )
-from mhfu_map_edit.live import CLIMB, HOLDING, QUEST_CATCH
-from mhfu_map_edit.scene import Key, MapScene, SceneError, group_name, open_stage
+from mhfu_map_edit.live import QUEST_CATCH
+from mhfu_map_edit.scene import CLASS_NAMES, WALL, Key, MapScene, SceneError, group_name, open_stage
 
 from mhfu_studio.shell import places
 from mhfu_studio.shell.camera import Bounds
@@ -61,6 +62,7 @@ from mhfu_studio.shell.workspace import (
     ToolGroup,
     Workspace,
     register,
+    save_step,
 )
 
 from .adding import AddForm
@@ -99,18 +101,19 @@ NOUNS = {
     FACE: "a triangle",
     COLLISION: "a collision triangle",
 }
+#: the legend's line height and its distance from the view's corner, in points
+LEGEND_ROW, LEGEND_PAD = 17.0, 12.0
 TOOLS = {tool.id: tool for group in GROUPS for tool in group.tools}
 TRANSFORMS = (MOVE, ROTATE, SCALE)
 
 
-def climbs(ops: Sequence[EditOperation]) -> bool:
-    """A collision op setting a climbable material: read at area load, so the push holds."""
-    for operation in ops:
-        flags = operation.get("flags")
-        if operation.get("op") == "collision" and isinstance(flags, dict):
-            if flags.get("material") in CLIMB:
-                return True
-    return False
+@dataclass(frozen=True)
+class Sending:
+    """A send under way: `mark` is the (stage, revision) it carries, `what` its edits in words."""
+
+    job: Job
+    mark: tuple[int, int]
+    what: str
 
 
 class MapWorkspace(Workspace):
@@ -150,8 +153,8 @@ class MapWorkspace(Workspace):
         self.add = AddForm(self)
         #: a dock to bring forward, for the window (`take_focus`)
         self._focus: str | None = None
-        #: (stage, revision) of the send under way, and of the last one that went through
-        self._sending: tuple[Job, int, int] | None = None
+        self._sending: Sending | None = None
+        #: the `Sending.mark` last written into the game
         self._sent: tuple[int, int] | None = None
         #: the op a finding showed, and the control its panel lands on (`land`)
         self.shown_op: int | None = None
@@ -285,11 +288,19 @@ class MapWorkspace(Workspace):
             return ()
         edits = bool(sess.ops)
         picked = edits or not self.selection.empty or not self.col_sel.empty
-        sent = self._sent == (scene.stage, sess.revision)
+        mark = (scene.stage, sess.revision)
+        kind = self.tools.kind
+        if edits:  # whatever the edit was
+            change = Step("Change it", True)
+        elif kind == COLLISION:
+            change = Step("Make it climbable or move it")
+        else:
+            change = Step("Move it", key=TOOLS[MOVE].key)
         return (
-            Step("Pick an object", picked),
-            Step("Move it", edits, TOOLS[MOVE].key),
-            Step("Send to game", sent, SEND_KEY),
+            Step(f"Pick {NOUNS[kind]}", picked),
+            change,
+            save_step(edits, self.doc.dirty or self.doc.stage(scene.stage) is None),
+            Step(self.send_label, self._sent == mark, SEND_KEY),
         )
 
     def docks(self) -> Sequence[Dock]:
@@ -391,22 +402,30 @@ class MapWorkspace(Workspace):
             return plain(self.data_error) or "Click an area in Areas to load it"
         if tools.tool == POINT:
             return "Click the ground to set a named point \u00b7 drag turns the view"
-        sel = self.col_sel if tools.kind == COLLISION else self.selection
+        col = tools.kind == COLLISION
+        sel = self.col_sel if col else self.selection
         if sel.empty:
             if tools.tool == SELECT:
+                then = ", then make it climbable or move it" if col else ""
                 return (
-                    f"Click {NOUNS[tools.kind]} to select it \u00b7 shift-click adds \u00b7 drag"
-                    " draws a box \u00b7 Alt-drag turns the view \u00b7 right-drag pans"
+                    f"Click {NOUNS[tools.kind]} to select it{then} \u00b7 shift-click adds"
+                    " \u00b7 drag draws a box \u00b7 Alt-drag turns the view \u00b7 right-drag pans"
                 )
             return (
                 f"Click {NOUNS[tools.kind]} to {VERBS[tools.tool]} it \u00b7 drag turns the view"
                 " \u00b7 right-drag pans"
             )
-        acts = [f"drag a handle to {VERBS[tools.tool]} it"] if tools.gizmo_visible else []
+        plain_walls = col and any(
+            scene.chunk(chunk_index).klass[tri_index] == WALL
+            for chunk_index, tri_index in self.col_sel.tris
+        )
+        acts = ["make it climbable in Selection"] if plain_walls else []
+        acts += [f"drag a handle to {VERBS[tools.tool]} it"] if tools.gizmo_visible else []
         acts += [f"{TOOLS[x].key} {TOOLS[x].label.lower()}" for x in TRANSFORMS if x != tools.tool]
         acts += [
             f"{keys(shortcut.keys[:1])} {verb}"
             for shortcut, verb in ((REMOVE, "remove"), (FRAME, "frame"))
+            if not (col and shortcut is REMOVE)
         ]
         acts.append(f"{keys(CLEAR.keys)} deselect")
         return f"{self.selected()}: " + " \u00b7 ".join(acts)
@@ -438,7 +457,20 @@ class MapWorkspace(Workspace):
     def paint(self, overlay: Overlay) -> None:
         self._labels(overlay)
         self._points(overlay)
+        self._legend(overlay)
         self.tools.paint(overlay)
+
+    def _legend(self, overlay: Overlay) -> None:
+        """What the collision's colours mean, bottom left, while the view draws it."""
+        viewport = self._viewport
+        if viewport is None or viewport.collision is None or not viewport.show_collision:
+            return
+        rows = viewport.collision.key()
+        top = overlay.size[1] - LEGEND_ROW * len(rows) - LEGEND_PAD
+        for index, (kind, color) in enumerate(rows):
+            y = top + LEGEND_ROW * index
+            overlay.rect((LEGEND_PAD, y + 2.0), (LEGEND_PAD + 11.0, y + 13.0), fill=color)
+            overlay.text((LEGEND_PAD + 18.0, y), CLASS_NAMES[kind])
 
     def _points(self, overlay: Overlay) -> None:
         """The area's named points: a ring on the ground and the name above it."""
@@ -530,17 +562,16 @@ class MapWorkspace(Workspace):
         job = self.push_job()
         scene, sess = self.scene, self.session
         if scene is not None and sess is not None:
-            self._sending = (job, scene.stage, sess.revision)
+            what = describe_op(sess.ops[0]) if len(sess.ops) == 1 else count(len(sess.ops), "edit")
+            self._sending = Sending(job, (scene.stage, sess.revision), what)
         return job
 
     def ended(self, job: Job, ok: bool) -> None:
         sending, self._sending = self._sending, None
-        if ok and sending is not None and sending[0] is job:
-            self._sent = sending[1:]
-
-    def heard(self, job: Job, line: str) -> None:
-        if line.startswith(HOLDING):
-            self.message = f"{job.title}: edit applied, {line}"
+        if not ok or sending is None or sending.job is not job:
+            return
+        self._sent = sending.mark
+        self.message = f"{stage_name(sending.mark[0])} is in the game: {sending.what}"
 
     def push_blocker(self, *, restore: bool = False) -> str | None:
         """Why the loaded section cannot be sent (restored) now; None when it can."""
@@ -579,8 +610,6 @@ class MapWorkspace(Workspace):
         argv += ["--ops", "-", "--catch", catch, *(f"--{half}" for half in halves)]
         if sess.base_dir is not None:
             argv += ["--base", str(sess.base_dir)]
-        if (not halves or "collision" in halves) and climbs(sess.ops):
-            argv += ["--hold", catch]
         what = f"{label}'s {' and '.join(halves)}" if halves else label
         return Job(f"send {what} to the game", tuple(argv), json.dumps(sess.ops).encode())
 

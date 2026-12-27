@@ -90,8 +90,8 @@ class Job:
     stdin: bytes = b""
 
 
-#: Send to game's key, as Qt names it
-SEND_KEY = "Ctrl+Return"
+#: Send to game's and Save's keys, as Qt names them
+SEND_KEY, SAVE_KEY = "Ctrl+Return", "Ctrl+S"
 
 
 @dataclass(frozen=True)
@@ -131,6 +131,11 @@ class Step:
     key: str = ""
 
 
+def save_step(changed: bool, dirty: bool) -> Step:
+    """Save as a step: done once there is a change and the file has it."""
+    return Step("Save", changed and not dirty, SAVE_KEY)
+
+
 @dataclass(frozen=True)
 class Warmup:
     """What `open` would do slowly, run off the GUI thread first: no GL, no change to the
@@ -164,6 +169,8 @@ class Workspace(Protocol):
     filters: Sequence[str] = ("All files", "*")
     #: the title bar's send button, saying what this workspace sends
     send_label: str = "Send to game"
+    #: that button's tip while it can run: where the edits go
+    send_tip: str = "Sends this workspace's edits into the running game"
     #: how often `message` was set: the studio shows each one, a repeat too
     said: int = 0
     #: where its background work runs; a `Studio` hands every workspace its own
@@ -244,10 +251,8 @@ class Workspace(Protocol):
         return None
 
     def ended(self, job: Job, ok: bool) -> None:
-        """A job this workspace started has ended; `ok` when it exited 0 unstopped."""
-
-    def heard(self, job: Job, line: str) -> None:
-        """One output line of a job this workspace started, while it runs."""
+        """A job this workspace started has ended; `ok` when it exited 0 unstopped. A `message`
+        set here replaces the studio's "title: done"."""
 
     # ---- the start page ----------------------------------------------------------------- #
     def shown(self) -> Hashable | None:
@@ -271,6 +276,10 @@ class Workspace(Protocol):
     def next_steps(self) -> Sequence[Step]:
         """The task on screen in steps, each ticked once the workspace's state shows it done."""
         return ()
+
+    def steps_on(self, tab: str) -> bool:
+        """Whether `next_steps` are about centre tab `tab`; the 3D view always shows them."""
+        return False
 
     # ---- the Qt shell ------------------------------------------------------------------- #
     def docks(self) -> Sequence[Dock]:

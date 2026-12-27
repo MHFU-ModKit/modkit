@@ -20,12 +20,13 @@ from typing import Any
 
 import numpy as np
 from mhfu.findings import Finding
+from mhfu.stage import flat_walls
 
 from mhfu_map_edit import collision, mesh, textures
 from mhfu_map_edit import ops as stage_ops
 from mhfu_map_edit.scene import (
     CLASS_NAMES,
-    CLIMB_MATERIALS,
+    CLIMB_SLOPE,
     Array,
     Key,
     MapScene,
@@ -462,16 +463,18 @@ def _xyz(vec: Sequence[float], digits: int = 0) -> str:
     return ", ".join(f"{round(float(x), digits):g}" for x in vec)
 
 
+def _flag_values(flags: Mapping[str, int]) -> dict[str, int]:
+    """Flags as an op holds them: plain numbers, `climb` true or false."""
+    return {name: bool(value) if name == "climb" else int(value) for name, value in flags.items()}
+
+
 def _flags_text(operation: Mapping[str, Any]) -> str:
     """The flags an op sets, climbing named."""
     flag_values = operation.get("flags") or {}
     if not isinstance(flag_values, Mapping) or not flag_values:
         return ""
-    if set(flag_values) == {"material"}:
-        if flag_values["material"] in CLIMB_MATERIALS:
-            return ": climbable"
-        if flag_values["material"] == 0:
-            return ": not climbable"
+    if "climb" in flag_values:
+        return ": climbable" if flag_values["climb"] else ": not climbable"
     return ": " + ", ".join(f"{name} {value}" for name, value in flag_values.items())
 
 
@@ -856,7 +859,7 @@ class EditSession:
         else:
             operation["tris"] = tri_indices
         if flags:
-            operation["flags"] = {name: int(value) for name, value in flags.items()}
+            operation["flags"] = _flag_values(flags)
         if verts is not None:
             operation["verts"] = [[round(float(x), 2) for x in value] for value in verts]
         if "flags" not in operation and "verts" not in operation:
@@ -898,7 +901,7 @@ class EditSession:
             "add": triangle_verts,
         }
         if flags:
-            operation["flags"] = {name: int(corner) for name, corner in flags.items()}
+            operation["flags"] = _flag_values(flags)
         return self.push([operation])
 
     def collision_box(
@@ -918,7 +921,7 @@ class EditSession:
             "solid_box": box,
         }
         if flags:
-            operation["flags"] = {name: int(bound) for name, bound in flags.items()}
+            operation["flags"] = _flag_values(flags)
         if inflate:
             operation["inflate"] = float(inflate)
         return self.push([operation])
@@ -926,8 +929,8 @@ class EditSession:
     def set_climbable(
         self, tris: Iterable[Pair], enabled: bool = True, material: int = 10
     ) -> list[EditOperation]:
-        """Material 9 or 10 makes a near-vertical triangle climbable; on a flat one it is just
-        bulk material."""
+        """Lets the hunter climb the triangles, or no longer; `material` is what climbing them
+        sounds like (`collision.CLIMB_MATERIALS`)."""
         ops: list[EditOperation] = []
         for chunk_index, tri_indices in sorted(by_chunk(tris).items()):
             operation: EditOperation = {"op": "collision", "group": None, "chunk": chunk_index}
@@ -935,11 +938,25 @@ class EditSession:
                 operation["tris"] = tri_indices
             else:
                 operation["tri"] = tri_indices[0]
-            operation["flags"] = {"material": int(material) if enabled else 0}
+            operation["flags"] = {"climb": enabled, "material": int(material) if enabled else 0}
             ops.append(operation)
         if not ops:
             raise EditError("no collision triangle selected")
         return self.push(ops)
+
+    def whole_walls(self, tris: Iterable[Pair]) -> list[Pair]:
+        """`tris` and the rest of each flat wall they are part of: the hunter takes hold at a
+        wall's foot, so an upper half alone is not climbed."""
+        out = list(dict.fromkeys(tris))
+        for chunk_index, picked in by_chunk(out).items():
+            chunk = self.scene.chunk(chunk_index)
+            alive = np.nonzero(chunk.alive)[0].tolist()
+            upright = [index for index in alive if chunk.vertical(index)]
+            for wall in flat_walls([chunk.triangle(index) for index in upright]):
+                members = [upright[position] for position in wall]
+                if set(members) & set(picked):
+                    out += [(chunk_index, member) for member in members if member not in picked]
+        return out
 
     def climb_warnings(self, tris: Iterable[Pair]) -> list[str]:
         """Why a climbable patch would fail: flat, short, mixed materials."""
@@ -947,7 +964,10 @@ class EditSession:
         for chunk_index, tri_index in tris:
             chunk = self.scene.chunk(chunk_index)
             if not chunk.vertical(tri_index):
-                out.append(f"{triangle_name(chunk_index, tri_index)} is too flat to climb")
+                out.append(
+                    f"{triangle_name(chunk_index, tri_index)} is too flat to climb:"
+                    f" {chunk.slope(tri_index):.0f} degrees, a wall needs {CLIMB_SLOPE:.0f}"
+                )
             height = float(chunk.verts[tri_index][:, 1].max() - chunk.verts[tri_index][:, 1].min())
             if height < SHORT_WALL:
                 out.append(

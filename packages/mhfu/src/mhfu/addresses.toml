@@ -723,6 +723,7 @@ STAGE = { offset = 0x288, type = "u16", doc = "the stage on screen; also names t
 
 [struct.STAGE_PARAMS]
 doc = "parameter object of a stage overlay, returned by a constant getter in its code"
+size = 0x44
 [struct.STAGE_PARAMS.fields]
 SURFACES = { offset = 0x0C, type = "ptr", doc = "u32 surface-property masks, indexed by a collision triangle's surface id (0..7)" }
 SPHERES = { offset = 0x10, type = "ptr", doc = "STAGE_SPHERE records, SPHERE_COUNT of them" }
@@ -735,7 +736,7 @@ EXIT_COUNT = { offset = 0x3D, type = "u8", doc = "number of EXITS records" }
 SPHERE_COUNT = { offset = 0x3E, type = "u8", doc = "number of SPHERES records" }
 OBJECT_A_COUNT = { offset = 0x3F, type = "u8", doc = "number of OBJECTS_A records" }
 OBJECT_B_COUNT = { offset = 0x40, type = "u8", doc = "number of OBJECTS_B records" }
-WALL_CLASSES = { offset = 0x00, type = "u32[3]", doc = "wall class per surface id: the wall resolver reads byte 0 of P + 4 * surface id; bit 2 is the wall a Tigrex sticks to" }
+WALL_CLASSES = { offset = 0x00, type = "u32[3]", doc = "wall class per surface id: the wall resolver reads byte 0 of P + 4 * surface id on every query; bit 1 is a wall the hunter climbs, bit 2 the one a Tigrex sticks to" }
 
 [struct.STAGE_EXIT]
 doc = "one area transition of a stage: a trigger cylinder here and a landing point in the target stage"

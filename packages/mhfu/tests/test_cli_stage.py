@@ -7,8 +7,14 @@ import pytest
 from mhfu import addresses, files, stage
 from mhfu.cli import main
 from mhfu.overlay import TEXT, Overlay
-from mhfu.testing import LOAD, bare_overlay, overlay_image, run_command, write_game
-from modkit_testing import mips as asm
+from mhfu.testing import (
+    bare_overlay,
+    overlay_image,
+    run_command,
+    stage_exit,
+    stage_overlay,
+    write_game,
+)
 from ppsspp_debug.testing import ThreadedFake
 
 HEAP = addresses.USER_RAM + 0x10_0000
@@ -118,32 +124,13 @@ MAP_ROW_BASES = {11: (98, 99, 95), 12: (139, 140)}
 
 
 def stage_with_exits(number: int, targets: tuple[tuple[int, int], ...]) -> Overlay:
-    """A stage overlay whose parameter object has an exit per (target, flag) and a surface table
-    of masks 1 and 0x80."""
-    text_size, data_start = 0x20, LOAD + TEXT + 0x20
-    params = data_start + 0x40
-    text = struct.pack(
-        "<8I",
-        asm.lui("v0", asm.hi(params)),
-        asm.RET,
-        asm.addiu("v0", "v0", asm.lo(params)),
-        *[0] * 5,
-    )
-    assert len(text) == text_size
-    data = bytearray(0x200)
-    fields = addresses.STAGE_PARAMS
-    struct.pack_into("<I", data, 0x40 + fields.SURFACES, data_start + 0x1E0)
-    struct.pack_into("<I", data, 0x40 + fields.SPHERES, data_start + 0x180)
-    struct.pack_into("<10H", data, 0x40 + fields.SLOTS, 1, 2, 3, *[stage.NO_SLOT] * 7)
-    struct.pack_into("<I", data, 0x40 + fields.EXITS, data_start + 0x100)
-    data[0x40 + fields.EXIT_COUNT] = len(targets)
+    """A stage overlay with an exit per (target, flag)."""
+    exits = []
     for index, (target, flag) in enumerate(targets):
-        record = struct.pack(
-            "<HH3f2f12x3fH2x", target, flag, 100, 0, 200, 500, 1000, 7, 8, 9, 0x4000 * (index + 1)
-        )
-        data[0x100 + index * len(record) : 0x100 + (index + 1) * len(record)] = record
-    data[0x1E0:0x1E8] = struct.pack("<2I", 0x1, 0x80)
-    return overlay_image(f"stage{number:03d}.ovl", text, bytes(data), bss=0x40)
+        yaw = 0x4000 * (index + 1)
+        exits.append(stage_exit(target, (100, 0, 200), 500, 1000, (7, 8, 9), yaw))
+        exits[-1].flag = flag
+    return stage_overlay(f"stage{number:03d}.ovl", exits=exits)
 
 
 def map_table_overlay() -> Overlay:
