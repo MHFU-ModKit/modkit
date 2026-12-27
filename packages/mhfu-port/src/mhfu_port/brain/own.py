@@ -37,11 +37,12 @@ import copy
 import dataclasses
 import statistics
 from collections.abc import Callable, Collection, Iterable, Sequence
+from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
 from mhfu import hitbox, hitzone
-from mhfu.files import em_overlay
+from mhfu.files import Extracted, em_overlay
 from mhfu.findings import Finding, Level
 from mhfu.steering import Lunge
 from mhfu_ai_script.check import finding_at
@@ -83,7 +84,8 @@ __all__ = [
 
 Pair = tuple[int, int]
 Floats = NDArray[np.float64]
-Prim = tuple[Floats, Floats, float]
+Point = tuple[float, float, float]
+Prim = tuple[Point, Point, float]
 """A sphere or capsule in bind space: its two ends and its radius."""
 
 FLOOR = 0.25
@@ -181,7 +183,7 @@ class Matcher:
         best = overlap(prims, self._host[host])
         return Match(record, host if best >= FLOOR else None, best, False, host)
 
-    def _donor_prims(self, record: int) -> list[Prim]:
+    def _donor_prims(self, record: int) -> tuple[Prim, ...]:
         out = []
         for volume in self.hits.volumes(record):
             if volume.bone in hitzone.MARKER_BONES or volume.radius <= 0:
@@ -189,19 +191,19 @@ class Matcher:
             joint = self.binding.joint_of.get(volume.bone)
             if joint is None:
                 continue
-            start = self.bind[joint] + np.asarray(volume.offset)
+            start = self._at(joint, volume.offset)
             end = start
             if volume.shape == "capsule":
-                end = self.bind[joint] + np.asarray(volume.far)
+                end = self._at(joint, volume.far)
             elif (
                 volume.shape == "capsule2"
                 and (second_joint := self.binding.joint_of.get(volume.bone2)) is not None
             ):
-                end = self.bind[second_joint] + np.asarray(volume.far)
+                end = self._at(second_joint, volume.far)
             out.append((start, end, volume.radius))
-        return out
+        return tuple(out)
 
-    def _host_prims(self, host: int) -> list[Prim]:
+    def _host_prims(self, host: int) -> tuple[Prim, ...]:
         found = None if self.table is None else self.table.volume_for(host)
         out = []
         for volume in [] if found is None else found.volumes:
@@ -211,34 +213,30 @@ class Matcher:
                 or volume.bone >= len(self.bind)
             ):
                 continue
-            start = self.bind[volume.bone] + np.asarray(volume.offset)
-            out.append(
-                (
-                    start,
-                    self.bind[volume.bone] + np.asarray(volume.far) if volume.capsule else start,
-                    volume.radius,
-                )
-            )
-        return out
+            start = self._at(volume.bone, volume.offset)
+            end = self._at(volume.bone, volume.far) if volume.capsule else start
+            out.append((start, end, volume.radius))
+        return tuple(out)
+
+    def _at(self, joint: int, offset: Point) -> Point:
+        x, y, z = (self.bind[joint] + np.asarray(offset)).tolist()
+        return x, y, z
 
 
 def _inside(points: Floats, prims: Sequence[Prim]) -> NDArray[np.bool_]:
     out = np.zeros(len(points), bool)
     for start, end, radius in prims:
-        axis = end - start
-        length = float(axis @ axis)
-        fraction = (
-            np.zeros(len(points))
-            if length == 0
-            else np.clip((points - start) @ axis / length, 0, 1)
-        )
-        out |= np.linalg.norm(points - (start + fraction[:, None] * axis), axis=1) <= radius
+        off, axis = points - start, np.subtract(end, start)
+        if length := float(axis @ axis):
+            off -= np.clip(off @ axis / length, 0, 1)[:, None] * axis
+        out |= np.einsum("ij,ij->i", off, off) <= radius * radius
     return out
 
 
-def overlap(left: Sequence[Prim], right: Sequence[Prim]) -> float:
+@lru_cache(maxsize=1024)
+def overlap(left: tuple[Prim, ...], right: tuple[Prim, ...]) -> float:
     """How much of the union of two sets of spheres and capsules both hold, by sampling their
-    bounding box with a fixed seed."""
+    bounding box with a fixed seed. Records share their volume sets, so the same two come often."""
     if not left or not right:
         return 0.0
     both = [*left, *right]
@@ -293,7 +291,6 @@ class Derivation:
         """The moves derived, in order."""
         self._authored = frozenset(port_manifest.moves)
         self._done: set[Pair] = set()
-        self._plans: dict[Pair, Plan] = {}
         self._into: set[Pair] | None = None
         self._spares: Spares | None = None
         self._near: dict[int, tuple[str, str]] = {}
@@ -304,11 +301,7 @@ class Derivation:
 
     def _plan(self, pair: Pair) -> Plan | None:
         donor = self.walk.moveset.pairs.get(pair)
-        if donor is None:
-            return None
-        if pair not in self._plans:
-            self._plans[pair] = self.walk.plan(donor)
-        return self._plans[pair]
+        return None if donor is None else self.walk.plan(donor)
 
     def run(self, pair: Pair) -> None:
         """Derive `pair`'s moves, and those of the pairs its handler hands over to; once each."""
@@ -323,8 +316,7 @@ class Derivation:
             return
         arms: tuple[Arm, ...] = (Arm(((0, 255),), plan),)
         if pair not in self._handed():
-            donor = self.walk.moveset.pairs[pair]
-            arms = self.walk.arms(donor, plan)
+            arms = self.walk.arms(self.walk.moveset.pairs[pair], plan)
         if len(arms) > 1:
             self._pick(pair, head, arms)
         elif (last := self._chain(head, plan)) is not None:
@@ -912,6 +904,13 @@ def share(port_manifest: Manifest, derived: Iterable[str]) -> dict[str, str]:
     return {name: now(name) for name in gone}
 
 
+@lru_cache(maxsize=1)
+def _donor_walk(p3rd: Extracted, monster: int, anim: bytes, slot: int) -> Walk:
+    """The donor's walk, which nothing in a port changes: a port derived again, edited or not, has
+    its pairs planned already."""
+    return Walk.from_monster(p3rd, monster, anim, slot)
+
+
 def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
     """`port_manifest` with the own moves its `[brain.pairs]` derive and the clips they play;
     `port_manifest` itself where it derives none. A move already in `port_manifest.moves` under a
@@ -928,12 +927,12 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
     assert port_manifest.brain is not None
     found: list[Finding] = []
     out = copy.deepcopy(port_manifest)
-    walk = Walk.from_monster(
+    walk = _donor_walk(
         data.p3rd,
         port_manifest.brain.donor,
         data.p3rd.read(port_manifest.source.anim),
         port_manifest.brain.slot,
-    )
+    ).again()
     cache: list[Matcher] = []
 
     def matcher() -> Matcher:
