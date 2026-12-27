@@ -90,7 +90,7 @@ donor routine maps onto the host's brain is in the
 `mhfu_port.rating` holds the documents of a port's quality rating: a scorecard (`port-scorecard`)
 and a render judge's judgement (`port-judgement`), both JSON, and the owner's calibration
 ratings (`owner-rating`, TOML). Each carries a `version`; a file of another one is refused. The
-rubric, version 1, is data in `rating/rubric.toml`: every metric with its marks, the render
+rubric is data in `rating/rubric.toml`: every metric with its marks, the render
 criteria and weights, the part weights and the map from finding-code prefixes to metrics.
 
 | Command | What it does |
