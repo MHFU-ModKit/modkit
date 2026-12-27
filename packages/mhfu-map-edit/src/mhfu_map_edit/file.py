@@ -9,6 +9,7 @@ from functools import cached_property
 
 from mhfu import files
 from mhfu.files import Extracted
+from mhfu.stage import StageOverlay
 from mhp_formats import Vec3
 from mhp_formats.fu.stage import TRI_SIZE, Hits, Stage
 from mhp_formats.pac import Pac
@@ -48,6 +49,22 @@ class StageFile:
     @property
     def label(self) -> str:
         return f"st{self.number:03d}"
+
+    @cached_property
+    def overlay(self) -> StageOverlay:
+        """`stage<NNN>.ovl`: exits, spheres and what the surface ids mean."""
+        if self.game is None:
+            raise ValueError(f"{self.label} was not read from a game, so its overlay is not")
+        return StageOverlay.read(self.game, self.number)
+
+    @cached_property
+    def wall_classes(self) -> tuple[int, ...]:
+        """The overlay's wall class per surface id; none without an overlay to read."""
+        try:
+            params = self.overlay.params
+        except (OSError, ValueError):
+            return ()
+        return tuple(params.wall_classes) if params else ()
 
     @cached_property
     def stage(self) -> Stage:

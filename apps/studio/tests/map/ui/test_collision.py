@@ -42,7 +42,8 @@ def test_shows(panel: CollisionPanel, workspace: MapWorkspace) -> None:
         panel.classes["climb"].text() == "climbable  (1)"
         and not panel.classes["climb"].icon().isNull()
     )
-    assert panel.climb_text.text() == "1 climbable triangle" and panel.surface.isHidden()
+    assert panel.climb_text.text() == "1 climbable triangle"
+    assert panel.surface.text() == "Surface table: 0x00 0x20 0x00"
     more = panel.findChild(kit.More)
     assert more is not None and all(
         more.isAncestorOf(widget) for widget in (panel.chunk_box, *panel.flags)
@@ -88,8 +89,12 @@ def test_one_triangle(panel: CollisionPanel, workspace: MapWorkspace) -> None:
     assert panel.surface_edit.fit.text() == "Steep and tall enough to climb: 90 degrees"
     click_button(panel, "Climbable: vines")
     assert (0, 1) in workspace.scene.climbable() and panel.flags[1].value() == 10
+    wall = workspace.col_sel.tris
+    assert len(wall) > 1 and set(wall) <= set(workspace.scene.climbable())
     click_button(panel, "Not climbable")
-    assert (0, 1) not in workspace.scene.climbable()
+    assert not set(wall) & set(workspace.scene.climbable())
+    pick(workspace, (0, 1))
+    panel.sync()
     panel.verts[1].boxes[1].setValue(900.0)
     click_button(panel, "Apply corners")
     assert workspace.scene.chunk(0).verts[1][1][1] == pytest.approx(900.0)

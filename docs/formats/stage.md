@@ -89,9 +89,13 @@ ceilings and camera blockers, chunk 1 the walkable floor. A chunk (`Hits`):
 | 0x28 | `f32[3]` | Unit normal; it decides floor against wall |
 | 0x34 | `f32` | Plane: `dot(normal, v) + d = 0` |
 
-The engine reads the first word as these three fields (`TriFlags`). A **climbable wall** is
-material 9 or 10 on a near-vertical triangle, `|normal.y| < 0.34`
-(`mhfu_map_edit.scene.CLIMB_MAX_UP`).
+The engine reads the first word as these three fields (`TriFlags`).
+
+A **climbable wall** is a near-vertical triangle, `|normal.y| < 0.34` (`mhfu.stage.CLIMB_MAX_UP`),
+whose surface id has a **wall class** with bit 0x01. The stage overlay holds a class for the ids
+0 to 2 (`STAGE_PARAMS.WALL_CLASSES`); bit 0x02 is the wall a Tigrex sticks in. The material does
+not matter: the shipped climbable walls wear 9 (rock) or 10 (vines), which is how they sound, and
+st198 to st200 have vines that no hunter climbs.
 
 The **surface table** is a `u32` bitmask per surface id, held by the stage overlay
 (`STAGE_PARAMS.SURFACES`), not by the PAC (`mhp_formats.fu.stage.SURFACE_BITS`):
@@ -129,7 +133,7 @@ entries 4 and 5 with pointers. Each part is read at a different time:
 | Meshes (0, 2) | once, compiled when the area loads | shows after the next area load |
 | Textures (1) | every frame, in place | shows on the next frame |
 | Collision (5) | on every query, in place | acts at once |
-| Climbable material | when the area loads | must be held across the load |
+| Wall class (stage overlay) | on every wall query, in place | acts at once |
 
 A **quest area** evicts its PAC when the hunter leaves and reads it from disc again on the way
 back, so every write is lost on a transition until re-applied (`studio map push --hold`). The
@@ -147,8 +151,8 @@ else (`mhfu_map_edit.mesh`):
 - In a quest area the write has to land while the loader puts the PAC down: a write watchpoint
   on the end of the last edited entry stops it there (`studio map push --catch`). The loader
   copies in 0x40000-byte pieces and stops at the start of the piece holding the watchpoint, so
-  an edit inside that piece is overwritten (`mhfu_map_edit.live.CATCH_CHUNK`). An armed
-  watchpoint slows the game; the village needs none.
+  an edit inside that piece is overwritten (`mhfu_map_edit.live.CATCH_CHUNK`). The village
+  needs none.
 - Growing a group is a file edit for a repacked game (`mhfu_map_edit.rebuild.grow`). Its new
   draw goes before the list's closing `OFFSETADDR`.
 
@@ -163,7 +167,9 @@ speed: give it depth.
 **Textures.** The bank sits between the two PMOs with no slack and every image is in use, so an
 import replaces an image at its own size and format ([tmh.md](tmh.md#writing)).
 
-**Climbable walls.** Mark one flat face; triangles facing several ways drag the hunter along the
+**Climbable walls.** Give the triangle a surface id that climbs. A stage without one has an id no
+wall wears and whose class is 0 (all but st239), so its class can be set in the loaded overlay
+(`mhfu_map_edit.collision.Plan.wall_classes`). Mark one flat face; triangles facing several ways drag the hunter along the
 surface.
 
 ## Engine facts

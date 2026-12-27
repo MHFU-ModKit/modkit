@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from mhfu import addresses, files
 from mhfu.files import Extracted
 from mhfu.memory import Live, Memory
-from mhfu.testing import stage_exit, write_game
+from mhfu.testing import stage_exit, stage_overlay, write_game
 from mhp_formats import Vec3
 from mhp_formats.fu.stage import (
     BASE,
@@ -75,8 +75,13 @@ SECTION_STEP = 250.0
 SECTION_STAGE = 139
 """The village's number, so a workspace opens on the section."""
 SECTION_OTHER_STAGE = 98
-SECTION_SURFACES = [0, 0x20]
+SECTION_SURFACES = [0, 0x20, 0]
 """Surface id 1 is a sink surface."""
+SECTION_WALL_CLASSES = (0, 0, 1)
+"""Surface id 2 is what a climbable wall wears."""
+PAC = addresses.USER_RAM + 0x10_0000
+OVERLAY = addresses.USER_RAM + 0x8_0000
+"""Where the fake running game has the stage PAC and the stage overlay."""
 SECTION_FOG = [0x40, 0x60, 0x80, 0xFF]
 SECTION_EXITS_RAW = [
     stage_exit(SECTION_OTHER_STAGE, (1800.0, 0.0, 1800.0), 200.0, 300.0, (10.0, 0.0, 10.0), 0x4000)
@@ -187,10 +192,21 @@ def assemble_stage(
     ).to_bytes()
 
 
-def write_extraction(root: Path, stages: Mapping[int, bytes]) -> Extracted:
-    """An extraction under `root` holding one stage PAC per number."""
+def write_extraction(
+    root: Path,
+    stages: Mapping[int, bytes],
+    surfaces: Sequence[int] = (0, 0),
+    wall_classes: Sequence[int] = (0, 0, 0),
+) -> Extracted:
+    """An extraction under `root` holding a stage PAC and an overlay per number."""
     game = root / "game"
-    write_game(game, {files.stage_pac(number): stage_data for number, stage_data in stages.items()})
+    for number, stage_data in stages.items():
+        overlay = stage_overlay(
+            f"stage{number:03d}.ovl", surfaces=surfaces, wall_classes=wall_classes, load=OVERLAY
+        )
+        write_game(
+            game, {files.stage_pac(number): stage_data, files.stage_overlay(number): overlay}
+        )
     return Extracted(game)
 
 
@@ -397,7 +413,7 @@ def section_stage_bytes() -> bytes:
         (1500.0, 800.0, 300.0),
         (1500.0, 800.0, 900.0),
         (1500.0, 0.0, 900.0),
-        TriFlags(0, 10, 0),
+        TriFlags(2, 10, 0),
     )
     return assemble_stage(
         terrain=section_terrain(),
@@ -435,7 +451,6 @@ def section_namespace() -> SimpleNamespace:
 
 # --- a fake running game: the PAC put down as the loader does, and a fake PPSSPP ---
 
-PAC = addresses.USER_RAM + 0x10_0000
 TABLE = addresses.MAP_MANAGER_PTR + 0x1000
 MANAGER = addresses.MAP_MANAGER_PTR + 0x400
 
@@ -443,14 +458,17 @@ OPS = [
     {"op": "move", "group": 0, "vertices": [0, 1, 2], "by": [0, 40, 0]},
     {"op": "move", "group": None, "box": [-1, -1, -1, 751, 1, 1001], "by": [600, 0, 0]},
     {"op": "collision", "group": None, "solid_box": [100, 0, 100, 300, 200, 300]},
-    {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"material": 10}},
+    {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"climb": True}},
     {"op": "texture", "slot": 1, "rgb": [9, 9, 9]},
 ]
-"""An edit list over the small stage: moves, a solid box, a material and a bank colour."""
+"""An edit list over the small stage: moves, a solid box, a climbable wall, a bank colour."""
 
 
 def load(mem: Memory, stage_file: StageFile, pac: int = PAC, loaded: bool = True) -> None:
-    """Put the PAC down as the loader does: bytes, then every collision offset a pointer."""
+    """Put the stage's overlay and PAC down as the loader does: bytes, then every collision
+    offset a pointer."""
+    overlay = stage_file.overlay.mem
+    mem.write(overlay.base, bytes(overlay.data))
     mem.write(pac, stage_file.data)
     for chunk_index, hits in enumerate(stage_file.chunks):
         chunk_address = pac + stage_file.chunk_offset(chunk_index)

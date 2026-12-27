@@ -10,10 +10,12 @@ from pathlib import Path
 import ppsspp_debug
 import pytest
 from mhfu import addresses
+from mhfu import stage as mhfu_stage
 from mhfu.memory import Image, Space
-from mhfu_map_edit import collision, live
+from mhfu.testing import CountedStops
+from mhfu_map_edit import live
 from mhfu_map_edit.file import TEXTURES, StageFile
-from mhfu_map_edit.testing import MANAGER, OPS, PAC, load, offline, walk
+from mhfu_map_edit.testing import MANAGER, OPS, OVERLAY, PAC, load, offline, walk
 from mhp_formats.fu.stage import TRIS_POINTER
 from ppsspp_debug import Lane
 
@@ -23,6 +25,7 @@ def mem() -> Space:
     return Space(
         [
             Image(bytes(0x2000), addresses.MAP_MANAGER_PTR),
+            Image(bytes(0x1000), OVERLAY),
             Image(bytes(0x10000), PAC),
             Image(bytes(0x10000), addresses.STAGE_SCRATCH),
         ]
@@ -32,6 +35,12 @@ def mem() -> Space:
 @pytest.fixture
 def push(stage_file: StageFile, assets: Path) -> live.Push:
     return live.prepare(stage_file, OPS, assets)
+
+
+def live_params(mem: Space, stage_file: StageFile) -> mhfu_stage.StageParams:
+    """The stage overlay's parameter object in the fake game."""
+    assert stage_file.overlay.params is not None
+    return mhfu_stage.StageParams(mem, stage_file.overlay.params.base)
 
 
 def test_pac_address(mem: Space, stage_file: StageFile):
@@ -59,7 +68,6 @@ def test_describe_and_defaults(stage_file: StageFile, assets: Path, push: live.P
     lone = live.prepare(StageFile(1, stage_file.data), OPS, assets)
     assert live.default_catch(lone) == live.QUEST_CATCH
     assert live.default_catch(live.prepare(stage_file, OPS[1:], assets)) == 0.0
-    assert live.climbs(push.collision.plan) == 1
 
 
 def test_bytes_patch(mem: Space, stage_file: StageFile, push: live.Push):
@@ -224,7 +232,6 @@ def test_run_logs_each_half(mem: Space, stage_file: StageFile, push: live.Push):
         f"sub 0: written at 0x{PAC + push.mesh[0].offset:08X}, verified True",
         f"collision: applied at 0x{PAC:08X}",
         f"collision: undo in {undo}",
-        "[!] a climbable material is read at area load: hold the push and walk out and in",
         "textures: written, verified True",
     ]
     assert json.loads(undo.read_text())["stage"] == 1 and walk(mem, stage_file) == offline(
@@ -241,7 +248,6 @@ def test_run_warns_and_refuses(mem: Space, stage_file: StageFile, push: live.Pus
     lines: list[str] = []
     live.run(None, mem, push, hold_for=0.01, log=lines.append)
     assert lines[0] == "[!] the game shows st002; walk to st001 first"
-    assert not any("climbable" in line for line in lines)
     assert lines[-1] == "held 0 s: 0 PAC moves, 0 re-applies"
 
 
@@ -296,11 +302,50 @@ def test_default_catch_by_place(push: live.Push, monkeypatch: pytest.MonkeyPatch
     assert live.default_catch(live.Push(push.stage), lines.append) == 0.0 and len(lines) == 1
 
 
-def test_climbs_counts_both_lists(push: live.Push):
-    climbing = push.collision.plan
-    assert live.climbs(climbing) == 1 and live.CLIMB == (9, 10)
-    flat = collision.Plan(1, climbing.shipped)
-    assert live.climbs(flat) == 0
+def test_a_climbable_wall_brings_its_wall_class(
+    mem: Space, stage_file: StageFile, push: live.Push, tmp_path: Path
+):
+    load(mem, stage_file)
+    params = live_params(mem, stage_file)
+    patch = push.collision
+    assert patch is not None and params.climb_ids() == ()
+    patch.apply(mem, PAC)
+    ((surface, _),) = patch.plan.wall_classes.items()
+    assert params.climb_ids() == (surface,) == patch.plan.climb_ids and patch.intact(mem, PAC)
+    params.wall_classes = (0, 0, 0)  # the overlay loaded again, the PAC not yet
+    assert not patch.intact(mem, PAC)
+    patch.apply(mem, PAC)
+    patch.save_undo(tmp_path / "undo.json", PAC)
+    live.undo(mem, tmp_path / "undo.json")
+    assert params.climb_ids() == ()
+    patch.apply(mem, PAC)
+    live.restore(mem, stage_file, log=lambda _: None)
+    assert params.climb_ids() == ()
+
+
+def test_a_wall_class_goes_into_its_own_overlay_only(
+    mem: Space, stage_file: StageFile, push: live.Push
+):
+    load(mem, stage_file)
+    params = live_params(mem, stage_file)
+    params.surfaces += 4
+    before = mem.read(PAC, len(stage_file.data))
+    assert push.collision is not None
+    with pytest.raises(live.NotThisStage, match="st001's overlay is not loaded"):
+        push.collision.apply(mem, PAC)
+    assert params.climb_ids() == () and mem.read(PAC, len(stage_file.data)) == before
+
+
+def test_a_send_and_a_hold_stop_the_game_a_few_times(
+    mem: Space, stage_file: StageFile, push: live.Push
+):
+    load(mem, stage_file)
+    game = CountedStops(mem.images)
+    live.run(None, game, push, log=lambda _: None)
+    assert game.stops == 2
+    game.stops, looks = 0, 5
+    live.hold(game, 1, push.patches, 0.05 * looks, lambda _: None, period=0.05)
+    assert 0 < game.stops <= looks + 3
 
 
 def test_undo_path_state_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
