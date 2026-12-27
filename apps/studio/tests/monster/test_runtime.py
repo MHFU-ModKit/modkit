@@ -376,20 +376,20 @@ def brute(games: Any, ports: Path) -> tuple[Any, str]:
 
 
 def feet(port_manifest: Any) -> Attack:
-    (spare,) = port_manifest.attacks
+    (spare,) = [attack for attack in port_manifest.attacks if attack.label == "donor 26"]
     return spare
 
 
-def test_the_hit_plan_of_a_brain_port_carries_the_spare_record(brute, em75):
+def test_the_hit_plan_of_a_brain_port_carries_its_spare_records(brute, em75):
     port_manifest, source = brute
     assert source == "ports/brute_tigrex.toml + the donor's spare attack records"
     host = runtime.host(em75)
-    spare = feet(port_manifest)
     plan = runtime.plan(port_manifest, host, source)
-    assert [write.what for write in plan.writes] == [
-        f"attack set {spare.volume}",
-        *(f"attack {spare.id} {lever}" for lever in ("power", "volume", "kind", "active")),
-    ]
+    levers = ("power", "volume", "kind", "active")
+    assert len(port_manifest.attacks) == 5 and {write.what for write in plan.writes} == {
+        *(f"attack set {spare.volume}" for spare in port_manifest.attacks),
+        *(f"attack {spare.id} {lever}" for spare in port_manifest.attacks for lever in levers),
+    }
     assert not plan.notes and "donor 26" in runtime.lua_hit_module(port_manifest, host, source)
 
 
