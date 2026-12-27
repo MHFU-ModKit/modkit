@@ -21,6 +21,7 @@ from mhp_formats.skeleton import Bone, Skeleton
 from . import mesh
 from .brain import p3, p3ops
 from .brain.charge import Charge
+from .manifest import Attack, Hitbox, HitzoneState, Hurtbox, Manifest
 from .mesh import Part, Skinned
 from .rating.model import (
     BuildIdentity,
@@ -46,6 +47,7 @@ __all__ = [
     "DeriveSpy",
     "FakeData",
     "FATIGUE_BASE",
+    "HITZONE_ROW",
     "ZINOGRE_UPS",
     "assert_zinogre_charge_timing",
     "brain_text",
@@ -54,6 +56,8 @@ __all__ = [
     "model_pac",
     "skeleton",
     "table_text",
+    "with_attacks",
+    "with_hurtboxes",
 ]
 
 CHARGE_TIMING = {
@@ -322,3 +326,29 @@ class Synthetic:
             {"idle": 5, "roar": 3},
         )
         return OwnerRating("owner", "1999-01-01", self.rubric.version, [ratings])
+
+
+HITZONE_ROW = [100, 75, 65, 40, 0, 15, 5, 30, 20, 110]
+"""The first row of the grid `with_hurtboxes` gives a port."""
+
+
+def with_hurtboxes(port_manifest: Manifest) -> Manifest:
+    """`port_manifest` given two hurtboxes, a sphere and a capsule, and a grid of one state."""
+    port_manifest.hurtboxes = [
+        Hurtbox(2, 600.0, 1, 0, offset=[0.0, 55.0, 0.0], label="one big sphere"),
+        Hurtbox(6, 65.0, 4, 5, "capsule", [35.0, 0.0, 0.0], [330.0, 0.0, 0.0], 0x101),
+    ]
+    rows = [list(HITZONE_ROW), *([0] * 10 for _ in range(6))]
+    port_manifest.hitzones = [HitzoneState("normal", rows)]
+    return port_manifest
+
+
+def with_attacks(port_manifest: Manifest) -> Manifest:
+    """`port_manifest` given volume set 2 (head, joiner, tail tip) and attack records 6 and 31."""
+    port_manifest.hitboxes = [
+        Hitbox(12, 170.0, 2, offset=[0.0, 20.0, 0.0], label="head"),
+        Hitbox(125, 0.0, 2, "capsule", far=[0.0, 0.0, 0.0]),
+        Hitbox(44, 100.0, 2, "capsule", far=[0.0, 0.0, -175.0], label="tail tip"),
+    ]
+    port_manifest.attacks = [Attack(6, power=40, label="softer"), Attack(31, volume=5)]
+    return port_manifest

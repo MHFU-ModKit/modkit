@@ -272,10 +272,10 @@ own move's attack plays the spare's id.
   across two bones becomes a capsule on the first with its far end in bind pose. Markers, bones off
   the rig and empty volumes are left out.
 
-The tables reach the game through the studio's write plan, not the moves module: a port with a
-`[brain]` gets them from `studio port hit` (`--deploy` for `<name>_hit.lua`, `port push`, Send and
-Push to game), which expand the manifest first (`mhfu_studio.monster.runtime.expanded`). A move
-that plays a spare record without its tables plays the species-76 or 88 record of that id.
+The tables reach the game through one write plan (`mhfu_port.hit_tables`), not the moves module:
+`mhfu-port build` and `inject` write it as `<name>_hit.lua` beside the moves, and `mhfu_port.lua`
+applies it with the port; the studio sends the same module or pushes the same writes. A move that
+plays a spare record without its tables plays the species-76 or 88 record of that id.
 
 ### Fatigue
 

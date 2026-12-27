@@ -47,7 +47,7 @@ from mhfu_ai_script.edit import EditError
 from mhfu_live import script as live_script
 from mhfu_live import script_push
 from mhfu_live.script import Trace
-from mhfu_port import continuity, layout, sequence, slots
+from mhfu_port import continuity, hit_tables, layout, sequence, slots
 from mhfu_port.behaviour import Trigger
 from mhfu_port.build import Built as PortBuilt
 from mhfu_port.data import Data
@@ -125,11 +125,11 @@ if TYPE_CHECKING:
     from mhfu.writes import Pushed
     from mhfu_ai_script import asm
     from mhfu_live.session import Session
+    from mhfu_port.hit_tables import Host
     from mhfu_port.model import Clip as SceneClip
 
     from mhfu_studio.monster.render.hitboxes import HitboxOverlay
     from mhfu_studio.monster.render.viewport import MonsterViewport
-    from mhfu_studio.monster.runtime import Host
     from mhfu_studio.shell.studio import Studio
 
 Pair = tuple[int, int]
@@ -1069,7 +1069,7 @@ class MonsterWorkspace(Workspace):
 
     @staticmethod
     def _tables(manifest: Manifest) -> bool:
-        return runtime.has_tables(manifest) or runtime.derives(manifest)
+        return hit_tables.has_tables(manifest) or runtime.derives(manifest)
 
     def _module(self) -> Callable[[], tuple[Manifest, Host | None, str]]:
         """Takes the document as it is now. Called, it returns what `runtime.export` takes: with a
@@ -1077,8 +1077,8 @@ class MonsterWorkspace(Workspace):
         only an errand's `make` calls it."""
         if self.doc is None:
             raise ValueError("no port manifest open")
-        manifest, host = self.doc.manifest, runtime.host(self.host_intel())
-        source = f"{runtime.source_of(manifest)}, unsaved edits" if self.doc.dirty else ""
+        manifest, host = self.doc.manifest, hit_tables.host(self.host_intel())
+        source = f"{layout.source_of(manifest)}, unsaved edits" if self.doc.dirty else ""
         if not runtime.derives(manifest):
             return lambda: (manifest, host, source)
         games = self.games()
@@ -1111,7 +1111,7 @@ class MonsterWorkspace(Workspace):
         def send(module: tuple[Manifest, Host | None, str]) -> str:
             manifest, host, source = module
             path = runtime.export(manifest, None, host, source).resolve()
-            return f"wrote {path} (id {runtime.content_id(manifest)})"
+            return f"wrote {path} (id {hit_tables.content_id(manifest)})"
 
         self._start(Errand("writing the hitboxes to a file", "not written", self._module(), send))
 
@@ -1122,13 +1122,13 @@ class MonsterWorkspace(Workspace):
 
         def send(module: tuple[Manifest, Host | None, str]) -> str:
             manifest, host, source = module
-            out = runtime.cache_dir() / runtime.module_name(manifest)
+            out = runtime.cache_dir() / hit_tables.module_name(manifest)
             dep = runtime.ship(manifest, out, host, mods_dir=mods, source=source)
             lib = "" if dep.library is None else f" and {runtime.LIB_SUBDIR}/{runtime.LIBRARY}"
             return (
                 f"sent {dep.module.name}{lib} to {_home(dep.module.parent)}; it applies when a mod"
                 f" defines the port '{manifest.port.name}' and the monster is in the area (id"
-                f" {runtime.content_id(manifest)})"
+                f" {hit_tables.content_id(manifest)})"
             )
 
         def sent() -> None:
@@ -1157,8 +1157,8 @@ class MonsterWorkspace(Workspace):
                 " the base monster's in Hitboxes or Parts first."
             )
         try:
-            if runtime.has_tables(manifest):  # a derived table is checked when it is made
-                runtime.check(manifest, runtime.host(self.host_intel()))
+            if hit_tables.has_tables(manifest):  # a derived table is checked when it is made
+                hit_tables.check(manifest, hit_tables.host(self.host_intel()))
         except ManifestError as error:
             return self._cannot("send", manifest, error)
         try:
@@ -1193,8 +1193,8 @@ class MonsterWorkspace(Workspace):
         if self.errands.busy is not None or manifest is None or not self._tables(manifest):
             return self.send_blocker()
         try:
-            if runtime.has_tables(manifest):
-                runtime.check(manifest, runtime.host(self.host_intel()))
+            if hit_tables.has_tables(manifest):
+                hit_tables.check(manifest, hit_tables.host(self.host_intel()))
         except ManifestError as error:
             return self._cannot("push", manifest, error)
         return None

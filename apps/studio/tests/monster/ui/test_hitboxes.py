@@ -133,7 +133,7 @@ def test_export_and_deploy(
     assert panel.send.send.isEnabled() and not panel.send.hint.isVisibleTo(panel)
     panel.send.send.click()
     await_errand(workspace)
-    assert (mods / "t_hit.lua").is_file() and not (tmp_path / "t_hit.lua").exists()
+    assert (mods / "lib" / "t_hit.lua").is_file() and not (tmp_path / "t_hit.lua").exists()
     assert workspace.message.startswith("sent t_hit.lua")
 
 

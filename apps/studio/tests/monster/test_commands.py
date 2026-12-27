@@ -76,7 +76,7 @@ def test_hit(offline, games, tmp_path, capsys, monkeypatch):
     assert "build its intel" in capsys.readouterr().err
     data = ["--data", str(games.mhfu.root)]
     assert main(["port", "hit", str(offline), "--print", *data]) == 0
-    assert 'port.hit("t", {' in capsys.readouterr().out
+    assert "t_hit.lua, GENERATED" in capsys.readouterr().out
     assert main(["port", "hit", str(offline), "--capacity", "0", *data]) == 0
     assert (tmp_path / "t_hit.lua").is_file() and "left out" in capsys.readouterr().out
     stick = tmp_path / "PSP"
@@ -84,7 +84,7 @@ def test_hit(offline, games, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(stick),))
     out = tmp_path / "o.lua"
     assert main(["port", "hit", str(offline), "-o", str(out), "--deploy", *data]) == 0
-    assert (stick / inject.MODS_SUBDIR / "o.lua").read_text() == out.read_text()
+    assert (stick / inject.MODS_SUBDIR / "lib" / "o.lua").read_text() == out.read_text()
     assert "deployed o.lua + lib/" in capsys.readouterr().out
     assert main(["port", "push", str(offline), "--dry", *data]) == 0
     assert capsys.readouterr().out.endswith("80 B  hurtboxes  (2 guard(s))\n")
@@ -95,12 +95,12 @@ def test_hit_of_a_port_with_a_brain(games, ports, capsys):
     path = str(ports / "brute_tigrex.toml")
     assert main(["port", "hit", path, "--print", *data]) == 0
     got = capsys.readouterr()
-    assert 'port.hit("brute_tigrex", {' in got.out and "-- donor 26" in got.out
+    assert "brute_tigrex_hit.lua, GENERATED" in got.out and "-- donor 26" in got.out
     assert "+ the donor's spare attack records" in got.out
     assert "P3_OWN_SPARE" in got.err and "P3_OWN_BRANCH" not in got.err, "warnings and spares"
     assert main(["port", "push", path, "--dry", *data]) == 0
     whats = capsys.readouterr().out
-    assert " attack set " in whats and " kind  " in whats and " active  " in whats
+    assert " attack set " in whats and " 24 B  attack " in whats
 
 
 def test_clips(games, ports, tmp_path, capsys):

@@ -326,8 +326,8 @@ ATTACKS = {
             ],
             "attacks": [
                 *({"id": index} for index in range(6)),
-                {"id": 6, "power": 64, "element": "0x10", "volume": 2, "raw": "0140"},
-                {"id": 7, "power": 30, "volume": 3, "raw": "011e"},
+                {"id": 6, "power": 64, "element": "0x10", "volume": 2, "raw": "0140" + "00" * 22},
+                {"id": 7, "power": 30, "volume": 3, "raw": "011e" + "00" * 22},
             ],
         }
     ],

@@ -25,11 +25,11 @@ if TYPE_CHECKING:
     from mhfu.em.intel import SpeciesIntel
     from mhfu.findings import Finding
     from mhfu_port.data import Data
+    from mhfu_port.hit_tables import Host
     from mhfu_port.manifest import Manifest
 
     from mhfu_studio.monster.inputs import Built
     from mhfu_studio.monster.render.sheets import Index
-    from mhfu_studio.monster.runtime import Host
 
 
 VIEWS = ("front", "back", "side", "other_side", "three", "top")
@@ -123,7 +123,7 @@ def register(groups: Groups) -> None:
     parser.add_argument("manifest", type=Path)
     parser.add_argument("-o", "--out", type=Path, help="default: ./<name>_hit.lua")
     parser.add_argument("--print", action="store_true", help="print the module instead")
-    parser.add_argument("--deploy", action="store_true", help="copy it to the memory stick's mods")
+    parser.add_argument("--deploy", action="store_true", help="copy it to the memory stick")
     parser.add_argument(
         "--library", type=Path, help="the mhfu_port.lua to sync (default: checkout)"
     )
@@ -562,9 +562,9 @@ def run_check(args: argparse.Namespace) -> int:
 
 
 def _host(args: argparse.Namespace, manifest: Manifest) -> Host | None:
-    from mhfu_studio.monster import runtime
+    from mhfu_port import hit_tables
 
-    host = runtime.host(_intel(args, manifest.port.host_species))
+    host = hit_tables.host(_intel(args, manifest.port.host_species))
     if host is not None and getattr(args, "capacity", None) is not None:
         host = dataclasses.replace(host, capacity=args.capacity)
     return host
@@ -583,14 +583,16 @@ def _expanded(args: argparse.Namespace, manifest: Manifest) -> tuple[Manifest, s
 
 
 def run_hit(args: argparse.Namespace) -> int:
+    from mhfu_port import hit_tables
+
     from mhfu_studio.monster import runtime
 
     manifest, source = _expanded(args, _manifest(args.manifest))
     host = _host(args, manifest)
     if args.print:
-        print(runtime.lua_hit_module(manifest, host, source), end="")
+        print(hit_tables.lua(manifest, host, source), end="")
         return 0
-    path = args.out or Path(runtime.module_name(manifest))
+    path = args.out or Path(hit_tables.module_name(manifest))
     dep = (
         runtime.ship(manifest, path, host, library_path=args.library, source=source)
         if args.deploy
@@ -600,11 +602,11 @@ def run_hit(args: argparse.Namespace) -> int:
         runtime.export(manifest, path, host, source)
     print(
         f"wrote {path} ({len(manifest.hurtboxes)} volume(s), {len(manifest.hitzones)} state(s), "
-        f"{len(runtime.sets_of(manifest))} attack set(s), {len(manifest.attacks)} attack "
+        f"{len(hit_tables.sets_of(manifest))} attack set(s), {len(manifest.attacks)} attack "
         "record(s), "
-        f"id {runtime.content_id(manifest)})"
+        f"id {hit_tables.content_id(manifest)})"
     )
-    for note in runtime.plan(manifest, host, source).notes:
+    for note in hit_tables.plan(manifest, host, source).notes:
         print(note)
     if dep is not None:
         print(f"deployed {dep.describe()}")
@@ -612,12 +614,14 @@ def run_hit(args: argparse.Namespace) -> int:
 
 
 def run_push(args: argparse.Namespace) -> int:
-    from mhfu_studio.monster import push, runtime
+    from mhfu_port import hit_tables
+
+    from mhfu_studio.monster import push
 
     manifest, source = _expanded(args, _manifest(args.manifest))
     host = _host(args, manifest)
     if args.dry:
-        for write in runtime.plan(manifest, host, source).writes:
+        for write in hit_tables.plan(manifest, host, source).writes:
             print(
                 f"0x{write.address:08X} {len(write.data):5d} B  {write.what}  ({len(write.guards)} "
                 "guard(s))"

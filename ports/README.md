@@ -15,7 +15,8 @@ uv run mhfu-port inject ports/brute_tigrex.toml   # built and placed on the memo
 ```
 
 `build` writes the model PAC that `[port] pac` names, from the extracted games in `MHFU_DATA`
-and `MHP3RD_DATA`, and `<name>_clips.lua`, `<name>_turns.lua` and `<name>_moves.lua` beside it;
+and `MHP3RD_DATA`, and `<name>_clips.lua`, `<name>_turns.lua`, `<name>_moves.lua` and
+`<name>_hit.lua` (the hurtboxes, the damage grid, the attacks and their volumes) beside it;
 `inject` puts those modules in the memory stick's `mods/lib/` (`--lib` elsewhere). The built
 files are game data: never commit them.
 

@@ -45,7 +45,7 @@ def test_send_copies_the_module_and_the_library(
     assert loaded_workspace.send_blocker() is None
     loaded_workspace.send()
     await_errand(loaded_workspace)
-    text = (mods / "t_hit.lua").read_text()
+    text = (mods / "lib" / "t_hit.lua").read_text()
     assert "GENERATED" in text and (mods / "lib" / "mhfu_port.lua").is_file()
     assert loaded_workspace.message.startswith("sent t_hit.lua and lib/mhfu_port.lua to ")
     assert "port 't' and the monster is in the area" in loaded_workspace.message
@@ -64,11 +64,11 @@ def test_send_is_the_document_now(loaded_workspace: MonsterWorkspace, mods: Path
     loaded_workspace.save()
     loaded_workspace.send()
     await_errand(loaded_workspace)
-    assert f32(77.0) in (mods / "t_hit.lua").read_text(), "not the earlier export"
+    assert f32(77.0) in (mods / "lib" / "t_hit.lua").read_text(), "not the earlier export"
     radius(loaded_workspace, 55.0)
     loaded_workspace.send()
     await_errand(loaded_workspace)
-    text = (mods / "t_hit.lua").read_text()
+    text = (mods / "lib" / "t_hit.lua").read_text()
     assert f32(55.0) in text and "t.toml, unsaved edits" in text and loaded_workspace.doc.dirty
 
 
@@ -127,7 +127,7 @@ def test_send_derives_the_spare_records_of_a_brain_port(
     )
     workspace.send()
     await_errand(workspace)
-    text = (mods / "brute_tigrex_hit.lua").read_text()
+    text = (mods / "lib" / "brute_tigrex_hit.lua").read_text()
     assert workspace.message.startswith("sent brute_tigrex_hit.lua and lib/mhfu_port.lua to ")
     assert "ports/brute_tigrex.toml + the donor's spare attack records" in text
     assert 'what = "attack set ' in text and "-- donor 26" in text
