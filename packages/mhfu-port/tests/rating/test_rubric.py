@@ -19,7 +19,8 @@ STATIC_IDS = [
 LIVE_IDS = [
     "no_crash", "valid_runs", "drawn", "moves_rate", "pairs_held", "own_played", "own_variety",
     "cut_short", "join_jump", "clip_provenance", "hits_rate", "damage_rate", "hit_share",
-    "hit_window", "silent_attack", "sink", "stand", "sever",
+    "hit_window", "silent_attack", "move_mix", "move_order", "move_path", "pace",
+    "sink", "stand", "sever",
 ]  # fmt: skip
 CONSTRAINT_CODES = [
     "SCALE_CHANNEL", "PARTITION", "STREAM_RUNS", "STREAM_SUBTREE", "ANIMATED_COUNT",

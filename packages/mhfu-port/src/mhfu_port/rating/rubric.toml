@@ -356,6 +356,46 @@ source = "clip starts and spawns of the census"
 applies = "own moves"
 
 [[live]]
+id = "move_mix"
+definition = "share of the donor clips, by the hunter's distance, that differ from the original's fights, over how far the original's oddest fight lies from its others"
+unit = "x"
+better = "lower"
+pass = 1
+warn = 1.5
+source = "hit censuses of the original's fights (--original)"
+applies = "three recorded fights of the original"
+
+[[live]]
+id = "move_order"
+definition = "share of the steps from one donor clip to the next that differ from the original's fights, over how far the original's oddest fight lies from its others"
+unit = "x"
+better = "lower"
+pass = 1
+warn = 1.5
+source = "hit censuses of the original's fights (--original)"
+applies = "three recorded fights of the original"
+
+[[live]]
+id = "move_path"
+definition = "way and turn of a donor clip to the nearest play of it in the original's fights, the mean, over how far the original's oddest fight lies from its others"
+unit = "x"
+better = "lower"
+pass = 1
+warn = 1.5
+source = "hit censuses of the original's fights (--original)"
+applies = "three recorded fights of the original"
+
+[[live]]
+id = "pace"
+definition = "donor clips, attacks and seconds standing still a minute against the original's fights, over how far the original's oddest fight lies from its others"
+unit = "x"
+better = "lower"
+pass = 1
+warn = 1.5
+source = "hit censuses of the original's fights (--original)"
+applies = "three recorded fights of the original"
+
+[[live]]
 id = "sink"
 definition = "5th percentile of the lowest joint's clearance over the ground"
 unit = "units"
