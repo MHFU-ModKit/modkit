@@ -1267,6 +1267,42 @@ def test_aim_turns_exactly_the_angle_to_the_target(game: Game, degrees: int, tot
     )
 
 
+AIM_WINDOW = (10, 22)
+
+
+@pytest.mark.parametrize(
+    ("degrees", "most", "turned"),
+    [(40, 120, 40), (-40, 120, -40), (170, 120, 120), (-170, 120, -120), (170, 180, 170)]
+    + [(40, 360, 40), (-40, 360, 320), (-40, -360, -40), (40, -360, -320), (10, -200, -200)],
+)
+def test_aim_spreads_the_angle_across_its_window(
+    game: Game, degrees: int, most: int, turned: int
+) -> None:
+    """The angle on the first frame, whatever the target does later, by the cursor: the short way
+    up to `most`, or past half a turn always to the side of its sign."""
+    low, high = AIM_WINDOW
+    game.poke(addresses.ENTITY.YAW, "H", 0x1000)
+    angle = math.radians(degrees) + 0x1000 / TURN * math.tau
+    x, z = 1000 * math.sin(angle), 1000 * math.cos(angle)
+    aim_at(game, x, z)
+    steer(game, turns=CODE_TURN[:1], turn=4, total=most * TURN // 360, win_from=low, win_to=high)
+    game.play(46)
+    playing(game, 3)
+    aim_at(game, -z, x)
+    for cursor, base in playing(game, 2 + int(CLIP_END / SPEED)):
+        share = min(max((cursor - low) / (high - low), 0.0), 1.0)
+        assert abs(signed(base - 0x1000 - round(turned * TURN / 360 * share))) <= 2
+    assert game.steer_state("TURN_SCALE") == (1.0,)
+
+
+def test_an_aim_that_starts_inside_its_window_turns_the_rest_of_it(game: Game) -> None:
+    aim_at(game, 1000.0, 0.0)  # 0x4000
+    steer(game, turn=4, total=TURN // 2, win_from=0, win_to=20)
+    game.play(46, start=15)
+    playing(game, 20)
+    assert base_of(game) == 0x1000
+
+
 def test_aim_follows_the_curve_in_proportion(game: Game) -> None:
     turns = tuple(100 * index for index in SHAPE)
     aim_at(game, 1000.0, 0.0)  # 0x4000
