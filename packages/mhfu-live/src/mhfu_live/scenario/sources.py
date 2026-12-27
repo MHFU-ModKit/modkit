@@ -140,7 +140,7 @@ class Sources:
             )
 
     def _arm_census(self) -> None:
-        """The census trace of the `[record] census` monster: the four breakpoints in one."""
+        """The census trace of the `[record] census` monster: its breakpoints in one."""
         if self._census_label is None:
             return
         monster = self.monsters[self._census_label]

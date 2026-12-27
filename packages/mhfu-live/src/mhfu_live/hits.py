@@ -8,14 +8,15 @@ with the monster's distance to the hunter at each spawn.
     c = run(s, monster, t, seconds=60, keep=Keeper(s, monster, summon))
     print(report(c))
 
-Four log-only breakpoints in one trace, so the game keeps running:
+Five log-only breakpoints in one trace, so the game keeps running:
 - SET_AI_STATE, the one writer of the pair: entries and dwell;
 - the species' attack spawner `(unused, entity, id)`: spawns, the metric of a move that attacks;
 - ATTACK_TABLE_SETTER `(node, entity, id, table)`, called for every node of every species,
   also the ones another spawner builds (a shock wave, a projectile): which node a hit came from;
-- APPLY_HP_DELTA `(entity, delta)` on the hunter: hits, a negative delta.
-Each line also logs the monster's pair, its part-0 input and both positions. Never arm another
-debugger connection meanwhile: PPSSPP logs to the newest one only.
+- APPLY_HP_DELTA `(entity, delta)` on the hunter: hits, a negative delta;
+- ACTION_EXECUTOR `(entity, action)`: clip starts, the line still showing the clip it ends.
+Each line also logs the monster's pair, its part-0 input and clip, and both positions. Never arm
+another debugger connection meanwhile: PPSSPP logs to the newest one only.
 
 A zero is not a result until its breakpoint is known to fire, so a census counts the lines each
 breakpoint logged (`fired`) and `Census.warnings` names every one that logged nothing.
@@ -29,7 +30,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 from mhfu import addresses, hitbox
 from mhfu.em import attacks
@@ -45,11 +46,14 @@ from mhfu_live.session import Session
 
 __all__ = [
     "BRING",
+    "CLIP",
     "Event",
+    "FORMAT",
     "HP",
     "Keeper",
     "NODE",
     "NoSpawner",
+    "Playing",
     "REACH",
     "SPAWN",
     "STATE",
@@ -63,8 +67,10 @@ __all__ = [
 ]
 
 Pair = tuple[int, int]
-STATE, SPAWN, NODE, HP = "state", "spawn", "node", "hp"
-KINDS = (STATE, SPAWN, NODE, HP)
+STATE, SPAWN, NODE, HP, CLIP = "state", "spawn", "node", "hp", "clip"
+KINDS = (STATE, SPAWN, NODE, HP, CLIP)
+FORMAT = 2
+"""The version of `Census.to_json`: a reader of its events asks for this one."""
 REACH = 800.0
 """Units from the monster to the hunter within which a spawn counts as in reach; a charge reaches
 645."""
@@ -82,7 +88,7 @@ WALL_FACTOR, WALL_SLACK = 4.0, 60.0
 """A window ends after this many wall seconds per emulated one, plus the slack: a game stuck on
 a menu logs nothing and its clock does not move."""
 WRAP, DRAIN = observe.WRAP, observe.DRAIN
-FIELDS = 12
+FIELDS = 17
 """Words of a log line (`log_format`)."""
 
 
@@ -110,6 +116,7 @@ class Target:
             self.spawner: SPAWN,
             int(addresses.ATTACK_TABLE_SETTER): NODE,
             int(addresses.APPLY_HP_DELTA): HP,
+            int(addresses.ACTION_EXECUTOR): CLIP,
         }
 
     def tag(self, handle: int) -> str:
@@ -159,21 +166,41 @@ def table_tags(game: Extracted, species: int) -> dict[int, str]:
 
 def log_format(entity: int) -> str:
     """What each breakpoint logs: `observe.log_format`'s clock, $ra, pair and a0..a3, then the
-    monster's part-0 input and the x and z of the monster and of the hunter."""
+    monster's part-0 input, the x and z of the monster and of the hunter, and part 0's `Playing`."""
 
     def word(address: int, size: int) -> str:
         return f"{{[{address:#x},{size}]}}"
 
     monster = entity + int(addresses.ENTITY.POSITION)
     hunter = int(addresses.PLAYER_ENTITY) + int(addresses.ENTITY.POSITION)
+    clip = entity + int(addresses.ENTITY.CLIP_BLOCKS)
     here = [
         word(entity + int(addresses.ENTITY.ANIM_INPUT), 2),
         word(monster, 4),
         word(monster + 8, 4),
         word(hunter, 4),
         word(hunter + 8, 4),
+        word(clip + int(addresses.CLIP_BLOCK.NODE), 4),
+        word(clip + int(addresses.CLIP_BLOCK.PHASE), 4),
+        word(clip + int(addresses.CLIP_BLOCK.END), 4),
+        word(entity + int(addresses.ENTITY.ANIM_MODE), 2),
+        word(entity + int(addresses.ENTITY.ANIM_SPEED), 2),
     ]
     return " ".join([observe.log_format(entity), *here])
+
+
+class Playing(NamedTuple):
+    """The clip part 0 plays, as a line shows it."""
+
+    node: int
+    phase: float
+    """The clip frame its cursor stands at."""
+    end: float
+    """Its last clip frame."""
+    start: int
+    """The clip frame it was started at."""
+    blend: int
+    """AI frames it was blended in over; 0: cut."""
 
 
 @dataclass(frozen=True)
@@ -197,6 +224,8 @@ class Event:
     """NODE: the attack table's handle."""
     delta: int | None = None
     """HP: the signed change of the hunter's HP."""
+    clip: Playing | None = None
+    """What part 0 played when the line was logged; CLIP: the clip that ends here."""
 
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -211,6 +240,9 @@ class Event:
         for name in ("id", "table", "delta"):
             if (value := getattr(self, name)) is not None:
                 out[name] = value
+        if self.clip is not None:
+            node, phase, end, start, blend = self.clip
+            out["clip"] = [node, round(phase, 2), round(end, 2), start, blend]
         return out
 
 
@@ -224,7 +256,8 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
     kind = kinds.get(hit.pc or hit.address)
     if kind is None or len(words) != FIELDS:
         return None
-    usec, _ra, pair, a0, a1, a2, a3, anim, monster_x, monster_z, player_x, player_z = words
+    usec, _ra, pair, a0, a1, a2, a3, anim, monster_x, monster_z, player_x, player_z = words[:12]
+    playing_node, phase, end, start_frame, blend = words[12:]
     common: dict[str, Any] = {
         "time": ((usec - start) % WRAP) / 1e6,
         "pair": (pair & 0xFF, pair >> 8),
@@ -232,6 +265,7 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
         "dist": math.hypot(
             float_of(monster_x) - float_of(player_x), float_of(monster_z) - float_of(player_z)
         ),
+        "clip": Playing(playing_node, float_of(phase), float_of(end), start_frame, blend),
     }
     if kind == STATE and a0 == entity:
         return Event(kind, entered=(a1 & 0xFF, a2 & 0xFF), **common)
@@ -241,6 +275,8 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
         return Event(kind, id=a2, table=a3, **common)
     if kind == HP and a0 == int(addresses.PLAYER_ENTITY):
         return Event(kind, delta=signed(a1), **common)
+    if kind == CLIP and a0 == entity:
+        return Event(kind, **common)
     return None
 
 
@@ -319,6 +355,7 @@ class Census:
             SPAWN: "no attack spawned",
             NODE: "no attack node built",
             HP: "no HP change of the hunter",
+            CLIP: "no clip started",
         }
         out = []
         for kind in KINDS:
@@ -342,6 +379,7 @@ class Census:
 
     def to_json(self) -> dict[str, Any]:
         return {
+            "format": FORMAT,
             "seconds": round(self.seconds, 1),
             "reach": self.reach,
             "ended": self.ended,

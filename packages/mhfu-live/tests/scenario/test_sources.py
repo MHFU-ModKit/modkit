@@ -130,16 +130,11 @@ def test_hits_counts_drops_of_the_hunters_hp(session, served):
 
     served.fake._table["cpu.evaluate"] = clock
 
-    def words(delta):
-        player = int(addresses.PLAYER_ENTITY)
-        return " ".join(
-            f"{word:08x}" for word in (1, 0, 0x100, player, delta & 0xFFFFFFFF, 0, 0, 0, 0, 0, 0, 0)
-        )
-
     with open_sources(session, spec) as live:
         assert pc in served.fake.breakpoints
         for delta in (-30, 25, -5):
-            served.run(served.fake.log(f"BKP PC={pc:08x}: {words(delta)}", "JIT"))
+            words = census_words((int(addresses.PLAYER_ENTITY), delta, 0, 0), pair=(0, 1))
+            served.run(served.fake.log(f"BKP PC={pc:08x}: {words}", "JIT"))
         live.poll()
         assert live.counts() == {"hits:hunter": 2}
 
@@ -164,10 +159,9 @@ census = "giadrome"
 
 def census_words(kind_args, pair=(0, 2)):
     """A census line: the clock (`1` is the window's start), $ra, the monster's pair and a0..a3."""
-    return " ".join(
-        f"{word & 0xFFFFFFFF:08x}"
-        for word in (1, 0, pair[1] << 8 | pair[0], *kind_args, 0, 0, 0, 0, 0)
-    )
+    words = [1, 0, pair[1] << 8 | pair[0], *kind_args]
+    words += [0] * (hits.FIELDS - len(words))
+    return " ".join(f"{word & 0xFFFFFFFF:08x}" for word in words)
 
 
 def census_session(served, session):
@@ -180,7 +174,7 @@ def census_session(served, session):
     )
 
 
-def test_a_census_arms_the_four_breakpoints_and_feeds_the_hits_count(session, served):
+def test_a_census_arms_its_breakpoints_and_feeds_the_hits_count(session, served):
     census_session(served, session)
     spec = scenario(
         '\n[[expect]]\nname = "c"\nmin = 1\ncount = { hits = "hunter" }\n', build=CENSUS
@@ -194,6 +188,7 @@ def test_a_census_arms_the_four_breakpoints_and_feeds_the_hits_count(session, se
             hits.SPAWN: (0, MONSTER, 6, 0),
             hits.NODE: (0, MONSTER, 6, 0x1234),
             hits.HP: (player, -30, 0, 0),
+            hits.CLIP: (MONSTER, 51, 0, 0),
         }
         for kind, args in lines.items():
             pc = next(address for address, name in target.kinds.items() if name == kind)
