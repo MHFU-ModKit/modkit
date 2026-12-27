@@ -1171,11 +1171,17 @@ def test_brute_records_match_by_volume(data):
     assert got[21].overlap == pytest.approx(0.49, abs=0.03) and not got[21].given
 
 
+def spare_of(port_manifest: manifest.Manifest, record: int) -> int:
+    """The spare host record donor `record` plays."""
+    (found,) = [attack.id for attack in port_manifest.attacks if attack.label == f"donor {record}"]
+    return found
+
+
 def test_brute_charge(derived):
     port_manifest, _ = derived
     charge = port_manifest.moves["p3_7_13"]
     assert charge.clip == "charge" and windows(port_manifest, "p3_7_13") == [
-        (7, 135, 165),
+        (spare_of(port_manifest, 21), 135, 165),
         (8, 138, 148),
     ]
     assert charge.steer == Steer(turn="hunter", rate=546, walls=False, window=(10, 40))
@@ -1183,16 +1189,16 @@ def test_brute_charge(derived):
 
 def test_brute_rush_and_leap(derived):
     port_manifest, found = derived
-    feet = port_manifest.attacks[0].id  # donor record 26 plays its spare record
+    claw, feet, slam, stamp = (spare_of(port_manifest, record) for record in (19, 26, 20, 22))
     assert [port_manifest.moves[name].clip for name in ("p3_7_14_a0", "p3_7_14_a0_2")] == [
         "p3_59",
         "p3_60",
     ]
-    assert windows(port_manifest, "p3_7_14_a0") == [(15, 85, 144), (feet, 85, 144)]
+    assert windows(port_manifest, "p3_7_14_a0") == [(claw, 85, 144), (feet, 85, 144)]
     assert windows(port_manifest, "p3_7_14_a0_2") == [
-        (15, 0, 14),
+        (claw, 0, 14),
         (feet, 0, 14),
-        (7, 94, 124),
+        (slam, 94, 124),
         (8, 96, 106),
     ]
     assert (
@@ -1203,7 +1209,7 @@ def test_brute_rush_and_leap(derived):
         port_manifest.moves["p3_7_14_a0"].steer.walls
         and not port_manifest.moves["p3_7_14_a0_2"].steer.walls
     )
-    assert windows(port_manifest, "p3_7_15") == [(4, 75, 100)]
+    assert windows(port_manifest, "p3_7_15") == [(stamp, 75, 100)]
     assert port_manifest.moves["p3_7_15"].steer == Steer(
         turn="hunter", rate=273, walls=False, window=(0, 20)
     )
@@ -1216,7 +1222,7 @@ def host_table(data):
 
 def test_brute_hind_feet_get_a_spare_record(derived, data):
     port_manifest, found = derived
-    (attack,) = port_manifest.attacks
+    (attack,) = [attack for attack in port_manifest.attacks if attack.label == "donor 26"]
     assert attack.id in range(34, 107) and attack.id != 70 and attack.id not in spare.RULED[75]
     assert (
         (attack.kind, attack.label) == (2, "donor 26")
@@ -1232,8 +1238,9 @@ def test_brute_hind_feet_get_a_spare_record(derived, data):
     assert attack.power == 18 and attack.active == 68, (
         "its node is held from frame 76 to the clip's end"
     )
-    (note,) = [finding for finding in found if finding.code == "P3_OWN_SPARE"]
-    assert "donor record 26" in note.message and f"spare record {attack.id}" in note.message
+    notes = [finding.message for finding in found if finding.code == "P3_OWN_SPARE"]
+    assert len(notes) == len(port_manifest.attacks) == 5, "every record that hurts"
+    assert any("donor record 26" in note and f"record {attack.id} on" in note for note in notes)
     table = host_table(data)
     assert len(table.volumes[attack.volume].volumes) >= len(feet) and any(
         table.attacks[attack.id].raw
@@ -1272,9 +1279,10 @@ def test_an_attacks_override_beats_the_match(data):
     assert port_manifest.brain is not None
     port_manifest.brain.attacks["26"] = 25
     out, found = own.expand(port_manifest, data)
-    assert [attack.id for attack in out.moves["p3_7_14_a0"].attacks] == [15, 25]
-    assert not [finding for finding in found if finding.code in ("P3_OWN_ATTACK", "P3_OWN_SPARE")]
-    assert out.attacks == [] and out.hitboxes == [], "a chosen record needs no spare"
+    assert [attack.id for attack in out.moves["p3_7_14_a0"].attacks] == [spare_of(out, 19), 25]
+    codes = {finding.code for finding in found if "record 26 " in finding.message}
+    assert not codes & {"P3_OWN_ATTACK", "P3_OWN_SPARE"}
+    assert "donor 26" not in {attack.label for attack in out.attacks}, "it needs no spare"
 
 
 def test_slots_follow_the_expanded_manifest(derived):
@@ -1303,13 +1311,13 @@ def test_zinogre_derives_without_an_error(data):
     assert len(made) >= len(keys) and sum(len(move.attacks) for move in made) >= len(keys)
 
 
-UNMATCHED = [(7, 2), (7, 3), (7, 8), (7, 9), (7, 15), (7, 40), (7, 162), (7, 163)]
-"""Zinogre's pairs that play the nine donor records no Tigrex record matches (4, 7, 18, 34, 35,
-36, 37, 43, 44); all its 111 pairs with attacks play 27 records, 154 hits."""
+HURTING = [(7, 2), (7, 3), (7, 8), (7, 9), (7, 15), (7, 40), (7, 162), (7, 163)]
+"""Zinogre's pairs that play the nine donor records no Tigrex record matches at all (4, 7, 18, 34,
+35, 36, 37, 43, 44) and one that is a third of one (17)."""
 
 
-def test_zinogre_unmatched_records_get_spares(data):
-    port_manifest, found = own.expand(zinogre(UNMATCHED), data)
+def test_zinogre_records_get_spares(data):
+    port_manifest, found = own.expand(zinogre(HURTING), data)
     assert not [
         finding for finding in found if finding.level == "error" or finding.code == "P3_OWN_ATTACK"
     ]
@@ -1317,6 +1325,7 @@ def test_zinogre_unmatched_records_get_spares(data):
     assert sorted(int(attack.label.split()[1]) for attack in made) == [
         4,
         7,
+        17,
         18,
         34,
         35,
@@ -1325,16 +1334,16 @@ def test_zinogre_unmatched_records_get_spares(data):
         43,
         44,
     ]
-    assert len([finding for finding in found if finding.code == "P3_OWN_SPARE"]) == 9
+    assert len([finding for finding in found if finding.code == "P3_OWN_SPARE"]) == 10
     ids = [attack.id for attack in made]
     authored = {6, 31}  # its own [[attack]] levers
-    assert len(set(ids)) == 9 and not set(ids) & {*spare.RULED[75], 70, *authored}
+    assert len(set(ids)) == 10 and not set(ids) & {*spare.RULED[75], 70, *authored}
     table = host_table(data)
+    tigrex = {attack.volume_set for attack in table.attacks[:34]}
     for attack in made:
         assert (
             attack.volume is not None
-            and attack.volume >= 18
-            and attack.volume != 2
+            and attack.volume not in tigrex
             and any(table.attacks[attack.id].raw)
         )
         boxes = [box for box in port_manifest.hitboxes if box.set == attack.volume]

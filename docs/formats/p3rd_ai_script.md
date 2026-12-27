@@ -186,11 +186,11 @@ clip that hands to the next by `after`:
   `[brain.pairs]`, the behaviour graph, an effect or an authored move's `after` names, else the
   first derived; two named moves stay apart.
 - **Attacks.** A record's START and LEN against the cursor at the spawn give the frames; a node
-  that outlives a clip change is split per clip. The record's volume set is matched to the host
-  record whose volumes overlap it most on the port's rig (the same kind first, then power); below
-  0.25 there is no match and the record takes a spare host record (below). `[brain.attacks]
-  "26" = 40` names the host record for donor record 26; the port may define it with `[[attack]]`
-  and `[[hitbox]]`.
+  that outlives a clip change is split per clip. A record that hurts plays its own volumes, on a
+  spare host record (below). One that hurts nobody, or that finds no spare, plays as the host record
+  whose volumes overlap it most on the port's rig (the same kind first, then power); below 0.25
+  there is no match. `[brain.attacks] "26" = 40` names the host record for donor record 26; the port
+  may define it with `[[attack]]` and `[[hitbox]]`.
 - **Turn.** A `hunter` steer toward the target (the AI target's position, as `TURN` aims at the
   target it refreshes each frame) with the donor's rate (`ent[0xAC4]` 1.0 in the walk; the move
   player scales it by the clip speed) and the cursor window it turned in (`steer.window`), the
@@ -236,8 +236,8 @@ clip that hands to the next by `after`:
 | Finding | Level | What |
 |---|---|---|
 | `P3_OWN_NOCLIPS`, `P3_OWN_CARRIER`, `P3_OWN_SLOTS` | error | no clip for the pair; no carrier for the host; more own moves than the framework holds |
-| `P3_OWN_ATTACK` | warning | a donor record with no host record and no spare, or more attacks on a clip than the move player holds: left out |
-| `P3_OWN_SPARE` | info | a donor record with no host record took a spare one: its id, set, volumes, power, kind, active frames |
+| `P3_OWN_ATTACK` | warning | a donor record with no spare: on the closest host record, or left out where none matches; more attacks on a clip than the move player holds: left out |
+| `P3_OWN_SPARE` | info | the spare host record a donor record plays on, and the closest of the host's own: its id, set, volumes, power, kind, active frames |
 | `P3_OWN_PARTIAL` | warning | the walk gave up, or a clip it could not resolve |
 | `P3_OWN_BRANCH`, `P3_OWN_MOTION` | info | a branch taken one way; code movement the walk could not follow, or a window cut or left out |
 | `P3_OWN_AIR` | info, error | a jump's lifted copy of its clip and its entry (an error where no entry is free), or its height left out |
@@ -246,8 +246,9 @@ clip that hands to the next by `after`:
 
 ### Spare attack records
 
-A donor record that no host record matches gets a spare one in `own.expand`
-(`mhfu_port.brain.spare`), so its attack is played instead of dropped. em75's record table holds
+A donor record that hurts gets a spare host record in `own.expand` (`mhfu_port.brain.spare`), so its
+attack lands where the donor's does: the closest Tigrex volumes share 0.39 (Zinogre) and 0.49 (Brute
+Tigrex) of the donor's. One that hurts nobody gets one where nothing matches it. em75's table holds
 two more species' records (`hitbox.ID_OFFSETS`: 34-69 and 71-106, on sets 18-55), which a species-75
 port never spawns. The build points one of them at one of those sets and adds both to the
 *expanded* manifest as `[[attack]]` and `[[hitbox]]`; the saved manifest never has them, and the

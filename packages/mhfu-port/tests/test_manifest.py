@@ -984,6 +984,10 @@ def test_a_lifted_copy_sits_beside_its_source_and_round_trips():
             "[clips.air]\nslot = 60\nsource = 2\nstart = 0\nframes = 1\nlift = [0.0, 9999.0]\n",
             "clips.air: lift is within 2048 units",
         ),
+        (
+            "[clips.air]\nslot = 60\nsource = 2\ncopy = true\n",
+            "clips.air: copy goes with start: it is a cut",
+        ),
     ],
 )
 def test_a_lifted_copy_is_checked(extra, why):
