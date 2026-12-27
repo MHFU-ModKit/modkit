@@ -437,9 +437,8 @@ def deploy(
     root = inject.memstick(stick)
     mods = root / inject.MODS_SUBDIR
     built = root / inject.INJECT_SUBDIR / pac
-    needed = [built, mods / LIB / inject.port_module(name, "clips")]
-    if brain:
-        needed.append(mods / LIB / inject.port_module(name, "moves"))
+    kinds = ["clips", "hit", *(["moves"] if brain else [])]
+    needed = [built, *(mods / LIB / inject.port_module(name, kind) for kind in kinds)]
     for need in needed:
         if not need.is_file():
             raise FileNotFoundError(f"no {need}: run `mhfu-port inject ports/{name}.toml` first")

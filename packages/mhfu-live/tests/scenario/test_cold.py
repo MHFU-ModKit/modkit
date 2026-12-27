@@ -56,6 +56,23 @@ def test_a_dead_framework_after_a_cold_boot_is_an_error(cold, monkeypatch, tmp_p
 
 
 @pytest.mark.parametrize("fake", [True], indirect=True)
+def test_a_boot_that_did_not_load_the_build_is_an_error(cold, monkeypatch, tmp_path):
+    log = tmp_path / "framework.log"
+    log.write_text("[lua_host] compile FAILED lib/old.lua: an earlier boot\n")
+    monkeypatch.setattr(run, "framework_log", lambda launcher: log)
+    line = "[lua_host] compile FAILED lib/zin_moves.lua: not enough memory"
+
+    def boot(session, **kwargs):
+        with log.open("a") as handle:
+            handle.write(f"[lua_host] VM ready\n{line}\n")
+
+    monkeypatch.setattr(quests, "go_on_quest", boot)
+    with pytest.raises(run.RunError, match="not in the game: .*zin_moves.lua: not enough memory$"):
+        run._cold(model.loads(TEXT), Launcher(lane=2), "key", "prx", cold.append, tmp_path)
+    assert cache.read_sidecar(cache.state_dir(Launcher(lane=2)), "key") is None
+
+
+@pytest.mark.parametrize("fake", [True], indirect=True)
 def test_a_game_alone_files_a_framework_free_sidecar(cold, tmp_path):
     text = TEXT.replace("[start]", '[build]\nprx = "none"\n[start]')
     rig, _ = run._cold(model.loads(text), Launcher(lane=2), "alone", None, cold.append, tmp_path)

@@ -69,7 +69,7 @@ from mhfu_live import framework as framework_status
 from mhfu_live import stick as stick_module
 from mhfu_live.rig import Rig, big_monsters
 from mhfu_live.scenario import cache
-from mhfu_live.scenario.sources import Sources
+from mhfu_live.scenario.sources import LogTail, Sources
 from mhfu_live.session import Launcher, Session
 
 __all__ = [
@@ -433,6 +433,11 @@ class Started:
     fallback: str | None = None
 
 
+def framework_log(launcher: Launcher) -> Path:
+    """The log every boot of the launcher's stick appends to."""
+    return stick_module.framework_dir(launcher.stick()) / "framework.log"
+
+
 def alive(session: Session) -> tuple[bool, str]:
     """Whether the framework's beats advance over ALIVE_WAIT seconds (guard G3, at the start):
     every periodic thread must; `lua_exec` beats per request, so it may stand still."""
@@ -469,6 +474,7 @@ def _cold(
     root: Path,
 ) -> tuple[Rig, float]:
     began = time.monotonic()
+    boot_log = LogTail(framework_log(launcher))
     session = Session.launch(launcher, cold=True, stop_on_exit=False)
     rig = Rig(session, launcher)
     try:
@@ -490,6 +496,8 @@ def _cold(
             ok, reason = alive(session)
             if not ok:
                 raise RunError(f"the framework is dead after a cold boot: {reason}")
+            if faults := [line.strip() for line in boot_log.read() if names.is_fault(line)]:
+                raise RunError(f"the build is not in the game: {'; '.join(faults)}")
     except BaseException:
         rig.close()
         raise
@@ -920,7 +928,7 @@ class Execution:
     def poll_sources(self) -> None:
         self.sources.poll()
         for line in self.sources.log_lines:
-            if any(marker in line for marker in names.FAULT_LINES):
+            if names.is_fault(line):
                 self.trip("G4", line.strip())
 
     def run(self, frames: timecontrol.Frames | None) -> float:
@@ -1066,7 +1074,7 @@ def _execute(
     address = framework_status.locate(session.mem) if scenario.has_framework else None
     if scenario.has_framework and address is None:
         raise RunError("no framework status block after the start")
-    log_file = stick_module.framework_dir(launcher.stick()) / "framework.log"
+    log_file = framework_log(launcher)
     with ExitStack() as stepped:
         frames = _lockstep(world, outcome.started, stepped) if scenario.run.lockstep else None
         setup(world)
