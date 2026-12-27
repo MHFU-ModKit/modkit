@@ -31,6 +31,7 @@ from mhfu_live.scenario.run import INJECT_DIR, builder_digest, built_port, stage
 from mhfu_port import data
 from mhfu_port import manifest as manifest_module
 from mhfu_port.brain import own
+from mhfu_port.continuity import donor_poses
 from mhfu_port.manifest import Manifest
 from mhfu_port.rating.markdown import markdown
 from mhfu_port.rating.model import (
@@ -319,9 +320,18 @@ def rate(
             )
             artifacts += drawn
         fighters = flow.fighters(full, games, pac) if "live" in options.parts else None
+        originals = _originals(options, full, games) if fighters is not None else []
     if fighters is not None:
         plan = _plan(
-            manifest_path, options, directory, root.parent, pac, full, fighters, staged or _staged
+            manifest_path,
+            options,
+            directory,
+            root.parent,
+            pac,
+            full,
+            fighters,
+            originals,
+            staged or _staged,
         )
         evidence = live.collect(plan, waiting(run_seeds), rubric)
         capped = len(evidence.fights) >= options.max_runs
@@ -377,6 +387,7 @@ def _plan(
     pac: bytes,
     full: Manifest,
     fighters: tuple[flow.Monster, flow.Monster],
+    originals: Sequence[original.Shown],
     staged: live.Staged,
 ) -> live.Plan:
     scenarios = options.scenarios or manifest_path.resolve().parent.parent / "scenarios"
@@ -394,8 +405,14 @@ def _plan(
         len(pac),
         sum(move.played for move in full.moves.values()),
         *fighters,
-        () if options.original is None else original.recorded(options.original),
+        originals,
     )
+
+
+def _originals(options: Options, full: Manifest, games: data.Data) -> list[original.Shown]:
+    if options.original is None:
+        return []
+    return original.recorded(options.original, donor_poses(full, games))
 
 
 def _staged(path: Path, port: Path | None) -> dict[str, str]:

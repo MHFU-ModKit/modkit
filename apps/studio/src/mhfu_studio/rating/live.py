@@ -358,10 +358,7 @@ def _likeness(rule: MetricRule, evidence: Evidence, cap: bool) -> Metric:
     if len(evidence.originals) < original.FEWEST:
         why = f"needs {original.FEWEST} recorded fights of the original"
         return Metric(rule.id, "n/a", unit=rule.unit, detail=why)
-    fights = [
-        original.shown(fight.plays, fight.seconds, fight.monster.placed)
-        for fight in _fights(evidence.fights, evidence.port)
-    ]
+    fights = [original.shown(fight) for fight in _fights(evidence.fights, evidence.port)]
     if not fights:
         return _statistical(rule, [], None, cap)
     found = original.likeness(rule.id, fights, evidence.originals)

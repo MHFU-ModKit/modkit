@@ -303,7 +303,7 @@ def test_the_clip_metrics_read_the_census(spawn_at, left, verdicts):
 def test_the_original_is_what_the_behaviour_metrics_compare_with():
     port = flow.Monster.read(PAC, BITES, placed=Layout({1: 200}))
     fights = [fought(20.0, 60.0)] * 5
-    steps = original.shown(port.fight(fights[0].census or {}).plays, 300.0, port.placed)
+    steps = original.shown(port.fight(fights[0].census or {}))
     assert [step.clip for step in steps.steps] == [200, 200]
     found = rated(fights, port=port, originals=[steps] * 3)
     assert {found[name].verdict for name in original.MEASURES} == {"pass"}

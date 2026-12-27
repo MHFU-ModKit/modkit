@@ -3,8 +3,8 @@
 """A port's fights beside recorded ones of the original: which moves, in what order, where they
 carry it and how fast they follow.
 
-    originals = recorded(folder)                                  # one hit census a fight
-    found = likeness("move_mix", [shown(fight, placed) for fight in fights], originals)
+    originals = recorded(folder, donor_poses(manifest, games))    # one hit census a fight
+    found = likeness("move_mix", [shown(fight) for fight in fights], originals)
 
 No two fights of one monster are alike, so a port is held against how far the original's own
 fights lie apart: 1 is as far as its oddest fight lies from its others.
@@ -25,9 +25,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mhfu_live import hits
+from mhfu_live.hits import Place
+from mhfu_port.continuity import Poses
 from mhfu_port.layout import Layout
 
-from mhfu_studio.rating.flow import ClipPlay, clip_plays
+from mhfu_studio.rating.flow import ClipPlay, Fight, Monster, clip_plays
 
 __all__ = [
     "FEWEST",
@@ -61,9 +63,9 @@ class Step(NamedTuple):
     band: str
     ahead: float
     aside: float
-    """Units it carried the monster, in the monster's frame at its start."""
+    """Units it carried the monster over the monster's size, off where its body faced at first."""
     turn: float
-    """Degrees the monster faced away from its start when it ended, -180 to 180."""
+    """Degrees the body faced away from its start when it ended, -180 to 180."""
     attacks: int
 
 
@@ -89,17 +91,18 @@ class Likeness(NamedTuple):
     detail: str
 
 
-def shown(plays: Iterable[ClipPlay], seconds: float, placed: Layout | None = None) -> Shown:
-    """The `plays` of a fight as donor clips: by the entries of `placed`, or donor ids already.
-    A clip no donor clip was put in is left out."""
+def shown(fight: Fight) -> Shown:
+    """The clips of `fight` as donor clips: by its monster's layout, or donor ids already. A clip
+    no donor clip was put in is left out."""
+    placed = fight.monster.placed
     ids = None if placed is None else placed.entries
     steps = []
-    for span in _spans(plays, placed):
+    for span in _spans(fight.plays, placed):
         entry = span[0].entry
         clip = entry if ids is None or entry is None else ids.get(entry)
         if clip is not None:
-            steps.append(_step(clip, span[0], span[-1], sum(len(play.spawns) for play in span)))
-    return Shown(steps, seconds)
+            steps.append(_step(clip, span, fight.monster.poses))
+    return Shown(steps, fight.seconds)
 
 
 def _spans(plays: Iterable[ClipPlay], placed: Layout | None) -> Iterator[list[ClipPlay]]:
@@ -124,33 +127,43 @@ def _continues(left: ClipPlay, taken: ClipPlay, placed: Layout | None) -> bool:
     return same and placed.cuts[taken.entry][0] == start + frames
 
 
-def _step(clip: int, first: ClipPlay, last: ClipPlay, attacks: int) -> Step:
+def _facing(place: Place, entry: int | None, frame: float, poses: Poses) -> float:
+    """Radians the body faces: YAW, which a port turns, and the clip's own turn, which MHP3rd
+    leaves in the clip."""
+    held = poses.heading(entry, frame) if entry is not None and entry in poses.curves else 0.0
+    return math.tau * place.yaw / TURN + held
+
+
+def _step(clip: int, span: Sequence[ClipPlay], poses: Poses) -> Step:
+    first, last = span[0], span[-1]
     start, stop = first.place, last.leaves
-    angle = 2 * math.pi * start.yaw / TURN
-    east, north = stop.x - start.x, stop.z - start.z
+    angle = _facing(start, first.entry, first.start, poses)
+    turned = _facing(stop, last.entry, last.left, poses) - angle
+    east, north = (stop.x - start.x) / start.size, (stop.z - start.z) / start.size
     away = math.hypot(start.hunter_x - start.x, start.hunter_z - start.z)
-    turned = (stop.yaw - start.yaw + TURN // 2) % TURN - TURN // 2
     return Step(
         clip,
         last.ended - first.began,
         next(name for name, below in BANDS.items() if away < below),
         east * math.sin(angle) + north * math.cos(angle),
         east * math.cos(angle) - north * math.sin(angle),
-        360.0 * turned / TURN,
-        attacks,
+        math.degrees((turned + math.pi) % math.tau - math.pi),
+        sum(len(play.spawns) for play in span),
     )
 
 
-def recorded(folder: Path) -> list[Shown]:
-    """The original's fights under `folder`, one hit census a file. ValueError for none, or one of
-    another format."""
+def recorded(folder: Path, poses: Poses) -> list[Shown]:
+    """The original's fights under `folder`, one hit census a file, played with the clips of
+    `poses`. ValueError for none, or one of another format."""
+    monster = Monster(b"", poses)
     out = []
     for path in sorted(folder.glob("*.json")):
         census = json.loads(path.read_text("utf-8"))
         if census.get("format") != hits.FORMAT:
             raise ValueError(f"{path}: not a hit census of format {hits.FORMAT}")
         ids = {event["clip"][0]: event["clip"][0] for event in census["events"]}
-        out.append(shown(clip_plays(census["events"], ids), float(census["seconds"])))
+        plays = clip_plays(census["events"], ids)
+        out.append(shown(Fight(plays, monster, float(census["seconds"]))))
     if not out:
         raise ValueError(f"{folder}: no recorded fight")
     return out
