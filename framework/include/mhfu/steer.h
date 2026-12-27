@@ -25,8 +25,8 @@ enum {
     MHFU_STEER_HUNTER = 1, /* toward the hunter, at most `rate` a frame (TURN_TOWARD's step) */
     MHFU_STEER_AWAY = 2,   /* away from the hunter, the same way */
     MHFU_STEER_FIXED = 3,  /* `total` spread evenly over `frames` frames, or across the window */
-    MHFU_STEER_AIM = 4,    /* the code turn, scaled to turn exactly the angle to the target seen
-                            * on the move's first frame; needs a code turn */
+    MHFU_STEER_AIM = 4,    /* the angle to the target seen on the move's first frame: the code turn
+                            * scaled to turn exactly that, or, with a window, spread across it */
 };
 
 enum {
@@ -39,13 +39,16 @@ typedef struct {
     uint8_t  turn;   /* MHFU_STEER_STILL .. MHFU_STEER_AIM */
     uint8_t  walls;  /* nonzero: report walls ahead */
     uint16_t rate;   /* HUNTER, AWAY: most YAW units a frame; the Tigrex charge steers 64 */
-    int32_t  total;  /* FIXED: YAW units over the move, under one turn either way */
+    int32_t  total;  /* FIXED: YAW units over the move, under one turn either way. AIM with a
+                      * window: the most it turns, the short way; past half a turn it always turns
+                      * to the side of its sign */
     uint16_t frames; /* FIXED: frames to spread `total` over, 1..0x7FFF */
     uint16_t dir;    /* direction of travel against YAW, YAW units: 0 forward, 0x8000 back */
     uint16_t win_from, win_to; /* HUNTER, AWAY: turn only while the clip frame is in
                                 * [win_from, win_to); both 0: the whole move. FIXED, in
                                 * mhfu_steer_move: `total` is spread across the window by the
-                                * clip cursor and `frames` is not read; win_to 0: over `frames` */
+                                * clip cursor and `frames` is not read; win_to 0: over `frames`.
+                                * AIM: win_to 0 scales the code turn */
 } mhfu_steer_t;
 
 /* atan2(dx, dz) in YAW units, within one unit. */
@@ -146,10 +149,10 @@ void mhfu_steer_sincos(uint16_t yaw, float *sine, float *cosine);
 /* One AI frame of a move (move.cpp's seam), `frame` its playing frames from 1: frame 1 takes
  * NEXT; a cursor that went back (a loop) carries the curve's turn over; YAW = base + curve + ramp,
  * the base turned by the spec's mode (HUNTER and AWAY toward `target`, at the rate times
- * clip->speed / 2, only while the cursor, the clip frame, is in the window; FIXED with a window
- * across it by the cursor), by the code turn (the change of `turns` between the cursor of the
- * frame before and this one, times st->turn_scale: 1, or for AIM the angle to `target` on frame 1
- * over the curve's total, so the move turns exactly that angle) and by the share of st->out_total
+ * clip->speed / 2, only while the cursor, the clip frame, is in the window; FIXED and AIM with a
+ * window across it by the cursor), by the code turn (the change of `turns` between the cursor of the
+ * frame before and this one, times st->turn_scale: 1, or for AIM without a window the angle to
+ * `target` on frame 1 over the curve's total, so the move turns exactly that angle) and by the share of st->out_total
  * that a hand-over left for this frame. Frame 1 keeps `base` when the step started in place
  * (st->keep), else sets it to YAW, and the ramp starts at the jump that keeps YAW continuous,
  * falling to 0 as clip->blend counts down from st->blend. Then POSITION moves by the change of

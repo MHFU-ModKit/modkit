@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -58,6 +58,8 @@ __all__ = [
     "VEL_APPLY",
     "VEL_WORLD",
     "VEL_ZERO",
+    "aim_of",
+    "near",
     "X",
     "Y",
     "YAW_SPREAD",
@@ -186,12 +188,33 @@ class Lunge(NamedTuple):
 class Spread(NamedTuple):
     """A turn of `total` YAW units spread over the clip frames `window` (lo, hi]."""
 
-    total: int
+    total: int | None
+    """None: the walk does not know it."""
     window: tuple[float, float]
+    aims: bool = False
+    """It turns the angle to the target as the clip starts, `total` the most of it: the short way,
+    or over half a turn always to the side of its sign."""
 
     @property
     def degrees(self) -> float:
-        return self.total / TURN * 360
+        return (self.total or 0) / TURN * 360
+
+
+def aim_of(turned: Mapping[int, int]) -> int | None:
+    """The `total` of the aiming `Spread` that turns `turned`: YAW units by bearing (the short way,
+    signed). None where none does."""
+    most, seen = max(map(abs, turned.values())), max(map(abs, turned))
+    if all(near(total, max(-most, min(most, bearing))) for bearing, total in turned.items()):
+        return TURN // 2 if near(most, seen) else most
+    for side in (TURN, -TURN):
+        if all(near(total, bearing % side) for bearing, total in turned.items()):
+            return side
+    return None
+
+
+def near(value: int, target: int) -> bool:
+    """`value` is `target` YAW units, within what rounding along a curve costs."""
+    return abs(value - target) <= 64 + abs(target) // 32
 
 
 class Pose(NamedTuple):
@@ -391,13 +414,13 @@ class Motion:
 
     def _yaw_spread(self, args: Args) -> float | None:
         total, low, high = args[A1], _float(args[F12]), _float(args[F13])
-        if total is None or low is None or high is None or high <= low:
-            self._lose("a turn's total or window is not known")
+        if low is None or high is None or high <= low:
+            self._lose("a turn's window is not known")
             return None
-        spread = Spread(signed(total), (low, high))
+        spread = Spread(None if total is None else signed(total), (low, high))
         if spread not in self.events:
             self.events.append(spread)
-        if self.cursor is None or self.end is None:
+        if self.cursor is None or self.end is None or spread.total is None:
             return None
         if not low < min(self.cursor + self.step, self.end) <= high + self.step:
             return None

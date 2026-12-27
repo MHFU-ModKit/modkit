@@ -402,6 +402,19 @@ def test_aim_and_still_steer():
     assert steered(turning(), walls=False) == (Steer(walls=False), [])
 
 
+def aiming(window: tuple[float, float], total: int = 0x5555) -> Step:
+    return dataclasses.replace(step(61), spreads=(p3motion.Spread(total, window, aims=True),))
+
+
+def test_a_spread_that_aims_keeps_its_window():
+    steer, found = steered(aiming((10.0, 22.0)), walls=False)
+    assert steer == Steer(turn="aim", angle=120.0, walls=False, window=(10, 22)) and not found
+    late = move_of(dataclasses.replace(aiming((0.0, 20.0), -0x10000), start=18.0))
+    assert (late.start, late.steer.window, late.steer.angle) == (18, (0, 20), -360.0)
+    cut, found = steered(aiming((0.0, 20.0)), off=18)  # a lifted copy counts from its cut
+    assert cut.turn == "clip" and "left out" in found[-1][2]
+
+
 def test_longest_turn_rate():
     steer, found = steered(turning(Turn(100, (0.0, 5.0)), Turn(200, (10.0, 40.0))), walls=False)
     assert steer == Steer(turn="hunter", rate=200, walls=False, window=(10, 40))

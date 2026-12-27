@@ -902,13 +902,13 @@ END_COUNTS = { offset = "next", type = "u32[MOVE_END]", doc = "moves ended since
 doc = "how a move turns and stops (steer.h mhfu_steer_t)"
 size = 0x10
 [struct.STEER_PARAMS.fields]
-TURN = { offset = 0x0, type = "u8", doc = "0 still, 1 toward the target, 2 away from it, 3 TOTAL over FRAMES, 4 aim: the code turn scaled to turn exactly the angle to the target at the move's first playing frame" }
+TURN = { offset = 0x0, type = "u8", doc = "0 still, 1 toward the target, 2 away from it, 3 TOTAL over FRAMES, 4 aim: the angle to the target at the move's first playing frame, turned along the code turn scaled to it, or evenly across the window" }
 WALLS = { offset = 0x1, type = "u8", doc = "1: a wall ahead ends the move" }
 RATE = { offset = 0x2, type = "u16", doc = "toward or away: most YAW units an AI frame at clip speed 1 (TURN_TOWARD's step; the charge steers 64); the move player multiplies it by part 0's CLIP_BLOCK.SPEED / 2" }
-TOTAL = { offset = 0x4, type = "s32", doc = "fixed: YAW units over the move or the window, under one turn either way" }
+TOTAL = { offset = 0x4, type = "s32", doc = "fixed: YAW units over the move or the window, under one turn either way. aim with a window: the most it turns, the short way; past half a turn it always turns to the side of the sign; the running move's holds what it turns" }
 FRAMES = { offset = 0x8, type = "u16", doc = "fixed without a window: AI frames TOTAL is spread over" }
 DIR = { offset = 0xA, type = "u16", doc = "direction of travel against YAW, YAW units: 0 forward; picks the wall sectors that count as ahead" }
-WIN_FROM = { offset = 0xC, type = "u16", doc = "toward or away: turn only while the clip frame (part 0's cursor) is in [WIN_FROM, WIN_TO); both 0 = the whole move. fixed: TOTAL is spread across the window by the cursor, WIN_TO 0 spreads it over FRAMES AI frames" }
+WIN_FROM = { offset = 0xC, type = "u16", doc = "toward or away: turn only while the clip frame (part 0's cursor) is in [WIN_FROM, WIN_TO); both 0 = the whole move. fixed: TOTAL is spread across the window by the cursor, WIN_TO 0 spreads it over FRAMES AI frames. aim: the same across the window, WIN_TO 0 takes the code turn" }
 WIN_TO = { offset = 0xE, type = "u16", doc = "with WIN_FROM" }
 
 [struct.TRAVEL_SAMPLE]

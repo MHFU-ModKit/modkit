@@ -104,9 +104,11 @@ clip frames from `start`), `lunge` (toward the target), and `code_turn`, the yaw
 cumulative YAW units (65536 a turn), a value every 2 clip frames from `start`. Each AI frame the
 move's own yaw moves by the curve's change since the cursor's last frame, the clip's facing riding
 on top. With `steer.turn = "aim"` (derived moves only) the curve is scaled to turn exactly the angle
-to the target at the move's first frame. `aim_out = N` says that when the move hands over in place
-(to its `after`, or as the first of a combo) the angle still to turn at the switch is slid into the
-next move's first N AI frames, as the donor's turn wrappers blend it.
+to the target at the move's first frame; with a `steer.window` that angle is spread across the
+window instead, at most `steer.angle` degrees (360 or -360: always round to that side).
+`aim_out = N` says that when the move hands over in place (to its `after`, or as the first of a
+combo) the angle still to turn at the switch is slid into the next move's first N AI frames, as the
+donor's turn wrappers blend it.
 
 A picker, `pick`, is a move with no clip and no slot of its own:
 

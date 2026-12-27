@@ -1011,6 +1011,23 @@ def test_zinogre_tumbles_turn_by_the_donors_totals(plans):
 
 
 @pytest.mark.parametrize(
+    ("pair_", "clip", "window", "degrees"),
+    [
+        ((7, 12), 200, (0.0, 20.0), 30),
+        ((7, 12), 257, (10.0, 22.0), 120),
+        ((7, 68), 258, (10.0, 22.0), 120),
+        ((7, 68), 202, (14.0, 40.0), 360),  # always round to the left
+        ((7, 69), 201, (14.0, 40.0), -360),
+    ],
+)
+def test_zinogre_winds_up_onto_the_target_with_the_clips_the_donor_does(
+    plans, pair_, clip, window, degrees
+):
+    (spread,) = step_of(plans(*pair_), clip).spreads
+    assert (spread.window, round(spread.degrees), spread.aims) == (window, degrees, True)
+
+
+@pytest.mark.parametrize(
     ("pair_", "clip", "rate"),
     [
         ((7, 12), 203, 546),
@@ -1123,13 +1140,41 @@ def test_outer_angle(span, angle):
     assert p3hits._outer(span) == angle
 
 
+def turning_run(bearing: int, *spreads: p3motion.Spread) -> SimpleNamespace:
+    """A run at `bearing` of one step on clip 9 that makes `spreads`."""
+    return SimpleNamespace(bearing=bearing, done=[nine(*spreads)])
+
+
+def nine(*spreads: p3motion.Spread) -> p3hits.Step:
+    return p3hits.Step(9, 4, 0.0, "clip", 10, (), (), spreads=spreads)
+
+
 @pytest.mark.parametrize(
-    ("value", "target", "near"),
-    [(100, 100, True), (164, 100, True), (168, 100, False), (36, 100, True), (-100, 100, False)]
-    + [(-3000, -3000, True), (-3000 + 64 + 93, -3000, True), (-3000 + 64 + 94, -3000, False)],
+    ("totals", "want", "said"),
+    [
+        ((0x1000, 0x1000), p3motion.Spread(0x1000, (4.0, 9.0)), []),
+        ((-0x2000, 0x3000), p3motion.Spread(0x8000, (4.0, 9.0), True), []),
+        ((-0x1000, 0x1000), p3motion.Spread(0x1000, (4.0, 9.0), True), []),
+        ((0x2000, -0x3000), None, ["clip 9: the total of a turn is not known"]),
+    ],
 )
-def test_near(value, target, near):
-    assert p3hits._near(value, target) is near
+def test_a_turn_of_an_unknown_total_is_told_by_the_bearings(totals, want, said):
+    runs = [
+        turning_run(bearing, p3motion.Spread(total, (4.0, 9.0)))
+        for bearing, total in zip((-0x2000, 0x3000), totals, strict=True)
+    ]
+    plan = p3hits.Plan((7, 12), (nine(p3motion.Spread(None, (4.0, 9.0))),), (), True)
+    told = p3hits._spread_by(plan, runs)
+    assert told.steps[0].spreads == (() if want is None else (want,))
+    assert [note.text for note in told.notes] == said
+
+
+def test_a_turn_only_some_bearings_make_is_left_out():
+    spread = p3motion.Spread(0x1000, (4.0, 9.0))
+    plan = p3hits.Plan((7, 12), (nine(spread),), (), True)
+    told = p3hits._spread_by(plan, [turning_run(1, spread), turning_run(0x2000)])
+    assert told.steps[0].spreads == () and "depends on the bearing" in told.notes[0].text
+    assert p3hits._spread_by(plan, []).steps == plan.steps
 
 
 @pytest.mark.parametrize(

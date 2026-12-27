@@ -98,7 +98,7 @@ def describe(
             f" in frames {steer.window}" if steer.window else ""
         )
     if steer.turn == "aim":
-        head += "  turns to the target along its code turn"
+        head += f"  turns to the target {steer.path}"
     if move.code_turn:
         head += f"  code turn {move.code_turn[-1] * 360 / 65536:+.0f} degrees"
     if move.aim_out:

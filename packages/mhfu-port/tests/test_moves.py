@@ -316,13 +316,20 @@ def test_code_turn_aim_and_aim_out_reach_the_module():
     assert "code_turn" not in plain and "aim_out" not in plain and '"aim"' not in plain
 
 
+def test_an_aim_across_a_window_reaches_the_module():
+    code, aim = "code_turn = [0, 3000, -2, 32767, -32768]\n", 'turn = "aim"\n'
+    text = AIMED.replace(code, "").replace(aim, aim + "window = [10, 22]\nangle = 120\n")
+    out = moves.lua(_manifest_with(text), LAYOUT, {6})
+    assert 'turn = "aim", window = { 10, 22 }, total = 120' in out and "code_turn" not in out
+
+
 def test_aim_needs_a_code_turn():
     with pytest.raises(ManifestError, match="moves.turn.steer: turn = aim needs a code_turn"):
         _manifest_with(AIMED.replace("code_turn = [0, 3000, -2, 32767, -32768]\n", ""))
     port_manifest = _manifest_with(AIMED)
     port_manifest.moves["turn"].code_turn = None  # a derived move never went through the load
     assert moves.problems(port_manifest, LAYOUT, {6}) == [
-        "moves.turn.steer: turn = aim needs a code_turn"
+        "moves.turn.steer: turn = aim needs a code_turn or a window"
     ]
 
 

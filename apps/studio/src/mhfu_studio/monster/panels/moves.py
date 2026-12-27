@@ -34,7 +34,7 @@ TURN_WORDS = {
     "hunter": ("Hunter", "Turns toward the target, at most Rate a frame"),
     "away": ("Away", "Turns away from the target, at most Rate a frame"),
     "fixed": ("Fixed", "Turns Angle degrees, spread evenly over Frames AI frames"),
-    "aim": ("Aim", "Turns exactly onto the target along the donor's code turn; derived moves"),
+    "aim": ("Aim", "Turns onto the target as the donor's code does; derived moves"),
 }
 SHOWN = (*TURNS, *DERIVED_TURNS)
 """The turn modes the row shows: the ones a person picks, then the derived ones."""
@@ -554,8 +554,8 @@ class MovesPanel(kit.Panel):
         kit.refill(self.after, [("", "the brain picks"), *others], move_def.after or "")
         steer = move_def.steer
         kit.put(self.turn, steer.turn)
-        for derived in DERIVED_TURNS:  # one the move has no code turn for would be refused
-            self.turn.buttons[derived].setEnabled(bool(move_def.code_turn))
+        for derived in DERIVED_TURNS:  # refused with neither a code turn nor a window
+            self.turn.buttons[derived].setEnabled(bool(move_def.code_turn or steer.window))
         steers = steer.turn in ("hunter", "away")
         self.rate.setVisible(steers)
         self.rate_label.setVisible(steers)

@@ -150,6 +150,8 @@ BUCKETS = 256
 """The script's arc resolution: a turn in 256ths. Bucket `k` is judged at bearing `256 k + 1`."""
 SAMPLE = 32
 """Buckets between the bearings a handler is first walked at: 45 degrees."""
+SAMPLES = (*range(0, BUCKETS, SAMPLE), BUCKETS - 1)
+"""The buckets a handler is first walked at."""
 MIN_CODE = 16
 """YAW units a code turn comes to under which it is left out."""
 STEP_FRAMES = 2.0
@@ -602,7 +604,7 @@ class Walk:
         """The pair whose AI frames the walker holds: the runs of one pair share most of them."""
         self._plans: dict[tuple[Pair, int | None], Plan] = {}
         self._probes: dict[tuple[Pair, int], _Run] = {}
-        """The default runs of `arms` by bucket."""
+        """The runs of `_probe` by bucket."""
         self._armed: dict[int | None, list[tuple[tuple[object, ...], tuple[Arm, ...]]]] = {}
         self._hook = self._hook_function()
         self._hook_walker = Walker(
@@ -688,7 +690,7 @@ class Walk:
         if len(first.trail) * len(BRANCHES) >= MAX_RUNS:
             notes.append(Note("limit", f"only {len(runs) - 1} runs of its branches were tried"))
         reads = any(run.read for run in runs)
-        return Plan(
+        plan = Plan(
             entry_pair,
             tuple(best.done),
             best.leaves,
@@ -698,6 +700,15 @@ class Walk:
             reads,
             bearing,
         )
+        if bearing is not None or not any(step.spreads for step in plan.steps):
+            return plan
+        return _spread_by(plan, [self._probe(pair, bucket) for bucket in SAMPLES] if reads else [])
+
+    def _probe(self, pair: Pair, bucket: int) -> _Run:
+        """The default run with the target at `bucket`."""
+        if (pair, bucket) not in self._probes:
+            self._probes[pair, bucket] = self._run(pair, {}, bearing=_bearing_of(bucket))
+        return self._probes[pair, bucket]
 
     def settle(self, pair: Pair, health: float | None = None) -> Settled:
         """`pair`'s handler run to its end on the default path, with the float tests of the HP
@@ -726,22 +737,19 @@ class Walk:
             return (Arm(whole, base),)
 
         def probe(bucket: int) -> _Run:
-            if (pair, bucket) not in self._probes:
-                self._probes[pair, bucket] = self._run(pair, {}, bearing=_bearing_of(bucket))
-            return self._probes[pair, bucket]
+            return self._probe(pair, bucket)
 
         def signature_at(bucket: int) -> tuple[object, ...]:
             return _signature(probe(bucket))
 
-        samples = [*range(0, BUCKETS, SAMPLE), BUCKETS - 1]
-        seen = tuple((tuple(probe(bucket).done), probe(bucket).left) for bucket in samples)
-        if len({signature_at(bucket) for bucket in samples}) == 1:
+        seen = tuple((tuple(probe(bucket).done), probe(bucket).left) for bucket in SAMPLES)
+        if len({signature_at(bucket) for bucket in SAMPLES}) == 1:
             return (Arm(whole, base),)
         for earlier, held in self._armed.get(pair.handler, []):
             if earlier == seen:
-                return tuple(_rehanded(arm, pair, probe, samples) for arm in held)
+                return tuple(_rehanded(arm, pair, probe, SAMPLES) for arm in held)
         edges = [0]
-        for first, second in zip(samples, samples[1:], strict=False):
+        for first, second in zip(SAMPLES, SAMPLES[1:], strict=False):
             if signature_at(first) == signature_at(second):
                 continue
             low, high = first, second
@@ -760,6 +768,10 @@ class Walk:
             alt = low if middle - low >= high - middle else high
             plan = self.plan(pair, _bearing_of(middle))
             aimed = _aimed(plan, (low, high), middle, alt, probe(alt))
+            inside = {alt, middle}.union(
+                bucket for bucket in SAMPLES if any(first <= bucket <= last for first, last in arcs)
+            )
+            aimed = _spread_by(aimed, [probe(bucket) for bucket in sorted(inside)])
             same = planned.get(_plan_signature(aimed))
             joined = (*(same.arcs if same else ()), *arcs)
             planned[_plan_signature(aimed)] = Arm(
@@ -1358,44 +1370,56 @@ def _outer(span: tuple[int, int]) -> int:
     return (BUCKETS - low) * 256 if low >= BUCKETS // 2 else HALF
 
 
-def _near(value: int, target: int) -> bool:
-    """`value` is `target` YAW units, within what rounding along a curve costs."""
-    return abs(value - target) <= 64 + abs(target) // 32
+def _spread_by(plan: Plan, runs: Sequence[_Run]) -> Plan:
+    """`plan` with each step's fixed turns (`spreads`) told by the bearing, from the totals `runs`
+    at bearings turn in the same step: one alike at all of them stands, one that goes by the
+    bearing as an aim does says so, any other is dropped, with a note."""
+    steps, notes = [], list(plan.notes)
+    for index, step in enumerate(plan.steps):
+        twins = [run for run in runs if _plays(run, index, step.clip)]
+        spreads = []
+        for spread in step.spreads:
+            turned = {
+                run.bearing: other.total
+                for run in twins
+                for other in run.done[index].spreads
+                if other.window == spread.window
+                and run.bearing is not None
+                and other.total is not None
+            }
+            told, aims = None if twins else spread.total, False
+            if twins and len(turned) == len(twins):
+                aims = len(set(turned.values())) > 1
+                told = p3motion.aim_of(turned) if aims else next(iter(turned.values()))
+            if told is not None:
+                spreads.append(Spread(told, spread.window, aims))
+                continue
+            why = "is not known" if spread.total is None else "depends on the bearing"
+            notes.append(Note("motion", f"clip {step.clip}: the total of a turn {why}"))
+        steps.append(replace(step, spreads=tuple(spreads)))
+    return replace(plan, steps=tuple(steps), notes=tuple(notes))
+
+
+def _plays(run: _Run, index: int, clip: int) -> bool:
+    return index < len(run.done) and run.done[index].clip == clip
 
 
 def _aimed(plan: Plan, span: tuple[int, int], bucket: int, alt: int, other: _Run) -> Plan:
-    """`plan`, walked at bucket `bucket`, with each step's turns told by the bearing, from a run
-    (`other`) at bucket `alt` of the same arm:
-
-    - a turn by code that comes to the bearing itself at both is one that goes by the bearing:
-      `Step.code` is the curve scaled to the angle `span` ends at, and `aim` is set; one that comes
-      to the same at both is a curve that stands as it is; any other is dropped, with a note;
-    - a fixed turn (`spreads`) the other run does not make too depends on the bearing: it is
-      dropped, with a note, for the plan to carry the same turn wherever the target is."""
+    """`plan`, walked at bucket `bucket`, with each step's turn by code told by the bearing, from a
+    run (`other`) at bucket `alt` of the same arm: one that comes to the bearing itself at both is
+    one that goes by the bearing: `Step.code` is the curve scaled to the angle `span` ends at, and
+    `aim` is set; one that comes to the same at both is a curve that stands as it is; any other is
+    dropped, with a note."""
     near_bearing, alt_bearing = _bearing_of(bucket), _bearing_of(alt)
     steps, notes = [], list(plan.notes)
     for step_index, step in enumerate(plan.steps):
-        twin = (
-            other.done[step_index]
-            if step_index < len(other.done) and other.done[step_index].clip == step.clip
-            else None
-        )
-        if twin is None or abs(near_bearing - alt_bearing) < 512:
-            steps.append(step)
-            continue
-        if gone := [spread for spread in step.spreads if spread not in twin.spreads]:
-            step = replace(
-                step, spreads=tuple(spread for spread in step.spreads if spread not in gone)
-            )
-            text = (
-                f"clip {step.clip}: a turn of {gone[0].degrees:.0f} degrees depends on the bearing"
-            )
-            notes.append(Note("motion", text))
-        if step.code:
+        told = _plays(other, step_index, step.clip) and abs(near_bearing - alt_bearing) >= 512
+        if told and step.code:
+            twin = other.done[step_index]
             step_end, twin_end = step.code[-1], twin.code[-1] if twin.code else 0
-            if _near(step_end, twin_end):
+            if p3motion.near(step_end, twin_end):
                 pass
-            elif _near(step_end, near_bearing) and _near(twin_end, alt_bearing):
+            elif p3motion.near(step_end, near_bearing) and p3motion.near(twin_end, alt_bearing):
                 size = min(_outer(span), 0x7FFF) * (1 if step_end > 0 else -1)
                 code = tuple(
                     max(-0x7FFF, min(0x7FFF, round(code_value * size / step_end)))

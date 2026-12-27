@@ -96,13 +96,14 @@ static int hex16(lua_State *L, const char *digits)
     return bits;
 }
 
-/* t.steer (mhfu/steer.h): turn = "still" | "hunter" | "away" | "fixed", rate (YAW units a
- * frame), window = { from, to } (clip frames the hunter and away turns apply in, a fixed turn
- * spreads across), total (degrees) over frames, dir (degrees), walls, stuck = { main, sub, mode },
+/* t.steer (mhfu/steer.h): turn = "still" | "hunter" | "away" | "fixed" | "aim", rate (YAW units
+ * a frame), window = { from, to } (clip frames the hunter and away turns apply in, a fixed turn
+ * and an aim spread across), total (degrees; an aim's most, 180 by default) over frames, dir (degrees), walls, stuck = { main, sub, mode },
  * curve = the entry's string in the port's turns module, travel = the move's own travel as the
  * port's moves module writes it (8 hex digits a sample: x then z, 16 bits each, in
  * 1/STEER_TRAVEL_SCALE units), code_turn = the move's code turn (4 hex digits a value, a signed
- * 16 bits of YAW units, cumulative; turn = "aim" scales it to the angle to the target),
+ * 16 bits of YAW units, cumulative; turn = "aim" without a window scales it to the angle to the
+ * target),
  * lunge = { window = { lo, hi }, near, span, base, range } */
 static void steer_of(lua_State *L, int table, mhfu_steer_spec_t *spec)
 {
@@ -121,7 +122,8 @@ static void steer_of(lua_State *L, int table, mhfu_steer_spec_t *spec)
     spec->steer.rate = (uint16_t)opt_field(L, steer_index, "rate", 64);
     spec->steer.frames = (uint16_t)opt_field(L, steer_index, "frames", 1);
     lua_getfield(L, steer_index, "total");
-    spec->steer.total = (int32_t)(luaL_optnumber(L, -1, 0) * MHFU_STEER_TURN / 360);
+    const lua_Number most = spec->steer.turn == MHFU_STEER_AIM ? 180 : 0;
+    spec->steer.total = (int32_t)(luaL_optnumber(L, -1, most) * MHFU_STEER_TURN / 360);
     lua_pop(L, 1);
     lua_getfield(L, steer_index, "dir");
     spec->steer.dir = (uint16_t)(int32_t)(luaL_optnumber(L, -1, 0) * MHFU_STEER_TURN / 360);
@@ -163,8 +165,8 @@ static void steer_of(lua_State *L, int table, mhfu_steer_spec_t *spec)
                   "steer.code_turn is up to STEER_TURNS values of 4 hex digits");
     for (size_t position = 0; text && position < length; position += 4) spec->turns[spec->turn_count++] = (int16_t)hex16(L, text + position);
     lua_pop(L, 1);
-    luaL_argcheck(L, spec->steer.turn != MHFU_STEER_AIM || spec->turn_count, 2,
-                  "steer.turn = \"aim\" needs steer.code_turn");
+    luaL_argcheck(L, spec->steer.turn != MHFU_STEER_AIM || spec->turn_count || spec->steer.win_to, 2,
+                  "steer.turn = \"aim\" needs steer.code_turn or steer.window");
     if (lua_getfield(L, steer_index, "lunge") == LUA_TTABLE) {
         int lunge_index = lua_gettop(L);
         luaL_argcheck(L, lua_getfield(L, lunge_index, "window") == LUA_TTABLE, 2,

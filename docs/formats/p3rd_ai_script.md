@@ -196,11 +196,14 @@ clip that hands to the next by `after`:
   player scales it by the clip speed) and the cursor window it turned in (`steer.window`), the
   longest of them if the handler turns more than once; where the handler spreads a total over a
   window (`yaw_spread`) a `fixed` one with that total as `angle` and the window, which wins over
-  the other. A handler that adds to its yaw along a curve (`yaw += F * d(curve)` each AI frame) has
-  the sum as `Move.code_turn`: with F = |D| / 90 or / 180 degrees for the angle D to the target
-  (the donor's turn that turns exactly D) a `turn = "aim"` steer and the curve at 90 or 180
-  degrees; with F = 1 the curve as it is, and the steer stays. A turn that depends on the bearing
-  in any other way is left out (`P3_OWN_MOTION`).
+  the other. A spread whose total goes by the angle D to the target, read as the clip starts (told
+  from the totals at bearings all round), is a `turn = "aim"` steer across the window: D the short
+  way and at most `angle`, or for `angle` 360 or -360 D always round to that side. A handler that
+  adds to its yaw along a curve (`yaw += F * d(curve)` each AI frame) has the sum as
+  `Move.code_turn`: with F = |D| / 90 or / 180 degrees for the angle D to the target (the donor's
+  turn that turns exactly D) a `turn = "aim"` steer and the curve at 90 or 180 degrees; with F = 1
+  the curve as it is, and the steer stays. A turn that depends on the bearing in any other way is
+  left out (`P3_OWN_MOTION`).
 - **Arms.** A handler that asks for the bearing of the target (`ANGLE`, and the side rule built on
   it) is walked with the target at bearings D from the facing, every 45 degrees, each change of
   plan found to 1/256 of a turn (the script's arc resolution, a bucket judged at its first bearing

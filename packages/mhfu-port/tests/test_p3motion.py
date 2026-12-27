@@ -150,6 +150,41 @@ def test_a_spread_turns_by_its_total_across_the_window_and_is_noted_once():
     assert Spread(-16384, (0, 1)).degrees == -90.0
 
 
+def test_a_spread_of_an_unknown_total_is_noted_and_loses_nothing():
+    kinematics = motion()
+    kinematics.begin(6.0, 70.0, 2.0)
+    kinematics.call(p3motion.YAW_SPREAD, (None, *spread_args(0, 4.0, 16.0)[1:]))
+    assert (kinematics.yaw, kinematics.lost) == (0, "")
+    assert kinematics.events == [Spread(None, (4.0, 16.0))]
+
+
+BEARINGS = (1, 8193, 16385, 24577, -32767, -24575, -8191, -255)
+
+
+@pytest.mark.parametrize(
+    ("turned", "total"),
+    [
+        (lambda bearing: bearing, 0x8000),
+        (lambda bearing: max(-0x5555, min(0x5555, bearing)), 0x5555),
+        (lambda bearing: bearing % 0x10000, 0x10000),
+        (lambda bearing: bearing % -0x10000, -0x10000),
+        (lambda bearing: -bearing, None),
+        (lambda bearing: 0x1000 if bearing > 0 else -0x1000, None),
+    ],
+)
+def test_aim_of_the_turns_at_some_bearings(turned, total):
+    assert p3motion.aim_of({bearing: turned(bearing) for bearing in BEARINGS}) == total
+
+
+@pytest.mark.parametrize(
+    ("value", "target", "near"),
+    [(100, 100, True), (164, 100, True), (168, 100, False), (36, 100, True), (-100, 100, False)]
+    + [(-3000, -3000, True), (-3000 + 64 + 93, -3000, True), (-3000 + 64 + 94, -3000, False)],
+)
+def test_near(value, target, near):
+    assert p3motion.near(value, target) is near
+
+
 def test_a_spread_outside_its_window_turns_nothing():
     kinematics = motion()
     kinematics.begin(30.0, 70.0, 2.0)
