@@ -368,6 +368,24 @@ def test_the_zinogre_graph_passes(ports):
     ]
 
 
+def test_the_hub_shows_no_move(make, species, make_pair):
+    """em75's hub (0,2) plays anim 51."""
+    intel = species([make_pair(0, 2, a1=[51])])
+    body = '\n[clips.spin]\nsource = 203\n\n[moves.o]\nclip = "spin"\n'
+    finding = found(
+        validate.validate(make(body), intel=intel, sources={51: 203}), "HUB_PLAYS_A_MOVE"
+    )
+    assert (finding.level, finding.where) == ("warning", "moves.o") and "anim 51" in finding.message
+    pinned = "\n[clips.rest]\nslot = 51\n"
+    for port_manifest, sources in (
+        (make(body), {51: 1, 64: 203}),
+        (make(body + pinned), {51: 203}),
+        (make("\n[clips.spin]\nsource = 203\n"), {51: 203}),
+    ):
+        out = found(validate.validate(port_manifest, intel=intel, sources=sources))
+        assert "HUB_PLAYS_A_MOVE" not in out
+
+
 def test_own_move_in_no_anim(make, synthetic_pac):
     port_manifest = make('\n[clips.gone]\nslot = 9\n\n[moves.o]\nclip = "gone"\n')
     finding = found(
