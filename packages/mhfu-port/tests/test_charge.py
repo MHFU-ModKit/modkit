@@ -307,7 +307,7 @@ def zinogre(**pairs: manifest.Plays) -> manifest.Manifest:
 
 
 def test_zinogres_table(data):
-    pairs = {"1,15": "charge_up", "1,16": "charge_up", "1,6": "own", "1,17": "own", "1,4": "own"}
+    pairs = {"1,15": "p3_1_16", "1,16": "own", "1,6": "own", "1,17": "own", "1,4": "own"}
     port_manifest, derived = own.expand(zinogre(**pairs), data)
     assert not [finding for finding in derived if finding.level == "error"]
     charge_table, found = charge.table(port_manifest, data)
@@ -319,12 +319,12 @@ def test_zinogres_table(data):
     ]
     assert charge_table.ups == ZINOGRE_UPS
     assert_zinogre_charge_timing(charge_table)
-    assert "charge_up takes 1,15 (25, 35, 40, 55), 1,16 (40, 55, 65, 100)" in found[2].message
+    assert "p3_1_16 takes 1,15 (25, 35, 40, 55), 1,16 (40, 55, 65, 100)" in found[2].message
     assert {pair for pair in charge_table.named} >= {(1, 3), (1, 20), (1, 4)}
 
 
 def test_zinogres_table_needs_the_moves_derived(data):
-    charge_table, found = charge.table(zinogre(**{"1,15": "charge_up", "1,4": "own"}), data)
+    charge_table, found = charge.table(zinogre(**{"1,15": "break_howl", "1,4": "own"}), data)
     assert charge_table is None and ("error", "P3_CHARGE_MOVE") in [
         (finding.level, finding.code) for finding in found
     ]
