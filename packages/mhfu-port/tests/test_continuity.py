@@ -76,6 +76,15 @@ def test_the_end_poses_are_the_clips_ends():
     assert before_swing[1] == pytest.approx(0.0), "and begins where the rest ends"
 
 
+def test_a_clip_is_posed_at_the_frame_it_stands_at():
+    start = Track([Channel(ROT[0], [Keyframe(0, 0), Keyframe(quantize("rot", math.pi / 2), 8)])])
+    swing = Clip([Track(), Track(), start, Track()])
+    poses = continuity.Poses({1: swing, 2: clip([turn(0, 0)], [])}, skeleton())
+    assert poses.apart((1, 8), (1, 8)) == pytest.approx(0.0, abs=1e-6)
+    whole, half = poses.apart((1, 8), (2, 0)), poses.apart((1, 4), (2, 0))
+    assert 0 < half < whole and poses.apart((2, 0), (1, 4)) == pytest.approx(half)
+
+
 def test_curves_stand_in_for_clips_and_an_unknown_clip_is_refused():
     clips = moveset(c1=(0, 0), c2=(0, 40))
     rig = fk.Rig.from_skeleton(skeleton())

@@ -9,12 +9,13 @@ better. It ranks poses, not intent: a clip that hands to the next through a blen
 third clip, scores high.
 
 A channel holds past its last key, so a clip's first and last poses are its first and last keys'
-values: ranking a moveset takes two poses per clip, once (`Ends`).
+values: ranking a moveset takes two poses per clip, once (`Ends`). A clip left or taken up in
+the middle is posed there (`Poses`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 
 import numpy as np
 from mhp_formats.anim import Clip
@@ -25,7 +26,7 @@ from .data import Data
 from .manifest import Manifest
 from .motion import SOURCE_BANK
 
-__all__ = ["Ends", "GOOD", "donor_ends", "ends", "fits_after", "neighbours", "word"]
+__all__ = ["Ends", "GOOD", "Poses", "donor_ends", "ends", "fits_after", "neighbours", "word"]
 
 GOOD, FAIR = 10.0, 20.0
 """Degrees. An eighth to a fifth of a donor's clip pairs lie within GOOD (clips that start and
@@ -53,10 +54,48 @@ class Ends:
             raise KeyError(f"no clip {clip_id}")
         if not self.first.shape[1]:
             return np.zeros(len(self.ids))
-        trace = np.einsum("jik,njik->nj", self.last[self.ids.index(clip_id)], self.first)
-        angle: fk.Floats = np.degrees(np.arccos(np.clip((trace - 1) / 2, -1, 1)))
-        mean: fk.Floats = angle.mean(axis=1)
-        return mean
+        return _apart(self.last[self.ids.index(clip_id)], self.first)
+
+
+def _apart(pose: fk.Floats, others: fk.Floats) -> fk.Floats:
+    """Mean degrees between the joints of `pose` `(joints, 3, 3)` and of each of `others`."""
+    trace = np.einsum("jik,njik->nj", pose, others)
+    angle: fk.Floats = np.degrees(np.arccos(np.clip((trace - 1) / 2, -1, 1)))
+    mean: fk.Floats = angle.mean(axis=1)
+    return mean
+
+
+class Poses:
+    """The poses of a moveset's clips (by id) on `skeleton`, at any clip frame. `record_of` as in
+    `ends`."""
+
+    def __init__(
+        self,
+        clips: Mapping[int, Clip | fk.Curves],
+        skeleton: Skeleton,
+        record_of: Mapping[int, int] | None = None,
+    ) -> None:
+        self._rig = fk.Rig.from_skeleton(skeleton)
+        self._body = np.flatnonzero(self._rig.parents == travel.root(skeleton))
+        self.curves = {
+            clip_id: clip if isinstance(clip, fk.Curves) else fk.Curves(clip, self._rig, record_of)
+            for clip_id, clip in sorted(clips.items())
+        }
+        self.moving = sorted({joint for curves in self.curves.values() for joint in curves.driven})
+        """The joints some clip drives."""
+
+    def at(self, clip_id: int, frames: Sequence[float]) -> fk.Floats:
+        """`(frames, joints, 3, 3)`: every joint's rotation, the body's without its heading."""
+        rotation, location = self.curves[clip_id].pose(np.asarray(frames, dtype=np.float64))
+        pose = fk.euler_xyz(rotation)
+        world = self._rig.world(rotation, location)[..., self._body, :3, :3]
+        pose[..., self._body, :, :] = _unturned(world)
+        return pose
+
+    def apart(self, left: tuple[int, float], right: tuple[int, float]) -> float:
+        """Mean degrees between the driven joints of two clips, each `(clip id, clip frame)`."""
+        (one,), (other,) = (self.at(clip_id, [frame]) for clip_id, frame in (left, right))
+        return float(_apart(one[self.moving], other[None, self.moving])[0]) if self.moving else 0.0
 
 
 def ends(
@@ -66,21 +105,13 @@ def ends(
 ) -> Ends:
     """The end poses of `clips` (by id) on `skeleton`. `record_of` maps a donor's bones to its
     clips' tracks (`build.record_map`); without it, track i drives joint i."""
-    rig = fk.Rig.from_skeleton(skeleton)
-    ids = tuple(sorted(clips))
-    rot, loc = [], []
-    for clip_id in ids:
-        clip = clips[clip_id]
-        curves = clip if isinstance(clip, fk.Curves) else fk.Curves(clip, rig, record_of)
-        rotation, location = curves.pose(np.array([0.0, float(curves.last_frame)]))
-        rot.append(rotation)
-        loc.append(location)
+    poses = Poses(clips, skeleton, record_of)
+    ids = tuple(poses.curves)
     if not ids:
         return Ends(ids, np.zeros((0, 0, 3, 3)), np.zeros((0, 0, 3, 3)))
-    rotations, locations = np.stack(rot), np.stack(loc)
-    pose = fk.euler_xyz(rotations)
-    body = np.flatnonzero(rig.parents == travel.root(skeleton))
-    pose[..., body, :, :] = _unturned(rig.world(rotations, locations)[..., body, :3, :3])
+    pose = np.stack(
+        [poses.at(clip_id, [0.0, curves.last_frame]) for clip_id, curves in poses.curves.items()]
+    )
     moving = np.flatnonzero(np.abs(pose - np.eye(3)).max(axis=(0, 1, 3, 4)) > 1e-9)
     return Ends(ids, pose[:, 0, moving], pose[:, 1, moving])
 

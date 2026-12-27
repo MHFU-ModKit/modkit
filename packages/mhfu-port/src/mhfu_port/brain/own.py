@@ -67,7 +67,16 @@ from ..manifest import (
 from ..p3hits import Arm, Plan, Step, Walk
 from ..travel import KEY_STEP
 from ._report import hand_over
-from .spare import HOST_NO_DAMAGE, NO_DAMAGE, POWER_SCALE, Spare, Spares, family
+from .spare import (
+    HOST_NO_DAMAGE,
+    NO_DAMAGE,
+    POWER_SCALE,
+    Spare,
+    Spares,
+    family,
+    labelled_record,
+    record_label,
+)
 
 __all__ = [
     "Derivation",
@@ -75,12 +84,14 @@ __all__ = [
     "Matcher",
     "Prim",
     "Report",
+    "Share",
     "anchored",
     "expand",
     "expanded",
     "overlap",
     "pairs",
     "share",
+    "volume_shares",
 ]
 
 Pair = tuple[int, int]
@@ -116,12 +127,24 @@ class Match(NamedTuple):
     """The host record that came closest."""
 
 
+class Share(NamedTuple):
+    """How much of a donor record's volumes one attack window of a move hits with."""
+
+    move: str
+    record: int
+    host: int
+    """The host record the window spawns."""
+    overlap: float
+    """0 to 1, `overlap` of the two volume sets in the bind pose."""
+
+
 class Matcher:
     """Donor attack records against the host's, on the rig the port ships."""
 
     def __init__(self, port_manifest: Manifest, data: Data, hits: p3hits.Hits) -> None:
         assert port_manifest.brain is not None
         self.hits, self.brain = hits, port_manifest.brain
+        self.manifest = port_manifest
         species = port_manifest.port.host_species
         self.table = hitbox.primary_table(hitbox.tables(data.mhfu.overlay(em_overlay(species))))
         donor_source, host_source = (
@@ -214,12 +237,28 @@ class Matcher:
                 or volume.bone >= len(self.bind)
             ):
                 continue
-            start = self._at(volume.bone, volume.offset)
-            end = self._at(volume.bone, volume.far) if volume.capsule else start
-            out.append((start, end, volume.radius))
+            far = volume.far if volume.capsule else None
+            out.append(self._volume(volume.bone, volume.offset, far, volume.radius))
         return tuple(out)
 
-    def _at(self, joint: int, offset: Point) -> Point:
+    def share(self, record: int, host: int) -> float:
+        """The overlap of donor `record` with what host record `host` hits with in this port: the
+        manifest's own volumes where it points the record at a set of them, else the host's."""
+        volume = next((lever.volume for lever in self.manifest.attacks if lever.id == host), None)
+        own = tuple(
+            self._volume(box.bone, box.offset, box.far if box.is_capsule else None, box.radius)
+            for box in self.manifest.hitboxes
+            if box.set == volume and box.bone < len(self.bind)
+        )
+        return overlap(self._donor_prims(record), own or self._host_prims(host))
+
+    def _volume(
+        self, joint: int, offset: Sequence[float] | None, far: Sequence[float] | None, radius: float
+    ) -> Prim:
+        start = self._at(joint, offset or (0.0, 0.0, 0.0))
+        return start, start if far is None else self._at(joint, far), radius
+
+    def _at(self, joint: int, offset: Sequence[float]) -> Point:
         x, y, z = (self.bind[joint] + np.asarray(offset)).tolist()
         return x, y, z
 
@@ -679,7 +718,8 @@ class Derivation:
                     f"record {hit.record} is active {end - frame} frames, "
                     f"host record {host} {life}",
                 )
-            out.append(AttackWindow(host, frame - off, end - off, label=f"donor {hit.record}"))
+            label = record_label(hit.record)
+            out.append(AttackWindow(host, frame - off, end - off, label=label))
         opens = [hit for hit in step.hits if hit.flags & p3hits.FLAG_OPENS]
         joins = [hit for hit in step.hits if hit.flags & p3hits.FLAG_JOINS]
         if opens and joins:
@@ -980,6 +1020,27 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
             )
         )
     return out, found
+
+
+def volume_shares(port_manifest: Manifest, data: Data) -> list[Share]:
+    """A `Share` for every damaging window the own moves of `port_manifest`, already expanded,
+    took from the donor; none without a `[brain]`."""
+    windows = [
+        (name, window.id, record)
+        for name, move in port_manifest.moves.items()
+        for window in move.attacks
+        if (record := labelled_record(window.label)) is not None
+    ]
+    if port_manifest.brain is None or not windows:
+        return []
+    brain, source = port_manifest.brain, port_manifest.source
+    walk = _donor_walk(data.p3rd, brain.donor, data.p3rd.read(source.anim), brain.slot)
+    matcher = Matcher(port_manifest, data, walk.hits)
+    return [
+        Share(name, record, host, matcher.share(record, host))
+        for name, host, record in windows
+        if family(walk.hits.records[record]) != "roar"
+    ]
 
 
 def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Manifest:
