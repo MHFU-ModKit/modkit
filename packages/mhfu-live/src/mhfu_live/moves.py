@@ -193,7 +193,7 @@ class Steer:
     class-2 one into `stuck`, and the move's own travel: `travel`, the monster's (x, z) every
     `steering.STEP` clip frames from the move's start, a `lunge` toward the target, and its code
     turn: `code_turn`, the entity's own yaw every `steering.STEP` clip frames, cumulative (turn
-    "aim" scales it to the angle to the target)."""
+    "aim" without a window scales it to the angle to the target)."""
 
     curve: tuple[int, ...] = ()
     turn: str = "still"
@@ -201,15 +201,16 @@ class Steer:
     """YAW units an AI frame at clip speed 1 toward or away from the target (the move player
     multiplies it by the clip's speed / 2)."""
     total: float = 0.0
-    """Degrees "fixed" turns over `frames`, or across `window`, the way YAW grows."""
+    """Degrees "fixed" turns over `frames`, or across `window`, the way YAW grows; the most an "aim"
+    turns across `window`, over 180 always to the side of its sign."""
     frames: int = 1
     walls: bool = False
     dir: float = 0.0
     """Degrees of the travel against YAW: which wall sectors count as ahead."""
     stuck: tuple[int, int, int] = (0, 6, 1)
     window: tuple[int, int] = (0, 0)
-    """Clip frames [from, to) the target and away turns apply in, a fixed turn spreads across;
-    0, 0 the whole move."""
+    """Clip frames [from, to) the target and away turns apply in, a fixed turn or an aim spreads
+    across; 0, 0 the whole move."""
     travel: tuple[steering.Point, ...] = ()
     lunge: steering.Lunge | None = None
     code_turn: tuple[int, ...] = ()
