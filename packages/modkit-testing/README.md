@@ -19,6 +19,9 @@ def test_tigrex(mhfu_data):  # skips unless MHFU_DATA is set
 | `mhfu_data` | `MHFU_DATA` as a `Path`: MHFU's (ULES01213) extracted DATA.BIN files |
 | `mhp3rd_data` | `MHP3RD_DATA` as a `Path`: MHP3rd's extracted DATA.BIN files |
 
+Every test runs with a `MODKIT_CACHE` of the session's own, so none writes into a lane a game is
+running in.
+
 Each variable names the `data_files` directory `mhp-formats extract` writes. Both fixtures are
 session-scoped; an unset variable skips the test, one that names no directory fails it.
 
