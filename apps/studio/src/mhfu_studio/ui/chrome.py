@@ -17,6 +17,7 @@ from PySide6.QtGui import QGuiApplication, QMouseEvent, QShowEvent
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QMenuBar, QToolButton, QWidget
 
 from mhfu_studio.shell.studio import doc_name
+from mhfu_studio.shell.workspace import Workspace
 from mhfu_studio.ui import kit
 
 if TYPE_CHECKING:
@@ -29,7 +30,6 @@ HEIGHT = 40
 #: the frameless window's resize border
 GRIP = 5
 
-SEND_TIP = "Sends this workspace's edits into the running game"
 SWITCH_TIP = (
     "The workspace: which kind of document you edit. Each keeps its own document, panels,"
     " tools and layout."
@@ -104,7 +104,7 @@ class TitleBar(QWidget):
         kit.named(self.send, "send")
         kit.mark(self.send, "send")
         self.send.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.send.setToolTip(SEND_TIP)
+        self.send.setToolTip(Workspace.send_tip)
         self.send.setCursor(Qt.CursorShape.PointingHandCursor)
         lay.addWidget(self.send)
         self.buttons: list[QToolButton] = []

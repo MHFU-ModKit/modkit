@@ -43,7 +43,7 @@ def test_shown_and_steps(
     sess = loaded_workspace.attack_session
     assert sess is not None
     sess.drop_set(2)
-    assert [step.done for step in loaded_workspace.next_steps()] == [False, False, False, False]
+    assert [step.done for step in loaded_workspace.next_steps()] == [True, True, False, False]
     assert loaded_workspace.next_steps()[3].key == SEND_KEY
     loaded_workspace.select_action(1, 4)
     host = loaded_workspace.host_attacks()
@@ -51,7 +51,7 @@ def test_shown_and_steps(
     sess.adopt_set(2, host.sets[2].spheres)
     assert [step.done for step in loaded_workspace.next_steps()] == [True, True, False, False]
     sess.edit_volume(0, radius=55.0)
-    assert [step.done for step in loaded_workspace.next_steps()] == [True, True, True, False]
+    assert [step.done for step in loaded_workspace.next_steps()] == [True, True, False, False]
     stick = tmp_path / "PSP"
     (stick / inject.MODS_SUBDIR).mkdir(parents=True)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))

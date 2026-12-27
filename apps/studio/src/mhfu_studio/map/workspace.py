@@ -49,6 +49,7 @@ from mhfu_map_edit.scene import (
     group_name,
     open_stage,
 )
+from mhfu_map_edit.scene import CLIMB as CLIMB_CLASS
 
 from mhfu_studio.shell import places
 from mhfu_studio.shell.camera import Bounds
@@ -68,6 +69,7 @@ from mhfu_studio.shell.workspace import (
     ToolGroup,
     Workspace,
     register,
+    save_step,
 )
 
 from .adding import AddForm
@@ -295,10 +297,18 @@ class MapWorkspace(Workspace):
         edits = bool(sess.ops)
         picked = edits or not self.selection.empty or not self.col_sel.empty
         sent = self._sent == (scene.stage, sess.revision)
+        kind = self.tools.kind
+        if edits:  # whatever the edit was
+            change = Step("Change it", True)
+        elif kind == COLLISION:
+            change = Step("Make it climbable or move it")
+        else:
+            change = Step("Move it", key=TOOLS[MOVE].key)
         return (
-            Step("Pick an object", picked),
-            Step("Move it", edits, TOOLS[MOVE].key),
-            Step("Send to game", sent, SEND_KEY),
+            Step(f"Pick {NOUNS[kind]}", picked),
+            change,
+            save_step(edits, self.doc.dirty or self.doc.stage(scene.stage) is None),
+            Step(self.send_label, sent, SEND_KEY),
         )
 
     def docks(self) -> Sequence[Dock]:
@@ -400,22 +410,30 @@ class MapWorkspace(Workspace):
             return plain(self.data_error) or "Click an area in Areas to load it"
         if tools.tool == POINT:
             return "Click the ground to set a named point \u00b7 drag turns the view"
-        sel = self.col_sel if tools.kind == COLLISION else self.selection
+        col = tools.kind == COLLISION
+        sel = self.col_sel if col else self.selection
         if sel.empty:
             if tools.tool == SELECT:
+                then = ", then make it climbable or move it" if col else ""
                 return (
-                    f"Click {NOUNS[tools.kind]} to select it \u00b7 shift-click adds \u00b7 drag"
-                    " draws a box \u00b7 Alt-drag turns the view \u00b7 right-drag pans"
+                    f"Click {NOUNS[tools.kind]} to select it{then} \u00b7 shift-click adds"
+                    " \u00b7 drag draws a box \u00b7 Alt-drag turns the view \u00b7 right-drag pans"
                 )
             return (
                 f"Click {NOUNS[tools.kind]} to {VERBS[tools.tool]} it \u00b7 drag turns the view"
                 " \u00b7 right-drag pans"
             )
-        acts = [f"drag a handle to {VERBS[tools.tool]} it"] if tools.gizmo_visible else []
+        plain_walls = col and any(
+            scene.chunk(chunk_index).klass[tri_index] != CLIMB_CLASS
+            for chunk_index, tri_index in self.col_sel.tris
+        )
+        acts = ["make it climbable in Selection"] if plain_walls else []
+        acts += [f"drag a handle to {VERBS[tools.tool]} it"] if tools.gizmo_visible else []
         acts += [f"{TOOLS[x].key} {TOOLS[x].label.lower()}" for x in TRANSFORMS if x != tools.tool]
         acts += [
             f"{keys(shortcut.keys[:1])} {verb}"
             for shortcut, verb in ((REMOVE, "remove"), (FRAME, "frame"))
+            if not (col and shortcut is REMOVE)
         ]
         acts.append(f"{keys(CLEAR.keys)} deselect")
         return f"{self.selected()}: " + " \u00b7 ".join(acts)

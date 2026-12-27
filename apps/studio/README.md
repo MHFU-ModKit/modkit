@@ -144,8 +144,8 @@ species or version ends Follow.
 With a brain file open (`studio open brains/em75.toml`), the tab edits it: an outline of the
 routines by meaning, the script as a graph and as code linked by node, the edits in the code's
 context menu and on a node (a Pick one's weights), and Count. File > Save writes the brain file.
-Send brain puts the script on the memory stick as a mod, so the next quest runs it; Push brain
-writes it into the running game, where its monsters run it until the next quest load.
+Send brain to memory stick puts the script there as a mod, so the next quest runs it; Send brain to
+running game writes it into the game, where its monsters run it until the next quest load.
 `mhfu brain` builds and deploys the same file.
 
 ## Rating a port

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from mhfu_studio.monster import species
+from mhfu_studio.monster.sends import SEND_HITBOXES, SEND_HITBOXES_TIP
 from mhfu_studio.monster.tools import HOST, PORT
 from mhfu_studio.ui import kit
 
@@ -185,9 +186,8 @@ class SendRow(QWidget):
         super().__init__()
         self.workspace, self.studio = workspace, studio
         self.send = kit.button(
-            workspace.send_label,
-            tip="Puts your hitboxes, hurtboxes and damage grid on the memory stick, saved or"
-            " not; a running game reloads them. The title bar's button (⌘↩) does the same.",
+            SEND_HITBOXES,
+            tip=f"{SEND_HITBOXES_TIP}. The title bar's button does the same.",
             on=studio.act("send", studio.send),
             icon="ph.paper-plane-tilt",
             name="send",

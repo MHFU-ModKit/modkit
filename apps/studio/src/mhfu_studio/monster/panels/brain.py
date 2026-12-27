@@ -75,6 +75,7 @@ from mhfu_studio.monster.panels.brain_code import (
 from mhfu_studio.monster.panels.brain_graph import GraphPane
 from mhfu_studio.monster.panels.move_preview import MovePopup
 from mhfu_studio.monster.panels.operand_bar import OperandBar
+from mhfu_studio.monster.sends import PUSH_BRAIN, PUSH_BRAIN_TIP, SEND_BRAIN, SEND_BRAIN_TIP
 from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:
@@ -97,11 +98,6 @@ YOURS = "runs your edits"
 COUNT_TIP = (
     "Counts how often each line of the followed monster's script runs, for 30 emulated seconds:"
     " the count shows after each line and on the graph. Follow waits meanwhile"
-)
-SEND_TIP = "Puts the script on the memory stick as a mod: the next quest runs it. No save needed"
-PUSH_TIP = (
-    "Writes the script into the running game, read back: its monsters run it until the next quest"
-    " load"
 )
 #: an outline row: the routine's `OutlineRow`, its group's name
 ROW = Qt.ItemDataRole.UserRole
@@ -465,6 +461,7 @@ class BrainPanel(kit.Panel):
         self._quiet = 0
         #: the build, the outline and the focus the panel has taken, and the document version
         self._built: object | None = None
+        self._told: tuple[bool, str] = (False, "")
         self._uses: tuple[Built, brain.Uses] | None = None
         self._outline: brain_graph.Outline | None = None
         self._focused = 0
@@ -541,8 +538,8 @@ class BrainPanel(kit.Panel):
         self.counting = kit.button(
             f"Count {brain_game.SECONDS:g} s", tip=COUNT_TIP, on=self._start_count, name="counting"
         )
-        self.send = kit.button("Send brain", tip=SEND_TIP, on=self._send, name="send")
-        self.push = kit.button("Push brain", tip=PUSH_TIP, on=self._push, name="push")
+        self.send = kit.button(SEND_BRAIN, tip=SEND_BRAIN_TIP, on=self._send, name="send")
+        self.push = kit.button(PUSH_BRAIN, tip=PUSH_BRAIN_TIP, on=self._push, name="push")
         self.status = kit.Elided("", None, role="muted")
         self.tools = kit.row(self.counting, self.send, self.push, self.status, grow=self.status)
 
@@ -893,7 +890,8 @@ class BrainPanel(kit.Panel):
             return False
         workspace.poll_count()
         built = workspace.brain_built(species_id)
-        if built is not self._built:
+        news = built is not self._built
+        if news:
             self._built, self._tries = built, 0
             self.studio.findings.stale()
         names = workspace.brain_names(species_id)
@@ -904,6 +902,9 @@ class BrainPanel(kit.Panel):
             self.outline.select(self._routine())
         self._names(species_id, built)
         pending, err = workspace.brain_pending(species_id), workspace.brain_error(species_id)
+        if news or (pending, err) != self._told:
+            self._told = (pending, err)
+            self.studio.changed()  # the title bar and the graph wait for the build too
         budget = None if pending or err else workspace.brain_budget(species_id)
         self._tries += budget is None and not pending and not err
         self._counted()
@@ -964,8 +965,8 @@ class BrainPanel(kit.Panel):
         self.counting.setEnabled(not why)
         self.counting.setToolTip(COUNT_TIP if not why else f"{COUNT_TIP}. Not now: {why}")
         for button, blocker, tip in (
-            (self.send, workspace.brain_send_blocker, SEND_TIP),
-            (self.push, workspace.brain_push_blocker, PUSH_TIP),
+            (self.send, workspace.brain_send_blocker, SEND_BRAIN_TIP),
+            (self.push, workspace.brain_push_blocker, PUSH_BRAIN_TIP),
         ):
             blocked = blocker()
             button.setEnabled(blocked is None)

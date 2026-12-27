@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 from mhfu_map_edit import collision
 from mhfu_map_edit.file import StageFile
-from mhp_formats.fu.stage import Collision, Tri, TriFlags, cell_map, cells_for_tri
+from mhfu_map_edit.live import collision_summary
+from mhp_formats.fu.stage import Collision, Stage, Tri, TriFlags, cell_map, cells_for_tri
 
 
 def _complete(plan: collision.Plan) -> Collision:
@@ -51,6 +53,20 @@ def test_flags():
     assert collision.flags_of({"flags": {"material": 10}}, base) == TriFlags(1, 10, 7)
     assert collision.flags_of({"flags": 0x10500}) == TriFlags(0, 5, 1)
     assert collision.flags_of({}) == TriFlags()
+
+
+def test_a_surface_edit_keeps_the_shipped_plane(stage_file: StageFile, assets: Path):
+    """Retail planes round differently from derived ones, which must not count as a move."""
+    stage = Stage.from_bytes(stage_file.data)
+    assert stage.collision is not None
+    tris = stage.collision.chunks[0].tris
+    x, y, z = tris[1].normal
+    tris[1] = shipped = replace(tris[1], normal=(x, y + 2.0**-20, z))
+    operation = {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"material": 10}}
+    plan = collision.plan(StageFile(1, stage.to_bytes()), [operation], assets)
+    ((_, _, edited),) = plan.moved
+    assert edited == replace(shipped, flags=replace(shipped.flags, material=10))
+    assert collision_summary(plan).startswith("collision: 0 moved, 1 retagged,")
 
 
 def test_move_relinks_the_cells_left_and_entered(stage_file: StageFile, assets: Path):
