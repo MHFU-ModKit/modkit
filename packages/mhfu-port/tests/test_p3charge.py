@@ -2,9 +2,12 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The Zinogre's charge state, read from em040's overlay. Needs MHP3rd's files."""
 
+from unittest.mock import patch
+
 import pytest
 from mhfu_port import p3charge
 from mhfu_port.manifest import Source
+from mhfu_port.p3hits import Walk
 
 ZINOGRE, ZINOGRE_MODEL = 40, 5339
 BRUTE, BRUTE_MODEL = 23, 5248
@@ -35,6 +38,14 @@ def test_the_transform_chips_and_cooldowns(zinogre):
     assert zinogre.transform == (1, 4)
     assert (zinogre.gauge, zinogre.durability) == ((5, 10), (5, 10))
     assert (zinogre.cooldown_up, zinogre.cooldown_out) == (420, 900)
+
+
+def test_read_again_walks_nothing(data, zinogre):
+    clips = anim(data, ZINOGRE_MODEL)
+    with patch.object(Walk, "_run", side_effect=AssertionError("walked again")):
+        assert p3charge.read(data.p3rd, clips, ZINOGRE) == zinogre
+    first, second = (Walk.from_monster(data.p3rd, ZINOGRE, clips) for _ in range(2))
+    assert first.moveset is second.moveset
 
 
 def test_a_species_without_a_charge_state(data):

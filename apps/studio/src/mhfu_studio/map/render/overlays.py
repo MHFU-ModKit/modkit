@@ -91,6 +91,16 @@ class CollisionOverlay:
             self._refresh(chunk.index)
         self._refresh_outline()
 
+    def key(self) -> list[tuple[str, RGBA]]:
+        """The classes drawn now, each with its colour, for the view's legend."""
+        drawn = [chunk for chunk in self.scene.collision if self.show_chunk.get(chunk.index, True)]
+        return [
+            (kind, (*CLASS_COLORS[kind], 1.0))
+            for kind in CLASSES
+            if self.show_class.get(kind, True)
+            and any(np.any(chunk.alive & (chunk.klass == kind)) for chunk in drawn)
+        ]
+
     def _refresh(self, chunk: int) -> None:
         """Colour and alpha per triangle (class toggles, deleted ones, selection, hover) and
         the positions (a preview moves them)."""
@@ -167,9 +177,12 @@ class CollisionOverlay:
                     chunk_edges = self._edges[chunk]
                     chunk_edges.alpha = self.edge_alpha
                     chunk_edges.render(mvp)
-            self._outline.render(mvp)
         finally:
             ctx.polygon_offset = (0.0, 0.0)
+
+    def render_outline(self, mvp: Mat) -> None:
+        """The picked triangles' edges, for a pass of its own over everything."""
+        self._outline.render(mvp)
 
     def _release(self) -> None:
         for vbo, vao, _ in self._fill.values():
