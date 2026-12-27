@@ -133,8 +133,9 @@ GROUPS = (
             ),
             Tool(
                 LAYER, "Show collision", "C", "ph.eye",
-                "Draws the invisible floors and walls over the mesh, coloured by what they do."
-                " Picking Collision turns it on, and picking something else puts it back.",
+                "Draws the invisible floors and walls over the mesh, coloured by what they do; the"
+                " view names the colours. Picking Collision turns it on, and picking something"
+                " else puts it back.",
             ),
         ),
         toggles=True,

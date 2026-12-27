@@ -60,7 +60,7 @@ class Metrics:
     errors: Mapping[str, int] = field(default_factory=dict)
     """Error replies by code."""
     app_errors: int = 0
-    """Errors the app itself raised during actions (`events.errors`)."""
+    """Errors the app itself raised during actions (`events.errors`), and `unanswered` requests."""
     undos: int = 0
     silent: int = 0
     seconds: float = 0.0
@@ -120,6 +120,23 @@ def _silent(reply: Mapping[str, Any]) -> bool:
     return "result" in reply and not any(shown)
 
 
+def unanswered(entries: Sequence[Entry]) -> list[Mapping[str, Any]]:
+    """The requests without a reply: the app died or hung in them. Each client counts its ids
+    from 1, so replies pair off per id in order; `quit` may close the app before it answers."""
+    waiting: dict[Any, list[Mapping[str, Any]]] = {}
+    for entry in entries:
+        if entry.request is not None:
+            waiting.setdefault(entry.request.get("id"), []).append(entry.request)
+        elif entry.reply is not None and (asked := waiting.get(entry.reply.get("id"))):
+            asked.pop(0)
+    return [
+        request
+        for asked in waiting.values()
+        for request in asked
+        if request.get("method") != "quit"
+    ]
+
+
 def metrics(entries: Sequence[Entry]) -> Metrics:
     """Actions, lookups, error replies by code, app errors, undos, silent actions and wall time
     of a transcript; a request that never got its reply still counts as sent."""
@@ -143,6 +160,7 @@ def metrics(entries: Sequence[Entry]) -> Metrics:
             if known and "result" in entry.reply:
                 app_errors += len(events_in(entry.reply).get("errors") or [])
                 silent += bool(known.action) and _silent(entry.reply)
+    app_errors += len(unanswered(entries))
     seconds = entries[-1].at - entries[0].at if entries else 0.0
     return Metrics(
         actions, lookups, dict(sorted(codes.items())), app_errors, undos, silent, seconds
@@ -271,6 +289,10 @@ def report(
     finally:
         if client is not None:
             client.close()
+    checks += [
+        Check(f"reply to {request.get('method')}", False, "none: the app died or hung")
+        for request in unanswered(entries)
+    ]
     done = Report(task.name, metrics(entries), checks, task.budget.actions, task.budget.minutes)
     shutil.copy2(paths.transcript, out / TRANSCRIPT)
     if paths.shots.is_dir():

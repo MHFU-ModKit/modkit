@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
+from unittest.mock import patch
 
 import pytest
 from mhfu import addresses, files
@@ -279,6 +280,69 @@ def test_cells_are_read_and_written():
     assert [site.args[0] for site in walker.run(BASE, cells=cells)] == [6]
     assert cells == {0xB0: 3.0}  # the unknown store took 0xB4 away again
     assert [site.args[0] for site in walker.run(BASE)] == [None]
+
+
+def test_run_answered_alike_walks_once():
+    getter, other, thing = 0x0020_0000, 0x0020_1000, addresses.ACTION_EXECUTOR
+    program = code(
+        asm.addu("s0", "a0", "zero"),
+        asm.jal(other),
+        asm.NOP,
+        asm.jal(getter),
+        asm.NOP,
+        asm.lwc1(1, 0xB0, "s0"),
+        asm.add_s(1, 1, 0),
+        asm.swc1(1, 0xB0, "s0"),
+        asm.trunc_w_s(0, 1),
+        asm.mfc1("a1", 0),
+        asm.jal(thing),
+        asm.NOP,
+        asm.RET,
+        asm.NOP,
+    )
+    walker, asked = Walker(program, {thing: "anim"}, asks=(getter, thing)), []
+
+    def run(answer, held):
+        cells = {0xB0: held, 0xC0: 7.0}
+
+        def decide(pc, target, args):
+            asked.append(target)
+            return answer if target == getter else None
+
+        return [site.args[0] for site in walker.run(BASE, decide=decide, cells=cells)], cells
+
+    with patch.object(walker, "_walk", wraps=walker._walk) as walked:
+        for _ in range(3):
+            assert run(2.0, 3.0) == ([5], {0xB0: 5.0, 0xC0: 7.0})
+        assert walked.call_count == 1 and asked == [getter, thing] * 3
+        assert run(2.0, 4.0) == ([6], {0xB0: 6.0, 0xC0: 7.0})
+        assert run(1.0, 3.0) == ([4], {0xB0: 4.0, 0xC0: 7.0})
+        assert walked.call_count == 3
+        walker.forget()
+        run(2.0, 3.0)
+        assert walked.call_count == 4
+
+
+def test_instruction_is_decoded_once():
+    with patch.object(SPECIES_FORK, "instruction_at", wraps=SPECIES_FORK.instruction_at) as read:
+        walker = Walker(SPECIES_FORK, {addresses.ACTION_EXECUTOR: "anim"})
+        for species in range(20):
+            walker.run(BASE, facts=known({addresses.ENTITY.SPECIES: species}))
+        assert read.call_count <= len(SPECIES_FORK.text) // 4
+
+
+def test_paths_that_meet_alike_go_on_as_one():
+    words, forks = [], 12
+    for _ in range(forks):  # on a value no fact names
+        here = len(words)
+        words += [
+            asm.bne("t0", "zero", word_address(here + 3), word_address(here)),
+            asm.NOP,
+            asm.NOP,
+        ]
+    program = code(*words, asm.li("a1", 1), asm.jal(EXEC), asm.NOP, asm.RET, asm.NOP)
+    walker = Walker(program, {EXEC: "anim"}, guards=False, max_paths=forks + 1)
+    assert [site.args[0] for site in walker.run(BASE)] == [1] and not walker.truncated
 
 
 def float_branch(branch, compare=asm.c_lt_s) -> Code:

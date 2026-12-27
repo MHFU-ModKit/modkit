@@ -38,10 +38,12 @@ that play one plan alike: `Arm`.
 from __future__ import annotations
 
 import bisect
+import copy
 import math
 import struct
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any, Literal, NamedTuple
 
 import rabbitizer
@@ -432,6 +434,14 @@ class Settled:
     """The branches it met and could not decide, which fell through."""
 
 
+class _Asked(NamedTuple):
+    """A call the walk asks about."""
+
+    pc: int
+    target: int
+    args: tuple[int | None, ...]
+
+
 class _Query(NamedTuple):
     """A test of the clip cursor or of the clip's end the handler made, to ask again later."""
 
@@ -581,8 +591,18 @@ class Walk:
             pointers={GLOBALS: {GLOBAL_WORD: GLOBAL_540}},
             probes=stores,
             returns={CURSOR_STEP: step},
+            asks=ANSWERS,
             max_paths=512,
         )
+        self._linking = frozenset(
+            instruction.vram for instruction in moveset.code if instruction.doesLink()
+        )
+        """The calls that are no tail call."""
+        self._held: Pair | None = None
+        """The pair whose AI frames the walker holds: the runs of one pair share most of them."""
+        self._plans: dict[tuple[Pair, int | None], Plan] = {}
+        self._probes: dict[tuple[Pair, int], _Run] = {}
+        """The default runs of `arms` by bucket."""
         self._armed: dict[int | None, list[tuple[tuple[object, ...], tuple[Arm, ...]]]] = {}
         self._hook = self._hook_function()
         self._hook_walker = Walker(
@@ -592,6 +612,7 @@ class Walk:
             depth=1,
             guards=False,
             args=ARGS,
+            asks=ANSWERS,
             max_paths=512,
         )
 
@@ -605,7 +626,7 @@ class Walk:
         found = Species.read(extracted).slots.get(monster, ())
         if slot >= len(found):
             raise ValueError(f"monster {monster} has {len(found)} slots, not {slot + 1}")
-        moveset = Moveset(extracted.overlay(found[slot].file))
+        moveset = _moveset(extracted, found[slot].file)
         clips = motion.moveset(anim)
         lengths = {
             clip_id: Length(motion.frames(clip), bool(clip.loop)) for clip_id, clip in clips.items()
@@ -619,6 +640,13 @@ class Walk:
         function = self.moveset.ovl.u32(vtable + HOOK)
         return function if function in self.moveset.code.text else None
 
+    def again(self) -> Walk:
+        """This walk with what it ran, for another derivation: which pairs share their arms goes by
+        the order they are asked in, so that starts over."""
+        other = copy.copy(self)
+        other._armed = {}
+        return other
+
     # --- the plan ---
 
     def plan(self, pair: Pair, bearing: int | None = None) -> Plan:
@@ -628,6 +656,11 @@ class Walk:
 
         With a `bearing` (YAW units, the target to the left of the facing) the handler's reads of
         the target's bearing are answered, and what it stores carried from frame to frame."""
+        if (pair, bearing) not in self._plans:
+            self._plans[pair, bearing] = self._plan(pair, bearing)
+        return self._plans[pair, bearing]
+
+    def _plan(self, pair: Pair, bearing: int | None) -> Plan:
         entry_pair = (pair.main, pair.sub)
         if pair.handler is None or self.moveset.tick_entry is None:
             return Plan(
@@ -691,12 +724,11 @@ class Walk:
         whole = ((0, BUCKETS - 1),)
         if not base.reads or pair.handler is None or self.moveset.tick_entry is None:
             return (Arm(whole, base),)
-        runs: dict[int, _Run] = {}
 
         def probe(bucket: int) -> _Run:
-            if bucket not in runs:
-                runs[bucket] = self._run(pair, {}, bearing=_bearing_of(bucket))
-            return runs[bucket]
+            if (pair, bucket) not in self._probes:
+                self._probes[pair, bucket] = self._run(pair, {}, bearing=_bearing_of(bucket))
+            return self._probes[pair, bucket]
 
         def signature_at(bucket: int) -> tuple[object, ...]:
             return _signature(probe(bucket))
@@ -748,6 +780,9 @@ class Walk:
     ) -> _Run:
         tick = self.moveset.tick_entry
         assert tick is not None
+        if pair != self._held:
+            self._walker.forget()
+            self._held = pair
         run = _Run(
             dict(vector),
             Motion(self.moveset.ovl, self.rest),
@@ -806,45 +841,43 @@ class Walk:
         def decide(pc: int, target: int | None, args: tuple[int | None, ...]) -> int | float | None:
             if target is None:
                 return self._branch(run, pc)
-            if target not in HANDLED and not self.moveset.code.instruction_at(pc).doesLink():
+            if target not in HANDLED and pc not in self._linking:
                 return None  # a tail call: only the motion is told of those
-            if target in CURSOR_GATES:
-                return self._gate(run, args)
-            if target in (ANGLE, SIDE):
-                return self._bearing(run, target)
-            if target == BLEND_IN:
-                run.moved = run.moved or run.blend_in > 0  # the answer changes: no skipping
-                return int(run.blend_in > 0)
-            if target == CLIP_ENDED:
-                return self._ask(run, _Query(None))
-            if target == CLIP_ID:
-                return run.clip if run.clip is not None else 0
-            if target in HANDLED:
-                return self._act(run, target, args)
-            kind = WATCH.get(target, "").partition(":")[0]
-            if kind in STARTERS:
-                run.marks[pc] = run.kin.before_hand_over()
-                run.plays += 1
-                if kind == "play":
-                    run.kin.turn_over()
-            return None
+            return ANSWERS[target](self, run, _Asked(pc, target, args))
 
         return decide
 
-    def _bearing(self, run: _Run, target: int) -> int | None:
+    def _blending(self, run: _Run, asked: _Asked) -> int:
+        run.moved = run.moved or run.blend_in > 0  # the answer changes: no skipping
+        return int(run.blend_in > 0)
+
+    def _clip_ended(self, run: _Run, asked: _Asked) -> int | None:
+        return self._ask(run, _Query(None))
+
+    def _clip(self, run: _Run, asked: _Asked) -> int:
+        return run.clip if run.clip is not None else 0
+
+    def _starts(self, run: _Run, asked: _Asked) -> None:
+        """A clip starts: nothing to answer, but the motion turns over with a played one."""
+        run.marks[asked.pc] = run.kin.before_hand_over()
+        run.plays += 1
+        if WATCH[asked.target].startswith("play"):
+            run.kin.turn_over()
+
+    def _bearing(self, run: _Run, asked: _Asked) -> int | None:
         """The bearing of the target (`ANGLE`: the world's, as it stood when the run began) or its
         side of the yaw (`SIDE`), for the bearing the run is at; None where it is at none."""
         run.read = True
         if run.bearing is None:
             return None
-        if target == ANGLE:
+        if asked.target == ANGLE:
             return run.bearing & 0xFFFF
         return int(not (run.bearing - run.cells.get(YAW, 0)) & HALF)
 
-    def _act(self, run: _Run, target: int, args: tuple[int | None, ...]) -> float | None:
+    def _act(self, run: _Run, asked: _Asked) -> float | None:
         """A helper the motion acts for, or a read of the clip it answers."""
         run.moved = True
-        out = run.kin.call(target, args)
+        out = run.kin.call(asked.target, asked.args)
         run.events += [(run.plays, event) for event in run.kin.events]
         run.kin.events.clear()
         return out
@@ -878,8 +911,8 @@ class Walk:
             return int(over == (how == EXITS))
         return int(how == TAKEN)
 
-    def _gate(self, run: _Run, args: tuple[int | None, ...]) -> int | None:
-        mode, f12, f13 = args[MODE], args[F12], args[F13]
+    def _gate(self, run: _Run, asked: _Asked) -> int | None:
+        mode, f12, f13 = asked.args[MODE], asked.args[F12], asked.args[F13]
         if mode is None or f12 is None or mode > max(WINDOWS):
             return None
         return self._ask(
@@ -1234,6 +1267,26 @@ class Walk:
 
 def _spawns(run: _Run) -> int:
     return sum(not hit.carried for step in run.done for hit in step.hits)
+
+
+@lru_cache(maxsize=1)
+def _moveset(extracted: Extracted, file: int) -> Moveset:
+    """The moveset of an overlay, whose pairs every `Walk` of the monster starts from."""
+    return Moveset(extracted.overlay(file))
+
+
+ANSWERS: dict[int, Callable[[Walk, _Run, _Asked], float | None]] = {
+    **{
+        target: Walk._starts for target, kind in WATCH.items() if kind.partition(":")[0] in STARTERS
+    },
+    **dict.fromkeys(HANDLED, Walk._act),
+    CLIP_ID: Walk._clip,
+    CLIP_ENDED: Walk._clip_ended,
+    BLEND_IN: Walk._blending,
+    **dict.fromkeys((ANGLE, SIDE), Walk._bearing),
+    **dict.fromkeys(CURSOR_GATES, Walk._gate),
+}
+"""What a call does to a run or answers, by target; the walkers ask about no other."""
 
 
 def _neutral(sites: Sequence[Site]) -> bool:

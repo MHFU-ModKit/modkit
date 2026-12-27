@@ -18,6 +18,7 @@ from mhp_formats.anim import (
     dequantize,
     quantize,
     read_keyframes,
+    slot_offsets,
     write_keyframes,
 )
 from mhp_formats.fu.anim import CHANNEL_TAG, CLIP_TAG, TRACK_TAG
@@ -112,6 +113,14 @@ def test_layout():
     back = _Word.from_bytes(data)
     assert back == pack
     assert back.streams[0][0] is back.streams[0][2]
+
+
+def test_slot_offsets():
+    shared = Clip(loop=7)
+    data = _Word([[shared, None, shared], [], [None, Clip(loop=9)]]).to_bytes()
+    assert slot_offsets(data) == [[0x34, EMPTY, 0x34], [], [EMPTY, 0x38]]
+    with pytest.raises(FormatError, match="^not an animation pack"):
+        slot_offsets(b"")
 
 
 def test_equal_clips_stay_apart():
