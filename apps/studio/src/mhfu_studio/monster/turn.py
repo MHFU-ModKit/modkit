@@ -85,7 +85,7 @@ class TurnGizmo:
         if steer.turn == "still":
             return Target(0.0, None, "still: no turn")
         if steer.turn == "aim":
-            return Target(None, None, "aim: turns exactly the angle to the target by its code turn")
+            return Target(None, None, f"aim: turns to the target {steer.path}")
         rate = "the charge's rate" if steer.rate is None else f"{steer.rate} a frame"
         way = "toward" if steer.turn == "hunter" else "away from"
         return Target(None, None, f"turns {way} the target at {rate}")
