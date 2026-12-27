@@ -25,6 +25,7 @@ TAGS = {PRIMARY: "", OTHER: "@t1"}
 AREA = 109
 START = 5_000_000
 CLIP = hits.Playing(0x0900_A000, 12.5, 90.0, 4, 3)  # noaddr: a synthetic clip
+YAW = 0x4000
 
 
 def bits(value: float) -> int:
@@ -42,6 +43,7 @@ def line(address: int, timestamp: float, pair, args, entry=46, dist=300.0, clip=
         ACTION_INPUT_BASE + entry,
         bits(1000.0),
         bits(2000.0),
+        YAW,
         bits(1000.0 + dist),
         bits(2000.0),
         clip.node,
@@ -91,7 +93,9 @@ def parsed(*raw):
 
 def test_parse():
     event = hits.parse(state(1.5, (0, 2), (1, 4), dist=400.0), START, ENT, KINDS)
-    assert event == hits.Event(hits.STATE, 1.5, (0, 2), 46, 400.0, entered=(1, 4), clip=CLIP)
+    place = hits.Place(1000.0, 2000.0, YAW, 1400.0, 2000.0)
+    common = {"entered": (1, 4), "clip": CLIP, "place": place}
+    assert event == hits.Event(hits.STATE, 1.5, (0, 2), 46, 400.0, **common)
     assert hits.parse(spawn(2, (1, 4), 6), START, ENT, KINDS).id == 6
     node_event = hits.parse(node(2, (1, 4), 6, OTHER), START, ENT, KINDS)
     assert (node_event.id, node_event.table, node_event.pair) == (6, OTHER, (1, 4))
@@ -271,6 +275,7 @@ def test_json_round():
         "dist": 300.0,
         "to": [1, 4],
         "clip": [*CLIP],
+        "at": [1000.0, 2000.0, YAW, 1300.0, 2000.0],
     }
     assert doc["loose_hits"][0]["delta"] == -40
 

@@ -53,6 +53,7 @@ __all__ = [
     "Keeper",
     "NODE",
     "NoSpawner",
+    "Place",
     "Playing",
     "REACH",
     "SPAWN",
@@ -88,7 +89,7 @@ WALL_FACTOR, WALL_SLACK = 4.0, 60.0
 """A window ends after this many wall seconds per emulated one, plus the slack: a game stuck on
 a menu logs nothing and its clock does not move."""
 WRAP, DRAIN = observe.WRAP, observe.DRAIN
-FIELDS = 17
+FIELDS = 18
 """Words of a log line (`log_format`)."""
 
 
@@ -166,7 +167,7 @@ def table_tags(game: Extracted, species: int) -> dict[int, str]:
 
 def log_format(entity: int) -> str:
     """What each breakpoint logs: `observe.log_format`'s clock, $ra, pair and a0..a3, then the
-    monster's part-0 input, the x and z of the monster and of the hunter, and part 0's `Playing`."""
+    monster's part-0 input, its `Place` and part 0's `Playing`."""
 
     def word(address: int, size: int) -> str:
         return f"{{[{address:#x},{size}]}}"
@@ -178,6 +179,7 @@ def log_format(entity: int) -> str:
         word(entity + int(addresses.ENTITY.ANIM_INPUT), 2),
         word(monster, 4),
         word(monster + 8, 4),
+        word(entity + int(addresses.ENTITY.YAW), 2),
         word(hunter, 4),
         word(hunter + 8, 4),
         word(clip + int(addresses.CLIP_BLOCK.NODE), 4),
@@ -187,6 +189,17 @@ def log_format(entity: int) -> str:
         word(entity + int(addresses.ENTITY.ANIM_SPEED), 2),
     ]
     return " ".join([observe.log_format(entity), *here])
+
+
+class Place(NamedTuple):
+    """Where the monster and the hunter stood."""
+
+    x: float
+    z: float
+    yaw: int
+    """The monster's `ENTITY.YAW`, 0x10000 = one turn."""
+    hunter_x: float
+    hunter_z: float
 
 
 class Playing(NamedTuple):
@@ -226,6 +239,7 @@ class Event:
     """HP: the signed change of the hunter's HP."""
     clip: Playing | None = None
     """What part 0 played when the line was logged; CLIP: the clip that ends here."""
+    place: Place | None = None
 
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -243,6 +257,8 @@ class Event:
         if self.clip is not None:
             node, phase, end, start, blend = self.clip
             out["clip"] = [node, round(phase, 2), round(end, 2), start, blend]
+        if self.place is not None:
+            out["at"] = [round(value, 1) for value in self.place]
         return out
 
 
@@ -256,15 +272,18 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
     kind = kinds.get(hit.pc or hit.address)
     if kind is None or len(words) != FIELDS:
         return None
-    usec, _ra, pair, a0, a1, a2, a3, anim, monster_x, monster_z, player_x, player_z = words[:12]
-    playing_node, phase, end, start_frame, blend = words[12:]
+    usec, _ra, pair, a0, a1, a2, a3, anim, monster_x, monster_z, yaw, player_x, player_z = words[
+        :13
+    ]
+    playing_node, phase, end, start_frame, blend = words[13:]
+    x, z, hunter_x, hunter_z = map(float_of, (monster_x, monster_z, player_x, player_z))
+    place = Place(x, z, yaw, hunter_x, hunter_z)
     common: dict[str, Any] = {
         "time": ((usec - start) % WRAP) / 1e6,
         "pair": (pair & 0xFF, pair >> 8),
         "entry": anim - ACTION_INPUT_BASE if anim >= ACTION_INPUT_BASE else None,
-        "dist": math.hypot(
-            float_of(monster_x) - float_of(player_x), float_of(monster_z) - float_of(player_z)
-        ),
+        "dist": math.hypot(x - hunter_x, z - hunter_z),
+        "place": place,
         "clip": Playing(playing_node, float_of(phase), float_of(end), start_frame, blend),
     }
     if kind == STATE and a0 == entity:
