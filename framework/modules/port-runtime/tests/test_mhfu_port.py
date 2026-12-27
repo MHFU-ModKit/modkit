@@ -114,6 +114,26 @@ def test_layout_module(world: World, tmp_path: Path) -> None:
     assert len(missing) == 1 and "y_clips.lua" in missing[0]
 
 
+def test_hit_tables_come_with_the_port(world: World, tmp_path: Path) -> None:
+    text = (
+        'return { species = 75, id = "0", writes = { { what = "a", at = 4096, data = { "00" } } } }'
+    )
+    (mods_lib(world, tmp_path) / "z_hit.lua").write_text(text)
+    world.lua.execute(
+        """
+        local port = require("mhfu_port")
+        port.define{ name = "z", species = 75 }
+        port.define{ name = "y", species = 75 }
+        port.define{ name = "y", species = 75 }
+        mhfu_tick()
+        """
+    )
+    assert world.lua.eval("package.loaded.z_hit.writes") is None, "the hex is not kept"
+    lines = [line for line in world.log if "hit tables" in line]
+    assert len(lines) == 2 and "[port:z] hit tables registered: 1 write(s), 1 byte(s)" in lines[0]
+    assert "[port:y] hit tables FAILED" in lines[1] and "y_hit.lua" in lines[1]
+
+
 def test_api_version(world: World) -> None:
     world.lua.execute("mhfu.api_version = 0")
     with pytest.raises(LuaError, match=r"api_version >= 1"):
@@ -384,12 +404,12 @@ local SET, PTR = ENT + 0x4000, ENT + 0x5000
 mhfu.write_u32(PTR, SET)
 local zin = port.define{ name = "zinogre", species = 75 }
 zin.ent = ENT
--- a hot-reloaded <name>_hit.lua re-runs this
+-- what lua_host leaves after it re-ran a changed zinogre_hit.lua
 local function export(id, byte)
-  port.hit("zinogre", { species = 75, id = id, writes = {
+  package.loaded.zinogre_hit = { species = 75, id = id, writes = {
     { what = "hurtboxes", at = SET, guard = { { PTR, string.format("%02X%02X%02X%02X",
         SET & 0xFF, SET >> 8 & 0xFF, SET >> 16 & 0xFF, SET >> 24) } },
-      data = { "0200 0000", string.format("%02X", byte) } } } })
+      data = { "0200 0000", string.format("%02X", byte) } } } }
 end
 local function at() return mhfu.read_u8(SET + 4) end
 
@@ -422,7 +442,7 @@ assert(count("APPLIED %(first contact%).*id=599b6933") == 2 and at() == 0x10)
 
 -- a guard that does not hold: nothing is written, once in the log per 20 tries
 mhfu.write_u32(PTR, 0); mhfu.write_u8(SET + 4, 5); ticks(3)
-assert(at() == 5 and count("NOT written: hurtboxes: 0x%x+ reads 00000000") == 1)
+assert(at() == 5 and count("FAILED, not written: hurtboxes: 0x%x+ reads 00000000") == 1)
 """
 
 
