@@ -189,10 +189,12 @@ def test_tip_check(data, tmp_path, capsys):
     assert verify.tip_check(host, host).detail == "chain 45 46 47, carriers 43 43 44"
     one = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     del one.model.meshes[1:]
-    assert verify.tip_check(one, host).detail.startswith("one mesh record")
+    lone = verify.tip_check(one, host)
+    assert lone.detail.startswith("one mesh record") and not lone.ok
     adopted = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     adopted.skeleton.bones[45].parent = 1
-    assert verify.tip_check(adopted, host).detail == "no tip chain at params[1]"
+    uncut = verify.tip_check(adopted, host)
+    assert uncut.detail == "no tail tip: never cut" and uncut.ok
     swapped = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     swapped.model.meshes[1].groups[0] = swapped.model.meshes[0].groups[0]
     assert "ride joints off the tip" in verify.tip_check(swapped, host).detail
@@ -200,8 +202,8 @@ def test_tip_check(data, tmp_path, capsys):
     bare = tmp_path / "bare.bin"
     bare.write_bytes(pac(rest()))
     assert main(["verify", str(bare)]) == 0
-    assert main(["verify", str(bare), "--host", str(TIGREX), "--data", str(data.mhfu.root)]) == 1
-    assert "FAIL  the host's dropped tail" in capsys.readouterr().out
+    assert main(["verify", str(bare), "--host", str(TIGREX), "--data", str(data.mhfu.root)]) == 0
+    assert "PASS  the host's dropped tail" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name", ["brute_tigrex", "zinogre"])

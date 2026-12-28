@@ -807,7 +807,7 @@ static uint8_t  g_natural = 1;    /* mhfu_em_natural_rage: the species' anger st
 static uint8_t  g_threshold_pending;    /* the board's monster is due its threshold */
 static uint32_t g_threshold_entity;        /* the monster whose threshold we raised, 0 none ... */
 static uint16_t g_threshold_saved;      /* ... and the species' value there */
-static uint32_t g_gate_percent;       /* mhfu_em_sever_gate: the cut only below this HP percent, 0 any */
+static int32_t  g_gate_percent;       /* mhfu_em_sever_gate: the cut only below this HP percent, 0 any, -1 none */
 static uint32_t g_gate_refused;
 
 /* the defaults: natural rage on, any cut, nothing raised */
@@ -858,12 +858,14 @@ static void threshold_sync(uint32_t ent)
 /* --- the tail cut's gate: REACTION_CHECK asks vt[CUT_GATE](entity) when the cut counter runs out,
  * and a 0 puts the counter back. The wrapper (wrap_gate) calls this in the gate's place. */
 
-/* no cut at or above g_gate_percent of the HP, for a monster of the species vtable the brain serves */
+/* no cut at or above g_gate_percent of the HP, or none, for a monster of the species vtable the
+ * brain serves */
 static int gate_refuses(uint32_t ent)
 {
     if (!g_gate_percent || mhfu_mem_read_u32(ent + MHFU_ENTITY_VTABLE) != g_tail->vtable) return 0;
+    if (g_gate_percent < 0) return 1;
     const int32_t max = mhfu_mem_read_u16(ent + MHFU_ENTITY_MAX_HP);
-    return max && (int32_t)mhfu_mem_read_u16(ent + MHFU_ENTITY_HP) * 100 >= (int32_t)g_gate_percent * max;
+    return max && (int32_t)mhfu_mem_read_u16(ent + MHFU_ENTITY_HP) * 100 >= g_gate_percent * max;
 }
 
 /* the species' gate has refusals of its own, so it runs on every cut the percent allows */
@@ -2079,12 +2081,12 @@ static int wrap_gate(void);
 
 extern "C" int mhfu_em_sever_gate(int pct)
 {
-    if (!g_installed || pct < 0 || pct > 100) return 0;
+    if (!g_installed || pct < -1 || pct > 100) return 0;
 #ifndef MHFU_HOST
     if (pct && !wrap_gate()) return 0;
 #endif
-    g_gate_percent = (uint32_t)pct;
-    mhfu_log("[%s] sever gate: the tail cuts %s", OWNER, pct ? "below the HP percent" : "at any HP");
+    g_gate_percent = pct;
+    mhfu_log("[%s] sever gate: %d", OWNER, pct);
     return 1;
 }
 

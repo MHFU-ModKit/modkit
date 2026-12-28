@@ -219,7 +219,8 @@ next AI frame. `[behaviour] natural_rage = false` stops the monster's own anger 
 enraging it, so only an `enrage` effect or a mod does (default: on). `[parts.<name>]
 sever_below = 50` (1..100, on the one severable part, `severable = true`) lets the tail cut only
 below that share of the monster's HP; the module carries it as `sever_below`, and left out, a cut
-lands whenever the engine allows. Both reach the module only when the manifest sets them.
+lands whenever the engine allows. A donor without a tail tip is never cut: the build says so by
+itself, and refuses a `severable` part.
 
 An event fires in the AI frame it is seen; `part` narrows a flinch or a break to one part
 (`[parts]` names them; em75's: 0 head, 1 neck, 2 body, 3 tail, 4/6 the left/right foreleg, 5/7 the

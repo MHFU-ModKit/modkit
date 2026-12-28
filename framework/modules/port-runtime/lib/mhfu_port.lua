@@ -279,8 +279,8 @@ end
 --   rules   port:rule{} specs installed with the port; default: the manifest's
 --   vars, signals  name -> index of the board's counters and signals (port:var, port:fire); default:
 --           the manifest's
---   sever_below  an HP percent: the tail cuts only below it (mhfu.em_sever_gate); default: the
---           manifest's, none
+--   sever_below  an HP percent: the tail cuts only below it, -1: never (mhfu.em_sever_gate);
+--           default: the manifest's; -1 for a rig without a tail tip
 --   natural_rage false keeps the species' anger from starting rage (mhfu.em_natural_rage); default:
 --           the manifest's, true
 --   tip     { {joint, carrier}, ... }: the tail tip's joints follow the carriers until the tail
@@ -832,7 +832,7 @@ function Port:_arm_native()
   end
   if mhfu.em_sever_gate ~= nil then
     local percent = self._sever_below or 0
-    if mhfu.em_sever_gate(percent) and percent > 0 then
+    if mhfu.em_sever_gate(percent) and percent ~= 0 then
       log("[port:%s] tail cut only below %d%% HP", self.name, percent)
     end
   end

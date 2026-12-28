@@ -126,6 +126,8 @@ TURN_POOL: int = addresses.EM_MOVES.TURNS.count or 0
 """Code-turn values the framework holds for all of a port's own moves."""
 EXTRA_POOL: int = addresses.EM_MOVES.EXTRAS.count or 0
 """Turns beside each move's first the framework holds for all of a port's own moves."""
+NEVER = -1
+"""The cut gate's value that refuses every cut (`mhfu.em_sever_gate`)."""
 COMBO_HUB: Pair = HUBS[75]
 """The carrier a combo's first move rides: the enter stub enters it, em75's alert hub."""
 
@@ -252,8 +254,14 @@ def build_of(text: str) -> int:
     return int(found.group(1), 16) if found else 0
 
 
-def sever_below(port_manifest: Manifest) -> int | None:
-    """The HP percent the tail-cut gate holds, from the one part that sets it."""
+def sever_below(port_manifest: Manifest, tip: Tip | None) -> int | None:
+    """The HP percent the tail-cut gate holds, from the one part that sets it; `NEVER` without a
+    `tip`: the engine would draw the end the model does not have."""
+    if tip is None:
+        cut = [name for name, part in port_manifest.parts.items() if part.severable]
+        if cut:
+            raise ValueError(f"parts.{cut[0]} is severable, and the rig has no tail tip to drop")
+        return NEVER
     return next(
         (part.sever_below for part in port_manifest.parts.values() if part.sever_below is not None),
         None,
@@ -750,7 +758,7 @@ def lua(
     ):
         if names:
             out.append(f"  {section} = {lua_value(names)},")
-    if (pct := sever_below(port_manifest)) is not None:
+    if (pct := sever_below(port_manifest, tip)) is not None:
         out.append(f"  sever_below = {pct},")
     if not port_manifest.behaviour.natural_rage:
         out.append("  natural_rage = false,")

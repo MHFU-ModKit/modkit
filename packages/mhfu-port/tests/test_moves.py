@@ -65,9 +65,17 @@ def _manifest_with(extra: str = OWN) -> manifest.Manifest:
     return manifest.loads(HEAD + extra)
 
 
+UNCUT = "sever_below = -1,"
+"""What a module for a rig without a tail tip says, as most here are."""
+
+
 def _body(text: str) -> list[str]:
     lines = [line.strip() for line in moves.BUILD.sub("", text).splitlines()]
-    return [line for line in lines if line not in ("return {", "},", "}", "") and line[:2] != "--"]
+    return [
+        line
+        for line in lines
+        if line not in ("return {", "},", "}", "", UNCUT) and line[:2] != "--"
+    ]
 
 
 def test_build():
@@ -516,9 +524,11 @@ def test_more_combos_than_the_table_holds_are_refused():
     )
 
 
+TIP = Tip(((46, 42), (47, 42), (48, 43)), (0.0, 0.0, -705.0))
+
+
 def test_tip():
-    tip = Tip(((46, 42), (47, 42), (48, 43)), (0.0, 0.0, -705.0))
-    body = _body(moves.lua(_manifest_with(), LAYOUT, {6}, tip))
+    body = _body(moves.lua(_manifest_with(), LAYOUT, {6}, TIP))
     assert body[-1] == "tip = { { 46, 42 }, { 47, 42 }, { 48, 43 } },"
     assert not any(
         line.startswith("tip") for line in _body(moves.lua(_manifest_with(), LAYOUT, {6}))
@@ -822,16 +832,25 @@ def test_the_gate_and_natural_rage_reach_the_module():
     port_manifest = _board()
     port_manifest.parts["tail"] = manifest.Part(3, severable=True, sever_below=50)
     port_manifest.behaviour.natural_rage = False
-    body = _body(moves.lua(port_manifest, LAYOUT, {6}))
-    assert body[-2:] == ["sever_below = 50,", "natural_rage = false,"]
-    assert moves.sever_below(port_manifest) == 50 and moves.sever_below(_manifest_with()) is None
+    body = _body(moves.lua(port_manifest, LAYOUT, {6}, TIP))
+    assert body[-3:-1] == ["sever_below = 50,", "natural_rage = false,"]
+    assert moves.sever_below(port_manifest, TIP) == 50
 
 
 def test_the_defaults_leave_both_out():
     port_manifest = _manifest_with()
     port_manifest.parts["tail"] = manifest.Part(3, severable=True)
-    body = _body(moves.lua(port_manifest, LAYOUT, {6}))
+    body = _body(moves.lua(port_manifest, LAYOUT, {6}, TIP))
     assert not any(line.startswith(("sever_below", "natural_rage")) for line in body)
+
+
+def test_a_rig_without_a_tip_is_never_cut():
+    port_manifest = _manifest_with()
+    assert UNCUT in moves.lua(port_manifest, LAYOUT, {6})
+    assert UNCUT not in moves.lua(port_manifest, LAYOUT, {6}, TIP)
+    port_manifest.parts["tail"] = manifest.Part(3, severable=True)
+    with pytest.raises(ValueError, match="parts.tail is severable"):
+        moves.lua(port_manifest, LAYOUT, {6})
 
 
 def test_a_module_without_the_board_has_no_tables():

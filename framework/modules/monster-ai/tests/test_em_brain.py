@@ -113,7 +113,7 @@ class Status(ctypes.Structure):
         ],
         ("vars", ctypes.c_int32 * (addresses.EM_BOARD.VARS.count or 0)),
         ("broken", ctypes.c_uint32),
-        ("sever_pct", ctypes.c_uint32),
+        ("sever_pct", ctypes.c_int32),
         ("gate_refused", ctypes.c_uint32),
         ("natural_rage", ctypes.c_uint32),
         ("own_enters", ctypes.c_uint32),
@@ -2486,9 +2486,16 @@ def test_the_gate_needs_a_max_hp(game: Game) -> None:
     assert gate(game) == 1 and gate_asked(game) == 1
 
 
+def test_the_gate_can_refuse_every_cut(game: Game) -> None:
+    tailed(game)
+    assert game.lib.mhfu_em_sever_gate(-1) == 1 and game.status().sever_pct == -1
+    set_health(game, 1)
+    assert gate(game) == 0 and gate_asked(game) == 0
+
+
 def test_the_gate_takes_a_percent_only(game: Game) -> None:
     tailed(game)
-    assert game.lib.mhfu_em_sever_gate(101) == 0 and game.lib.mhfu_em_sever_gate(-1) == 0
+    assert game.lib.mhfu_em_sever_gate(101) == 0 and game.lib.mhfu_em_sever_gate(-2) == 0
     assert game.status().sever_pct == 0
     assert game.lib.mhfu_em_sever_gate(100) == 1 and game.status().sever_pct == 100
     set_health(game, 1000)

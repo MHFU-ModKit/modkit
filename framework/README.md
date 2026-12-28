@@ -264,8 +264,9 @@ the monster is enraged, so the engine's rage start runs in the next AI frame (it
 `mhfu.em_natural_rage(false)` raises the species' anger threshold once per monster so damage never
 starts rage (`true` restores it). `mhfu.em_sever_gate(pct)` wraps the species' tail-cut gate
 (`OBJ_VTABLE.CUT_GATE`, a vtable swap) so the tail cuts only below `pct` percent of the monster's
-HP; the species' own gate still runs on the cuts it allows. A port's moves module sets the last
-two with `natural_rage = false` and `sever_below = <pct>`; the quest's end drops both.
+HP, or never at -1; the species' own gate still runs on the cuts it allows. A port's moves module
+sets the last two with `natural_rage = false` and `sever_below = <pct>`, -1 for a rig without a tail
+tip, which has nothing to drop; the quest's end drops both.
 
 ## Fatigue
 

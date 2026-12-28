@@ -139,7 +139,7 @@ mhfu.EM_UNLIMITED = -1 -- MHFU_EM_UNLIMITED
 ---@field cut_waits integer AI frames the tail cut held requests, plays and rules for its drop
 ---@field vars integer[] the board's counters, by index + 1
 ---@field broken integer the board's broken parts, bit k: part k
----@field sever_pct integer `mhfu.em_sever_gate`'s percent, 0 off
+---@field sever_pct integer `mhfu.em_sever_gate`'s percent, 0 off, -1 no cut
 ---@field gate_refused integer tail cuts the gate refused
 ---@field natural_rage boolean `mhfu.em_natural_rage`
 ---@field req_pending integer 1 while a request waits for its AI frame
@@ -636,7 +636,8 @@ function mhfu.em_rage(enabled) end
 ---@return true
 function mhfu.em_natural_rage(enabled) end
 
----The wrapped species' tail cut only below `percent`% of the monster's HP (1..100), 0 for any;
+---The wrapped species' tail cut only below `percent`% of the monster's HP (1..100), 0 for any,
+----1 for none, as a model without a tail tip needs: the cut would crash the game;
 ---the species' own gate still runs on the cuts it allows. False while nothing is wrapped or for a
 ---bad percent. The quest's end sets it to 0.
 ---

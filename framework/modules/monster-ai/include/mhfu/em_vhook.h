@@ -116,7 +116,7 @@ typedef struct {
     uint32_t cut_waits;          /* AI frames the cut held what we start */
     int32_t  vars[MHFU_EM_VARS]; /* the board's counters */
     uint32_t broken;             /* the board's BROKEN: bit k, part k broke */
-    uint32_t sever_pct;          /* mhfu_em_sever_gate's percent, 0 off */
+    int32_t  sever_pct;          /* mhfu_em_sever_gate's percent, 0 off, -1 no cut */
     uint32_t gate_refused;       /* tail cuts the gate refused */
     uint32_t natural_rage;       /* mhfu_em_natural_rage */
     uint32_t own_enters;         /* AI script enters of MHFU_OWN_MOVE_MAIN and MHFU_OWN_COMBO_MAIN,
@@ -341,7 +341,8 @@ int  mhfu_em_rage(int enabled);
  * On is the default, and the quest's end sets it. */
 void mhfu_em_natural_rage(int enabled);
 
-/* The tail cut only below pct percent of the monster's HP (1..100), 0 for any. The cut's gate
+/* The tail cut only below pct percent of the monster's HP (1..100), 0 for any, -1 for none (a
+ * model without a tail tip has nothing to drop). The cut's gate
  * (OBJ_VTABLE.CUT_GATE) of the wrapped species' vtable is wrapped, and it refuses at or above
  * pct for a monster of that vtable while the species' own gate runs on every other cut: it has
  * its own refusals. 0 while nothing is wrapped or pct is out of range. */
