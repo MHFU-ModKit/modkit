@@ -90,11 +90,9 @@ def test_donor(mhp3rd_data, tmp_path):
         "brute.pac is not a file_NNNNN name",
         "no MHP3rd moveset was loaded",
     ]
-    named = Model.from_path(
-        renamed, 58, mhp3rd_data / "file_05249.bin", mhp3rd_data / "file_05250.bin"
-    )
+    named = Model.from_path(renamed, mhp3rd_data / "file_05249.bin", mhp3rd_data / "file_05250.bin")
     assert [clip.frames for clip in named.clips] == [clip.frames for clip in model.clips]
     assert named.record_to_bone == model.record_to_bone and not named.notes
-    assert model.pac is not None and model.em_id == 58
-    again = Model.from_bytes(model.pac, model.name, model.geometry, model.moveset, model.em_id)
+    assert model.pac is not None
+    again = Model.from_bytes(model.pac, model.name, model.geometry, model.moveset)
     assert again.record_to_bone == model.record_to_bone and len(again.clips) == len(model.clips)

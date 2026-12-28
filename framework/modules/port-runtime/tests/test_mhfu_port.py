@@ -136,7 +136,7 @@ def test_hit_tables_come_with_the_port(world: World, tmp_path: Path) -> None:
 
 def test_api_version(world: World) -> None:
     world.lua.execute("mhfu.api_version = 0")
-    with pytest.raises(LuaError, match=r"api_version >= 12"):
+    with pytest.raises(LuaError, match=r"api_version >= 14"):
         world.lua.execute('require("mhfu_port")')
 
 
@@ -728,8 +728,10 @@ local port = require("mhfu_port")
 package.loaded.z_moves = {
   moves = {
     wheel = { entry = 9, slot = 0, blend = 6, hand = "3333336679", after = "left",
-              after_right = "right", steer = { turn = "aim", code_turn = "00000bb8fffe7fff8000" } },
+              after_right = "right", after_ahead = "ahead", ahead = 48,
+              steer = { turn = "aim", code_turn = "00000bb8fffe7fff8000" } },
     left = { entry = 10, slot = 4 }, right = { entry = 11, slot = 5 },
+    ahead = { entry = 12, slot = 6 },
   },
   rules = {},
 }
@@ -738,6 +740,7 @@ z.ent = ENT
 ticks(1)
 local w = SEAM.moves[0]
 assert(w.after == 4 and w.after_right == 5 and SEAM.moves[4].after_right == nil)
+assert(w.after_ahead == 6 and w.ahead == 48)
 assert(w.blend == 6 and w.hand == "3333336679" and w.steer.turn == "aim")
 assert(w.steer.code_turn == "00000bb8fffe7fff8000")
 """
@@ -756,9 +759,9 @@ function mhfu.em_moves_clear()
   SEAM.moves, SEAM.combos, SEAM.clears = {}, {}, SEAM.clears + 1
   return true
 end
-function mhfu.em_combo(number, first, after, right)
+function mhfu.em_combo(number, first, after, right, ahead, within)
   if number >= mhfu.addr.EM_COMBOS then return false end   -- the registry's refusal
-  SEAM.combos[number] = { first, after, right }
+  SEAM.combos[number] = { first, after, right, ahead, within }
   return true
 end
 local port = require("mhfu_port")
@@ -769,7 +772,8 @@ local PAST = mhfu.addr.EM_COMBOS
 package.loaded.z_moves = {
   moves = { stamp = { entry = 46, slot = 0 }, spin = { entry = 9, slot = 1 },
             dash = { entry = 20, slot = 3 }, lunge = { main = 1, sub = 4 } },
-  combos = { { 0, "stamp", "spin" }, { 1, "spin", "ghost" }, { 2, "dash", "stamp", "spin" },
+  combos = { { 0, "stamp", "spin" }, { 1, "spin", "ghost" },
+             { 2, "dash", "stamp", "spin", "dash", 48 },
              { 3, "lunge", "spin" }, { 4, "stamp", "spin", "ghost" }, { PAST, "stamp", "spin" } },
   rules = {},
 }
@@ -778,6 +782,7 @@ z.ent = ENT
 ticks(1)
 assert(SEAM.combos[0][1] == 0 and SEAM.combos[0][2] == 1 and SEAM.combos[0][3] == nil)
 assert(SEAM.combos[2][1] == 3 and SEAM.combos[2][2] == 0 and SEAM.combos[2][3] == 1)
+assert(SEAM.combos[2][4] == 3 and SEAM.combos[2][5] == 48)
 assert(SEAM.combos[1] == nil and SEAM.combos[3] == nil and SEAM.combos[4] == nil)
 assert(count("3 combo%(s%) registered") == 0 and count("2 combo%(s%) registered") == 1)
 assert(count("combo %d+ %('spin', 'ghost'%) not registered") == 1)
@@ -1028,6 +1033,33 @@ assert(count("no mhfu.em_tip") == 1)
 def test_tip_on_latch(world: World) -> None:
     prepare(world)
     world.lua.execute(TIP)
+
+
+LOOK = """
+local LOOK, calls = "unset", 0
+function mhfu.em_installed() return true end
+function mhfu.em_look(look) LOOK, calls = look, calls + 1; return true end
+package.loaded.z_moves = {
+  moves = {}, rules = {}, look = { joints = { { 33, 39, 3641 } }, clips = { { 1001, 0.02 } } },
+}
+package.loaded.y_moves = { moves = {}, rules = {} }
+local port = require("mhfu_port")
+port.define{ name = "z", species = 75 }.ent = ENT
+ticks(2)
+assert(calls == 1 and LOOK.joints[1][3] == 3641 and count("look: armed") == 1)
+port.ports.z = nil
+port.define{ name = "y", species = 75 }.ent = ENT
+ticks(1)
+assert(calls == 2 and LOOK == nil, "a port without one turns it off")
+mhfu.em_look = nil
+for _ = 1, 2 do port.define{ name = "z", species = 75 }.ent = ENT; ticks(1) end
+assert(count("no mhfu.em_look") == 1)
+"""
+
+
+def test_look_on_latch(world: World) -> None:
+    prepare(world)
+    world.lua.execute(LOOK)
 
 
 CONDITIONS = """

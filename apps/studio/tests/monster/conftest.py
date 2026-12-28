@@ -38,8 +38,7 @@ games = port_fixtures.data
 HEAD = manifest_head(name="t", model=5248)
 BASE = (
     HEAD
-    + """em_id = 58
-
+    + """
 [build]
 source_skeleton = true
 skin = "source"

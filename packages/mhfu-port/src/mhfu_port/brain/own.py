@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import math
 import statistics
 from collections.abc import Callable, Collection, Iterable, Sequence
 from functools import lru_cache
@@ -65,12 +64,14 @@ from ..manifest import (
     Swing,
     own_name,
     pair_of,
+    ways_of,
 )
 from ..p3hits import Arm, Plan, Step, Turn, Walk
 from ..p3motion import Spread
 from ..p3moveset import RESTS
 from ..travel import KEY_STEP
 from ..volumes import Point, Prim, distance, rows
+from . import hurt
 from ._report import hand_over
 from .spare import (
     HOST_NO_DAMAGE,
@@ -92,6 +93,7 @@ __all__ = [
     "Report",
     "Share",
     "anchored",
+    "donor_walk",
     "expand",
     "expanded",
     "overlap",
@@ -110,8 +112,6 @@ WHOLE = 0.95
 SAMPLES = 100_000
 """Points the overlap of two volume sets is sampled at."""
 MAX_RATE = 0xFFFF
-HALVES = (((0, 127),), ((128, 255),))
-"""The arms of a pair that goes by the target's side alone, left and right."""
 
 Report = Callable[[Finding], None]
 
@@ -156,8 +156,7 @@ class Matcher:
             build.host(port_manifest, data),
         )
         rec = build.record_map(donor_source, port_manifest.build)
-        animated = build.animated(port_manifest.build, rec, len(donor_source.skeleton.bones))
-        self.binding = build.binding(port_manifest.build, donor_source, host_source, animated)
+        self.binding = build.bound(port_manifest.build, donor_source, host_source, rec)
         self.bind = fk.Rig.from_skeleton(self.binding.rig.skeleton).bind_joints
         self._host = {
             record: prims
@@ -345,6 +344,7 @@ class Derivation:
         self._authored = frozenset(port_manifest.moves)
         self._done: set[Entry] = set()
         self._walked: dict[Entry, tuple[Arm, ...]] = {}
+        self._parted: dict[Entry, list[tuple[int, int, Hand]]] = {}
         self._into: set[Entry] | None = None
         self._followers: dict[Entry, list[Entry]] = {}
         """The followers that go by the clip they come out of, by the one out of whichever."""
@@ -375,6 +375,9 @@ class Derivation:
         arms = self._arms(entry)
         if not arms:
             self.find("error", "P3_OWN_NOCLIPS", "the donor has no such pair")
+        elif ways := self._parting(entry):
+            if (last := self._chain(entry.name, arms[0].plan)) and not self._listed(entry):
+                self._part(entry, ways, last)
         elif len(arms) > 1:
             self._pick(entry, arms)
         elif (last := self._chain(entry.name, arms[0].plan)) and not self._listed(entry):
@@ -403,11 +406,15 @@ class Derivation:
                 continue
             self.item = names[step_number]
             after = names[step_number + 1] if step_number + 1 < len(names) else None
-            move = self._move(step, after)
+            move = self._move(step, names[step_number] if step.rings else after)
             move.hand = hand if after is None else None
             self.manifest.moves[names[step_number]] = move
             made.append(names[step_number])
         self.made += made
+        if plan.steps[-1].rings:
+            if self._hand(plan) is not None:
+                self.find("info", "P3_OWN_NEXT", f"{self._lead(plan)}: its last clip starts over")
+            return None
         return names[-1] if names[-1] in made else None
 
     def _pick(self, entry: Entry, arms: Sequence[Arm]) -> None:
@@ -432,6 +439,42 @@ class Derivation:
             lasts = [(lasts[0][0], head)]
         for plan, last in lasts:
             self._follow(entry, plan, last)
+
+    def _parting(self, entry: Entry) -> list[tuple[int, int, Hand]]:
+        """What `entry` hands over to by where the target stands by then, where its arms play one
+        plan and what follows can be told so; else empty."""
+        arms = self._arms(entry)
+        if len(arms) < 2 or entry in self._parted:
+            return self._parted.get(entry, [])
+        self._parted[entry] = []  # what leads back here finds none
+        arcs = self.walk.parting(self.walk.moveset.pairs[entry.pair], arms)
+        hands = [self._hand(arm.plan) for arm in arms] if arcs else []
+        ways = [(low, high, hands[index]) for low, high, index in arcs or ()]
+        if ways and ways_of(ways) is not None:
+            told = [(low, high, hand) for low, high, hand in ways if hand and self._single(hand)]
+            self._parted[entry] = told if len(told) == len(ways) else []
+        return self._parted[entry]
+
+    def _single(self, hand: Hand) -> bool:
+        """Whether `hand` goes on into one move, not a picker of some."""
+        if hand.make is None:
+            return hand.name is not None
+        return len(self._arms(hand.make)) == 1 or bool(self._parting(hand.make))
+
+    def _part(self, entry: Entry, ways: Sequence[tuple[int, int, Hand]], last: str) -> None:
+        """Hand `last` over to the way the target stands at its end."""
+        picks = [(low, high, hand.name) for low, high, hand in ways if hand.name is not None]
+        if any(last in sequence.reach(self.manifest, name) for _, _, name in picks):
+            self.entry, self.item = entry, entry.name
+            self.find("info", "P3_OWN_NEXT", "one way it hands over would close a ring")
+            return
+        picker = f"{last}_next"
+        self.manifest.moves[picker] = Move(pick=picks, label=self._label())
+        self.manifest.moves[last].after = picker
+        self.made.append(picker)
+        for hand in dict.fromkeys(hand for _, _, hand in ways):
+            if hand.make is not None:
+                self.run(hand.make)
 
     def _follow(self, entry: Entry, plan: Plan, last: str) -> None:
         """Hand `last` over to the move of the pair the handler ends into. Linked before that
@@ -505,8 +548,10 @@ class Derivation:
         arms = self._arms(entry)
         if not arms:
             return "the donor has no such pair"
-        if len(arms) > 1 and tuple(arm.arcs for arm in arms) != HALVES:
-            return f"it picks among {len(arms)} plans by the target's bearing, not left and right"
+        picks = [(*arc, index) for index, arm in enumerate(arms) for arc in arm.arcs]
+        if len(arms) > 1 and ways_of(picks) is None and not self._parting(entry):
+            text = "by the target's bearing, not left, right and ahead"
+            return f"it picks among {len(arms)} plans {text}"
         for plan in (arm.plan for arm in arms):
             if not plan.steps:
                 return "its handler plays no clip"
@@ -563,6 +608,7 @@ class Derivation:
             "record": ("info", "P3_OWN_BRANCH"),
             "limit": ("info", "P3_OWN_BRANCH"),
             "motion": ("info", "P3_OWN_MOTION"),
+            "look": ("info", "P3_OWN_LOOK"),
             "unresolved": ("warning", "P3_OWN_PARTIAL"),
         }
         for note in plan.notes:
@@ -598,7 +644,7 @@ class Derivation:
         off, size = (start, len(step.lift) - 1) if air else (0, frames)
         looping = length.loop and not air
         stop = self._stop(step, looping, start, frames, off if air else None)
-        past = step.near is not None and step.near.past
+        past = step.near is not None and (step.near.past or step.near.covers)
         played = (start - off, stop - off if stop else size)  # the clip frames it plays
         blend = min(step.held, MOST_BLEND)
         # what the clock of its travel and code turn counts, the AI frame past the clip's end too
@@ -632,7 +678,7 @@ class Derivation:
             text = f"its code turn has {len(code)} values, a move holds {moves.TURNS}"
             self.find("info", "P3_OWN_MOTION", f"{text}: left out")
             return None
-        return code if any(code) else None
+        return [p3motion.signed16(value) for value in code] if any(code) else None
 
     def _speeds(self, step: Step, off: int) -> list[tuple[int, int]] | None:
         """The step's clip speeds, their frames counted from clip frame `off`."""
@@ -640,7 +686,7 @@ class Derivation:
             text = f"its clip changes speed {len(step.speeds)} times, a move holds {MOST_SPEEDS}"
             self.find("info", "P3_OWN_MOTION", f"{text}: the last are left out")
         return [
-            (max(0, _reached(frame) - off), max(1, round(factor * 100)))
+            (max(0, p3motion.reached(frame) - off), max(1, round(factor * 100)))
             for frame, factor in step.speeds[:MOST_SPEEDS]
         ] or None
 
@@ -651,13 +697,15 @@ class Derivation:
         (`lifted`: its first clip frame) also ends where its height last is at rest or above, so
         the landing clip takes the fall. A loop has none: it ends by `length`. Past the clip's end
         where the handler waits there."""
+        if step.near is not None and step.near.covers and step.stop is None:
+            return 0
         if step.waits:
             return frames + min(KEY_STEP * step.waits + 1, int(addresses.MOVE_HOLDS))
         stop = round(step.stop) if step.stop is not None else 0
         if not start < stop <= frames:
             stop = 0
         if not stop and not loop and step.ended != "clip":
-            stop = min(_reached(step.reached), frames)
+            stop = min(p3motion.reached(step.reached), frames)
         if lifted is not None:
             last = max(
                 (frame for frame, height in enumerate(step.lift) if height >= 0),
@@ -755,7 +803,7 @@ class Derivation:
             return None
         low, high, share = inside
         base, grows = got.base * share, got.range * share
-        at = max(0, _reached(got.at) - off) if got.at else 0
+        at = max(0, p3motion.reached(got.at) - off) if got.at else 0
         return Lunge((low, high), got.near, got.span, base, grows, got.sight, at)
 
     def _attacks(self, step: Step, start: int, until: int, off: int = 0) -> list[AttackWindow]:
@@ -892,8 +940,8 @@ class Derivation:
         elif not 1 <= rate <= MAX_RATE:
             self.find("info", "P3_OWN_MOTION", f"turn rate {rate} is out of range: the host's")
             rate = None
-        start = max(_reached(turn.window[0]) - off, 0)
-        window = (start, max(start + 1, _reached(turn.window[1]) - off))
+        start = max(p3motion.reached(turn.window[0]) - off, 0)
+        window = (start, max(start + 1, p3motion.reached(turn.window[1]) - off))
         return Swing(
             "away" if turn.away else "hunter",
             rate,
@@ -927,12 +975,6 @@ def _tailless(values: Sequence[Value]) -> list[Value]:
     while len(out) > 2 and out[-1] == out[-2]:
         out.pop()
     return out
-
-
-def _reached(cursor: float) -> int:
-    """The whole clip frame that a cursor is past from the AI frame it stands at `cursor` in: AI
-    frames are a clip frame apart or more."""
-    return math.floor(cursor + 1e-3)
 
 
 def pairs(brain_spec: Brain) -> list[Pair]:
@@ -994,9 +1036,8 @@ def share(port_manifest: Manifest, derived: Iterable[str]) -> dict[str, str]:
         groups: list[tuple[Move, list[str]]] = []
         for name in (name for name in names if name not in gone):
             move = port_manifest.moves[name]
-            key = dataclasses.replace(
-                move, label="", after=move.after and now(move.after), pick=_picks(move, now)
-            )
+            after = "itself" if move.after == name else move.after and now(move.after)
+            key = dataclasses.replace(move, label="", after=after, pick=_picks(move, now))
             for first, same in groups:
                 if first == key:
                     same.append(name)
@@ -1048,7 +1089,8 @@ def _walk(p3rd: Extracted, monster: int, anim: bytes, slot: int, charge: bool) -
     return (p3charge.walk_of if charge else Walk.from_monster)(p3rd, monster, anim, slot)
 
 
-def _donor_walk(port_manifest: Manifest, data: Data) -> Walk:
+def donor_walk(port_manifest: Manifest, data: Data) -> Walk:
+    """The donor's moves as a port with a `[brain]` reads them; one walk for every caller."""
     brain, anim = port_manifest.brain, port_manifest.source.anim
     assert brain is not None
     return _walk(data.p3rd, brain.donor, data.p3rd.read(anim), brain.slot, brain.charge)
@@ -1070,7 +1112,7 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
     assert port_manifest.brain is not None
     found: list[Finding] = []
     out = copy.deepcopy(port_manifest)
-    walk = _donor_walk(port_manifest, data).again()
+    walk = donor_walk(port_manifest, data).again()
     cache: list[Matcher] = []
 
     def matcher() -> Matcher:
@@ -1128,7 +1170,7 @@ def volume_shares(port_manifest: Manifest, data: Data) -> list[Share]:
     ]
     if port_manifest.brain is None or not windows:
         return []
-    walk = _donor_walk(port_manifest, data)
+    walk = donor_walk(port_manifest, data)
     matcher = Matcher(port_manifest, data, walk.hits)
     return [
         Share(name, record, host, matcher.share(record, host))
@@ -1138,7 +1180,9 @@ def volume_shares(port_manifest: Manifest, data: Data) -> list[Share]:
 
 
 def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Manifest:
-    """`expand`, each finding handed to `report`; `ManifestError` for the first error."""
+    """`expand` and `hurt.expand`, each finding handed to `report`; `ManifestError` for the first
+    error."""
     out, found = expand(port_manifest, data)
-    hand_over(found, report)
+    out, more = hurt.expand(out, data)
+    hand_over([*found, *more], report)
     return out

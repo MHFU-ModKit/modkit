@@ -229,7 +229,7 @@ def model_pac(*, skeleton_at: int = 0, carried: bool = False, eased: bool = Fals
     model = mesh.build([Skinned(part, part.influences)], (256.0, 256.0, 256.0), tip=None)
     anim = _eased_anim() if eased else _plain_anim(carried)
     entries = [
-        Skeleton(bones, [0, 3]).to_bytes(),
+        Skeleton(bones, [0]).to_bytes(),
         model.to_bytes(),
         Tmh([TmhImage(3, 2, 2, bytes(range(16)))]).to_bytes(),
         anim.to_bytes(),

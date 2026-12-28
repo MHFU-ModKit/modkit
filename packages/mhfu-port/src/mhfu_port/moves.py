@@ -12,8 +12,8 @@ takes it (`mhfu.move_play`): its `slot` in the framework's registry (`slots`), i
 entry and its turn keys (the clip's facing, in every turn mode), both from the build's layout; the
 attack windows, the carrier (`hub` when it names none), the steer and `after`, and `start` and
 `stop`, the clip frames it plays from and to, when it sets them (`length` counts AI frames
-instead), its `blend` and `hand`. An `after` that is a picker of the two halves goes as `after`, its
-left variant, and `after_right`.
+instead), its `blend` and `hand`. An `after` that is a picker by the side and ahead goes as `after`,
+its left variant, `after_right`, `after_ahead` and `ahead`, how far that is.
 The steer carries the move's turns (`extras` those after the first), the clip's `speeds`, its own
 `travel` (`mhfu.steering.hex_of`), `lunge` and `code_turn` (`mhfu.steering.turns_hex`) when the
 manifest has them. `tip` is the tail tip's `{ joint, carrier }` pairs
@@ -126,6 +126,8 @@ TURN_POOL: int = addresses.EM_MOVES.TURNS.count or 0
 """Code-turn values the framework holds for all of a port's own moves."""
 EXTRA_POOL: int = addresses.EM_MOVES.EXTRAS.count or 0
 """Turns beside each move's first the framework holds for all of a port's own moves."""
+NEVER = -1
+"""The cut gate's value that refuses every cut (`mhfu.em_sever_gate`)."""
 COMBO_HUB: Pair = HUBS[75]
 """The carrier a combo's first move rides: the enter stub enters it, em75's alert hub."""
 
@@ -191,10 +193,19 @@ def picks(port_manifest: Manifest) -> dict[str, Move]:
 
 
 def follows(port_manifest: Manifest, after: str) -> tuple[str, ...]:
-    """The moves that play as `after`: itself, or the left and the right variant of a picker of the
-    two halves."""
+    """The moves that play as `after`: itself, or what a picker by the side and ahead picks from."""
     move = port_manifest.moves.get(after)
-    return (after,) if move is None else move.sides or (after,)
+    return (after,) if move is None or move.ways is None else move.ways.names
+
+
+def _then(port_manifest: Manifest, after: str) -> tuple[str | int, ...]:
+    """`after` as the runtime takes it: the move, the one to the right, the one ahead and how far
+    that is, as many of them as it takes."""
+    move = port_manifest.moves.get(after)
+    if move is None or (ways := move.ways) is None:
+        return (after,)
+    sides = (ways.left, ways.right)
+    return sides if ways.ahead is None else (*sides, ways.ahead, ways.within)
 
 
 def combos(port_manifest: Manifest) -> list[tuple[str, str]]:
@@ -252,8 +263,14 @@ def build_of(text: str) -> int:
     return int(found.group(1), 16) if found else 0
 
 
-def sever_below(port_manifest: Manifest) -> int | None:
-    """The HP percent the tail-cut gate holds, from the one part that sets it."""
+def sever_below(port_manifest: Manifest, tip: Tip | None) -> int | None:
+    """The HP percent the tail-cut gate holds, from the one part that sets it; `NEVER` without a
+    `tip`: the engine would draw the end the model does not have."""
+    if tip is None:
+        cut = [name for name, part in port_manifest.parts.items() if part.severable]
+        if cut:
+            raise ValueError(f"parts.{cut[0]} is severable, and the rig has no tail tip to drop")
+        return NEVER
     return next(
         (part.sever_below for part in port_manifest.parts.values() if part.sever_below is not None),
         None,
@@ -605,11 +622,11 @@ def _own_move(
     if move.host_attacks:
         out["host_attacks"] = True
     out["steer"] = _steer(port_manifest, name, layout)
-    after = () if move.after is None else follows(port_manifest, move.after)
+    after = () if move.after is None else _then(port_manifest, move.after)
     return {
         "entry": entry(port_manifest, name, layout),
         "slot": slot,
-        **dict(zip(("after", "after_right"), after, strict=False)),
+        **dict(zip(("after", "after_right", "after_ahead", "ahead"), after, strict=False)),
         "body": packed(out, shared),
     }
 
@@ -703,6 +720,7 @@ def lua(
     tip: Tip | None = None,
     fatigue: Mapping[str, Any] | None = None,
     charge: Mapping[str, Any] | None = None,
+    look: Mapping[str, Any] | None = None,
 ) -> str:
     """The module; `check`s first."""
     check(port_manifest, layout, known)
@@ -736,7 +754,7 @@ def lua(
         out.append(f"  shared = {lua_value(list(shared))},")
     if numbered := combo_ids(port_manifest):
         listed = [
-            [number, first, *follows(port_manifest, then)]
+            [number, first, *_then(port_manifest, then)]
             for (first, then), number in numbered.items()
         ]
         out.append(f"  combos = {lua_value(listed)},")
@@ -749,7 +767,7 @@ def lua(
     ):
         if names:
             out.append(f"  {section} = {lua_value(names)},")
-    if (pct := sever_below(port_manifest)) is not None:
+    if (pct := sever_below(port_manifest, tip)) is not None:
         out.append(f"  sever_below = {pct},")
     if not port_manifest.behaviour.natural_rage:
         out.append("  natural_rage = false,")
@@ -759,6 +777,8 @@ def lua(
         out.append(f"  fatigue = {lua_value(fatigue)},")
     if charge is not None:
         out.append(f"  charge = {lua_value(charge)},")
+    if look is not None:
+        out.append(f"  look = {lua_value(look)},")
     out += ["}", ""]
     text = "\n".join(out)
     build = zlib.crc32(text.encode("utf-8")) & 0x7FFF_FFFF or 1

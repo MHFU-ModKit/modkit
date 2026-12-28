@@ -351,9 +351,40 @@ def sv_s(vector: int, offset: int, base: Reg) -> int:
     return _vector_word(0x3A, vector, offset, base)
 
 
-def vabs_s(vector_dest: int, vector_source: int) -> int:
-    """`vabs.s vector_dest, vector_source`: the absolute value."""
-    return 0xD0010000 | vector_source << 8 | vector_dest
+def lv_q(vector: int, offset: int, base: Reg) -> int:
+    """`lv.q vector, offset(base)`: four floats into the vector unit."""
+    return _vector_word(0x36, vector, offset, base)
+
+
+def sv_q(vector: int, offset: int, base: Reg) -> int:
+    """`sv.q vector, offset(base)`: four floats out of the vector unit."""
+    return _vector_word(0x3E, vector, offset, base)
+
+
+_VECTOR_OPS = {
+    "vadd": 0x6000_0000,
+    "vsub": 0x6080_0000,
+    "vmul": 0x6400_0000,
+    "vdot": 0x6480_0000,
+    "vscl": 0x6500_0000,
+    "vcmp": 0x6C00_0000,
+    "vabs": 0xD001_0000,
+    "vzero": 0xD006_0000,
+    "vrsq": 0xD011_0000,
+    "vsin": 0xD012_0000,
+    "vcmovt": 0xD2A0_0000,
+}
+_VECTOR_SIZES = {"s": 0, "p": 0x80, "t": 0x8000, "q": 0x8080}
+
+
+def vector(name: str, dest: int, left: int = 0, right: int = 0) -> int:
+    """`name dest, left, right`, as `vector("vdot.q", 1, 0, 0)`; `dest` is a `vcmp`'s condition."""
+    operation, _, size = name.partition(".")
+    return _VECTOR_OPS[operation] | _VECTOR_SIZES[size] | right << 16 | left << 8 | dest
+
+
+VPFXD_WITHIN_1 = 0xDE00_00FF
+"""`vpfxd [-1:1,-1:1,-1:1,-1:1]`: the next operation's result is clamped."""
 
 
 NOP = 0

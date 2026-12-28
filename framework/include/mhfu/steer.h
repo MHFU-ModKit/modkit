@@ -154,8 +154,8 @@ typedef struct {
                                      * one past the clip's end in the AI frame that ends it */
     uint16_t turn_count;            /* 0: no code turn */
     int16_t  turns[MHFU_STEER_TURNS]; /* the donor's entity-yaw curve: YAW units turned since the
-                                     * move's start at k * KEY_STEP on the clock, cumulative,
-                                     * held past the last; the entity's own yaw (`base`) moves by
+                                     * move's start at k * KEY_STEP on the clock, cumulative
+                                     * mod a turn, held past the last; the entity's own yaw (`base`) moves by
                                      * its change, the keys ride on top */
     mhfu_steer_t extras[MHFU_STEER_EXTRAS]; /* turns after `steer`'s in the same AI frame; their
                                      * walls and dir are not read */

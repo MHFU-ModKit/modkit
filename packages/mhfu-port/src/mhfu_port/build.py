@@ -28,7 +28,7 @@ from .layout import Layout
 from .manifest import Build, Manifest, Skin
 from .mesh import Part, Skinned
 from .model import ANIMATION, MODEL, SKELETON, TEXTURES
-from .rig import Rig, Tip
+from .rig import Rig
 
 __all__ = [
     "Binding",
@@ -40,9 +40,9 @@ __all__ = [
     "animation",
     "authored",
     "binding",
+    "bound",
     "build",
     "donor",
-    "em_of",
     "host",
     "layout",
     "pac",
@@ -64,8 +64,6 @@ class Donor:
     """Its TMH as stored; None keeps the host's."""
     clips: dict[int, Clip]
     """Its moveset by MHP3rd id (`motion.clip_id`)."""
-    species: int | None
-    """Its species, which picks the record map; None builds unmapped."""
 
 
 @dataclass(frozen=True)
@@ -98,7 +96,6 @@ class Summary:
     mode: Mode
     skin: Skin
     """The skin built, after the upgrade and the fallbacks."""
-    species: int | None
     lead_pad: int
     streams: tuple[int, ...]
     groups: int
@@ -113,12 +110,9 @@ class Summary:
     host_size: int
 
     def text(self) -> str:
-        species_text = (
-            f"em {self.species}" if self.species is not None else "unmapped (default record offset)"
-        )
         return "\n".join(
             (
-                f"{self.mode}, skin {self.skin}, {species_text}",
+                f"{self.mode}, skin {self.skin}",
                 f"streams {'+'.join(map(str, self.streams))}, lead pad {self.lead_pad}",
                 f"{self.groups} groups, {self.vertices} vertices, {self.clips} clips, "
                 f"{self.placed} in the host's {self.entries} executor entries",
@@ -132,21 +126,10 @@ class Built:
     pac: bytes
     summary: Summary
     layout: Layout
-    tip: Tip | None = None
-    """The tail tip's chain and the joints it rides, for `<port>_moves.lua`; None without one."""
+    rig: Rig
 
 
 # 1. the inputs
-
-
-def em_of(port_manifest: Manifest) -> int | None:
-    """The manifest's em id, else the model file's; a negative one opts out of the map."""
-    species = (
-        port_manifest.source.em_id
-        if port_manifest.source.em_id is not None
-        else records.em_for_model(port_manifest.source.model)
-    )
-    return species if species is not None and species >= 0 else None
 
 
 def donor(port_manifest: Manifest, data: Data) -> Donor:
@@ -163,7 +146,6 @@ def donor(port_manifest: Manifest, data: Data) -> Donor:
         skeleton=skeleton,
         textures=next((entry for entry in entries if Tmh.sniff(entry)), None),
         clips=motion.moveset(data.p3rd.read(port_manifest.source.anim)),
-        species=em_of(port_manifest),
     )
 
 
@@ -183,12 +165,10 @@ def host(port_manifest: Manifest, data: Data) -> Host:
 
 
 def record_map(donor_source: Donor, build_spec: Build) -> dict[int, int]:
-    """`{donor bone: record}`; the manifest's `bone_offset` and `skip_bones` override the
-    species' table rows."""
+    """`{donor bone: record}`; the manifest's `bone_offset` and `skip_bones` override the rig's."""
     return records.for_moveset(
         donor_source.clips.values(),
-        donor_source.species,
-        len(donor_source.skeleton.bones),
+        donor_source.skeleton,
         build_spec.bone_offset,
         build_spec.skip_bones,
     )
@@ -224,6 +204,14 @@ def binding(build_spec: Build, donor_source: Donor, host_source: Host, animated:
             joint_of.setdefault(bone, joint)
     dead = frozenset(joint for joint in range(rig.animated) if match.get(joint) is None)
     return Binding("retarget", rig, dict(match), joint_of, dead)
+
+
+def bound(
+    build_spec: Build, donor_source: Donor, host_source: Host, record_of: Mapping[int, int]
+) -> Binding:
+    """The `binding` with the bones the port animates."""
+    count = animated(build_spec, record_of, len(donor_source.skeleton.bones))
+    return binding(build_spec, donor_source, host_source, count)
 
 
 # 4. the geometry
@@ -346,12 +334,7 @@ def build(port_manifest: Manifest, data: Data) -> Built:
     """The port's model PAC."""
     donor_source, host_source = donor(port_manifest, data), host(port_manifest, data)
     record_of = record_map(donor_source, port_manifest.build)
-    bind = binding(
-        port_manifest.build,
-        donor_source,
-        host_source,
-        animated(port_manifest.build, record_of, len(donor_source.skeleton.bones)),
-    )
+    bind = bound(port_manifest.build, donor_source, host_source, record_of)
     kept = parts(donor_source, port_manifest.build)
     skinned, skin_used = skin(kept, port_manifest.build, bind, host_source)
     model = mesh.build(skinned, donor_source.model.scale, tip=bind.rig.tip)
@@ -365,7 +348,6 @@ def build(port_manifest: Manifest, data: Data) -> Built:
     summary = Summary(
         mode=bind.mode,
         skin=skin_used,
-        species=donor_source.species,
         lead_pad=bind.rig.lead_pad,
         streams=tuple(bind.rig.streams),
         groups=len(kept),
@@ -376,4 +358,4 @@ def build(port_manifest: Manifest, data: Data) -> Built:
         size=len(out),
         host_size=len(host_source.pac.to_bytes()),
     )
-    return Built(out, summary, placed, bind.rig.tip)
+    return Built(out, summary, placed, bind.rig)

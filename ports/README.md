@@ -106,7 +106,7 @@ port file never holds it:
 |---|---|
 | `travel` | Cumulative x, z, a sample every 2 clip frames; an AI frame the clip stands blending in counts 2. The AI frame that starts the clip moves by the first |
 | `along` | The frame `travel` is in: `start`, `facing`, `faced` (as it stood before the AI frame's turns), `target` or `target_z` |
-| `code_turn` | The yaw the code adds, cumulative YAW units (65536 a turn) on the same clock; the clip's facing rides on top. With `steer.turn = "aim"` it is scaled to turn exactly the angle to the target at the move's first frame; with a `steer.window` that angle is spread across the window, at most `steer.angle` degrees (360 or -360: always round to that side) |
+| `code_turn` | The yaw the code adds, cumulative YAW units (65536 a turn, past half a turn as the negative rest) on the same clock; the clip's facing rides on top. With `steer.turn = "aim"` it is scaled to turn exactly the angle to the target at the move's first frame; with a `steer.window` that angle is spread across the window, at most `steer.angle` degrees (360 or -360: always round to that side) |
 | `lunge` | Travel toward the target by its distance; `sight` says which bearing it goes along (`start`, `kept` from the move before, `now`), `at` the clip frame the distance is taken at |
 | `blend` | AI frames the clip blends in, 1 a cut, negative where the monster does not move by its clips meanwhile |
 | `lead` | What it moves by while the clip blends in |
@@ -114,7 +114,7 @@ port file never holds it:
 | `hand` | How long the move after it blends in, by the angle to the target still left: 16 hex digits |
 | `steer.settles` | The least `hand` n from which the move turns out that angle while it blends in; `travel` and `code_turn` then begin after the blend. 16: they do, and the angle stays |
 | `steer.slides` | What each AI frame of that moves the monster by, along the world's axes |
-| `near` | Clip frames it ends at early with the target nearer than `distance`, or, `past`, once it went further than the target stood; `once`: near at any time before is enough; `ends`: the moves after it do not play |
+| `near` | Clip frames it ends at early with the target nearer than `distance`, or, `past`, once it went further than the target stood; `once`: near at any time before is enough; `ends`: the moves after it do not play. With `covers` it is a walk: it ends in any frame, from the one in `frames` on, once the monster has gone `distance`, signed, further than the target stood at that frame (none: at the start; `keeps`: what the move before it had left of its way) |
 
 A picker, `pick`, is a move with no clip and no slot of its own:
 
@@ -129,8 +129,9 @@ cover 0 to 255 once. A donor pair that `[brain.pairs]` maps to a picker is enter
 `if_target_in_arc` over its variants. A list that names a picker and an own move,
 `"7,23" = ["own", "p3_7_0"]`, enters one combo per variant: `enter 17 k 0`
 (`mhfu_port.moves.combos`, written as the module's `combos`), which plays the variant, then the move
-in place. An `after` may name a picker of the two half turns: the side the target is on as the move
-ends picks. The build makes a picker where a donor handler plays other plans by the bearing of the
+in place. An `after` may name a picker by the side, with or without a variant for a target ahead (one arc
+either side of 0): where the target is as the move ends picks. Where the donor picks the next move
+that way, the build makes that picker, `<name>_next`. The build makes a picker where a donor handler plays other plans by the bearing of the
 target (`p3_7_23_a0` ... are its variants).
 
 `[behaviour]` decides when a move plays, as a graph. A block is `[behaviour.blocks.<id>]`: its
@@ -219,15 +220,17 @@ next AI frame. `[behaviour] natural_rage = false` stops the monster's own anger 
 enraging it, so only an `enrage` effect or a mod does (default: on). `[parts.<name>]
 sever_below = 50` (1..100, on the one severable part, `severable = true`) lets the tail cut only
 below that share of the monster's HP; the module carries it as `sever_below`, and left out, a cut
-lands whenever the engine allows. Both reach the module only when the manifest sets them.
+lands whenever the engine allows. A donor without a tail tip is never cut: the build says so by
+itself, and refuses a `severable` part.
 
-An event fires in the AI frame it is seen; `part` narrows a flinch or a break to one part
-(`[parts]` names them; em75's: 0 head, 1 neck, 2 body, 3 tail, 4/6 the left/right foreleg, 5/7 the
-left/right hind leg). `on_flinch` plays an own move in place of the host's flinch: the engine
-counts the flinch and applies the damage, then enters the move's carrier instead of `(4,x)`; a
-flinch that breaks a part plays the break path's move instead. An own move asked while the
-monster's notice runs waits for combat, so the "!" and the roar are not cut; a `force` block plays
-it at once (its carrier `[0, 4]` is the roar pair, which the notice enters itself).
+An event fires in the AI frame it is seen; `part` narrows a flinch or a break to one part (`[parts]`
+names them; em75's: 0 head, 1 neck, 2 body, 3 tail, 4/6 the left/right foreleg, 5/7 the left/right
+hind leg). With `source`, the donor parts each stands for, the build takes the volumes the port is
+hit in and their damage from the donor. `on_flinch` plays an own move in place of the host's flinch:
+the engine counts the flinch and applies the damage, then enters the move's carrier instead of
+`(4,x)`; a flinch that breaks a part plays the break path's move instead. An own move asked while
+the monster's notice runs waits for combat, so the "!" and the roar are not cut; a `force` block
+plays it at once (its carrier `[0, 4]` is the roar pair, which the notice enters itself).
 
 A schema 1 file lists `[[rule]]` tables instead; it loads as one chain of blocks a rule, in the
 same order, and the next save writes schema 2.
@@ -297,11 +300,12 @@ His tail cuts only below 50% HP (`sever_below`); natural rage stays on.
 | Manifest | Donor | Rides |
 |---|---|---|
 | `brute_tigrex.toml` | Brute Tigrex (MHP3rd model 5248) | Tigrex, replacing the Giadrome |
+| `lagombi.toml` | Lagombi (MHP3rd model 5354) | Tigrex, replacing the Giadrome |
 | `zinogre.toml` | Zinogre (MHP3rd model 5339) | Tigrex, replacing the Giadrome |
 
-Both build and animate in the game with the Tigrex's AI. Every clip of both plays in the game,
-on the frames the build gives it in every body part, the Zinogre's in entries 100 and up
-included (`mhfu clips sweep`). Their moves and hitboxes are work in progress in the studio.
+All build and animate in the game with the Tigrex's AI. Every clip of the first and the last plays
+in the game, on the frames the build gives it in every body part, the Zinogre's in entries 100 and
+up included (`mhfu clips sweep`). Their moves and hitboxes are work in progress in the studio.
 
 ## Licence
 

@@ -379,6 +379,9 @@ def test_alu_tables():
     )
     assert REGISTER_OPS[InstrId.cpu_nor](0xF0, 0x0F) & WORD_MASK == 0xFFFFFF00
     assert REGISTER_OPS[InstrId.cpu_sltu](0x1_0000_0001, 2) == 1
+    assert REGISTER_OPS[InstrId.cpu_sllv](33, 3) == 6
+    assert REGISTER_OPS[InstrId.r4000allegrex_srlv](28, -1) == 0xF
+    assert REGISTER_OPS[InstrId.cpu_srav](1, -8) == -4
     assert SHIFT_OPS[InstrId.cpu_srl](-1, 28) == 0xF and SHIFT_OPS[InstrId.cpu_sra](-8, 1) == -4
     assert EQUALITY_BRANCHES[InstrId.cpu_beqz] and not EQUALITY_BRANCHES[InstrId.cpu_bnez]
     taken, when, otherwise = SIGN_BRANCHES[InstrId.cpu_bltz]

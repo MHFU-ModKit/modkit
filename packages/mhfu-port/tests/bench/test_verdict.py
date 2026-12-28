@@ -127,6 +127,24 @@ def test_the_bench_plays_every_pair(bench):
     assert bench.skipped == {(7, 4): "a host pair"}
 
 
+class Sided(Played):
+    """A side that shows what it shows by the bearing."""
+
+    def tracks(self, planned, frames):
+        return [self.shown(job.situation.bearing) for job in planned]
+
+
+@pytest.mark.parametrize(("flips", "level"), [(90.5, Level.SAME), (92.0, Level.WRONG)])
+def test_a_side_the_donor_picks_by_rounding_is_no_fault(track, port_manifest, flips, level):
+    """The donor's second clip changes at a bearing, the port plays the one beyond it."""
+    other = track(clips=((5, 40), (7, 40)))
+    donor = Sided(lambda bearing: other if bearing > flips else track())
+    aside = Bench(donor, Sided(lambda _: other), port_manifest, replace(RULES, bearings=(90.0,)))
+    [verdict] = aside.run([(7, 1)])
+    assert verdict.level is level
+    assert list(verdict.gaps) == [Situation(90.0, 700.0)]
+
+
 @pytest.fixture
 def command(bench, port_manifest, tmp_path, monkeypatch):
     path = tmp_path / "z.toml"

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import hashlib
 import json
+from collections.abc import Sequence
 
 import pytest
 from mhfu import checkout, codec, inject
@@ -29,26 +30,16 @@ def clip(tracks: int) -> Clip:
     return Clip([Track() for _ in range(tracks)])
 
 
-def donor(bones: int, *tracks: int, em: int | None = None) -> build.Donor:
+def donor(bones: int, *tracks: int) -> build.Donor:
     skeleton = Skeleton([Bone(parent=index - 1) for index in range(bones)])
     clips = {index + 1: clip(track_count) for index, track_count in enumerate(tracks)}
-    return build.Donor(p3rd.Pmo(), skeleton, None, clips, em)
-
-
-@pytest.mark.parametrize(("em_id", "want"), [(None, 58), (40, 40), (-1, None)])
-def test_em(em_id, want):
-    text = HEAD + (f"em_id = {em_id}\n" if em_id is not None else "")
-    assert build.em_of(manifest.loads(text)) == want
-
-
-def test_em_unknown_model():
-    assert build.em_of(manifest.loads(HEAD.replace("5248", "7"))) is None
+    return build.Donor(p3rd.Pmo(), skeleton, None, clips)
 
 
 def test_record_map():
-    donor_info = donor(6, 3, 3)
-    assert build.record_map(donor_info, Build()) == {2: 0, 3: 1, 4: 2}
-    assert build.record_map(donor_info, Build(bone_offset=0, skip_bones=[1])) == {0: 0, 2: 1, 3: 2}
+    donor_info = donor(3, 3, 3)
+    assert build.record_map(donor_info, Build()) == {0: 0, 1: 1, 2: 2}
+    assert build.record_map(donor_info, Build(bone_offset=1)) == {1: 0, 2: 1}
 
 
 def test_record_map_disagrees():
@@ -71,10 +62,10 @@ def anim(*widths: int) -> fu.Anim:
     return fu.Anim(streams)
 
 
-def rig(streams: list[int], declared: int) -> Rig:
+def rig(streams: list[int], roots: Sequence[int] = (0,)) -> Rig:
     parts = [stream for stream, width in enumerate(streams) for _ in range(width)]
     bones = [Bone(parent=index - 1, stream=stream) for index, stream in enumerate(parts)]
-    skeleton = Skeleton(bones, params=[0, declared])
+    skeleton = Skeleton(bones, params=list(roots))
     return Rig(skeleton, [], [], streams, {}, 0, [])
 
 
@@ -92,18 +83,18 @@ def test_a_layout_knows_how_long_its_clips_are():
 
 def test_pac():
     host_info, new = host(), anim(2, 1)
-    out = Pac.from_bytes(build.pac(host_info, rig([2, 1], 3), pmo.Pmo(), b"textures", new))
+    out = Pac.from_bytes(build.pac(host_info, rig([2, 1]), pmo.Pmo(), b"textures", new))
     assert out.entries[TEXTURES:] == [b"textures", new.to_bytes(), b"rest"]
     assert out.tail == b"tail"
-    assert Skeleton.from_bytes(out.entries[SKELETON]).params == [0, 3]
-    keep = Pac.from_bytes(build.pac(host_info, rig([2, 1], 3), pmo.Pmo(), None, new))
+    assert Skeleton.from_bytes(out.entries[SKELETON]).params == [0]
+    keep = Pac.from_bytes(build.pac(host_info, rig([2, 1]), pmo.Pmo(), None, new))
     assert keep.entries[TEXTURES] == b"tmh"
 
 
-@pytest.mark.parametrize(("streams", "declared"), [([2, 1], 4), ([2, 2], 4)])
-def test_pac_disagrees(streams, declared):
+@pytest.mark.parametrize(("streams", "roots"), [([2, 1], [0, 4]), ([2, 2], [0])])
+def test_pac_disagrees(streams, roots):
     with pytest.raises(constraints.ConstraintError):
-        build.pac(host(), rig(streams, declared), pmo.Pmo(), None, anim(2, 1))
+        build.pac(host(), rig(streams, roots), pmo.Pmo(), None, anim(2, 1))
 
 
 def part(weighted: bool) -> Part:
@@ -111,7 +102,7 @@ def part(weighted: bool) -> Part:
 
 
 def binding(mode: build.Mode, bone_of: dict[int, int | None] | None = None) -> build.Binding:
-    return build.Binding(mode, rig([2, 1], 3), bone_of or {}, {}, frozenset())
+    return build.Binding(mode, rig([2, 1]), bone_of or {}, {}, frozenset())
 
 
 @pytest.mark.parametrize(
@@ -141,7 +132,7 @@ def test_skin(monkeypatch, asked, mode, weighted, host_model, want):
 
 
 def test_binding_retarget(monkeypatch):
-    monkeypatch.setattr(build.rigs, "from_host", lambda host: rig([2, 1], 3))
+    monkeypatch.setattr(build.rigs, "from_host", lambda host: rig([2, 1]))
     match = {0: 5, 1: None, 2: 5, 3: None}
     monkeypatch.setattr(build.retarget, "match", lambda donor, host: match)
     binding = build.binding(Build(), donor(6, 3), host(), 3)

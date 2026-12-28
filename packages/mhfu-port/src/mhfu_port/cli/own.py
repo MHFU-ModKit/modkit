@@ -8,12 +8,13 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Iterator, Mapping
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu.findings import Finding
 
-from .. import data, manifest, moves, sequence
+from .. import data, manifest, moves, p3motion, sequence
 from ..brain import own
 
 if TYPE_CHECKING:
@@ -125,7 +126,8 @@ def describe(
     for frame, percent in move.speeds or ():
         head += f"  {percent}% speed from frame {frame}"
     if move.code_turn:
-        head += f"  code turn {move.code_turn[-1] * 360 / 65536:+.0f} degrees"
+        steps = (after - before for before, after in pairwise([0, *move.code_turn]))
+        head += f"  code turn {sum(map(p3motion.signed16, steps)) * 360 / 65536:+.0f} degrees"
     if move.travel:
         x, z = move.travel[-1]
         head += f"  travels {x:g}, {z:g} over {len(move.travel)} samples"

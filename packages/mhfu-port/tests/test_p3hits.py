@@ -14,7 +14,7 @@ from mhfu.files import Extracted
 from mhfu.memory import Image
 from mhfu.mips import Code
 from mhfu.testing import overlay_image
-from mhfu_port import p3hits, p3motion, p3moveset
+from mhfu_port import p3hits, p3motion, p3moveset, p3seek
 from mhfu_port.manifest import Source
 from mhfu_port.p3hits import Hit, Hits, Length, Record, Walk, window
 from modkit_testing import mips as asm
@@ -156,20 +156,30 @@ HITS = Hits(RECORDS, ())
 LENGTHS = {61: Length(100.0)}
 
 
-def walk(code: Code, lengths=LENGTHS, **options) -> Walk:
+def walk(code: Code, lengths=LENGTHS, translator=None, **options) -> Walk:
     tick = BASE
     moveset = SimpleNamespace(
         code=code,
         ovl=None,
         vtable=None,
         tick_entry=tick,
-        translator={},
+        translator=translator or {},
+        facts={},
     )
     return Walk(moveset, HITS, lengths, **options)  # type: ignore[arg-type]
 
 
 def pair() -> p3moveset.Pair:
     return p3moveset.Pair(0, 0, BASE, (), False, "move", (), (), frozenset(), ())
+
+
+@pytest.mark.parametrize(
+    ("into", "dispatched"), [({(1, 17)}, (1, 17)), ({(0, 0), (1, 17)}, (0, 0)), (None, (0, 0))]
+)
+def test_a_rewrite_only_some_state_makes_is_not_the_rule(into, dispatched):
+    code = species(lambda assembler: play(assembler, 61), lambda assembler: play(assembler, 61))
+    walker = walk(code, translator=into and {(0, 0): into})
+    assert walker.dispatched((0, 0)) == dispatched
 
 
 def test_window():
@@ -481,6 +491,43 @@ def test_motion_noted_once():
 
     note = p3hits.Note("motion", "the handler moves the monster by code")
     assert plan_of_ticks(first_phase, moves).notes == (note,)
+
+
+def looks(assembler: Asm, rate: str | None = "slow", until: int = 0) -> None:
+    """Turns the neck, at the float labelled `rate`, up to clip frame `until` (its high half)."""
+    if until:
+        gate(assembler, 3, F0, until)
+        assembler.branch("beq", "v0", "zero", "straight")
+    if rate is not None:
+        assembler.load_float(4, rate)
+        assembler(asm.swc1(4, p3hits.LOOK_RATE, "s0"))
+    assembler(asm.li("v0", 1), asm.sb("v0", p3hits.LOOK, "s0"))
+    if until:
+        assembler.label("straight")
+    assembler(asm.addu("a0", "s0", "zero"))
+    assembler.call(p3hits.CLIP_ENDED)
+    assembler.branch("beq", "v0", "zero", "done")
+    leave(assembler)
+
+
+@pytest.mark.parametrize(
+    ("phase", "rate", "notes"),
+    [
+        (looks, 0.02, ()),
+        (partial(looks, rate=None), p3hits.USUAL_RATE, ()),
+        (leave, 0.0, ()),
+        (
+            partial(looks, until=F40),
+            0.02,
+            (p3hits.Note("look", "clip 61 looks at the target for a part of it"),),
+        ),
+    ],
+    ids=["at its rate", "at the usual rate", "not at all", "for a part"],
+)
+def test_a_step_says_how_fast_the_neck_turns(phase, rate, notes):
+    plan = walk(species(phase, first_phase, {"slow": 0.02})).plan(pair())
+    assert [step.look for step in plan.steps] == [pytest.approx(rate)]
+    assert plan.notes == notes
 
 
 @pytest.mark.parametrize(
@@ -1021,23 +1068,26 @@ def test_the_way_run_from_a_place_kept_is_the_clips_too(far: float, ticks: int):
 
 
 def test_a_step_that_looped_ends_by_its_ticks():
-    """It passed the frame its gate crossed in the round before."""
+    """It passed the frame its gate crossed in the round before; so did the attack it ends there."""
 
     def tick(assembler: Asm) -> None:
         gate(assembler, 0, F60)
         assembler.branch("beq", "v0", "zero", "done")
         assembler(asm.lw("v0", 0xF40, "s0"), asm.li("v1", 1), asm.sw("v1", 0xF40, "s0"))
         assembler.branch("beq", "v0", "zero", "done")
+        kill(assembler, 0)
         play(assembler, 62)
         leave(assembler)
 
     def starts(assembler: Asm) -> None:
         assembler(asm.sw("zero", 0xF40, "s0"))
         play(assembler, 61, 0)
+        spawn_with(assembler, 0, 5, p3moveset.ATTACK, REFRESH)
 
     first = walk(species(tick, starts), SIDES | {61: STRIDE}).plan(pair()).steps[0]
     assert (first.ended, first.stop) == ("cursor", None)
     assert first.ticks == 60 / 2 + (100 - 40) / 2 + 1  # the last one takes it back to 40
+    assert first.hits == (Hit(0, 5, REFRESH, 20.0, None),)
 
 
 def test_an_arc_ends_where_a_turn_of_at_least_so_much_starts_to_go_by_the_bearing():
@@ -1167,6 +1217,96 @@ def test_a_near_target_that_changes_the_clip_is_no_early_end():
 
     code = species(tick, lambda assembler: play(assembler, 61), {"limit": 1000.0})
     assert walk(code, SIDES).plan(pair()).steps[0].near is None
+
+
+def sets_off(assembler: Asm, jumps: bool = False) -> None:
+    """Starts a walk to 1000 short of the target, by a call or as the handler's last jump."""
+    assembler.load_float(12, "further")
+    assembler(asm.addu("a0", "s0", "zero"), asm.li("a1", 0))
+    if jumps:
+        assembler(asm.lw("ra", 8, "sp"), asm.lw("s0", 4, "sp"))
+        assembler(asm.j(p3seek.WALK), asm.addiu("sp", "sp", 0x10))
+    else:
+        assembler.call(p3seek.WALK)
+
+
+def walks_on(assembler: Asm) -> None:
+    """An AI frame of the walk; leaves once it is there."""
+    assembler(asm.addu("a0", "s0", "zero"), asm.li("a1", 0), asm.li("a2", 64))
+    assembler.call(p3seek.WALK_STEP)
+    assembler.branch("beq", "v0", "zero", "done")
+    leave(assembler)
+
+
+def walked(phase_zero: Callable[[Asm], None], phase_one: Callable[[Asm], None]) -> p3hits.Step:
+    return one_step(plan_of_ticks(phase_zero, phase_one, pool={"further": -1000.0}))
+
+
+def test_a_walk_ends_its_clip_wherever_it_is_there():
+    def first(assembler: Asm) -> None:
+        play(assembler, 61)
+        sets_off(assembler)
+
+    step = walked(first, walks_on)
+    assert step.near == p3hits.Near((), -1000, covers=True)
+    assert [(turn.rate, turn.away) for turn in step.turns] == [(64, False)]
+
+
+@pytest.mark.parametrize("jumps", [False, True])
+def test_a_walk_that_begins_within_its_clip_ends_no_earlier(jumps: bool):
+    walking = 0x5E
+
+    def tick(assembler: Asm) -> None:
+        assembler(asm.lbu("v0", walking, "s0"))
+        assembler.branch("bne", "v0", "zero", "walking")
+        gate(assembler, 0, F40)
+        assembler.branch("beq", "v0", "zero", "done")
+        assembler(asm.li("v0", 1), asm.sb("v0", walking, "s0"))
+        sets_off(assembler, jumps)
+        assembler.jump("done")
+        assembler.label("walking")
+        walks_on(assembler)
+
+    def first(assembler: Asm) -> None:
+        play(assembler, 61)
+        assembler(asm.sb("zero", walking, "s0"))
+
+    assert walked(first, tick).near == p3hits.Near((42,), -1000, covers=True)
+
+
+def test_a_turn_at_no_rate_is_none():
+    def tick(assembler: Asm) -> None:
+        assembler(asm.li("a1", 0), asm.addu("a0", "s0", "zero"))
+        assembler.call(p3hits.TURN)
+        wait_for_the_clip(assembler)
+
+    assert one_step(plan_of_ticks(lambda assembler: play(assembler, 61), tick)).turns == ()
+
+
+@pytest.mark.parametrize(("blend", "plays"), [(0, [62]), (4, [61])])
+def test_a_gate_goes_by_the_clip_that_has_just_started(blend: int, plays: list[int]):
+    """One that blends in stands still."""
+
+    def first(assembler: Asm) -> None:
+        play(assembler, 61, blend)
+        gate(assembler, 1, 0x4000)
+        assembler.branch("beq", "v0", "zero", "keeps")
+        play(assembler, 62)
+        assembler.label("keeps")
+
+    plan = plan_of_ticks(first, wait_for_the_clip, SIDES)
+    assert [step.clip for step in plan.steps][-1:] == plays
+
+
+def test_what_a_handler_asks_of_the_next_clip_does_not_end_this_one():
+    def tick(assembler: Asm) -> None:
+        gate(assembler, 0, F40)
+        assembler.branch("beq", "v0", "zero", "done")
+        play(assembler, 62)
+        gate(assembler, 1, 0x4000)
+
+    plan = plan_of_ticks(lambda assembler: play(assembler, 61), tick, SIDES)
+    assert plan.steps[0].stop == 40.0
 
 
 def test_a_bite_that_holds_nobody_waits_at_its_clips_end():
@@ -1358,7 +1498,7 @@ def test_zinogre_air_roll_lasts_21_frames_and_flies_as_the_donor_does(plans):
         assert not roll.spreads
     landing = step_of(plans(7, 22), 226)
     assert landing.lift == () and landing.travel == ()  # the floor takes it from there
-    assert set(landing.code) == {-0x7FFF}  # it lands turned round, from its first frame
+    assert set(landing.code) == {-0x8000}  # it lands turned round, from its first frame
 
 
 def test_zinogre_stamp_jump_lasts_10_frames_after_a_wind_up_of_18_or_41(plans):
@@ -1593,8 +1733,7 @@ def test_interp(frame, value):
 def test_code_turn_series():
     assert p3hits._code({}) == ()
     assert p3hits._code({0.0: 0, 10.0: 100}) == (0, 20, 40, 60, 80, 100)
-    assert p3hits._code({0.0: 0, 4.0: 40000}) == (0, 20000, 32767)
-    assert p3hits._code({0.0: 0, 4.0: -40000}) == (0, -20000, -32767)
+    assert p3hits._code({0.0: 0, 4.0: -40000}) == (0, -20000, -40000)
     assert p3hits._code({0.0: 0, 10.0: p3hits.MIN_CODE - 1}) == ()
     assert p3hits._code({0.0: 0, 2.0: p3hits.MIN_CODE})[-1] == p3hits.MIN_CODE
 

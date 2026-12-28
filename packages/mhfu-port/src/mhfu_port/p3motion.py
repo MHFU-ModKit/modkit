@@ -40,6 +40,7 @@ __all__ = [
     "CURVE_DELTA",
     "CURVE_MOVE",
     "CURVE_MOVE_INIT",
+    "CURVE_VALUE",
     "Curve",
     "Event",
     "F12",
@@ -52,6 +53,7 @@ __all__ = [
     "ROT_Y",
     "SCALE",
     "SET_SPEED",
+    "SIZE",
     "SPEED",
     "STEP_FRAMES",
     "Spread",
@@ -67,6 +69,7 @@ __all__ = [
     "VEL_ZERO",
     "aim_of",
     "near",
+    "rotated",
     "signed16",
     "turned",
     "X",
@@ -89,11 +92,12 @@ ARGS = (
     Fpr.ft4,
     Fpr.ft4f,
     Fpr.ft5,
+    Gpr.a0,
     Pointed(Gpr.a1, 4),
 )
 """What a walk reads at a call: a1-a3 and t0, $f12 and $f13 (a cursor gate's two frames), then t1
-and $f14-$f18 (what the lunge helper takes) and the yaw of the angles a1 points to."""
-A1, A2, A3, T0, F12, F13, _T1, F14, F15, F16, F17, F18, ANGLES_YAW = range(len(ARGS))
+and $f14-$f18 (what the lunge helper takes), a0 (a curve) and the yaw of the angles a1 points to."""
+A1, A2, A3, T0, F12, F13, _T1, F14, F15, F16, F17, F18, A0, ANGLES_YAW = range(len(ARGS))
 """Where each sits in a call's `args`."""
 
 CURSOR = 0x09C9DF3C  # noaddr: () $f0 the playing clip's cursor, in clip frames
@@ -103,6 +107,7 @@ TOWARD = 0x09CA12F4  # noaddr: (entity, rate) turns toward the target by at most
 AWAY = 0x09CA1368  # noaddr: the same, away from it
 CLIP_END = 0x09C9DF68  # noaddr: () $f0 the playing clip's last frame
 SCALE = 0x09C9E888  # noaddr: () $f0 the monster's size against its species'
+SIZE = 0x09C9E860  # noaddr: () $f0 the monster's size
 VEL_APPLY = 0x09CA1BB0  # noaddr: (entity, angles) position += velocity turned by the yaw
 VEL_ACC = 0x09CA20EC  # noaddr: (entity, angles) VEL_APPLY, then velocity += acceleration
 VEL_WORLD = 0x09CA1F34  # noaddr: position += velocity, unturned
@@ -112,6 +117,7 @@ LIFT = 0x09C9E8D4  # noaddr: (entity, $f12) height += $f12 where it stands, and 
 MOVE_MODE = 0x09C9778C  # noaddr: (entity, mode) 0 on the floor, 1 in the air
 ROT_Y = 0x08875BD8  # noaddr: (vector, $f12 radians) turns x and z about y
 YAW_SPREAD = 0x09CA15AC  # noaddr: (entity, total, $f12 lo, $f13 hi) yaw += total over (lo, hi]
+CURVE_VALUE = 0x0889F098  # noaddr: (curve, $f12 frame) $f0 the curve's value
 CURVE_DELTA = 0x09DB3FB4  # noaddr: (entity, curve, $f12 t) $f0 the curve's change over a step
 CURVE_DELTA_RAW = 0x09DB3EAC  # noaddr: the same unscaled by the monster's size: the yaw curves'
 CURVE_SPEED = 0x09CA2190  # noaddr: (entity, line curve) $f0 its value at the cursor, a step's worth
@@ -257,6 +263,12 @@ def aim_of(turned: Mapping[int, int]) -> int | None:
     return None
 
 
+def reached(cursor: float) -> int:
+    """The whole clip frame that a cursor is past from the AI frame it stands at `cursor` in: AI
+    frames are a clip frame apart or more."""
+    return math.floor(cursor + 1e-3)
+
+
 def near(value: int, target: int) -> bool:
     """`value` is `target` YAW units, within what rounding along a curve costs."""
     return abs(value - target) <= 64 + abs(target) // 32
@@ -288,7 +300,11 @@ def signed16(units: int) -> int:
 
 def turned(x: float, z: float, yaw: int) -> tuple[float, float]:
     """`x` and `z` turned about y by `yaw` YAW units, as the donor's rotation does."""
-    angle = yaw / TURN * math.tau
+    return rotated(x, z, yaw / TURN * math.tau)
+
+
+def rotated(x: float, z: float, angle: float) -> tuple[float, float]:
+    """`x` and `z` turned about y by `angle` radians."""
     sine, cosine = math.sin(angle), math.cos(angle)
     return x * cosine + z * sine, z * cosine - x * sine
 
@@ -305,6 +321,8 @@ class Motion:
     """The integer cells the handler stored, the yaw among them."""
     target: int = NOMINAL
     """The bearing of the target, YAW units to the left of the facing the run began with."""
+    behind: bool = False
+    """The handler aims at the point opposite the target."""
     cursor: float | None = None
     end: float | None = None
     yaw0: int = 0
@@ -331,6 +349,9 @@ class Motion:
     """Clip frames an AI frame at speed 1."""
     root: tuple[float, float] = (0.0, 0.0)
     """How much of its x and z is the clips' doing."""
+    was: tuple[float, float] = (0.0, 0.0)
+    """Its x and z as the AI frame before this one began."""
+    _now: tuple[float, float] = (0.0, 0.0)
     _curves: dict[int, Curve] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -354,7 +375,8 @@ class Motion:
     def yaw(self) -> int:
         return self.words.get(YAW, 0)
 
-    def _steer(self, units: int) -> None:
+    def steer(self, units: int) -> None:
+        """Turn the entity by YAW `units`, counted as the engine's own turning."""
         self.words[YAW] = (self.yaw + units) & 0xFFFFFFFF
         self.steered += units
 
@@ -364,6 +386,7 @@ class Motion:
         """An AI frame starts: the clip's cursor and last frame (None where none plays)."""
         self.cursor, self.end, self.handed, self.kept = cursor, end, 0.0, False
         self.faced = None
+        self.was, self._now = self._now, (self.cells.get(X, 0.0), self.cells.get(Z, 0.0))
 
     def turn_over(self, start: float) -> None:
         """A clip starts at its frame `start`, at normal speed."""
@@ -399,7 +422,7 @@ class Motion:
             return self.end
         if target == CURSOR_STEP:
             return self.step
-        if target == SCALE:
+        if target in (SCALE, SIZE):
             return 1.0
         helper = _HELPERS.get(target)
         return None if helper is None else helper(self, args)
@@ -440,20 +463,25 @@ class Motion:
             self.cells[SPEED] = speed
         return None
 
-    def _turn(self, args: Args, away: bool) -> float | None:
-        rate, want = args[A1], self.target + TURN // 2 * away
+    def turn(self, rate: int | None, away: bool) -> None:
+        """Toward the target, or away from it, by at most `rate` YAW units; 0 is no turn."""
+        if rate == 0:
+            return
+        away = away != self.behind
+        want = self.target + TURN // 2 * away
         if rate is not None:
             rate &= 0xFFFF
-            self._steer(max(-rate, min(rate, signed16(want - self.yaw))))
+            self.steer(max(-rate, min(rate, signed16(want - self.yaw))))
         speed = self.speed or 1.0
         self.events.append(Toward(None if rate is None else round(rate / speed), away))
-        return None
 
     def _toward(self, args: Args) -> float | None:
-        return self._turn(args, False)
+        self.turn(args[A1], False)
+        return None
 
     def _away(self, args: Args) -> float | None:
-        return self._turn(args, True)
+        self.turn(args[A1], True)
+        return None
 
     def _vel_apply(self, args: Args) -> float | None:
         """Turned by the angles it is given: the entity's, or ones the handler made of a yaw."""
@@ -471,6 +499,10 @@ class Motion:
         return None
 
     def _vel_world(self, args: Args) -> float | None:
+        """Its velocity was turned into world axes: in this AI frame (`_rot_y`), or before it."""
+        x, z = self.cells.get(VELOCITY), self.cells.get(VELOCITY + 8)
+        if self.faced is None and not self.kept and x is not None and z is not None and (x or z):
+            self._goes(round(math.atan2(x, z) / math.tau * TURN))
         self._move(None)
         return None
 
@@ -522,11 +554,20 @@ class Motion:
         return self._curves[address]
 
     def _curve_delta(self, args: Args) -> float | None:
-        curve, frame = self._curve(args[A1]), _float(args[F12])
+        read = self._read_curve(args[A1], args)
+        return None if read is None else read[0].delta(read[1], self.step)
+
+    def _curve_value(self, args: Args) -> float | None:
+        read = self._read_curve(args[A0], args)
+        return None if read is None else read[0].value(read[1])
+
+    def _read_curve(self, address: int | None, args: Args) -> tuple[Curve, float] | None:
+        """The curve at `address` and the clip frame it is asked for."""
+        curve, frame = self._curve(address), _float(args[F12])
         if curve is None or frame is None:
             self._lose("a curve's cursor is not known")
             return None
-        return curve.delta(frame, self.step)
+        return curve, frame
 
     def _curve_speed(self, args: Args) -> float | None:
         address = args[A1]
@@ -573,7 +614,7 @@ class Motion:
             return None
         part = self.step + min(self.cursor - low, 0.0)  # the frames of the step inside the window
         part -= max(part + self.cursor - high, 0.0)
-        self._steer(int(part * (spread.total / (high - low))))
+        self.steer(int(part * (spread.total / (high - low))))
         return None
 
     def _lunge(self, args: Args) -> float | None:
@@ -619,6 +660,7 @@ _HELPERS: dict[int, Callable[[Motion, Args], float | None]] = {
     MOVE_MODE: Motion._move_mode,
     ROT_Y: Motion._rot_y,
     YAW_SPREAD: Motion._yaw_spread,
+    CURVE_VALUE: Motion._curve_value,
     CURVE_DELTA: Motion._curve_delta,
     CURVE_DELTA_RAW: Motion._curve_delta,
     CURVE_SPEED: Motion._curve_speed,

@@ -12,8 +12,8 @@ from mhp_formats.skeleton import Bone, Skeleton
 
 ROT_X, SCL_X = 0x008, 0x200
 FRAMES = 8
-# a body of three joints and a head of two hanging off joint 1; a joint past the animated ones
-PARENTS = [-1, 0, 1, 1, 3, 0]
+# a body of three joints and a head of two hanging off joint 1; a root past the animated ones
+PARENTS = [-1, 0, 1, 1, 3, -1]
 STREAMS = [0, 0, 0, 1, 1, 0]
 ANIMATED = 5
 BIG_MONSTERS = range(6111, 6160)
@@ -55,13 +55,14 @@ def test_clean():
 @pytest.mark.parametrize(
     ("parts", "code"),
     [
-        ({"skeleton": skeleton(parents=[-1, 0, 1, 1, 3, 5])}, "PARENT_ORDER"),
-        ({"skeleton": skeleton(animated=9)}, "ANIMATED_COUNT"),
+        ({"skeleton": skeleton(parents=[-1, 2, 0, 1, 3, -1])}, "PARENT_ORDER"),
+        ({"skeleton": skeleton(animated=9)}, "ROOTS"),
+        ({"skeleton": skeleton(parents=[-1, 0, 1, 1, 3, 0])}, "ROOTS"),
         (
             {"skeleton": skeleton(streams=[0, 1, 0, 1, 1, 0]), "anim": anim(body=2, head=3)},
             "STREAM_RUNS",
         ),
-        ({"skeleton": skeleton(parents=[-1, 0, 1, 1, 0, 0])}, "STREAM_SUBTREE"),
+        ({"skeleton": skeleton(parents=[-1, 0, 1, 1, 0, -1])}, "STREAM_SUBTREE"),
         ({"anim": anim(head=3)}, "PARTITION"),
         ({"anim": fu.Anim([[clip(3)], []])}, "PARTITION"),
         ({"anim": fu.Anim([[clip(3), Clip([])], [], [clip(2)]])}, "NO_TRACKS"),
@@ -94,7 +95,7 @@ def test_channels(channels, code):
 
 def test_empty_group_and_template():
     assert codes(model=model(vertices=0)) == ["EMPTY_GROUP"]
-    other = skeleton(parents=[-1, 0, 1, 1, 3, 1])
+    other = skeleton(parents=[-1, 0, 1, 1, 2, -1])
     assert [issue.code for issue in constraints.validate(skeleton=skeleton(), template=other)] == [
         "TEMPLATE"
     ]

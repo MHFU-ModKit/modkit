@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Which donor bone each MHP3rd animation record drives.
 
-Records are not positional: record i drives the i-th bone counted from a per-monster offset,
-stepping over the bones the moveset never drives (the rule of Kurogami2134/blender_p3rd_anim).
-The offset follows the fork rule: every record with location channels lands at or above the
-body fork, else it lifts one half of the animal off the other (`loc_below_fork`).
+Records are in the order of the body's bones and carry no index; the bones the moveset never drives
+are named so (`LOOSE`). Where the two counts disagree the manifest says which bones it steps over,
+by the fork rule: every record with location channels lands at or above the body fork, else it lifts
+one half of the animal off the other (`loc_below_fork`).
 """
 
 from __future__ import annotations
@@ -13,53 +13,30 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from mhp_formats.anim import Clip
+from mhp_formats.skeleton import Skeleton
 
 __all__ = [
     "ANIM",
-    "DEFAULT_OFFSET",
     "GEO",
-    "OFFSET",
+    "LOOSE",
+    "Unmapped",
     "body_fork",
     "bone_to_record",
-    "em_for_model",
-    "for_monster",
+    "driven",
     "for_moveset",
     "loc_below_fork",
     "record_to_bone",
 ]
 
-SKIPPED: dict[int, tuple[int, ...]] = {
-    1: (8, 15, 25),
-    2: (8, 15, 25),
-    7: (21, 22),
-    15: (8, 15, 25),
-    16: (22, 23, 24),
-    18: (8, 15, 25),
-    22: (8,),
-    40: (9, 10, 16, 17, 24, 31, 37, 38, 42, 47),
-    41: (8, 9, 15, 16, 25, 27, 30, 31, 32, 34, 43, 48),
-    47: (17,),
-    56: (22, 23, 24),
-}
-"""Bones the moveset does not drive, by em id (blender_p3rd_anim's skipped_bones.md)."""
-
-OFFSET: dict[int, int] = {40: 0, 58: 0}
-"""The first driven bone, by em id, pinned with the fork rule (both rigs fork at bone 1)."""
-
-DEFAULT_OFFSET = 2
-"""blender_p3rd_anim's default; wrong for every monster in OFFSET, so pin a new one."""
-
-EM_BY_MODEL: dict[int, int] = {5248: 58, 5339: 40}
-"""em id by MHP3rd model PAC file. The stride varies, so this is a table; the two files before
-a model PAC are its AI overlays, whose header names the em id."""
+LOOSE = b"OP-"
+"""How the name of a bone that no record drives starts."""
 
 GEO, ANIM = 1, 2
 """A donor's geometry and moveset (`emNNN`) files follow its model PAC file by these."""
 
 
-def em_for_model(file_id: int) -> int | None:
-    """The em id of an MHP3rd model PAC, None where it is not mapped."""
-    return EM_BY_MODEL.get(file_id)
+class Unmapped(ValueError):
+    """The rig's bone names do not say which bones its moveset drives."""
 
 
 def record_to_bone(
@@ -89,33 +66,35 @@ def bone_to_record(
     }
 
 
-def for_monster(
-    species: int | None,
-    record_count: int,
-    bone_count: int,
-    offset: int | None = None,
-    skip: Sequence[int] | None = None,
-) -> dict[int, int]:
-    """`{bone: record}` for an em id; `offset` and `skip` override its table rows."""
-    if offset is None:
-        offset = OFFSET.get(species, DEFAULT_OFFSET) if species is not None else DEFAULT_OFFSET
-    if skip is None:
-        skip = SKIPPED.get(species, ()) if species is not None else ()
-    return bone_to_record(record_count, bone_count, offset, skip)
+def driven(skeleton: Skeleton) -> list[int]:
+    """The bones a moveset drives, in the order of its records: the body's, up to the chain a second
+    root starts, less the loose ones."""
+    roots = skeleton.roots()
+    body = skeleton.bones[: roots[1] if len(roots) > 1 else None]
+    return [index for index, bone in enumerate(body) if not (bone.name or b"").startswith(LOOSE)]
 
 
 def for_moveset(
     clips: Iterable[Clip | None],
-    species: int | None,
-    bone_count: int,
+    skeleton: Skeleton,
     offset: int | None = None,
     skip: Sequence[int] | None = None,
 ) -> dict[int, int]:
-    """`for_monster` on a moveset's record count, which every clip must share."""
+    """`{bone: record}` for a moveset's record count, which every clip must share; `offset` and
+    `skip` say it for a rig whose names do not."""
     counts = {len(clip.tracks) for clip in clips if clip is not None}
     if len(counts) != 1:
         raise ValueError(f"the moveset's clips disagree on their record count: {sorted(counts)}")
-    return for_monster(species, counts.pop(), bone_count, offset, skip)
+    count = counts.pop()
+    if offset is not None or skip is not None:
+        return bone_to_record(count, len(skeleton.bones), offset or 0, skip or ())
+    bones = driven(skeleton)
+    if len(bones) != count:
+        raise Unmapped(
+            f"the moveset has {count} records, the rig {len(bones)} bones to drive: pin "
+            "bone_offset and skip_bones in [build] by the fork rule"
+        )
+    return {bone: record for record, bone in enumerate(bones)}
 
 
 def body_fork(parents: Sequence[int]) -> int:

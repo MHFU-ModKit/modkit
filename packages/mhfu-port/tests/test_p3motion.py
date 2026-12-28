@@ -118,6 +118,19 @@ def test_a_velocity_goes_by_the_yaw_it_is_given():
 
 
 @pytest.mark.parametrize(
+    ("speed", "yaw", "faced"),
+    [((0.0, 5.0), 0, True), ((5.0, 0.0), 0x4000, True), ((5.0, 0.0), 0, False)],
+)
+def test_a_velocity_in_world_axes_goes_the_way_it_points(speed, yaw, faced):
+    kinematics = motion()
+    kinematics.words[p3motion.YAW] = yaw
+    kinematics.cells[VELOCITY], kinematics.cells[VELOCITY + 8] = speed
+    kinematics.call(p3motion.VEL_WORLD, UNKNOWN)
+    assert (read_cell(kinematics, X), read_cell(kinematics, Z)) == speed
+    assert (kinematics.faced is not None, kinematics.kept) == (faced, not faced)
+
+
+@pytest.mark.parametrize(
     ("cursor", "value"), [(0.0, 2.0), (4.0, 2.0), (6.0, 6.0), (8.0, 10.0), (30.0, 10.0)]
 )
 def test_a_speed_curve_is_straight_between_its_points_and_held_outside(cursor, value):
@@ -228,6 +241,14 @@ def test_a_curve_walk_moves_by_the_curve_in_the_yaw_it_began_in():
     assert read_cell(kinematics, VELOCITY + 4) == 0.0
     # x 2 and z 6 turned a quarter toward +x
     assert (read_cell(kinematics, X), read_cell(kinematics, Z)) == pytest.approx((6.0, -2.0))
+
+
+@pytest.mark.parametrize(("frame", "value"), [(100.0, 300.0), (None, None)])
+def test_a_curve_answers_its_value_at_a_frame(frame, value):
+    kinematics = Motion(image([(0.0, 0, 3.0, 3.0), (300.0, 100, 3.0, 3.0)]))
+    asked = dict.fromkeys(range(len(p3motion.ARGS)))
+    asked |= {p3motion.A0: BASE, p3motion.F12: None if frame is None else float_bits(frame)}
+    assert kinematics.call(p3motion.CURVE_VALUE, tuple(asked.values())) == value
 
 
 def test_a_curve_delta_call_answers_the_curves_step():

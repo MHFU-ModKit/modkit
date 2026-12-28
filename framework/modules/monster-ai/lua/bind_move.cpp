@@ -80,17 +80,20 @@ static void spec_of(lua_State *L, int table, mhfu_move_t *move)
             for (int index = 0; index < MHFU_MOVE_MAX_NEAR; index++)
                 move->near_frames[index] = (uint16_t)list_at(L, near + 1, index + 1, 0);
         lua_pop(L, 1);
-        luaL_argcheck(L, move->near_frames[0] && distance > 0 && distance <= 0xFFFF && pass >= 0 && pass <= 0xF,
-                      table, "near is { frames = { clip frame, ... }, distance = }, lets_pass 0..15");
         move->near = (uint16_t)distance;
         move->near_how = (uint8_t)(pass << MHFU_MOVE_NEAR_PASS);
         static const struct { const char *name; uint8_t bit; } HOW[] = {
-            {"ends", MHFU_MOVE_NEAR_OVER}, {"once", MHFU_MOVE_NEAR_ONCE}, {"past", MHFU_MOVE_NEAR_PAST}};
+            {"ends", MHFU_MOVE_NEAR_OVER}, {"once", MHFU_MOVE_NEAR_ONCE}, {"past", MHFU_MOVE_NEAR_PAST},
+            {"covers", MHFU_MOVE_NEAR_COVERS}, {"keeps", 1 << MHFU_MOVE_NEAR_PASS}};
         for (const auto &how : HOW) {
             lua_getfield(L, near, how.name);
             if (lua_toboolean(L, -1)) move->near_how |= how.bit;
             lua_pop(L, 1);
         }
+        const int covers = move->near_how & MHFU_MOVE_NEAR_COVERS;
+        luaL_argcheck(L, distance > (covers ? -0x8001 : 0) && distance <= (covers ? 0x7FFF : 0xFFFF)
+                      && pass >= 0 && pass <= 0xF,
+                      table, "near is frames, distance, lets_pass 0..15");
     }
     lua_pop(L, 1);
     move->part = (uint8_t)opt_field(L, table, "part", 0);
@@ -333,8 +336,8 @@ int lb_move_play(lua_State *L)
     return 1;
 }
 
-/* an own move: the spec, `after` and `after_right`, the slots played when it ends, and `hand`, how
- * the one played blends in (mhfu.OwnMove) */
+/* an own move: the spec, `after`, `after_right` and `after_ahead`, the slots played when it ends, and
+ * `hand`, how the one played blends in (mhfu.OwnMove) */
 int lb_em_move(lua_State *L)
 {
     int slot = (int)luaL_checkinteger(L, 1);
@@ -344,8 +347,10 @@ int lb_em_move(lua_State *L)
     mhfu_steer_spec_t spec;
     steer_of(L, 2, &spec);
     mhfu_em_next_t next = {};
-    next.after = (uint8_t)opt_field(L, 2, "after", MHFU_EM_NO_MOVE);
-    next.after_right = (uint8_t)opt_field(L, 2, "after_right", MHFU_EM_NO_MOVE);
+    next.after = {(uint8_t)opt_field(L, 2, "after", MHFU_EM_NO_MOVE),
+                  (uint8_t)opt_field(L, 2, "after_right", MHFU_EM_NO_MOVE),
+                  (uint8_t)opt_field(L, 2, "after_ahead", MHFU_EM_NO_MOVE),
+                  (uint8_t)opt_field(L, 2, "ahead", 0)};
     size_t length = 0;
     lua_getfield(L, 2, "hand");
     const char *hand = lua_isstring(L, -1) ? lua_tolstring(L, -1, &length) : NULL;

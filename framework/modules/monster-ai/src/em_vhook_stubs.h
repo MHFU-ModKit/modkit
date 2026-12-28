@@ -365,7 +365,7 @@ static inline void emv_own_move(emv_asm_t *assembler, uint32_t moves)
         E(mips_lui(R_V0, (uint16_t)(moves >> 16)));
         E(mips_ori(R_V0, R_V0, (uint16_t)moves));      /* v0 = the registry */
         E(mips_addu(R_T9, R_T9, R_V0));                /* t9 = the slot, short of MOVES */
-        E(mips_lw(R_T0, (int16_t)(MHFU_EM_MOVES_MOVES + MHFU_EM_OWN_VALID), R_T9));
+        E(mips_lbu(R_T0, (int16_t)(MHFU_EM_MOVES_MOVES + MHFU_EM_OWN_VALID), R_T9));
         E(mips_sltu(R_T0, R_ZERO, R_T0));
         E(mips_and(R_T0, R_T0, R_T6));
         E(mips_and(R_T0, R_T0, R_T5));                 /* t0 = an own enter of a slot with a move */

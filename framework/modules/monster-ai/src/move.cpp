@@ -236,14 +236,18 @@ extern "C" uint32_t mhfu_move_target_pos(uint32_t entity)
     return target + MHFU_ENTITY_POSITION;
 }
 
+extern "C" uint16_t mhfu_move_yaw(uint32_t entity)
+{
+    const bool playing = g_state && g_state->entity == entity && g_state->state == MHFU_MOVE_PLAYING;
+    return playing ? g_state->steer.base : mhfu_mem_read_u16(entity + MHFU_ENTITY_YAW);
+}
+
 extern "C" int16_t mhfu_move_angle(uint32_t entity)
 {
     const float *position = (const float *)direct(entity + MHFU_ENTITY_POSITION);
     const mhfu_vec3_t *target = (const mhfu_vec3_t *)direct(mhfu_move_target_pos(entity));
     if (!position) return 0;
-    const bool playing = g_state && g_state->entity == entity && g_state->state == MHFU_MOVE_PLAYING;
-    const uint16_t yaw = playing ? g_state->steer.base : mhfu_mem_read_u16(entity + MHFU_ENTITY_YAW);
-    return mhfu_steer_angle(position, target, yaw);
+    return mhfu_steer_angle(position, target, mhfu_move_yaw(entity));
 }
 
 /* How far off x and z the monster stands; -1 where that cannot be read */
@@ -293,12 +297,36 @@ static void read_rate(uint32_t ent)
     g_state->steer.rate = enraged ? mhfu_mem_read_f32(ent + MHFU_ENTITY_CLIP_RATE) : 1.0f;
 }
 
+/* The engine drops PLAYS for the AI frame a loop starts over in, which the carrier's handler takes
+ * for the clip's end: not where something else ends the move. */
+static void go_round(uint32_t block)
+{
+    const uint16_t flags = mhfu_mem_read_u16(block + MHFU_CLIP_BLOCK_FLAGS);
+    if ((flags & (PLAYS | LOOPS)) == LOOPS
+        && (g_state->move.length || g_state->move.near_how & (MHFU_MOVE_NEAR_PAST | MHFU_MOVE_NEAR_COVERS)))
+        mhfu_mem_write_u16(block + MHFU_CLIP_BLOCK_FLAGS, flags | PLAYS);
+}
+
 /* the clip plays at `percent` of the engine's rate; 100 gives that back */
 static void pace(uint32_t ent, uint16_t percent)
 {
     if (percent == 100 && !g_state->steer.paced) return;
     mhfu_mem_write_f32(ent + MHFU_ENTITY_CLIP_RATE, g_state->steer.rate * (float)percent / 100.0f);
     g_state->steer.paced = percent != 100;
+}
+
+/* FROM as the monster stands now; a walk that KEEPS the way of the move before it keeps that */
+static void measure(uint32_t ent)
+{
+    const uint32_t walks = g_state->move.near_how & MHFU_MOVE_NEAR_WALKS;
+    float *from = const_cast<float *>(g_state->from);
+    if (walks != MHFU_MOVE_NEAR_WALKS) from[2] = target_gap(ent);
+    if (walks == MHFU_MOVE_NEAR_COVERS)
+        from[2] += (float)(int16_t)g_state->move.near * mhfu_mem_read_f32(ent + MHFU_ENTITY_SIZE_SCALE);
+    if (const float *position = (const float *)direct(ent + MHFU_ENTITY_POSITION)) {
+        from[0] = position[0];
+        from[1] = position[2];
+    }
 }
 
 static uint32_t step(uint32_t ent);
@@ -463,11 +491,7 @@ static void dispatch(uint32_t ent)
     int32_t blend = (int32_t)mhfu_mem_read_u32(clip_block(ent, 0) + MHFU_CLIP_BLOCK_BLEND);
     g_state->steer.blend = (uint16_t)(blend < 0 ? 0 : blend > 0xFFFF ? 0xFFFF : blend);
     g_state->state = MHFU_MOVE_PLAYING;
-    g_state->from[2] = target_gap(ent);
-    if (const float *position = (const float *)direct(ent + MHFU_ENTITY_POSITION)) {
-        g_state->from[0] = position[0];
-        g_state->from[1] = position[2];
-    }
+    measure(ent);
     steer(ent);
 }
 
@@ -520,7 +544,9 @@ static int chain(uint32_t ent)
     mhfu_move_t next_move;
     const mhfu_steer_spec_t *next_spec;
     mhfu_steer_settle_t settle;
-    if (!mhfu_em_chain(ent, &next_move, &next_spec, &settle)) return 0;
+    const int next = mhfu_em_chain(ent, g_state->from[2] <= 0, &next_move, &next_spec, &settle);
+    if (next < 0) g_state->over = 1;
+    if (next <= 0) return 0;
     end_attacks(ent);
     mhfu_em_mute_events(0);
     copy_words(&g_state->move, &next_move, sizeof(next_move));
@@ -533,11 +559,29 @@ static int chain(uint32_t ent)
     return 1;
 }
 
+/* 1 once the monster has gone the way FROM holds along its YAW */
+static int covered(uint32_t ent)
+{
+    const float *position = (const float *)direct(ent + MHFU_ENTITY_POSITION);
+    float *from = const_cast<float *>(g_state->from), sine, cosine;
+    if (!position) return 0;
+    mhfu_steer_sincos(mhfu_mem_read_u16(ent + MHFU_ENTITY_YAW), &sine, &cosine);
+    from[2] -= (position[0] - from[0]) * sine + (position[2] - from[1]) * cosine;
+    from[0] = position[0];
+    from[1] = position[2];
+    return from[2] <= 0;
+}
+
 /* 1 in the AI frame part's cursor comes from `last` to one of NEAR_FRAMES with the target near;
  * `furthest` is the furthest it had come before */
 static int nears(uint32_t ent, uint32_t block, float furthest, float last, float cursor)
 {
     const volatile mhfu_move_t *move = &g_state->move;
+    if (move->near_how & MHFU_MOVE_NEAR_COVERS) {
+        if (g_state->peak[move->part] >= (float)move->near_frames[0]) return covered(ent);
+        measure(ent); /* the way starts there */
+        return 0;
+    }
     if (!move->near_frames[0]) return 0;
     const float away = target_gap(ent);
     const int past = move->near_how & MHFU_MOVE_NEAR_PAST && g_state->from[2] >= 0
@@ -573,6 +617,7 @@ static uint32_t play(uint32_t ent)
         uint32_t block = clip_block(ent, clip_index);
         float cur = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_PHASE);
         if (cur > g_state->clip_end[clip_index]) cur = g_state->clip_end[clip_index];
+        go_round(block);
         if (mhfu_mem_read_u32(block + MHFU_CLIP_BLOCK_NODE) == g_state->node[clip_index]
             && cur > g_state->peak[clip_index])
             g_state->peak[clip_index] = cur;
