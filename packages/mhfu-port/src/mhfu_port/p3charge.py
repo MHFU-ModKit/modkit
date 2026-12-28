@@ -43,6 +43,7 @@ Gains = tuple[int, int, int, int]
 CHARGE_ADD = 0x09DC9694  # noaddr: (entity, amount, cap) raises the gauge; cap set: 99 at most
 SET_CHARGED = 0x09DC905C  # noaddr: (entity) the transform's end: charged, durability and gauge 100
 UNCHARGE = 0x09DB5068  # noaddr: (entity, flag) charged to not: gauge 0 and the cooldown starts
+WORKED_UP_ROW = 0x09C973B4  # noaddr: (entity, row, row) is hit by a row of its second damage grid
 CHIP_GAUGE_ROWS = 0x09DD9D3C  # noaddr: by rank {u16 step, s16 cap}: what a hit takes off the gauge
 CHIP_DURABILITY_ROWS = 0x09DD9D30  # noaddr: the same for the durability
 GAUGE, DURABILITY, COOLDOWN = 0xFF4, 0xFF3, 0xFCC
@@ -86,6 +87,8 @@ class Donor:
     """AI frames after a charge-up starts before another may."""
     cooldown_out: int
     """AI frames after a discharge."""
+    second_grid: bool = False
+    """Whether it is hit by its second damage grid while charged; else that one goes by rage."""
 
 
 def _stored(code: Code, function: int, offset: int) -> set[int]:
@@ -189,4 +192,8 @@ def read(p3rd: Extracted, anim: bytes, monster: int, slot: int = 0) -> Donor:
         durability=_chip(walk, CHIP_DURABILITY_ROWS),
         cooldown_up=up_cooldowns.pop(),
         cooldown_out=out.pop(),
+        second_grid=any(
+            site in moveset.code.function(SET_CHARGED)
+            for site in moveset.code.callers(WORKED_UP_ROW)
+        ),
     )

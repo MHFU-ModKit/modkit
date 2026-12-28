@@ -265,6 +265,55 @@ source = 117
 slot = 98
 source = 118
 
+[parts.head]
+index = 0
+source = [
+    0,
+]
+
+[parts.neck]
+index = 1
+source = [
+    1,
+]
+
+[parts.body]
+index = 2
+source = [
+    2,
+]
+
+[parts.tail]
+index = 3
+severable = true
+source = [
+    3,
+]
+
+[parts.left_foreleg]
+index = 4
+source = [
+    4,
+]
+
+[parts.left_hindleg]
+index = 5
+source = [
+    5,
+]
+
+[parts.right_foreleg]
+index = 6
+source = [
+    6,
+]
+
+[parts.right_hindleg]
+index = 7
+source = [
+    7,
+]
+
 [brain]
 donor = 23
 splice = "base_3"
