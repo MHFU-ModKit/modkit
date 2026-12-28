@@ -49,7 +49,7 @@ from typing import Any, Literal, NamedTuple
 import rabbitizer
 from mhfu.em.moveset import Cell, Decide, Site, Walker, known
 from mhfu.files import Extracted
-from mhfu.memory import Unmapped
+from mhfu.memory import Memory, Unmapped
 from mhfu.mips import Code, Register, float_of
 from mhfu.overlay import Overlay
 from rabbitizer import InstrId, Instruction
@@ -90,6 +90,7 @@ __all__ = [
     "VOLUME_SIZE",
     "Volume",
     "Walk",
+    "volume_set",
     "window",
 ]
 
@@ -266,7 +267,7 @@ class Hits:
                 or (address := ovl.u32(candidate)) not in ovl.initialised
             ):
                 raise ValueError(f"the hit block at 0x{hits:08X} lacks volume set {len(sets)}")
-            sets.append(_volumes(ovl, address))
+            sets.append(volume_set(ovl, address))
         return cls(tuple(records), tuple(sets))
 
     def volumes(self, record: int) -> tuple[Volume, ...]:
@@ -277,12 +278,13 @@ class Hits:
         return self.sets[set_index] if set_index < len(self.sets) else ()
 
 
-def _volumes(ovl: Overlay, address: int) -> tuple[Volume, ...]:
+def volume_set(mem: Memory, address: int) -> tuple[Volume, ...]:
+    """The volumes at `address`, up to the end of their set."""
     out = []
     for _ in range(MAX_SET):
-        if ovl.u16(address) == END_OF_SET:
+        if mem.u16(address) == END_OF_SET:
             break
-        bone, bone2, shape, flags, radius, *rest = VOLUME.unpack(ovl.read(address, VOLUME.size))
+        bone, bone2, shape, flags, radius, *rest = VOLUME.unpack(mem.read(address, VOLUME.size))
         name = SHAPES[shape] if shape < len(SHAPES) else str(shape)
         out.append(
             Volume(
