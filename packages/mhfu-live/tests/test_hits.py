@@ -302,9 +302,8 @@ def test_target_from_the_game(game):
     assert plain == "" and marked == "@t2"
     seven = hits.target(engine.owners[7].vtable.address, game)
     assert seven.species == 7 and seven.spawner != SPAWNER
-    for species in (1, 33):
-        with pytest.raises(hits.NoSpawner, match=f"em{species:02d} has no attack spawner"):
-            hits.target(engine.owners[species].vtable.address, game)
+    rathian = hits.target(engine.owners[1].vtable.address, game)
+    assert rathian.spawner == 0x09B6_2F08 and rathian.tag(0x09BF_D698) == ""  # noaddr: em01's
     with pytest.raises(hits.NoSpawner, match="no species overlay owns"):
         hits.target(int(addresses.POPO_VTABLE), game)
 

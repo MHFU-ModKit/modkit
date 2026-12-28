@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 
 import pytest
-from mhfu import addresses, files, hitzone
+from mhfu import addresses, files, hitbox, hitzone
 from mhfu.cli import main
 from mhfu.em import events, intel
 from mhfu.mips import Code
@@ -20,7 +20,7 @@ from mhfu.testing import (
     write_game,
 )
 from modkit_testing import mips as asm
-from modkit_testing.attack_tables import SETTER_WORDS, attack_table_overlay
+from modkit_testing.attack_tables import HANDLE_AT, SETTER_WORDS, attack_table_overlay
 
 PROLOGUE = asm.addiu("sp", "sp", -0x10)
 SPAWN = addresses.ATTACK_SPAWNERS
@@ -352,7 +352,7 @@ def attacks_doc(record_values=None, volumes=None, extra_code=None):
         image[data_at + at : data_at + at + len(blob)] = blob
     patched = Overlay(bytes(image), ovl.name)
     code = Code(patched, patched.text)
-    return intel.attacks(patched, code, 75, intel.Credit.from_code(code))
+    return intel.attacks(hitbox.tables(patched), code, 75, intel.Credit.from_code(code))
 
 
 def test_attacks_header():
@@ -375,7 +375,7 @@ def test_attacks_header():
 def test_attacks_other_species():
     ovl = species_overlay()
     code = Code(ovl, ovl.text)
-    other = intel.attacks(ovl, code, 76, intel.Credit.from_code(code))
+    other = intel.attacks(hitbox.tables(ovl), code, 76, intel.Credit.from_code(code))
     assert other["id_offsets"] == {"76": 0}
     handler = FIRST_HANDLER
     credit = intel.Credit.from_code(code)
@@ -385,7 +385,8 @@ def test_attacks_other_species():
 def test_attacks_table_block():
     (table,) = attacks_doc()["tables"]
     data_at = LOAD + TEXT + 4 * (SETTER_WORDS + len(species_code()))
-    assert table["handle"] == f"0x{data_at:08X}" and table["records"] == f"0x{data_at + 0x10:08X}"
+    assert table["handle"] == f"0x{data_at + HANDLE_AT:08X}"
+    assert table["records"] == f"0x{data_at + 0x10:08X}"
     assert table["volume_table"] == f"0x{data_at + 0x80:08X}"
     assert (table["n_records"], table["n_sets"], table["primary"], table["rigged"]) == (
         3,
@@ -473,13 +474,12 @@ def test_attacks_rounds_to_four_digits():
 def test_attacks_without_a_setter_call():
     ovl = attack_table_overlay(setter=False, extra_code=species_code())
     code = Code(ovl, ovl.text)
-    doc = intel.attacks(ovl, code, 75, intel.Credit.from_code(code))
+    doc = intel.attacks(hitbox.tables(ovl), code, 75, intel.Credit.from_code(code))
     assert doc["present"] is False and doc["spawner"] == f"0x{SPAWN:08X}"
-    assert doc["reason"].startswith("this overlay never calls the table setter 0x")
+    assert doc["reason"].startswith("neither the overlay nor")
     bare = bare_overlay("em75.ovl")
-    doc = intel.attacks(
-        bare, Code(bare, bare.text), 75, intel.Credit.from_code(Code(bare, bare.text))
-    )
+    code = Code(bare, bare.text)
+    doc = intel.attacks(hitbox.tables(bare), code, 75, intel.Credit.from_code(code))
     assert doc["spawner"] is None and doc["present"] is False
 
 
@@ -488,7 +488,7 @@ def test_attacks_uncredited_sites():
     code = Code(ovl, ovl.text)
     credit = intel.Credit.from_code(code)
     credit.attacks_credited.add(credit.attacks[0].site)
-    doc = intel.attacks(ovl, code, 75, credit)
+    doc = intel.attacks(hitbox.tables(ovl), code, 75, credit)
     assert doc["attack_sites"] == 3 and doc["attack_sites_uncredited"] == 2
 
 

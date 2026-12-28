@@ -155,7 +155,7 @@ def target(vtable: int, game: Extracted | None = None) -> Target:
 
 def table_tags(game: Extracted, species: int) -> dict[int, str]:
     """The overlay's attack tables by handle: its moveset's (the primary one) ``, the rest `@tN`."""
-    tables = hitbox.tables(game.species_overlay(species))
+    tables = attacks.tables(game, species)
     primary = hitbox.primary_table(tables)
     return {
         table.handle: "" if table is primary else f"@t{index}" for index, table in enumerate(tables)

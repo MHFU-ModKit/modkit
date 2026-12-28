@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import files, hitbox, hitzone, inject
+from ..em import attacks
 from ..memory import Image, Space
 
 if TYPE_CHECKING:
@@ -137,7 +138,7 @@ def hitboxes(args: argparse.Namespace) -> int:
     if args.species is None:
         print("em   tables  attacks  sets  volumes")
         for species in files.EM_SPECIES:
-            tables = hitbox.tables(game.species_overlay(species))
+            tables = attacks.tables(game, species)
             sets = [volume for table in tables for volume in table.volumes]
             print(
                 f"em{species:<3d} {len(tables):5d}  "
@@ -145,10 +146,9 @@ def hitboxes(args: argparse.Namespace) -> int:
                 f"  {sum(len(volume_set.volumes) for volume_set in sets):7d}"
             )
         return 0
-    ovl = game.species_overlay(args.species)
-    tables = hitbox.tables(ovl)
+    tables = attacks.tables(game, args.species)
     if not tables:
-        print(f"{ovl.name}: no attack table, the overlay never calls the setter")
+        print(f"{files.em_label(args.species)}: no attack table")
         return 0
     primary = hitbox.primary_table(tables)
     for table in tables:
@@ -181,20 +181,15 @@ def hitboxes(args: argparse.Namespace) -> int:
 def _verify_hitboxes(game: files.Extracted) -> int:
     bad = 0
     for species in files.EM_SPECIES:
-        ovl = game.species_overlay(species)
-        calls = hitbox.setter_calls(ovl)
-        tables = hitbox.tables(ovl)
+        tables = attacks.tables(game, species)
         sets = [volume for table in tables for volume in table.volumes]
         rebuilt = all(_roundtrip(x) for volume_set in sets for x in volume_set.volumes)
-        ok = rebuilt and (not calls or (bool(tables) and all(table.volumes for table in tables)))
+        ok = rebuilt and bool(tables) and all(table.volumes for table in tables)
         bad += not ok
-        state = "ok" if ok else "FAILED"
-        if not calls:
-            state = "no setter call"
         print(
             f"  em{species:<3d} {len(tables)} table(s) "
             f"{sum(len(table.attacks) for table in tables):4d} attacks"
-            f" {len(sets):3d} sets  {state}"
+            f" {len(sets):3d} sets  {'ok' if ok else 'FAILED'}"
         )
     print("all checks passed" if not bad else f"{bad} problem(s)")
     return 1 if bad else 0

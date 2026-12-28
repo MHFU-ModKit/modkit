@@ -44,7 +44,8 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from mhfu import addresses, hitbox, inject, steering
-from mhfu.files import Extracted, em_overlay
+from mhfu.em import attacks
+from mhfu.files import Extracted
 
 from . import behaviour
 from .behaviour import Rule
@@ -272,7 +273,7 @@ def curve(port_manifest: Manifest, name: str, layout: Layout) -> str | None:
 
 def records(game: Extracted, species: int) -> frozenset[int]:
     """The attack ids `species` has a record for: its overlay's moveset table, blanks left out."""
-    table = hitbox.primary_table(hitbox.tables(game.overlay(em_overlay(species))))
+    table = hitbox.primary_table(attacks.tables(game, species))
     off = hitbox.id_offset(species, species) or 0
     return frozenset(
         record.index - off for record in ([] if table is None else table.attacks) if any(record.raw)

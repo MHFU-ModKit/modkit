@@ -4,7 +4,7 @@ import json
 import struct
 
 import pytest
-from mhfu import addresses, files, hitzone
+from mhfu import addresses, files, hitbox, hitzone
 from mhfu.cli import main
 from mhfu.em import census as em_census
 from mhfu.em import intel
@@ -107,19 +107,20 @@ def test_game(game):
     parts = intel.parts(task, tigrex, 75, "game_task")
     assert parts["active_set"] in {set_entry["va"] for set_entry in parts["sets"]}
     assert parts["grid"]["present"] and len(parts["grid"]["columns"]) == 10
-    hits = intel.attacks(tigrex, tigrex_code, 75, intel.Credit.from_code(tigrex_code))
+    hits = intel.attacks(
+        hitbox.tables(tigrex), tigrex_code, 75, intel.Credit.from_code(tigrex_code)
+    )
     assert hits["present"] and hits["join"] == "measured"
     assert sum(table["primary"] for table in hits["tables"]) == 1
-    em01 = game.species_overlay(1)
-    none = intel.attacks(
-        em01, Code(em01, em01.text), 1, intel.Credit.from_code(Code(em01, em01.text))
-    )
-    assert not none["present"] and none["spawner"] is None
+    rathian = intel.hits(intel.Game(game), 1)["attacks"]
+    assert rathian["present"] and rathian["join"] == "consistent"
 
 
 def test_build(game, tmp_path):
     doc = intel.build(intel.Game(game), 33)
     hits = intel.hits(intel.Game(game), 33)
+    for part in (hits, doc):  # only a full build credits the sites to handlers
+        del part["attacks"]["attack_sites_uncredited"]
     assert hits == {key: doc[key] for key in ("schema", "host_species", "parts", "attacks")}
     assert doc["schema"] == intel.SCHEMA and doc["host_species"] == 33
     assert not doc["census"]["present"] and doc["census"]["reason"]
@@ -173,7 +174,7 @@ def test_cli(game, tmp_path, capsys):
     assert doc["census"]["reason"] == "no census log given (--log)"
     assert main(["effects", "33", "--census", *data]) == 0
     assert main(["attacks", "1", "33", "--census", *data]) == 0
-    assert "no_spawner" in capsys.readouterr().out
+    assert capsys.readouterr().out.count("  consistent") == 2
 
 
 # the reader

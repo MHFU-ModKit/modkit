@@ -4,10 +4,8 @@
 (`mhfu.hitbox`); the id a handler asks for is the literal it passes to its species' attack
 spawner, one of game_task's per-species node constructors (ATTACK_SPAWNERS).
 
-Only em75's spawner-to-table join is traced in the running game (TIGREX_ATTACK_SPAWN); for the
-others the spawner is the constructor the overlay calls with a moveset's worth of literal ids,
-and `fit` says whether those ids fit the table. The literal is the handler's id: an entity of
-another species served by the overlay reads record `id + hitbox.id_offset(...)`.
+Only the spawner-to-table joins of em75 (TIGREX_ATTACK_SPAWN) and em01 are traced in the running
+game; XX
 """
 
 from __future__ import annotations
@@ -15,20 +13,33 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from .. import addresses
+from rabbitizer import InstrId
+
+from .. import addresses, hitbox
+from ..files import GAME_TASK, Extracted
 from ..hitbox import AttackTable
+from ..memory import Memory
 from ..mips import Code, Gpr
 from .effects import literal
 
-__all__ = ["SPAWNERS", "Site", "Spawner", "by_handler", "extras", "family", "fit", "spawner"]
+__all__ = [
+    "SPAWNERS",
+    "Site",
+    "Spawner",
+    "by_handler",
+    "extras",
+    "family",
+    "fit",
+    "spawner",
+    "tables",
+]
 
 SPAWNERS = range(addresses.ATTACK_SPAWNERS, addresses.ATTACK_SPAWNERS_END)
 ID = Gpr.a2
 """The register every spawner takes the attack id in."""
 MIN_IDS = 3
-MAX_FIRST_ID = 2
-"""A moveset's spawner is called with at least MIN_IDS distinct literals, the lowest at most
-MAX_FIRST_ID; the constructors several overlays share are not."""
+"""A moveset's spawner is called with at least this many distinct literals; the constructors
+several overlays share are not."""
 
 
 @dataclass(frozen=True)
@@ -57,7 +68,7 @@ class Spawner:
 
     @property
     def moveset(self) -> bool:
-        return len(self.ids) >= MIN_IDS and self.ids[0] <= MAX_FIRST_ID
+        return len(self.ids) >= MIN_IDS
 
 
 def family(code: Code) -> dict[int, Spawner]:
@@ -74,7 +85,7 @@ def family(code: Code) -> dict[int, Spawner]:
 
 def spawner(code: Code) -> Spawner | None:
     """The species' own spawner: of those called like a moveset, the one with the most
-    literal sites. None for em01 and em33, which have no attack table either."""
+    literal sites."""
     return max(
         (candidate for candidate in family(code).values() if candidate.moveset),
         key=lambda candidate: (candidate.literal, -candidate.function),
@@ -99,6 +110,41 @@ def by_handler(code: Code) -> dict[int, list[int]]:
         if site.id is not None:
             out[site.function].add(site.id)
     return {function_start: sorted(ids) for function_start, ids in sorted(out.items())}
+
+
+def tables(game: Extracted, species: int) -> list[AttackTable]:
+    """The attack tables of an overlay's species: those its overlay passes to the setter, else
+    the one game_task's own node class passes for it (em01, em33)."""
+    ovl = game.species_overlay(species)
+    code = Code(ovl, ovl.text)
+    if found := hitbox.tables(ovl, code):
+        return found
+    main = spawner(code)
+    if main is None:
+        return []
+    task = game.overlay(GAME_TASK)
+    task_code = Code(task, task.text)
+    calls = _setter_calls(task_code, game.eboot(), main.function)
+    return hitbox.tables(task, task_code, calls)
+
+
+def _setter_calls(code: Code, eboot: Memory, function: int) -> list[int]:
+    """The setter calls in the INIT of the node classes the spawner at `function` builds."""
+    body = code.function(function)
+    built = [call.target for call in code.calls if call.site in body]
+    vtables = {
+        code.constant(ins.vram, ins.rt)
+        for target in built
+        if target is not None and target in code.text
+        for ins in code.span(code.function(target))
+        if ins.uniqueId == InstrId.cpu_sw and ins.getProcessedImmediate() == 0
+    }
+    inits = [
+        code.function(eboot.u32(vtable + addresses.ATTACK_NODE_VTABLE.INIT))
+        for vtable in vtables
+        if vtable
+    ]
+    return [site for site in hitbox.setter_calls(code) if any(site in init for init in inits)]
 
 
 def fit(spawn_info: Spawner | None, table: AttackTable | None) -> str:

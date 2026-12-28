@@ -107,8 +107,7 @@ leaves the area.
 A zero is a result only if its breakpoint can fire, so the last lines name every breakpoint that
 logged nothing, and a spawner that logs while no node is built, or the reverse. em75's attack
 spawner is an address of the list; any other species' is the one its overlay calls like a moveset
-(`mhfu attacks`), which needs the extracted game (`--data` or `MHFU_DATA`); a species with none
-(em01, em33) is refused with that said. Do not arm another debugger connection meanwhile:
+(`mhfu attacks`), which needs the extracted game (`--data` or `MHFU_DATA`). Do not arm another debugger connection meanwhile:
 PPSSPP logs to the newest one only.
 
 ```python

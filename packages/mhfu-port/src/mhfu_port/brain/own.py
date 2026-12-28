@@ -43,7 +43,8 @@ from typing import NamedTuple
 
 import numpy as np
 from mhfu import hitbox, hitzone
-from mhfu.files import Extracted, em_overlay
+from mhfu.em import attacks
+from mhfu.files import Extracted
 from mhfu.findings import Finding, Level
 from mhfu.steering import Lunge
 from mhfu_ai_script.check import finding_at
@@ -142,7 +143,7 @@ class Matcher:
         self.hits, self.brain = hits, port_manifest.brain
         self.manifest = port_manifest
         species = port_manifest.port.host_species
-        self.table = hitbox.primary_table(hitbox.tables(data.mhfu.overlay(em_overlay(species))))
+        self.table = hitbox.primary_table(attacks.tables(data.mhfu, species))
         donor_source, host_source = (
             build.donor(port_manifest, data),
             build.host(port_manifest, data),
