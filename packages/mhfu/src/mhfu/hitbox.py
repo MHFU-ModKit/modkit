@@ -225,7 +225,7 @@ def find_volume_table(ovl: Overlay) -> int | None:
 
 
 def setter_calls(code: Code) -> list[int]:
-    """The calls to ATTACK_TABLE_SETTER."""
+    """The calls to ATTACK_TABLE_SETTER in `code`, an overlay's or one class's of game_task."""
     return [
         call.site
         for call in code.calls
