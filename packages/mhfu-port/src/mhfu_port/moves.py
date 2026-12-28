@@ -12,10 +12,11 @@ takes it (`mhfu.move_play`): its `slot` in the framework's registry (`slots`), i
 entry and its turn keys (the clip's facing, in every turn mode), both from the build's layout; the
 attack windows, the carrier (`hub` when it names none), the steer and `after`, and `start` and
 `stop`, the clip frames it plays from and to, when it sets them (`length` counts AI frames
-instead), and `aim_out`.
-The steer carries the move's own `travel` (`mhfu.steering.hex_of`), `lunge` and `code_turn`
-(`mhfu.steering.turns_hex`, with `turn = "aim"` where the manifest says so) when the manifest has
-them, and a fixed turn's `window`. `tip` is the tail tip's `{ joint, carrier }` pairs
+instead), its `blend` and `hand`. An `after` that is a picker of the two halves goes as `after`, its
+left variant, and `after_right`.
+The steer carries the move's turns (`extras` those after the first), the clip's `speeds`, its own
+`travel` (`mhfu.steering.hex_of`), `lunge` and `code_turn` (`mhfu.steering.turns_hex`) when the
+manifest has them. `tip` is the tail tip's `{ joint, carrier }` pairs
 (`rig.Tip`), which `mhfu.em_tip` takes.
 
 `fatigue` is the stamina table `mhfu.em_fatigue` takes (`brain.fatigue`), given when the manifest's
@@ -24,14 +25,15 @@ them, and a fixed turn's `window`. `tip` is the tail tip's `{ joint, carrier }` 
 the charge-up moves' gains and the transform move, by name.
 
 `slots` is the one numbering of own moves: this module writes it, `mhfu_port.lua` registers by it
-and the brain splice's `enter OWN_MOVE_MAIN k 0` names it. `combos` is the same for the enter ids
-past the slots: each (first, then) pair of own moves a `[brain.pairs]` list names is one id
-(`combo_id`), written as `combos = { { id, "first", "then" } }`, which `mhfu_port.lua` registers
-(`mhfu.em_combo`) and the splice enters as `enter OWN_MOVE_MAIN id 0`. A picker (`Move.pick`) has
-no slot and is not in the module: the splice picks its variants by the target's bearing, and a list
-that names a picker and an own move is one combo per variant (`picks`, `combo_ids`: what the splice
-takes). The manifest it is given has the own moves `[brain.pairs]` derive from the donor
-(`brain.own.expand`), which `lua_modules.write` adds.
+and the brain splice's `enter OWN_MOVE_MAIN k 0` names it. `combos` is the same for two own moves
+that play as one: each (first, then) a `[brain.pairs]` list names, and each variant of a picker with
+the picker's `after`. Combo k (`combo_id`) is written as `combos = { { k, "first", "then" } }`, with
+a second `then` for the target to the right where the first is a picker's left half;
+`mhfu_port.lua` registers it (`mhfu.em_combo`) and the splice enters it as
+`enter OWN_COMBO_MAIN k 0`. A picker (`Move.pick`) has no slot and is not in the module: the splice
+picks its variants by the target's bearing (`picks`, `combo_ids`). The manifest it is given has the
+own moves `[brain.pairs]` derive from the donor (`brain.own.expand`), which `lua_modules.write`
+adds.
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ import re
 import struct
 import zlib
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, TypeVar
 
 from mhfu import addresses, hitbox, inject, steering
@@ -49,13 +51,22 @@ from mhfu.files import Extracted, em_overlay
 from . import behaviour
 from .behaviour import Rule
 from .layout import Layout
-from .manifest import OWN_MOVES, Manifest, ManifestError, Move, pair_of, span_problems
+from .manifest import (
+    MOST_BLEND,
+    OWN_MOVES,
+    Manifest,
+    ManifestError,
+    Move,
+    Swing,
+    pair_of,
+    span_problems,
+)
 from .rig import Tip
 
 __all__ = [
     "BUILD",
     "COMBOS",
-    "IDS",
+    "EXTRA_POOL",
     "LUNGES",
     "POOL",
     "Pools",
@@ -72,6 +83,7 @@ __all__ = [
     "combos",
     "curve",
     "entry",
+    "follows",
     "hub",
     "keys_of",
     "lua",
@@ -100,10 +112,8 @@ POOL: int = addresses.EM_MOVES.KEYS.count or 0
 """Turn keys the framework holds for all of a port's own moves."""
 SLOTS: int = OWN_MOVES
 """Own moves the framework's registry holds."""
-IDS: int = addresses.EM_MOVES.COMBOS.count or 0
-"""Enter ids, a byte's: the slots, then the combos."""
-COMBOS: int = IDS - SLOTS
-"""Combos the framework holds: the enter ids past the slots."""
+COMBOS: int = addresses.EM_MOVES.COMBOS.count or 0
+"""Combos the framework holds."""
 SAMPLES: int = steering.MOST
 """Travel samples the move player holds for one move."""
 SAMPLE_POOL: int = addresses.EM_MOVES.SAMPLES.count or 0
@@ -114,6 +124,8 @@ TURNS: int = steering.MOST_TURNS
 """Code-turn values the move player holds for one move."""
 TURN_POOL: int = addresses.EM_MOVES.TURNS.count or 0
 """Code-turn values the framework holds for all of a port's own moves."""
+EXTRA_POOL: int = addresses.EM_MOVES.EXTRAS.count or 0
+"""Turns beside each move's first the framework holds for all of a port's own moves."""
 COMBO_HUB: Pair = HUBS[75]
 """The carrier a combo's first move rides: the enter stub enters it, em75's alert hub."""
 
@@ -141,13 +153,14 @@ def _place(pool: list[T], run: Sequence[T]) -> int:
 class Pools:
     """What the framework's registry holds of a port's own moves when `mhfu_em_move` fills it
     slot by slot (em_vhook.cpp `find_run` is this rule): a move's turn keys, travel samples, lunge
-    record and code turn go where the pool already holds that run, anywhere in it, else at its
-    end. The capacity check counts these, so a module it passes fits."""
+    record, code turn and extra turns go where the pool already holds that run, anywhere in it,
+    else at its end. The capacity check counts these, so a module it passes fits."""
 
     keys: list[int] = field(default_factory=list)
     samples: list[tuple[int, int]] = field(default_factory=list)
     lunges: list[bytes] = field(default_factory=list)
     turns: list[int] = field(default_factory=list)
+    extras: list[Swing] = field(default_factory=list)
 
     def add(
         self,
@@ -155,12 +168,13 @@ class Pools:
         samples: Sequence[tuple[int, int]],
         lunge: bytes | None = None,
         turns: Sequence[int] = (),
-    ) -> tuple[int, int, int | None, int]:
+        extras: Sequence[Swing] = (),
+    ) -> tuple[int, int, int | None, int, int]:
         """Register one move's runs; where each starts: keys, samples, the lunge's index (None for
-        no lunge), code turn."""
+        no lunge), code turn, extra turns."""
         offsets = (_place(self.keys, keys), _place(self.samples, samples))
         lunge_at = None if lunge is None else _place(self.lunges, [lunge])
-        return *offsets, lunge_at, _place(self.turns, turns)
+        return *offsets, lunge_at, _place(self.turns, turns), _place(self.extras, extras)
 
 
 def slots(port_manifest: Manifest) -> dict[str, int]:
@@ -170,44 +184,50 @@ def slots(port_manifest: Manifest) -> dict[str, int]:
     return {name: slot for slot, name in enumerate(own[:SLOTS])}
 
 
-def picks(port_manifest: Manifest) -> dict[str, list[tuple[int, int, str]]]:
-    """Each picker's arcs, `(lo, hi, variant)` in order: what the splice compiles a pick to."""
-    return {
-        name: sorted(move.pick)
-        for name, move in port_manifest.moves.items()
-        if move.pick is not None
-    }
+def picks(port_manifest: Manifest) -> dict[str, Move]:
+    """The pickers: the splice compiles each to its arcs, and its `after` to a combo of each
+    variant."""
+    return {name: move for name, move in port_manifest.moves.items() if move.picker}
+
+
+def follows(port_manifest: Manifest, after: str) -> tuple[str, ...]:
+    """The moves that play as `after`: itself, or the left and the right variant of a picker of the
+    two halves."""
+    move = port_manifest.moves.get(after)
+    return (after,) if move is None else move.sides or (after,)
 
 
 def combos(port_manifest: Manifest) -> list[tuple[str, str]]:
-    """The (first, then) own-move pairs a manifest's combos are: every `[brain.pairs]` list value
-    `[x, y]` whose y is an own move with a slot and whose x is one too, or a picker, whose variants
-    are each the first of one (the list names a turn that picks by bearing, then the move). Each
-    pair once, in sorted order. The framework holds `COMBOS` (`problems` names the rest); a pair's
-    place here is its enter id."""
+    """The (first, then) own-move pairs a manifest's combos are: every `[brain.pairs]` value that is
+    a list `[x, y]` of an own move and one that follows it, or a picker with an `after`, y then. Of
+    a picker x each variant is the first of one; y may be a picker of the two halves. Each pair
+    once, in sorted order. The framework holds `COMBOS` (`problems` names the rest); a pair's place
+    here is its number."""
     if port_manifest.brain is None:
         return []
-    own, found = slots(port_manifest), set[tuple[str, str]]()
+    own, found, pickers = slots(port_manifest), set[tuple[str, str]](), picks(port_manifest)
     for key in port_manifest.brain.pairs:
         names = port_manifest.brain.targets(pair_of(key))
-        if len(names) != 2 or not isinstance(names[0], str) or not isinstance(names[1], str):
+        first, then = [*names, None, None][:2]
+        picker = pickers.get(first) if isinstance(first, str) else None
+        if then is None and picker is not None:
+            then = picker.after
+        if len(names) > 2 or not isinstance(first, str) or not isinstance(then, str):
             continue
-        first, then = names
-        pick = port_manifest.moves[first].pick if first in port_manifest.moves else None
-        for one in {target_name for _, _, target_name in pick} if pick is not None else [first]:
-            if one in own and then in own:
-                found.add((one, then))
+        variants = {first} if picker is None else {name for _, _, name in picker.pick or ()}
+        if own.keys() >= {*follows(port_manifest, then)}:
+            found |= {(one, then) for one in variants if one in own}
     return sorted(found)
 
 
 def combo_ids(port_manifest: Manifest) -> dict[tuple[str, str], int]:
-    """Every combo with its enter id: `SLOTS` plus its place in `combos`, what the splice enters
-    (`enter OWN_MOVE_MAIN id 0`); the framework's table holds no more than `COMBOS`."""
-    return {pair: SLOTS + index for index, pair in enumerate(combos(port_manifest)[:COMBOS])}
+    """Every combo with its number, its place in `combos`: what the splice enters
+    (`enter OWN_COMBO_MAIN k 0`); the framework's table holds no more than `COMBOS`."""
+    return {pair: index for index, pair in enumerate(combos(port_manifest)[:COMBOS])}
 
 
 def combo_id(port_manifest: Manifest, first: str, then: str) -> int | None:
-    """The enter id of the combo (first, then); None for a pair that is none or past the
+    """The number of the combo (first, then); None for a pair that is none or past the
     framework's table."""
     return combo_ids(port_manifest).get((first, then))
 
@@ -298,24 +318,36 @@ def pools(port_manifest: Manifest, layout: Layout) -> Pools:
             record = None if move.lunge is None else move.lunge.pack()
         except (ManifestError, ValueError, OverflowError, struct.error):
             continue
-        out.add(keys, samples, record, turns)
+        out.add(keys, samples, record, turns, move.steer.extras)
     return out
 
 
 def motion_problems(move: Move, frames: int | None) -> list[tuple[str, str]]:
-    """What the move player cannot carry of an own move's travel, code turn, lunge, aim and fixed
-    turn window, as (where under the move, text): travel samples or code-turn values past its
-    capacity, its reach or the clip's `frames`; an aim with neither code turn nor window or an
-    `aim_out` that is not a byte; a lunge or fixed window outside `[start, stop]` (the clip's end
-    for no stop) or with a distance that is not a length."""
+    """What the move player cannot carry of an own move's travel, turns, speeds, blend and lunge, as
+    (where under the move, text): travel samples or code-turn values past its capacity, its reach
+    or the clip's `frames`; more turns or speeds than it holds; an aim with neither code turn nor
+    window; a lunge or fixed window outside `[start, stop]` (the clip's end for no stop) or with a
+    distance that is not a length."""
     out: list[tuple[str, str]] = []
     end = move.stop or frames
-    try:
-        steering.samples(move.travel or ())
-    except ValueError as err:
-        out.append((".travel", str(err)))
-    last = move.start + steering.STEP * (len(move.travel or ()) - 1)
-    if frames is not None and move.travel and last > frames:
+    stands = 0 if move.steer.settles else abs(move.blend or 0)
+    if stands > MOST_BLEND:
+        out.append((".blend", f"{move.blend} is not -{MOST_BLEND} to {MOST_BLEND} AI frames"))
+    for where, held, most in (
+        (".steer", len(move.steer.extras), steering.MOST_EXTRAS),
+        (".speeds", len(move.speeds or ()), steering.MOST_SPEEDS),
+        (".steer.slides", len(move.steer.slides or ()), steering.MOST_SLIDES),
+    ):
+        if held > most:
+            what = {".steer": "extra turns", ".speeds": "clip speeds"}.get(where, "slides")
+            out.append((where, f"{held} {what}, a move holds {most}"))
+    for where, path in ((".travel", move.travel or ()), (".lead", [move.lead or (0.0, 0.0)])):
+        try:
+            steering.samples(path)
+        except ValueError as err:
+            out.append((where, str(err)))
+    last = move.start + steering.STEP * (len(move.travel or ()) - 1 - stands)
+    if frames is not None and move.travel and last > frames + steering.STEP:
         out.append(
             (
                 ".travel",
@@ -326,18 +358,14 @@ def motion_problems(move: Move, frames: int | None) -> list[tuple[str, str]]:
         steering.turn_values(move.code_turn or ())
     except ValueError as err:
         out.append((".code_turn", str(err)))
-    last = move.start + steering.STEP * (len(move.code_turn or ()) - 1)
-    if frames is not None and move.code_turn and last > frames:
+    last = move.start + steering.STEP * (len(move.code_turn or ()) - 1 - stands)
+    if frames is not None and move.code_turn and last > frames + steering.STEP:
         out.append(
             (
                 ".code_turn",
                 f"its {len(move.code_turn)} values reach frame {last}, past the clip's {frames}",
             )
         )
-    if move.steer.turn == "aim" and not move.code_turn and move.steer.window is None:
-        out.append((".steer", "turn = aim needs a code_turn or a window"))
-    if not 0 <= move.aim_out <= 0xFF:
-        out.append((".aim_out", f"{move.aim_out} is not 0 to 255 AI frames"))
     if (lunge := move.lunge) is not None:
         low, high = lunge.window
         if not 0 <= low < high <= 0xFFFF:
@@ -351,11 +379,14 @@ def motion_problems(move: Move, frames: int | None) -> list[tuple[str, str]]:
             or lunge.span <= 0
         ):
             out.append((".lunge", "near is 0 or more, span above 0, all of them finite"))
-    steer = move.steer
-    if steer.turn == "fixed" and steer.window is not None:
-        low, high = steer.window
-        if low < move.start or (end is not None and high > end):
-            out.append((".steer", f"fixed window {steer.window} is outside [{move.start}, {end}]"))
+    for swing in move.steer.swings:
+        if swing.turn == "aim" and not move.code_turn and swing.window is None:
+            out.append((".steer", "turn = aim needs a code_turn or a window"))
+        if swing.turn == "fixed" and swing.window is not None:
+            low, high = swing.window
+            if low < move.start or (end is not None and high > end):
+                text = f"fixed window {swing.window} is outside [{move.start}, {end}]"
+                out.append((".steer", text))
     return out
 
 
@@ -365,11 +396,11 @@ def problems(
     """Every own move or rule the module cannot carry: more own moves than slots, a clip with no
     entry, a start or stop past its clip or an attack outside them (`manifest.span_problems`), an
     attack past its clip or with no record in `known` (the host's, when given), more turn keys,
-    travel samples, code-turn values or lunges than the framework holds (`Pools`: a run it holds
-    twice is held once), travel or a code turn past the clip, an aim with neither code turn nor
-    window, a lunge or fixed turn window outside `[start, stop]`, no carrier; more combos than the
-    framework holds, a combo whose first move does not ride the hub; rules on the flinch whose
-    moves ride different carriers."""
+    travel samples, code-turn values, extra turns or lunges than the framework holds (`Pools`: a
+    run it holds twice is held once), travel or a code turn past the clip, an aim with neither code
+    turn nor window, a lunge or fixed turn window outside `[start, stop]`, no carrier; more combos
+    than the framework holds, a combo whose first move does not ride the hub; rules on the flinch
+    whose moves ride different carriers."""
     out: list[str] = []
     if (slot_count := sum(move.played for move in port_manifest.moves.values())) > SLOTS:
         out.append(f"moves: {slot_count} own moves, the framework holds {SLOTS}")
@@ -415,6 +446,11 @@ def problems(
         out.append(
             f"moves: the own moves' code turns need {len(held.turns)} values, the framework "
             f"holds {TURN_POOL}"
+        )
+    if len(held.extras) > EXTRA_POOL:
+        out.append(
+            f"moves: the own moves' extra turns need {len(held.extras)} places, the framework "
+            f"holds {EXTRA_POOL}"
         )
     if len(held.lunges) > LUNGES:
         out.append(f"moves: {len(held.lunges)} lunges, the framework holds {LUNGES}")
@@ -481,31 +517,46 @@ def pair_move(move: Move) -> dict[str, Any]:
     return out
 
 
+def _swing(swing: Swing) -> dict[str, Any]:
+    """A turn as `mhfu.MoveTurn`; empty for one that is the clip's or none."""
+    if swing.turn in ("clip", "still"):
+        return {}
+    out: dict[str, Any] = {"turn": swing.turn}
+    if swing.angle is not None:
+        out["total"] = swing.angle
+    if swing.rate is not None:
+        out["rate"] = swing.rate
+    if swing.window is not None:
+        out["window"] = list(swing.window)
+    if swing.frames is not None:
+        out["frames"] = swing.frames
+    if swing.hold != "turns":
+        out["hold"] = swing.hold
+    return out
+
+
 def _steer(port_manifest: Manifest, name: str, layout: Layout) -> dict[str, Any]:
-    steer = port_manifest.moves[name].steer
+    move = port_manifest.moves[name]
+    steer = move.steer
     out: dict[str, Any] = {"walls": steer.walls}
     if steer.dir:
         out["dir"] = steer.dir
-    if steer.turn in ("hunter", "away"):
-        out["turn"] = steer.turn
-        if steer.rate is not None:
-            out["rate"] = steer.rate
-        if steer.window is not None:
-            out["window"] = list(steer.window)
-    elif steer.turn == "fixed":
-        out |= {"turn": "fixed", "total": steer.angle}
-        out |= (
-            {"window": list(steer.window)} if steer.window is not None else {"frames": steer.frames}
-        )
-    elif steer.turn == "aim":
-        out["turn"] = "aim"
-        if steer.window is not None:
-            out["window"] = list(steer.window)
-        if steer.angle is not None:
-            out["total"] = steer.angle
+    out |= _swing(steer)
+    if steer.extras:
+        out["extras"] = [_swing(swing) for swing in steer.extras]
+    if steer.settles:
+        out["settles"] = steer.settles
+    if steer.slides:
+        steps = steering.samples([(x, z) for _, x, z in steer.slides])
+        out["slides"] = [
+            [size, *step] for (size, _, _), step in zip(steer.slides, steps, strict=True)
+        ]
+    if move.speeds:
+        out["speeds"] = [list(speed) for speed in move.speeds]
     if (keys := curve(port_manifest, name, layout)) is not None:
         out["curve"] = keys
-    move = port_manifest.moves[name]
+    if move.along != "start":
+        out["along"] = move.along
     if move.travel:
         out["travel"] = steering.hex_of(move.travel)
     if move.code_turn:
@@ -518,14 +569,18 @@ def _steer(port_manifest: Manifest, name: str, layout: Layout) -> dict[str, Any]
             "base": lunge.base,
             "range": lunge.range,
         }
+        if lunge.sight != "start":
+            out["lunge"]["sight"] = lunge.sight
+        if lunge.at:
+            out["lunge"]["at"] = lunge.at
     return out
 
 
-def _own_move(port_manifest: Manifest, name: str, layout: Layout, slot: int) -> dict[str, Any]:
+def _own_move(
+    port_manifest: Manifest, name: str, layout: Layout, slot: int, shared: dict[str, int]
+) -> dict[str, Any]:
     move = port_manifest.moves[name]
-    out: dict[str, Any] = {"entry": entry(port_manifest, name, layout), "slot": slot}
-    if move.clip is not None:
-        out["clip"] = move.clip
+    out: dict[str, Any] = {}
     if move.attacks:
         out["attacks"] = [
             [attack.frame, attack.id, *([attack.end] if attack.end is not None else [])]
@@ -538,14 +593,25 @@ def _own_move(port_manifest: Manifest, name: str, layout: Layout, slot: int) -> 
         out["start"] = move.start
     if move.stop:
         out["stop"] = move.stop
-    if move.aim_out:
-        out["aim_out"] = move.aim_out
+    if move.blend is not None:
+        out["blend"] = move.blend
+    if move.lead is not None:
+        out["lead"] = steering.hex_of([move.lead])
+    if move.hand is not None:
+        out["hand"] = move.hand
+    if (near := move.near) is not None:
+        said = asdict(near).items()
+        out["near"] = {key: value for key, value in said if value}
     if move.host_attacks:
         out["host_attacks"] = True
     out["steer"] = _steer(port_manifest, name, layout)
-    if move.after is not None:
-        out["after"] = move.after
-    return out
+    after = () if move.after is None else follows(port_manifest, move.after)
+    return {
+        "entry": entry(port_manifest, name, layout),
+        "slot": slot,
+        **dict(zip(("after", "after_right"), after, strict=False)),
+        "body": packed(out, shared),
+    }
 
 
 def _rule(rule: Rule) -> dict[str, Any]:
@@ -617,6 +683,19 @@ def lua_value(value: object) -> str:
     raise TypeError(f"no Lua for {value!r}")
 
 
+def packed(value: object, shared: dict[str, int]) -> str:
+    """`value` as the text `mhfu_port.lua` unpacks: a Lua literal without spaces or quotes, a
+    string that is no plain word as `@n`, its place in the module's `shared`, where it is added."""
+    if isinstance(value, Mapping):
+        return "{" + ",".join(f"{key}={packed(item, shared)}" for key, item in value.items()) + "}"
+    if isinstance(value, list | tuple):
+        return "{" + ",".join(packed(item, shared) for item in value) + "}"
+    if isinstance(value, str):
+        plain = value.isalpha() and value not in _KEYWORDS
+        return value if plain else f"@{shared.setdefault(value, len(shared) + 1)}"
+    return lua_value(value)
+
+
 def lua(
     port_manifest: Manifest,
     layout: Layout,
@@ -635,22 +714,31 @@ def lua(
     out = [
         f"-- {module_name(port_manifest)}, GENERATED by mhfu-port from {src}: its moves and rules "
         "as",
-        "-- mhfu_port's P.define reads them; an own move (entry, no main) as mhfu.move_play takes",
-        "-- it, from the same build as the clips module. Do not edit: rebuild.",
+        "-- mhfu_port's P.define reads them; an own move (entry, no main) has the rest of what",
+        "-- mhfu.em_move takes packed in `body`, @n the n-th of `shared`: as tables a big port's",
+        "-- moves do not fit the Lua heap. From the clips module's build. Do not edit: rebuild.",
         "return {",
         "  moves = {",
     ]
     slot_of = slots(port_manifest)
+    shared: dict[str, int] = {}
     for name, move in port_manifest.moves.items():
         if move.picker:
             continue
-        body = (
-            _own_move(port_manifest, name, layout, slot_of[name]) if move.own else pair_move(move)
+        fields = (
+            _own_move(port_manifest, name, layout, slot_of[name], shared)
+            if move.own
+            else pair_move(move)
         )
-        out.append(f"    {lua_key(name)} = {lua_value(body)},")
+        out.append(f"    {lua_key(name)} = {lua_value(fields)},")
     out += ["  },"]
-    if pairs := combos(port_manifest)[:COMBOS]:
-        listed = [[SLOTS + slot, first, then] for slot, (first, then) in enumerate(pairs)]
+    if shared:
+        out.append(f"  shared = {lua_value(list(shared))},")
+    if numbered := combo_ids(port_manifest):
+        listed = [
+            [number, first, *follows(port_manifest, then)]
+            for (first, then), number in numbered.items()
+        ]
         out.append(f"  combos = {lua_value(listed)},")
     out += ["  rules = {"]
     out += [f"    {lua_value(_rule(rule))}," for rule in behaviour.compile(port_manifest)]

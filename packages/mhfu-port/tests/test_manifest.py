@@ -3,9 +3,9 @@
 import typing
 
 import pytest
-from mhfu import addresses, checkout
+from mhfu import addresses, checkout, steering
 from mhfu_port import behaviour, manifest
-from mhfu_port.manifest import ManifestError
+from mhfu_port.manifest import ManifestError, Swing
 from mhfu_port.testing import manifest_head
 
 PORTS = checkout.ports()
@@ -593,8 +593,14 @@ def _steer(**fields: str) -> str:
     return "[moves.o.steer]\n" + "".join(f"{key} = {value}\n" for key, value in fields.items())
 
 
+def _extra(**fields: str) -> str:
+    return _steer(**fields).replace("[moves.o.steer]", "[[moves.o.steer.extra]]")
+
+
+SPEEDS_ARE = "moves.o: speeds are (clip frame, percent above 0) by frame"
 FIXED = {"turn": "'fixed'", "angle": "5", "frames": "4"}
 ANGLE_GOES = "moves.o.steer: angle goes with turn = fixed, or aim across a window"
+SLIDES_ARE = "moves.o.steer: slides are (angle of 1 to 32768 YAW units, x, z) by angle"
 OWN_REFUSED = [
     ("hold_max = 5\n", "moves.o: an own move has no claim or hold_max"),
     (_attacks(5, id=1, frame=1), "moves.o: the move player holds 4 attacks"),
@@ -630,8 +636,23 @@ OWN_REFUSED = [
     ),
     ("code_turn = [-32769]\n", "moves.o: code_turn values are signed 16 bits"),
     ("code_turn = [32768]\n", "moves.o: code_turn values are signed 16 bits"),
-    ("aim_out = 256\n", "moves.o: aim_out is 0 to 255 AI frames"),
-    ("aim_out = -1\n", "moves.o: aim_out is 0 to 255 AI frames"),
+    ("blend = 64\n", "moves.o: blend is -63 to 63 AI frames"),
+    ("blend = -64\n", "moves.o: blend is -63 to 63 AI frames"),
+    ("speeds = [[4, 90], [4, 80]]\n", SPEEDS_ARE),
+    ("speeds = [[0, 0]]\n", SPEEDS_ARE),
+    ("speeds = [[-1, 90]]\n", SPEEDS_ARE),
+    ("hand = '12'\n", "moves.o: hand is 16 hex digits"),
+    ("hand = '333333667799999G'\n", "moves.o: hand is 16 hex digits"),
+    (_steer(settles="17"), "moves.o.steer: settles is 0 to 16"),
+    (_steer(settles="-1"), "moves.o.steer: settles is 0 to 16"),
+    (_steer(slides="[[1, 0, 1]]"), "moves.o.steer: slides go with settles"),
+    (_steer(settles="1", slides="[[0, 0, 1]]"), SLIDES_ARE),
+    (_steer(settles="1", slides="[[32769, 0, 1]]"), SLIDES_ARE),
+    (_steer(settles="1", slides="[[9, 0, 1], [9, 1, 0]]"), SLIDES_ARE),
+    (_steer(turn="'still'", hold="'only'"), "moves.o.steer: hold goes with turn = hunter or away"),
+    (_extra(turn="'still'"), "moves.o.steer.extra[0]: turn is hunter, away, fixed or aim"),
+    (_extra(turn="'hunter'", rate="0"), "moves.o.steer.extra[0]: rate is 1..65535"),
+    (_extra(turn="'aim'"), "moves.o.steer.extra[0]: turn = aim needs a code_turn or a window"),
     (_steer(window="[1, 2]"), "moves.o.steer: window goes with turn = hunter, away, fixed or aim"),
     (
         _steer(turn="'hunter'", window="[3, 3]"),
@@ -652,8 +673,16 @@ OWN_ACCEPTED = [
     _steer(rate="65535"),
     "code_turn = [1]\n" + _steer(turn="'aim'"),
     "code_turn = [-32768, 32767]\n",
-    "aim_out = 0\n",
-    "aim_out = 255\n",
+    "blend = 0\n",
+    "blend = 63\n",
+    "blend = -63\n",
+    "speeds = [[0, 1], [1, 65535]]\n",
+    "hand = '0123456789abcdef'\n",
+    _steer(settles="15"),
+    _steer(settles="1", slides="[[1, 0, 1], [32768, 1.5, 0]]"),
+    _steer(turn="'hunter'", hold="'only'"),
+    _steer(turn="'away'", hold="'stands'"),
+    _extra(turn="'hunter'", window="[1, 2]"),
     _steer(turn="'hunter'", window="[0, 3]"),
     _steer(turn="'away'", window="[0, 3]"),
 ]
@@ -1043,28 +1072,87 @@ def test_a_lifted_copy_is_checked(extra, why):
         manifest.loads(MINIMAL + extra)
 
 
-def test_a_host_pair_move_has_no_travel_or_lunge():
+def test_a_host_pair_move_has_nothing_of_an_own_move():
     pair = "[moves.m]\nmain = 1\nsub = 2\nanim = 4\n"
     for extra in (
         "travel = [[0.0, 0.0], [1.0, 2.0]]\n",
         "lunge = { window = [0, 8], near = 1.0, span = 2.0, base = 3.0, range = 4.0 }\n",
+        "code_turn = [0, 1]\n",
+        "blend = 3\n",
+        "speeds = [[0, 90]]\n",
+        "along = 'target'\n",
+        "hand = '0123456789abcdef'\n",
+        "near = { frames = [40], distance = 1000 }\n",
     ):
-        with pytest.raises(ManifestError, match="travel, lunge"):
+        with pytest.raises(
+            ManifestError, match="speeds, along, hand, lead, near, carrier and host_attacks"
+        ):
             manifest.loads(MINIMAL + pair + extra)
 
 
-AIMED = (
-    "[moves.t]\nanim = 9\naim_out = 6\ncode_turn = [0, 3000, -2]\n[moves.t.steer]\nturn = 'aim'\n"
-)
+AIMED = """[moves.t]
+anim = 9
+code_turn = [0, 3000, -2]
+blend = 3
+speeds = [[0, 90], [59, 80]]
+along = "target"
+hand = "3333366799a99999"
+[moves.t.steer]
+turn = "aim"
+settles = 4
+[[moves.t.steer.extra]]
+turn = "hunter"
+rate = 1092
+window = [12, 24]
+hold = "stands"
+[[moves.t.steer.extra]]
+turn = "away"
+hold = "only"
+"""
 
 
-def test_code_turn_aim_and_aim_out_round_trip():
+def test_what_a_derived_move_says_round_trips():
     port_manifest = manifest.loads(MINIMAL + AIMED)
     move = port_manifest.moves["t"]
-    assert (move.code_turn, move.aim_out, move.steer.turn) == ([0, 3000, -2], 6, "aim")
+    assert (move.code_turn, move.blend, move.along) == ([0, 3000, -2], 3, "target")
+    assert move.speeds == [(0, 90), (59, 80)] and move.hand == "3333366799a99999"
+    first, *extras = move.steer.swings
+    assert first is move.steer and (first.turn, move.steer.settles) == ("aim", 4)
+    assert extras == [
+        Swing("hunter", 1092, window=(12, 24), hold="stands"),
+        Swing("away", hold="only"),
+    ]
     assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
     plain = manifest.loads(MINIMAL + "[moves.t]\nanim = 9\n").moves["t"]
-    assert (plain.code_turn, plain.aim_out) == (None, 0)
+    assert (plain.code_turn, plain.blend, plain.speeds, plain.hand) == (None,) * 4
+    assert plain.steer.swings == [plain.steer] and not plain.steer.settles
+
+
+NEARS = "[moves.t]\nanim = 9\n[moves.t.near]\nframes = [40, 60]\ndistance = 1000\n"
+
+
+def test_a_near_end_round_trips():
+    port_manifest = manifest.loads(MINIMAL + NEARS + "ends = true\nlets_pass = 1\n")
+    near = steering.Near((40, 60), 1000, ends=True, lets_pass=1)
+    assert port_manifest.moves["t"].near == near
+    assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "why"),
+    [
+        ("[40, 60]", "[]", "0 frames, a move holds 1 to 3"),
+        ("[40, 60]", "[10, 20, 30, 40]", "4 frames, a move holds 1 to 3"),
+        ("[40, 60]", "[0, 60]", "are not all in"),
+        ("1000", "0", "distance is 1 to"),
+        ("1000", "1000\nlets_pass = 16", "lets_pass 0 to 15"),
+    ],
+)
+def test_a_near_end_is_checked(old, new, why):
+    problems = manifest.span_problems(manifest.loads(MINIMAL + NEARS).moves["t"], 100)
+    assert not problems
+    with pytest.raises(ManifestError, match=why):
+        manifest.loads(MINIMAL + NEARS.replace(old, new))
 
 
 def test_aim_is_derived_not_picked():
@@ -1081,11 +1169,9 @@ def test_aim_is_derived_not_picked():
         ("code_turn = [0, 3000, -2]\n", "code_turn = []\n", "turn = aim needs a code_turn"),
         ("-2]", "32768]", "code_turn values are signed 16 bits"),
         ("-2]", "-32769]", "code_turn values are signed 16 bits"),
-        ("aim_out = 6", "aim_out = 256", "aim_out is 0 to 255"),
-        ("aim_out = 6", "aim_out = -1", "aim_out is 0 to 255"),
     ],
 )
-def test_a_code_turn_and_aim_out_are_checked(old, new, why):
+def test_a_code_turn_is_checked(old, new, why):
     with pytest.raises(ManifestError, match=why):
         manifest.loads(MINIMAL + AIMED.replace(old, new))
 
@@ -1126,6 +1212,39 @@ def test_a_picker_round_trips_and_is_no_move_of_its_own():
 def test_a_picker_is_checked(old, new, why):
     with pytest.raises(ManifestError, match=why):
         manifest.loads(MINIMAL + PICKED.replace(old, new))
+
+
+THEN = PICKED + 'after = "next"\n[moves.next]\nanim = 7\n'
+
+
+def test_what_follows_a_picker_or_goes_by_the_side():
+    """A picker's `after` follows each variant; an own move may be followed by a picker of the two
+    halves."""
+    port_manifest = manifest.loads(MINIMAL + THEN + '[moves.o]\nanim = 9\nafter = "side"\n' + SIDE)
+    turn, side = port_manifest.moves["turn"], port_manifest.moves["side"]
+    assert turn.after == "next" and turn.sides == side.sides == ("left", "right")
+    assert port_manifest.moves["next"].sides is None
+    assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
+
+
+SIDE = '[moves.side]\npick = [[128, 255, "right"], [0, 127, "left"]]\n'
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        (
+            THEN.replace("127", "99").replace("128", "100")
+            + "[moves.o]\nanim = 9\nafter = 'turn'\n",
+            "'turn' picks among more than left and right",
+        ),
+        (THEN + "[moves.o]\nanim = 9\nafter = 'turn'\n", "'turn' is a picker with an after"),
+        (SIDE + PICKED + "[moves.p]\nmain = 1\nsub = 2\nanim = 4\nafter = 'side'\n", "for an own"),
+    ],
+)
+def test_a_picker_that_follows_is_checked(text, why):
+    with pytest.raises(ManifestError, match=why):
+        manifest.loads(MINIMAL + text)
 
 
 def test_a_picker_does_not_count_among_the_own_moves():

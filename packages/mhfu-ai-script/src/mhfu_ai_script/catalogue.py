@@ -1232,12 +1232,14 @@ def arm_operands(block: Block, arm: Arm, words: Words = NO_WORDS) -> tuple[Field
 
 
 def pair_text(main: int | str, sub: int | str, pairs: Pairs | None = None) -> str:
-    """A move pair as `(3, 27)`, an own move (main `addresses.OWN_MOVE_MAIN`) as `(own 3)`, with its
-    name after it when `pairs` has one."""
+    """A move pair as `(3, 27)`, an own move (main `addresses.OWN_MOVE_MAIN`) as `(own 3)` and two
+    in a row (`addresses.OWN_COMBO_MAIN`) as `(combo 3)`, with its name after it when `pairs` has
+    one."""
     name = (
         pairs.get((main, sub)) if pairs and isinstance(main, int) and isinstance(sub, int) else None
     )
-    text = f"(own {sub})" if main == addresses.OWN_MOVE_MAIN else f"({main}, {sub})"
+    own = {addresses.OWN_MOVE_MAIN: "own", addresses.OWN_COMBO_MAIN: "combo"}
+    text = f"({own[main]} {sub})" if main in own else f"({main}, {sub})"
     return text + (f" {name}" if name else "")
 
 

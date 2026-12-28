@@ -2088,11 +2088,8 @@ class MonsterWorkspace(Workspace):
     def attack_session(self) -> AttackSession | None:
         if self._attacks is None and self.doc is not None and self.scene is not None:
             self._attacks = AttackSession(self.doc, self.scene.rig.joint_count)
-            host = self.host_attacks()
-            if host is not None:
-                self._attacks.capacities = {
-                    host_set.index: host_set.capacity for host_set in host.sets
-                }
+            host = hit_tables.host(self.host_intel())
+            self._attacks.tables = None if host is None else host.attacks
         return self._attacks
 
     # clips

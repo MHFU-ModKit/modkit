@@ -32,11 +32,11 @@ def _one_bit(out: bytes) -> bool:
     ids=["cut", "grow", "flip", "boundary_word", "size_word", "unaligned"],
 )
 def test_reaches(edit: Callable[[bytes], bool]) -> None:
-    # a search, so it must not depend on the seed
+    # a search: far more examples than the rarest edit needs (modkit_testing.gui.ci_settings)
     find(
         byte_mutations(DATA),
         edit,
-        settings=settings(max_examples=2000, derandomize=True, database=None),
+        settings=settings(max_examples=20_000, derandomize=True, database=None),
     )
 
 

@@ -256,7 +256,8 @@ int lb_em_moves_clear(lua_State *L)
 int lb_em_combo(lua_State *L)
 {
     lua_pushboolean(L, mhfu_em_combo((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2),
-                                     (int)luaL_checkinteger(L, 3)));
+                                     (int)luaL_checkinteger(L, 3),
+                                     (int)luaL_optinteger(L, 4, MHFU_EM_NO_MOVE)));
     return 1;
 }
 

@@ -48,6 +48,9 @@
 /* em75's flinch pairs: REACTION_CHECK code 12 by part and posture */
 #define FLINCH_SUBS ((1u << 0) | (1u << 1) | (1u << 5) | (1u << 6) | (1u << 8))
 #define ALL_PARTS 0xFFu
+#define ENRAGED 0x20u       /* ENTITY.FLAGS */
+#define PLAYS 1u            /* CLIP_BLOCK.FLAGS */
+#define LOOPS 2u
 
 static_assert(sizeof(mhfu_move_attack_t) == MHFU_MOVE_ATTACK_SIZE, "MOVE_ATTACK layout");
 static_assert(offsetof(mhfu_move_attack_t, id) == MHFU_MOVE_ATTACK_ID, "MOVE_ATTACK layout");
@@ -61,9 +64,14 @@ static_assert(offsetof(mhfu_move_t, spawner) == MHFU_MOVE_SPAWNER, "MOVE layout"
 static_assert(offsetof(mhfu_move_t, host_attacks) == MHFU_MOVE_HOST_ATTACKS, "MOVE layout");
 static_assert(offsetof(mhfu_move_t, force) == MHFU_MOVE_FORCE, "MOVE layout");
 static_assert(offsetof(mhfu_move_t, hold_script) == MHFU_MOVE_HOLD_SCRIPT, "MOVE layout");
-static_assert(offsetof(mhfu_move_t, aim_out) == MHFU_MOVE_AIM_OUT, "MOVE layout");
+static_assert(offsetof(mhfu_move_t, blend) == MHFU_MOVE_BLEND, "MOVE layout");
 static_assert(offsetof(mhfu_move_t, start) == MHFU_MOVE_START, "MOVE layout");
 static_assert(offsetof(mhfu_move_t, stop) == MHFU_MOVE_STOP, "MOVE layout");
+static_assert(offsetof(mhfu_move_t, lead) == MHFU_MOVE_LEAD, "MOVE layout");
+static_assert(offsetof(mhfu_move_t, leads) == MHFU_MOVE_LEADS, "MOVE layout");
+static_assert(offsetof(mhfu_move_t, near_frames) == MHFU_MOVE_NEAR_FRAMES, "MOVE layout");
+static_assert(offsetof(mhfu_move_t, near) == MHFU_MOVE_NEAR, "MOVE layout");
+static_assert(MHFU_MOVE_MAX_NEAR == MHFU_MOVE_NEAR_FRAMES_COUNT, "MOVE layout");
 static_assert(MHFU_MOVE_ATTACKS_COUNT == MHFU_MOVE_MAX_ATTACKS, "MOVE layout");
 static_assert(sizeof(mhfu_move_state_t) == MHFU_MOVE_STATE_SIZE, "MOVE_STATE layout");
 static_assert(offsetof(mhfu_move_state_t, state) == MHFU_MOVE_STATE_STATE, "MOVE_STATE layout");
@@ -94,6 +102,9 @@ static_assert(sizeof(mhfu_steer_t) == MHFU_STEER_PARAMS_SIZE, "STEER_PARAMS layo
 static_assert(offsetof(mhfu_steer_t, dir) == MHFU_STEER_PARAMS_DIR, "STEER_PARAMS layout");
 static_assert(offsetof(mhfu_steer_t, win_from) == MHFU_STEER_PARAMS_WIN_FROM, "STEER_PARAMS layout");
 static_assert(offsetof(mhfu_steer_t, win_to) == MHFU_STEER_PARAMS_WIN_TO, "STEER_PARAMS layout");
+static_assert(offsetof(mhfu_steer_t, hold) == MHFU_STEER_PARAMS_HOLD, "STEER_PARAMS layout");
+static_assert(sizeof(mhfu_steer_speed_t) == MHFU_STEER_SPEED_SIZE, "STEER_SPEED layout");
+static_assert(offsetof(mhfu_steer_speed_t, percent) == MHFU_STEER_SPEED_PERCENT, "STEER_SPEED layout");
 static_assert(sizeof(mhfu_travel_sample_t) == MHFU_TRAVEL_SAMPLE_SIZE, "TRAVEL_SAMPLE layout");
 static_assert(offsetof(mhfu_travel_sample_t, z) == MHFU_TRAVEL_SAMPLE_Z, "TRAVEL_SAMPLE layout");
 static_assert(sizeof(mhfu_steer_lunge_t) == MHFU_STEER_LUNGE_SIZE, "STEER_LUNGE layout");
@@ -102,6 +113,8 @@ static_assert(offsetof(mhfu_steer_lunge_t, near) == MHFU_STEER_LUNGE_NEAR, "STEE
 static_assert(offsetof(mhfu_steer_lunge_t, span) == MHFU_STEER_LUNGE_SPAN, "STEER_LUNGE layout");
 static_assert(offsetof(mhfu_steer_lunge_t, base) == MHFU_STEER_LUNGE_BASE, "STEER_LUNGE layout");
 static_assert(offsetof(mhfu_steer_lunge_t, range) == MHFU_STEER_LUNGE_RANGE, "STEER_LUNGE layout");
+static_assert(offsetof(mhfu_steer_lunge_t, sight) == MHFU_STEER_LUNGE_SIGHT, "STEER_LUNGE layout");
+static_assert(offsetof(mhfu_steer_lunge_t, at) == MHFU_STEER_LUNGE_AT, "STEER_LUNGE layout");
 static_assert(sizeof(mhfu_steer_spec_t) == MHFU_STEER_SPEC_SIZE, "STEER_SPEC layout");
 static_assert(offsetof(mhfu_steer_spec_t, key_count) == MHFU_STEER_SPEC_KEY_COUNT, "STEER_SPEC layout");
 static_assert(offsetof(mhfu_steer_spec_t, stuck_main) == MHFU_STEER_SPEC_STUCK_MAIN, "STEER_SPEC layout");
@@ -113,6 +126,15 @@ static_assert(offsetof(mhfu_steer_spec_t, samples) == MHFU_STEER_SPEC_SAMPLES, "
 static_assert(offsetof(mhfu_steer_spec_t, turn_count) == MHFU_STEER_SPEC_TURN_COUNT,
               "STEER_SPEC layout");
 static_assert(offsetof(mhfu_steer_spec_t, turns) == MHFU_STEER_SPEC_TURNS, "STEER_SPEC layout");
+static_assert(offsetof(mhfu_steer_spec_t, along) == MHFU_STEER_SPEC_ALONG, "STEER_SPEC layout");
+static_assert(offsetof(mhfu_steer_spec_t, extra_count) == MHFU_STEER_SPEC_EXTRA_COUNT,
+              "STEER_SPEC layout");
+static_assert(offsetof(mhfu_steer_spec_t, speed_count) == MHFU_STEER_SPEC_SPEED_COUNT,
+              "STEER_SPEC layout");
+static_assert(offsetof(mhfu_steer_spec_t, settles) == MHFU_STEER_SPEC_SETTLES, "STEER_SPEC layout");
+static_assert(offsetof(mhfu_steer_spec_t, extras) == MHFU_STEER_SPEC_EXTRAS, "STEER_SPEC layout");
+static_assert(offsetof(mhfu_steer_spec_t, speeds) == MHFU_STEER_SPEC_SPEEDS, "STEER_SPEC layout");
+static_assert(offsetof(mhfu_steer_spec_t, slides) == MHFU_STEER_SPEC_SLIDES, "STEER_SPEC layout");
 static_assert(sizeof(mhfu_steer_state_t) == MHFU_STEER_STATE_SIZE, "STEER_STATE layout");
 static_assert(offsetof(mhfu_steer_state_t, now) == MHFU_STEER_STATE_NOW, "STEER_STATE layout");
 static_assert(offsetof(mhfu_steer_state_t, base) == MHFU_STEER_STATE_BASE, "STEER_STATE layout");
@@ -120,6 +142,9 @@ static_assert(offsetof(mhfu_steer_state_t, yaw0) == MHFU_STEER_STATE_YAW0, "STEE
 static_assert(offsetof(mhfu_steer_state_t, wall) == MHFU_STEER_STATE_WALL, "STEER_STATE layout");
 static_assert(offsetof(mhfu_steer_state_t, cursor) == MHFU_STEER_STATE_CURSOR, "STEER_STATE layout");
 static_assert(offsetof(mhfu_steer_state_t, yaw) == MHFU_STEER_STATE_YAW, "STEER_STATE layout");
+static_assert(offsetof(mhfu_steer_state_t, way) == MHFU_STEER_STATE_WAY, "STEER_STATE layout");
+static_assert(offsetof(mhfu_steer_state_t, sight_x) == MHFU_STEER_STATE_SIGHT_X, "STEER_STATE layout");
+static_assert(offsetof(mhfu_steer_state_t, sight_z) == MHFU_STEER_STATE_SIGHT_Z, "STEER_STATE layout");
 static_assert(offsetof(mhfu_steer_state_t, lunge_x) == MHFU_STEER_STATE_LUNGE_X, "STEER_STATE layout");
 static_assert(offsetof(mhfu_steer_state_t, lunge_z) == MHFU_STEER_STATE_LUNGE_Z, "STEER_STATE layout");
 static_assert(offsetof(mhfu_steer_state_t, keep) == MHFU_STEER_STATE_KEEP, "STEER_STATE layout");
@@ -127,10 +152,11 @@ static_assert(offsetof(mhfu_steer_state_t, blend) == MHFU_STEER_STATE_BLEND, "ST
 static_assert(offsetof(mhfu_steer_state_t, ramp) == MHFU_STEER_STATE_RAMP, "STEER_STATE layout");
 static_assert(offsetof(mhfu_steer_state_t, turn_scale) == MHFU_STEER_STATE_TURN_SCALE,
               "STEER_STATE layout");
-static_assert(offsetof(mhfu_steer_state_t, out_total) == MHFU_STEER_STATE_OUT_TOTAL,
-              "STEER_STATE layout");
-static_assert(offsetof(mhfu_steer_state_t, out_frames) == MHFU_STEER_STATE_OUT_FRAMES,
-              "STEER_STATE layout");
+static_assert(offsetof(mhfu_steer_state_t, stood) == MHFU_STEER_STATE_STOOD, "STEER_STATE layout");
+static_assert(offsetof(mhfu_steer_state_t, rate) == MHFU_STEER_STATE_RATE, "STEER_STATE layout");
+static_assert(offsetof(mhfu_steer_state_t, paced) == MHFU_STEER_STATE_PACED, "STEER_STATE layout");
+static_assert(offsetof(mhfu_steer_state_t, settle.turn) == MHFU_STEER_STATE_SETTLE, "STEER_STATE layout");
+static_assert(offsetof(mhfu_steer_state_t, settle.slide) == MHFU_STEER_STATE_SLIDE, "STEER_STATE layout");
 
 /* --- the engine ------------------------------------------------------------------------- */
 
@@ -139,10 +165,11 @@ static void enter(uint32_t ent, uint32_t main_state, uint32_t sub_state, uint32_
 {
     mhfu_call(MHFU_ENTER_ACTION, ent, main_state, sub_state, mode);
 }
-/* a2 as the hub handlers pass it (the row's blend); a3 the clip's start frame, 0 the row's */
-static void execute(uint32_t ent, uint32_t entry, uint32_t start)
+/* a2 the blend, 0 the row's, as the hub handlers pass it, negative without root motion while it
+ * lasts (ROOT_MOTION); a3 the clip's start frame, 0 the row's */
+static void execute(uint32_t ent, uint32_t entry, int32_t blend, uint32_t start)
 {
-    mhfu_call(MHFU_ACTION_EXECUTOR, ent, entry, 0, start);
+    mhfu_call(MHFU_ACTION_EXECUTOR, ent, entry, (uint32_t)blend, start);
 }
 /* natives pass *COLLISION_WORLD_PTR as the unused first argument */
 static uint32_t spawn(uint32_t spawner, uint32_t ent, uint32_t id)
@@ -156,16 +183,17 @@ static void end_node(uint32_t node, uint32_t vtable)
 #else
 extern "C" void     mhfu_host_enter(uint32_t ent, uint32_t main_state, uint32_t sub_state,
                                      uint32_t mode);
-extern "C" void     mhfu_host_execute(uint32_t ent, uint32_t entry, uint32_t start);
+extern "C" void     mhfu_host_execute(uint32_t ent, uint32_t entry, uint32_t blend,
+                                       uint32_t start);
 extern "C" uint32_t mhfu_host_spawn(uint32_t spawner, uint32_t ent, uint32_t id);
 extern "C" void     mhfu_host_end(uint32_t node, uint32_t vtable);
 static void     enter(uint32_t ent, uint32_t main_state, uint32_t sub_state, uint32_t mode)
 {
     mhfu_host_enter(ent, main_state, sub_state, mode);
 }
-static void     execute(uint32_t ent, uint32_t entry, uint32_t start)
+static void     execute(uint32_t ent, uint32_t entry, uint32_t blend, uint32_t start)
 {
-    mhfu_host_execute(ent, entry, start);
+    mhfu_host_execute(ent, entry, blend, start);
 }
 static uint32_t spawn(uint32_t spawner, uint32_t ent, uint32_t id)
 {
@@ -208,6 +236,31 @@ extern "C" uint32_t mhfu_move_target_pos(uint32_t entity)
     return target + MHFU_ENTITY_POSITION;
 }
 
+extern "C" int16_t mhfu_move_angle(uint32_t entity)
+{
+    const float *position = (const float *)direct(entity + MHFU_ENTITY_POSITION);
+    const mhfu_vec3_t *target = (const mhfu_vec3_t *)direct(mhfu_move_target_pos(entity));
+    if (!position) return 0;
+    const bool playing = g_state && g_state->entity == entity && g_state->state == MHFU_MOVE_PLAYING;
+    const uint16_t yaw = playing ? g_state->steer.base : mhfu_mem_read_u16(entity + MHFU_ENTITY_YAW);
+    return mhfu_steer_angle(position, target, yaw);
+}
+
+/* How far off x and z the monster stands; -1 where that cannot be read */
+static float gap(uint32_t ent, const volatile float *x, const volatile float *z)
+{
+    const float *position = (const float *)direct(ent + MHFU_ENTITY_POSITION);
+    if (!position || !x) return -1;
+    const float delta_x = *x - position[0], delta_z = *z - position[2];
+    return __builtin_sqrtf(delta_x * delta_x + delta_z * delta_z);
+}
+
+static float target_gap(uint32_t ent)
+{
+    const mhfu_vec3_t *target = (const mhfu_vec3_t *)direct(mhfu_move_target_pos(ent));
+    return target ? gap(ent, &target->x, &target->z) : -1;
+}
+
 /* YAW along the clip's turn and the spec's mode, POSITION along its travel; the wall result
  * (mhfu/steer.h). Part 0 holds the root, whose motion the turn's keys go with. This runs before
  * ROOT_MOTION, WALL_COLLIDE and GROUND_QUERY in the same AI frame, so a position written here is
@@ -222,10 +275,30 @@ static int steer(uint32_t ent)
     clip.start = (float)g_state->move.start;
     clip.cursor = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_PHASE);
     clip.loop_start = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_LOOP_START);
-    clip.end = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_END);
+    clip.end = g_state->clip_end[0];
     clip.speed = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_SPEED);
     clip.blend = (int32_t)mhfu_mem_read_u32(block + MHFU_CLIP_BLOCK_BLEND);
+    clip.lead.x = g_state->move.lead.x;
+    clip.lead.z = g_state->move.lead.z;
+    clip.leads = g_state->move.leads;
+    clip.still = g_state->move.blend < 0;
     return mhfu_steer_move(entity_memory, target, &g_state->steer, g_state->frames, &clip);
+}
+
+/* ENTITY.CLIP_RATE as the engine has it this AI frame: MONSTER_STEP puts the rage row's back before
+ * the step while the monster is enraged, and leaves a calm one's alone. */
+static void read_rate(uint32_t ent)
+{
+    const bool enraged = mhfu_mem_read_u32(ent + MHFU_ENTITY_FLAGS) & ENRAGED;
+    g_state->steer.rate = enraged ? mhfu_mem_read_f32(ent + MHFU_ENTITY_CLIP_RATE) : 1.0f;
+}
+
+/* the clip plays at `percent` of the engine's rate; 100 gives that back */
+static void pace(uint32_t ent, uint16_t percent)
+{
+    if (percent == 100 && !g_state->steer.paced) return;
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_CLIP_RATE, g_state->steer.rate * (float)percent / 100.0f);
+    g_state->steer.paced = percent != 100;
 }
 
 static uint32_t step(uint32_t ent);
@@ -274,11 +347,19 @@ static void finish(int why, uint32_t pair)
 {
     end_attacks(g_state->entity);
     mhfu_em_mute_events(0);
+    pace(g_state->entity, 100);
     set_end(why);
     g_state->end_pair = (uint16_t)pair;
     g_state->end_frame = g_state->frames;
     g_state->skipping = 0;
     g_state->state = MHFU_MOVE_DONE;
+}
+
+static void set_settle(const mhfu_steer_settle_t &settle)
+{
+    g_state->steer.settle.turn = settle.turn;
+    g_state->steer.settle.slide.x = settle.slide.x;
+    g_state->steer.settle.slide.z = settle.slide.z;
 }
 
 static void copy_words(volatile void *dst, const volatile void *src, unsigned bytes)
@@ -295,14 +376,17 @@ static int begin(uint32_t ent)
     if (g_state->move.part >= MHFU_ENTITY_CLIP_BLOCKS_COUNT) g_state->move.part = 0;
     if (g_state->move.attack_count > MHFU_MOVE_MAX_ATTACKS)
         g_state->move.attack_count = MHFU_MOVE_MAX_ATTACKS;
-    g_state->entity = ent;
+    if (g_state->entity != ent) {
+        g_state->entity = ent;
+        read_rate(ent);
+    }
     g_state->started++;
     g_state->frames = g_state->skipped = g_state->end_frame = 0;
     set_end(0);
-    g_state->skipping = 0;
+    g_state->skipping = g_state->over = g_state->seen = g_state->let_pass = 0;
     g_state->end_pair = 0;
     g_state->steer.keep = 0;
-    g_state->steer.out_frames = 0;
+    set_settle({0, {0, 0}});
     for (int clip_index = 0; clip_index < MHFU_ENTITY_CLIP_BLOCKS_COUNT; clip_index++) {
         g_state->node[clip_index] = 0;
         g_state->clip_end[clip_index] = g_state->peak[clip_index] = -1.0f;
@@ -362,16 +446,29 @@ static void dispatch(uint32_t ent)
 {
     uint32_t now = pair_of(ent);
     if (now != carrier()) { finish(MHFU_MOVE_END_PAIR, now); return; }
-    execute(ent, g_state->move.entry, g_state->move.start);
+    const int32_t frames = g_state->move.blend;
+    /* a move that leads takes the root motion of the blend over from the engine */
+    execute(ent, g_state->move.entry, g_state->move.leads && frames > 0 ? -frames : frames, g_state->move.start);
+    pace(ent, mhfu_steer_speed(&g_state->steer.next, (float)g_state->move.start));
     for (int clip_index = 0; clip_index < MHFU_ENTITY_CLIP_BLOCKS_COUNT; clip_index++) {
         g_state->node[clip_index] =
             mhfu_mem_read_u32(clip_block(ent, clip_index) + MHFU_CLIP_BLOCK_NODE);
-        g_state->clip_end[clip_index] =
-            mhfu_mem_read_f32(clip_block(ent, clip_index) + MHFU_CLIP_BLOCK_END);
+        const uint32_t block = clip_block(ent, clip_index);
+        const float end = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_END);
+        g_state->clip_end[clip_index] = end;
+        /* the engine would draw the end pose as soon as a step passes END: `play` ends the clip */
+        if (!(mhfu_mem_read_u16(block + MHFU_CLIP_BLOCK_FLAGS) & LOOPS))
+            mhfu_mem_write_f32(block + MHFU_CLIP_BLOCK_END, end + (float)MHFU_MOVE_HOLDS);
     }
     int32_t blend = (int32_t)mhfu_mem_read_u32(clip_block(ent, 0) + MHFU_CLIP_BLOCK_BLEND);
     g_state->steer.blend = (uint16_t)(blend < 0 ? 0 : blend > 0xFFFF ? 0xFFFF : blend);
     g_state->state = MHFU_MOVE_PLAYING;
+    g_state->from[2] = target_gap(ent);
+    if (const float *position = (const float *)direct(ent + MHFU_ENTITY_POSITION)) {
+        g_state->from[0] = position[0];
+        g_state->from[1] = position[2];
+    }
+    steer(ent);
 }
 
 static int crosses(float prev, float cursor, uint16_t frame)
@@ -400,32 +497,65 @@ static void attacks(uint32_t ent, float prev, float cursor)
     }
 }
 
+/* gives the clips their END back; one past it is left as the engine leaves it there, which the
+ * carrier's handler waits for */
+static void end_clips(uint32_t ent)
+{
+    for (int clip_index = 0; clip_index < MHFU_ENTITY_CLIP_BLOCKS_COUNT; clip_index++) {
+        const uint32_t block = clip_block(ent, clip_index);
+        const float end = g_state->clip_end[clip_index];
+        if (mhfu_mem_read_u32(block + MHFU_CLIP_BLOCK_NODE) != g_state->node[clip_index]) continue;
+        mhfu_mem_write_f32(block + MHFU_CLIP_BLOCK_END, end);
+        if (mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_PHASE) <= end) continue;
+        mhfu_mem_write_f32(block + MHFU_CLIP_BLOCK_PHASE, end);
+        mhfu_mem_write_u16(block + MHFU_CLIP_BLOCK_FLAGS, 0);
+    }
+}
+
 /* The step ended and em_vhook names a successor on the same carrier: it takes this AI frame, before
  * the host step, so the carrier's handler never sees the clip end (the hub would dispatch its own
- * clip) and is not entered again. The pair stays; the step's base is kept (steer.h), and the angle
- * to the target it still leaves goes to the successor to spread when the move has AIM_OUT. */
+ * clip) and is not entered again. The pair stays; the step's base is kept (steer.h). */
 static int chain(uint32_t ent)
 {
     mhfu_move_t next_move;
     const mhfu_steer_spec_t *next_spec;
-    if (!mhfu_em_chain(ent, &next_move, &next_spec)) return 0;
-    const uint8_t out = g_state->move.aim_out;
-    int16_t left = 0;
-    void *entity_memory = out ? direct(ent) : 0;
-    if (entity_memory)
-        left = mhfu_steer_aim(entity_memory, (const mhfu_vec3_t *)direct(mhfu_move_target_pos(ent)),
-                              g_state->steer.base);
+    mhfu_steer_settle_t settle;
+    if (!mhfu_em_chain(ent, &next_move, &next_spec, &settle)) return 0;
     end_attacks(ent);
     mhfu_em_mute_events(0);
     copy_words(&g_state->move, &next_move, sizeof(next_move));
     copy_words(&g_state->steer.next, next_spec, sizeof(*next_spec));
     if (begin(ent)) {
         g_state->steer.keep = 1;
-        g_state->steer.out_total = left;
-        g_state->steer.out_frames = out;
+        set_settle(settle);
         dispatch(ent);
     }
     return 1;
+}
+
+/* 1 in the AI frame part's cursor comes from `last` to one of NEAR_FRAMES with the target near;
+ * `furthest` is the furthest it had come before */
+static int nears(uint32_t ent, uint32_t block, float furthest, float last, float cursor)
+{
+    const volatile mhfu_move_t *move = &g_state->move;
+    if (!move->near_frames[0]) return 0;
+    const float away = target_gap(ent);
+    const int past = move->near_how & MHFU_MOVE_NEAR_PAST && g_state->from[2] >= 0
+                  && gap(ent, &g_state->from[0], &g_state->from[1]) > g_state->from[2];
+    if ((away >= 0 && away < move->near * mhfu_mem_read_f32(ent + MHFU_ENTITY_SIZE_SCALE)) || past)
+        g_state->seen = 1;
+    else if (!(move->near_how & MHFU_MOVE_NEAR_ONCE))
+        g_state->seen = 0;
+    if (!g_state->seen) return 0;
+    const float again = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_LOOP_START);
+    for (int index = 0; index < MHFU_MOVE_MAX_NEAR; index++) {
+        const float frame = (float)move->near_frames[index];
+        /* a loop goes on from the frame it starts at without coming to it */
+        if (frame && (cursor < last ? frame > last : last < frame && frame <= cursor)
+            && (frame > again || furthest < frame))
+            return g_state->let_pass++ >= move->near_how >> MHFU_MOVE_NEAR_PASS;
+    }
+    return 0;
 }
 
 /* 1 when the host step skips this frame */
@@ -442,6 +572,7 @@ static uint32_t play(uint32_t ent)
     for (int clip_index = 0; clip_index < MHFU_ENTITY_CLIP_BLOCKS_COUNT; clip_index++) {
         uint32_t block = clip_block(ent, clip_index);
         float cur = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_PHASE);
+        if (cur > g_state->clip_end[clip_index]) cur = g_state->clip_end[clip_index];
         if (mhfu_mem_read_u32(block + MHFU_CLIP_BLOCK_NODE) == g_state->node[clip_index]
             && cur > g_state->peak[clip_index])
             g_state->peak[clip_index] = cur;
@@ -451,9 +582,10 @@ static uint32_t play(uint32_t ent)
         finish(MHFU_MOVE_END_LOST, now);
         return 0;
     }
-    const float cursor = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_PHASE);
+    const float cursor = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_PHASE), last = g_state->steer.cursor;
     attacks(ent, prev, cursor);
     int wall = steer(ent);
+    pace(ent, mhfu_steer_speed(&g_state->steer.now, mhfu_mem_read_f32(clip_block(ent, 0) + MHFU_CLIP_BLOCK_PHASE)));
     if (wall == MHFU_STEER_STUCK) {
         /* as the Tigrex charge ends on such a wall; the AI script waits for the hub after it */
         const volatile mhfu_steer_spec_t *steer_now = &g_state->steer.now;
@@ -462,9 +594,14 @@ static uint32_t play(uint32_t ent)
         finish(MHFU_MOVE_END_STUCK, pair_of(ent));
         return 0;
     }
-    int done = !(mhfu_mem_read_u16(block + MHFU_CLIP_BLOCK_FLAGS) & 1) || wall == MHFU_STEER_WALL;
+    int done = !(mhfu_mem_read_u16(block + MHFU_CLIP_BLOCK_FLAGS) & PLAYS) || wall == MHFU_STEER_WALL
+            || (cursor > g_state->clip_end[part] && cursor >= (float)g_state->move.stop);
     int timed = (g_state->move.length && g_state->frames >= g_state->move.length)
              || (g_state->move.stop && cursor >= (float)g_state->move.stop);
+    if (nears(ent, block, prev, last, cursor)) {
+        timed = 1;
+        g_state->over = g_state->move.near_how & MHFU_MOVE_NEAR_OVER;
+    }
     if (done || timed) {
         if (chain(ent)) return 0;
         if (g_state->move.back_main != MHFU_MOVE_NO_PAIR || timed) {
@@ -474,13 +611,15 @@ static uint32_t play(uint32_t ent)
                   back ? g_state->move.back_mode : 0);
             /* the hub's entry wakes the AI script, which would pick a pair before the next move
              * starts, a frame on */
-            if (g_state->move.hold_script) mhfu_mem_write_u8(ent + MHFU_ENTITY_SCRIPT_WAKE, 0);
+            if (g_state->move.hold_script && !g_state->over) mhfu_mem_write_u8(ent + MHFU_ENTITY_SCRIPT_WAKE, 0);
             finish(wall ? MHFU_MOVE_END_WALL : MHFU_MOVE_END_BACK, pair_of(ent));
             return 0;
         }
         /* the host step runs the carrier's last phase now; AFTER reads what it picked */
+        end_clips(ent);
         end_attacks(ent);
         mhfu_em_mute_events(0);
+        pace(ent, 100);
         set_end(wall ? MHFU_MOVE_END_WALL : MHFU_MOVE_END_CLIP);
         g_state->end_frame = g_state->frames;
         g_state->skipping = 0;
@@ -498,6 +637,7 @@ static uint32_t play(uint32_t ent)
 
 static uint32_t step(uint32_t ent)
 {
+    if (ent == g_state->entity) read_rate(ent);   /* before the move paces it again */
     uint32_t original;
     uint32_t hits = mhfu_em_react_hits(&original);
     if (ent == g_state->react_entity && hits != g_state->react_seen) {

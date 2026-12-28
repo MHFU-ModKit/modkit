@@ -3,6 +3,7 @@
 /* The game for move.cpp and monster_events.cpp on the host: game memory is one array, the engine
  * calls and raised events are recorded, and em_vhook's reaction replacement is modelled. */
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "mhfu/em_vhook.h"
 #include "mhfu/move.h"
@@ -47,7 +48,9 @@ uint8_t  mhfu_mem_read_u8(uint32_t address)  { uint8_t *cell = to_host(address, 
 uint16_t mhfu_mem_read_u16(uint32_t address) { uint16_t value = 0; uint8_t *cell = to_host(address, 2); if (cell) memcpy(&value, cell, 2); return value; }
 uint32_t mhfu_mem_read_u32(uint32_t address) { uint32_t value = 0; uint8_t *cell = to_host(address, 4); if (cell) memcpy(&value, cell, 4); return value; }
 float    mhfu_mem_read_f32(uint32_t address) { float value = 0; uint8_t *cell = to_host(address, 4); if (cell) memcpy(&value, cell, 4); return value; }
+void     mhfu_mem_write_f32(uint32_t address, float value) { uint8_t *cell = to_host(address, 4); if (cell) memcpy(cell, &value, 4); }
 void     mhfu_mem_write_u8(uint32_t address, uint8_t value) { uint8_t *cell = to_host(address, 1); if (cell) *cell = value; }
+void     mhfu_mem_write_u16(uint32_t address, uint16_t value) { uint8_t *cell = to_host(address, 2); if (cell) memcpy(cell, &value, 2); }
 void    *mhfu_host_at(uint32_t address) { return to_host(address, 4); }
 int      mhfu_mem_valid(uint32_t address) { return to_host(address, 4) != 0; }   /* here: mapped */
 void mhfu_log(const char *, ...) {}
@@ -61,13 +64,20 @@ void mhfu_em_step(mhfu_em_step_fn callback) { g_step = callback; }
 static mhfu_move_t g_chain_move;
 static mhfu_steer_spec_t g_chain_spec;
 static int g_chains;
-int mhfu_em_chain(uint32_t, mhfu_move_t *move, const mhfu_steer_spec_t **steer)
+static mhfu_steer_settle_t g_settle;
+int mhfu_em_chain(uint32_t, mhfu_move_t *move, const mhfu_steer_spec_t **steer,
+                  mhfu_steer_settle_t *settle)
 {
     if (g_chains <= 0) return 0;
     g_chains--;
     *move = g_chain_move;
     *steer = &g_chain_spec;
+    *settle = g_settle;
     return 1;
+}
+void host_settle(int units, int slide_x, int slide_z)
+{
+    g_settle = {(int16_t)units, {(int16_t)slide_x, (int16_t)slide_z}};
 }
 void host_chain(const mhfu_move_t *move, const mhfu_steer_spec_t *spec, int times)
 {
@@ -107,19 +117,20 @@ void mhfu_host_enter(uint32_t entity, uint32_t main_state, uint32_t sub_state, u
     if (g_lands && cell) { cell[0] = (uint8_t)main_state; cell[1] = (uint8_t)sub_state; }
 }
 /* the executor: every part's clip at cursor `start`, held for the blend as CLIP_SET does */
-void mhfu_host_execute(uint32_t entity, uint32_t entry, uint32_t start)
+void mhfu_host_execute(uint32_t entity, uint32_t entry, uint32_t blend, uint32_t start)
 {
-    record('X', entity, entry, 0, start);
+    record('X', entity, entry, blend, start);
     for (uint32_t block_index = 0; block_index < MHFU_ENTITY_CLIP_BLOCKS_COUNT; block_index++) {
         uint32_t block = entity + MHFU_ENTITY_CLIP_BLOCKS + block_index * MHFU_CLIP_BLOCK_SIZE;
         uint32_t node = 0x5000u + entry;
         float phase = (float)start;
-        int32_t blend = g_blend ? g_blend + 1 : 0;
+        int32_t held = blend ? abs((int32_t)blend) >> 1 : g_blend;
+        int32_t counter = held ? held + 1 : 0;
         uint16_t playing = 1;
         memcpy(to_host(block + MHFU_CLIP_BLOCK_NODE, 4), &node, 4);
         memcpy(to_host(block + MHFU_CLIP_BLOCK_END, 4), &g_clip_end, 4);
         memcpy(to_host(block + MHFU_CLIP_BLOCK_PHASE, 4), &phase, 4);
-        memcpy(to_host(block + MHFU_CLIP_BLOCK_BLEND, 4), &blend, 4);
+        memcpy(to_host(block + MHFU_CLIP_BLOCK_BLEND, 4), &counter, 4);
         memcpy(to_host(block + MHFU_CLIP_BLOCK_FLAGS, 2), &playing, 2);
     }
 }

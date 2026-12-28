@@ -127,8 +127,8 @@ mhfu.EM_UNLIMITED = -1 -- MHFU_EM_UNLIMITED
 ---@field req_done integer requests entered
 ---@field req_main integer the last request's pair
 ---@field req_sub integer
----@field own_enters integer AI script enters of `mhfu.addr.OWN_MOVE_MAIN`, whether the slot held a move or not
----@field own_last? integer the slot of the last that played, nil for none
+---@field own_enters integer AI script enters of `mhfu.addr.OWN_MOVE_MAIN` and `OWN_COMBO_MAIN`, whether the slot held a move or not
+---@field own_last? integer the slot of the last that played, or `mhfu.addr.EM_COMBO_ID` + its combo; nil for none
 ---@field ring mhfu.EmEnter[] the last 8 enter-actions, oldest first
 ---@field rule_fired integer[] fires per rule slot
 ---@field rule_left integer[] budget left per rule slot
@@ -176,8 +176,10 @@ function mhfu.move_block() end
 ---@field entry integer executor entry: the clip
 ---@field length? integer AI frames from the clip's dispatch (the blend's among them), default 0 = until the clip ends or `stop`
 ---@field start? integer clip frame the clip starts at, default 0 = its first; an attack before it never spawns
----@field stop? integer clip frame the move ends at, when `part`'s cursor reaches it, whatever the blend and the cursor's rate; default 0 = none
----@field aim_out? integer AI frames, 0..255, default 0 = none: when this move hands over in place (`after` on its carrier), the angle still to turn to the target at the switch is spread linearly into the entity's own yaw over the successor's first `aim_out` AI frames, on top of its own steering
+---@field stop? integer clip frame the move ends at, when `part`'s cursor reaches it, whatever the blend and the cursor's rate; up to mhfu.addr.MOVE_HOLDS past the end of a clip that does not loop it holds the last pose until then; default 0 = none
+---@field blend? integer AI frames, -63..63, the clip stands at `start` while it blends in from the pose before, negative where the monster does not move by its clips then; 0 is a cut; default the entry's own, or what the dispatch before it left
+---@field lead? string with a `blend`: what the monster moves by while the clip blends in, in place of the engine's root motion: a sample as in `steer.travel`, the way the clip goes in the mhfu.addr.STEER_KEY_STEP clip frames before `start`; each AI frame takes it at the clip's speed by the weight the clip has in the pose, or with a `blend` below 0 the last one takes it whole
+---@field near? mhfu.MoveNear the move ends already at a clip frame with the target near
 ---@field carrier? integer[] { main, sub } the native pair the move rides, default { 0, 2 }
 ---@field back? integer[] { main, sub, mode } entered at the end, default none
 ---@field skip? boolean the host AI step skips while the clip plays, except on a hit
@@ -191,26 +193,51 @@ function mhfu.move_block() end
 ---@class mhfu.MoveSteer
 ---@field curve? string YAW while the clip plays: the entry's string in `<port>_turns.lua`
 ---@field turn? "still"|"hunter"|"away"|"fixed"|"aim" also: toward or away from the target (ENTITY.TARGET, the player without one) at `rate`, or `total` over `frames`; "aim" turns the angle to the target on the first playing frame: evenly across `window`, at most `total`, or without a window along `code_turn` scaled to it (it needs one of the two)
+---@field hold? "turns"|"stands"|"only" for "hunter" and "away" while the clip stands at `start` blending in: the window decides (default), no turn, or turn only then
 ---@field rate? integer YAW units an AI frame toward or away at clip speed 1, times the clip's speed / 2 in play; default 64 (the Tigrex charge's)
 ---@field window? integer[] { from, to }: clip frames, 0 <= from < to, in which "hunter" and "away" turn (the donor turns inside a window), or across which "fixed" and "aim" spread their turn by the clip cursor; default the whole move
 ---@field total? number degrees for "fixed", positive the way YAW grows; for "aim" with a window the most it turns, default 180: over 180 it always turns to the side of the sign (360: 10 degrees to the other side are 350)
 ---@field frames? integer AI frames "fixed" spreads `total` over, without a `window`
+---@field extras? mhfu.MoveTurn[] up to mhfu.addr.STEER_EXTRAS more turns, each on its own window, after this one in the same AI frame
+---@field speeds? integer[][] up to mhfu.addr.STEER_SPEEDS { frame, percent }, by frame: from that clip frame on the clip plays at `percent` of the speed the engine gives it
+---@field along? "start"|"facing"|"target"|"target_z"|"faced" the frame `travel` is in: the monster's own as the clip starts (default), its own as it turns ("faced": as it stood before the AI frame's turns, which come after the travel), or with z along the bearing to the target then; "target_z" keeps only the world z of that and of the lunge
+---@field settles? integer while the clip stands at `start` blending in, the monster turns out the angle the move before it left, by that move's `hand`, if its n is at least this; `travel` and `code_turn` begin after it, also with 16, which no n reaches
+---@field slides? integer[][] with `settles`, up to mhfu.addr.STEER_SLIDES { from, x, z }, by `from`: in each AI frame it stands so, the monster moves x and z (in 1/mhfu.addr.STEER_TRAVEL_SCALE world units at clip speed 1, times its size) along the world's axes, by the last whose `from` (YAW units) the angle left reaches, whatever n
 ---@field walls? boolean a wall ahead ends the move; a class-2 one enters `stuck`
 ---@field dir? number degrees of the travel against YAW, which sectors count as ahead; default 0
 ---@field stuck? integer[] { main, sub, mode } entered on a class-2 wall, default { 0, 6, 1 }
----@field travel? string the move's own travel by code, as the port's moves module writes it: 8 hex digits a sample, x then z as 16 bits each in 1/mhfu.addr.STEER_TRAVEL_SCALE world units, cumulative, every mhfu.addr.STEER_KEY_STEP clip frames from the move's `start`, at most mhfu.addr.STEER_SAMPLES; each AI frame moves the monster by the curve's change since the cursor's last frame, in its frame at the first playing frame (x its left, z forward), scaled by its size, held past the last sample
----@field code_turn? string the move's code turn, the donor's entity-yaw curve: 4 hex digits a value, a signed 16 bits of YAW units turned since the move's `start`, cumulative, every mhfu.addr.STEER_KEY_STEP clip frames, at most mhfu.addr.STEER_TURNS; each AI frame the entity's own yaw moves by the curve's change since the cursor's last frame (times the scale: 1, or for "aim" without a window the angle to the target over the curve's total), held past the last value; the clip's facing (`curve`) rides on top
+---@field travel? string the move's own travel by code, as the port's moves module writes it: 8 hex digits a sample, x then z as 16 bits each in 1/mhfu.addr.STEER_TRAVEL_SCALE world units, cumulative, every mhfu.addr.STEER_KEY_STEP on the move's clock (the clip frames since its `start`, and STEER_KEY_STEP for each AI frame the clip stood there blending in), at most mhfu.addr.STEER_SAMPLES; each AI frame moves the monster by the curve's change, the one that starts the clip by the first sample, in its frame then (x its left, z forward), scaled by its size, held past the last sample
+---@field code_turn? string the move's code turn, the donor's entity-yaw curve: 4 hex digits a value, a signed 16 bits of YAW units turned since the move's `start`, cumulative, every mhfu.addr.STEER_KEY_STEP on the move's clock, at most mhfu.addr.STEER_TURNS; each AI frame the entity's own yaw moves by the curve's change, in the one that starts the clip by the first value (times the scale: 1, or for "aim" without a window the angle to the target over the curve's last value), held past the last value; the clip's facing (`curve`) rides on top
 ---@field lunge? mhfu.MoveLunge travel toward the target, by the target's distance when the move begins
 
----A move's lunge (mhfu.MoveSteer.lunge): over the clip frames `window` (lo, hi] the monster moves 0 units while the target's XZ distance `d` is under `near`, else `base + range * min((d - near) / span, 1)` along the bearing to the target at the first playing frame, in world axes, spread by the clip cursor; `near`, `span`, `base` and `range` are times the monster's size.
+---One more turn of a move (mhfu.MoveSteer.extras); the fields are mhfu.MoveSteer's.
+---@class mhfu.MoveTurn
+---@field turn "hunter"|"away"|"fixed"|"aim"
+---@field rate? integer
+---@field window? integer[]
+---@field hold? "turns"|"stands"|"only"
+---@field total? number
+---@field frames? integer
+
+---A move's lunge (mhfu.MoveSteer.lunge): over the clip frames `window` (lo, hi] the monster moves 0 units while the target's XZ distance `d` is under `near`, else `base + range * min((d - near) / span, 1)` along the bearing to the target as the clip starts, in world axes, spread by the clip cursor; `near`, `span`, `base` and `range` are times the monster's size.
 ---@class mhfu.MoveLunge
 ---@field window integer[] { lo, hi }: clip frames, 0 <= lo < hi
 ---@field near? number default 0
 ---@field span? number default 0, which counts as the whole range
 ---@field base? number default 0, negative away from the target
 ---@field range? number default 0
+---@field sight? "start"|"kept"|"now" the bearing to the target it goes along: as the clip starts (the default) or at `at`, as the clip before started, or anew each AI frame
+---@field at? integer clip frame `d` and the bearing are taken at instead, as the cursor comes to it
 
 ---What `mhfu.move_status()` returns.
+---@class mhfu.MoveNear
+---@field frames integer[] 1 to 3 clip frames: the move ends as `part`'s cursor comes to one of them, in a loop each time round, if the target is near
+---@field distance integer nearer than this, times the monster's size, is near
+---@field ends? boolean that ends the move's pair: its `after` does not play
+---@field once? boolean it is enough that the target was near once while the move played
+---@field past? boolean or that the monster has gone further than the target was as the clip started
+---@field lets_pass? integer how many of `frames` it goes on past once the target is near, default 0
+
 ---@class mhfu.MoveStatus
 ---@field started integer moves started since boot
 ---@field pending integer 1 while a move waits for its AI step
@@ -248,7 +275,7 @@ function mhfu.move_block() end
 
 ---Own move slot 0..mhfu.addr.EM_MOVES.MOVES_COUNT-1 plays `spec`; `spec.after` is the slot played when it ends on its clip, its
 ---length, its stop or a wall. False for a bad slot or no room left for its turn keys, travel
----samples or lunge.
+---samples, extra turns or lunge.
 ---
 ---```lua
 ----- slot 0 plays the spin clip, then slot 1 in place
@@ -264,23 +291,24 @@ function mhfu.em_move(slot, spec) end
 ---@return true
 function mhfu.em_moves_clear() end
 
----Combo `id` (mhfu.addr.OWN_MOVES..255): an AI script's `enter 16 id 0` plays own move slot `first`
----on em75's hub, then slot `next_slot` in place when `first` ends (as an `after` on the same carrier
----does), in place of `first`'s own `after`. Only that play follows: any other play of `first`, a
----reaction, a stop or a replacement drops the second. False for an id outside OWN_MOVES..255, an
----empty slot, or a `first` that does not ride the hub; register after the moves, which
+---Combo `combo` (0..mhfu.addr.EM_COMBOS-1): an AI script's `enter 17 combo 0` plays own move slot
+---`first` on em75's hub, then slot `next_slot` in place when `first` ends (as an `after` on the same
+---carrier does), or `next_right`, if given, when the target is to the monster's right by then. Only
+---that play follows: any other play of `first`, a reaction, a stop or a replacement drops the
+---second. False for a number outside 0..EM_COMBOS-1, an empty slot, or a `first` that does not ride the hub; register after the moves, which
 ---`mhfu.em_moves_clear` empties along with the combos.
 ---
 ---```lua
----mhfu.em_combo(mhfu.addr.OWN_MOVES, 0, 1) -- `enter 16 OWN_MOVES` in the script
+---mhfu.em_combo(0, 0, 1) -- `enter 17 0` in the script
 ---```
----@param id integer
+---@param combo integer
 ---@param first integer
 ---@param next_slot integer
+---@param next_right? integer
 ---@return boolean
-function mhfu.em_combo(id, first, next_slot) end
+function mhfu.em_combo(combo, first, next_slot, next_right) end
 
----Plays own move `slot` (or combo `id`, OWN_MOVES..255) on ent at its next AI step; false while
+---Plays own move `slot` (or combo k: `mhfu.addr.EM_COMBO_ID + k`) on ent at its next AI step; false while
 ---nothing is wrapped or the slot is empty or the combo none. `force` starts it while the monster's
 ---notice runs, as `mhfu.move_play`'s.
 ---
@@ -304,6 +332,8 @@ function mhfu.em_moves_status() end
 ---An own move for `mhfu.em_move`: a `mhfu.Move` and the slot after it.
 ---@class mhfu.OwnMove: mhfu.Move
 ---@field after? integer own move slot played when this one ends on its clip, its length, its stop or a wall
+---@field after_right? integer the slot played instead when the target is to the monster's right then
+---@field hand? string how long the move after it blends in, by the size of the angle to the target when this one ends: 16 hex digits, one for each 1/32 of a turn. n is (n + 1) / clip speed - 1/2 AI frames, and a move that `settles` turns 1/n of the angle in each; default that move's own `blend`
 
 ---What `mhfu.em_moves_status()` returns.
 ---@class mhfu.OwnMovesStatus

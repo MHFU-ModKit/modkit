@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import rabbitizer
 from rabbitizer import InstrId, Instruction
@@ -55,6 +55,8 @@ __all__ = [
     "Main",
     "Moveset",
     "Pair",
+    "Place",
+    "Pointed",
     "Site",
     "Walker",
     "known",
@@ -240,10 +242,11 @@ class Tag:
     """A value the walker knows by origin, not by number."""
 
     kind: str
-    """entity, vtable, method (a vtable slot), cell (a load from the entity), result, global (a
-    pointer the walker was told of)."""
+    """entity, place (an address inside the entity), vtable, method (a vtable slot), cell (a load
+    from the entity), result, global (a pointer the walker was told of)."""
     source: int | None = None
-    """The slot, the cell's offset, the callee a result came from, or the global's address."""
+    """The slot, the place's or cell's offset, the callee a result came from, or the global's
+    address."""
     frame: float | None = None
     """For a clip predicate's result, the frame it tested."""
     size: int = 0
@@ -254,9 +257,16 @@ class Tag:
 
 Value = int | Tag
 ENTITY = Tag("entity")
+
+
+class Place(int):
+    """An address inside the entity, as its offset: how `Decide` is told of one."""
+
+
 Pointers = Mapping[int, Mapping[int, int]]
 """Global pointers by the address they sit at: the words a load off the pointer reads, by offset."""
 VTABLE = Tag("vtable")
+_UNKNOWN = Tag("unknown")
 Cell = tuple[int, int]
 """An entity cell: (offset, width in bytes)."""
 Known = int | frozenset[int]
@@ -308,6 +318,10 @@ _KEYS: dict[Register, int] = {
 _ZERO, _A0, _V0, _FV0, _FA0 = (
     _KEYS[register] for register in (Gpr.zero, Gpr.a0, Gpr.v0, Fpr.fv0, Fpr.fa0)
 )
+_HI, _LO = len(_KEYS), len(_KEYS) + 1
+"""The keys of the two registers a product or a quotient goes to."""
+_VECTOR = _LO + 1
+"""The key of the vector unit's register 0; the others' follow."""
 _CLOBBERS = frozenset(_KEYS[register] for register in CALL_CLOBBERS)
 Decide = Callable[[int, int | None, tuple[int | None, ...]], int | float | None]
 """What a caller of `Walker.run` decides: see there."""
@@ -315,11 +329,24 @@ _Load = Callable[[int], int | None]
 """The word of the entity's float cell at an offset; None where it is not known."""
 _Keep = Callable[[int, float | None], None]
 """Writes that cell; None: not known now."""
+_Hold = Callable[[Cell, int | None], None]
+"""Takes an integer store to the entity; None: a value that is not known."""
 _Env = dict[int, Value]
 """What a path's registers hold, by their `_KEYS`; what a switch's operand loaded, by the address
 of the jump."""
-_PASSED = tuple(_KEYS[register] for register in (Gpr.a0, Gpr.a1, Gpr.a2, Gpr.a3, Fpr.fa0))
+_SP = _KEYS[Gpr.sp]
+_PASSED = tuple(_KEYS[register] for register in (Gpr.a0, Gpr.a1, Gpr.a2, Gpr.a3, Fpr.fa0, Gpr.sp))
+_STACK = 0x7FFF0000
+"""Where the stack of a run with `persist` starts: its cells are facts at their addresses, far from
+an entity's offsets."""
 """What a descended-into callee is seeded with."""
+
+
+class Pointed(NamedTuple):
+    """An argument of a call in memory: the word `offset` bytes from where `register` points."""
+
+    register: Register
+    offset: int
 
 
 @dataclass(frozen=True)
@@ -389,6 +416,8 @@ _FCC: dict[rabbitizer.Enum, bool] = {
     InstrId.cpu_bc1fl: False,
 }
 """Branches on the last float compare: True when they branch on it holding."""
+SIGN = 0x80000000
+"""The sign bit of a float's word."""
 _FLOAT: dict[rabbitizer.Enum, Callable[[float, float], float]] = {
     InstrId.cpu_add_s: lambda x, y: x + y,
     InstrId.cpu_sub_s: lambda x, y: x - y,
@@ -410,15 +439,15 @@ class Walker:
     It descends into calls to `follow` (default: any overlay function; a function's start
     stands for all of it) up to `depth` nested calls, a tail call not counting as one. It
     records every call to a `watch` target or a `methods` vtable slot, tail calls included,
-    with the values of `args` there, and the value of a `probes` instruction's register as it
-    runs (a Site of kind "probe"). It reads constant-pool floats and does single-precision
-    arithmetic on them; a call to a `returns` target leaves that float in $f0. A float register
-    is held as its bits, so `args` can name one (`Fpr.fa0`). With `cells` (see `run`) it also
-    reads and writes the entity's float cells and decides a branch on a float compare of two
-    values it knows. With `pointers` a load of a word at a listed address is that pointer, and a
-    word loaded off it is the one listed (an unlisted one is unknown). A pc runs at most once per
-    path; `max_paths` path ends and `max_steps` per path bound a walk, and `truncated` names the
-    functions that hit one.
+    with the values of `args` there (registers, or the words they point to, `Pointed`), and the
+    value of a `probes` instruction's register as it runs (a Site of kind "probe"). It reads
+    constant-pool floats and does single-precision arithmetic on them; a call to a `returns` target
+    leaves that float in $f0. A float register is held as its bits, so `args` can name one
+    (`Fpr.fa0`). With `cells` (see `run`) it also reads and writes the entity's float cells and
+    decides a branch on a float compare of two values it knows. With `pointers` a load of a word at
+    a listed address is that pointer, and a word loaded off it is the one listed (an unlisted one is
+    unknown). A pc runs at most once per path; `max_paths` path ends and `max_steps` per path bound
+    a walk, and `truncated` names the functions that hit one.
     """
 
     def __init__(
@@ -432,7 +461,7 @@ class Walker:
         facts: Facts | None = None,
         pointers: Pointers | None = None,
         names: Mapping[int, str] | None = None,
-        args: tuple[Register, ...] = (Gpr.a1, Gpr.a2, Gpr.a3),
+        args: tuple[Register | Pointed, ...] = (Gpr.a1, Gpr.a2, Gpr.a3),
         probes: Mapping[int, Register] | None = None,
         returns: Mapping[int, float] | None = None,
         asks: Collection[int] | None = None,
@@ -445,7 +474,10 @@ class Walker:
         self.follow = follow
         self.depth, self.facts, self.names = depth, dict(facts or {}), dict(names or {})
         self.pointers = {address: dict(words) for address, words in (pointers or {}).items()}
-        self.args = tuple(_KEYS[register] for register in args)
+        self.args = tuple(
+            (_KEYS[arg.register], arg.offset) if isinstance(arg, Pointed) else (_KEYS[arg], None)
+            for arg in args
+        )
         self.probes = {address: _KEYS[register] for address, register in (probes or {}).items()}
         self.returns = {target: word_of(value) for target, value in (returns or {}).items()}
         self.asks = asks
@@ -459,7 +491,9 @@ class Walker:
         self._load: _Load | None = None
         """None, as `_keep`: a walk without `cells`."""
         self._keep: _Keep | None = None
-        self._persist = False
+        self._hold: _Hold | None = None
+        self._back: _Path | None = None
+        """Where the function walked last returned, when it does on one path."""
         self._operands = {
             switch.operand.vram: switch.jump_address
             for switch in code.switches.values()
@@ -478,12 +512,13 @@ class Walker:
         facts: Facts | None = None,
         decide: Decide | None = None,
         cells: MutableMapping[int, float] | None = None,
-        persist: bool = False,
+        persist: MutableMapping[Cell, int] | None = None,
     ) -> list[Site]:
         """Every watched call some path from `function_start` reaches, once per distinct Site.
 
         `decide(pc, target, args)` answers for the caller: the $v0 a call at `pc` to `target`
-        leaves (`args`: the walker's argument registers there; a float answers $f0 instead) or
+        leaves (`args`: the walker's argument registers there, a `Place` for an address in the
+        entity; a float answers $f0 instead) or
         the outcome of a branch at `pc` the walk cannot decide (1 taken, 0 not; no target, `args`
         empty). None leaves it to the walk, which forks. With `asks`, `decide` is not asked of a
         call to a known target that is not one of them. A run with `decide` is held until
@@ -497,33 +532,36 @@ class Walker:
         compare of two known values decide itself, and `decide` hear of a tail call, its answer
         unused.
 
-        With `persist`, every store of a byte, half or word to the entity is also a Site of kind
-        "store", `args` (offset, width, value): what a caller that carries cells from one run to
-        the next (as `facts`) reads off it; the value is None where it is not known."""
-        env: _Env = {_KEYS[register]: value for register, value in (seed or {}).items()}
+        `persist` takes every store of a byte, half or word to the entity, in the order the walk
+        meets them, `decide` called between: a value by its cell, the cells a store covers in part
+        or with an unknown value dropped. Given back as `facts`, it carries them to the next run."""
+        env: _Env = {} if persist is None else {_SP: _STACK}
+        env.update({_KEYS[register]: value for register, value in (seed or {}).items()})
         given = {**self.facts, **(facts or {})}
 
-        def walk(
-            answer: Decide | None, load: _Load | None = None, keep: _Keep | None = None
-        ) -> tuple[Site, ...]:
-            before = self._decide, self._load, self._keep, self._persist
-            self._decide, self._load, self._keep, self._persist = answer, load, keep, persist
+        def walk(answer: Decide | None, *outside: Any) -> tuple[Site, ...]:
+            before = self._decide, self._load, self._keep, self._hold
+            rest = iter(outside)
+            self._decide = answer
+            self._load, self._keep = (None, None) if cells is None else (next(rest), next(rest))
+            self._hold = None if persist is None else next(rest)
             try:
                 return self._run(function_start, env, dict(given), 0, ())
             finally:
-                self._decide, self._load, self._keep, self._persist = before
+                self._decide, self._load, self._keep, self._hold = before
 
         access = () if cells is None else _access(cells)
+        held = () if persist is None else (_holding(persist),)
         if decide is None:
-            return list(walk(None, *access))
+            return list(walk(None, *access, *held))
         key = (
             function_start,
             frozenset(env.items()),
             frozenset(given.items()),
-            persist,
             not access,
+            not held,
         )
-        return list(self._replay.run(key, walk, decide, *access))
+        return list(self._replay.run(key, walk, decide, *access, *held))
 
     def forget(self) -> None:
         """Drop the runs with `decide` it holds."""
@@ -538,7 +576,7 @@ class Walker:
         via: tuple[int, ...],
     ) -> tuple[Site, ...]:
         start = _Path(function_start, {_ZERO: 0, _A0: ENTITY, **seed}, facts)
-        if self._decide is not None or self._load is not None or self._persist:
+        if self._decide is not None or self._load is not None or self._hold is not None:
             return self._walk(start, depth, via)
         key = (function_start, frozenset(seed.items()), frozenset(facts.items()), depth, via)
         if key not in self._memo:
@@ -553,6 +591,8 @@ class Walker:
         """By pc, the states of paths there while others waited: only those can meet them, since a
         path forked off later holds the pc in `visited`."""
         work, ends = [start], 0
+        self._back = None
+        back: list[_Path | None] = []
         while work:
             if ends >= self.max_paths:
                 self.truncated.add(function_start)
@@ -593,6 +633,8 @@ class Walker:
                     self._branch(ins, slot, walk_path, work)
                     continue
                 if ins.isReturn():
+                    self._exec(slot, walk_path)
+                    back.append(walk_path)
                     ends += 1
                     break
                 switch = code.switch(walk_path.pc)
@@ -615,6 +657,7 @@ class Walker:
                 for site in self._call(target, walk_path, depth, via, ins.doesLink()):
                     out.setdefault(site)
                 if not ins.doesLink():
+                    back.append(self._back)
                     if self._load is not None:  # a tail call is a call: `decide` hears of it
                         self._tell(target, walk_path)
                     ends += 1
@@ -622,6 +665,7 @@ class Walker:
                 self._after_call(target, walk_path)
                 walk_path.pc += 8
         self._found.pop()
+        self._back = back[0] if len(back) == ends == 1 else None
         return tuple(out)
 
     def _branch(self, ins: Instruction, slot: int, walk_path: _Path, work: list[_Path]) -> None:
@@ -692,17 +736,14 @@ class Walker:
         self, target: Value | None, walk_path: _Path, depth: int, via: tuple[int, ...], link: bool
     ) -> Sequence[Site]:
         """The watched calls a call reaches; a tail call continues at the same depth."""
-        kind = None
+        self._back, kind = None, None
         if isinstance(target, int):
             kind = self.watch.get(target)
         elif isinstance(target, Tag) and target.kind == "method" and target.source is not None:
             kind = self.methods.get(target.source)
         site = walk_path.pc
         if kind is not None:
-            args = tuple(
-                value if isinstance(value := walk_path.env.get(register), int) else None
-                for register in self.args
-            )
+            args = self._arguments(walk_path)
             return [
                 Site(site, kind, args, walk_path.guards, via, frozenset(walk_path.facts.items()))
             ]
@@ -738,21 +779,37 @@ class Walker:
             known_target is not None and self.asks is not None and known_target not in self.asks
         ):
             return None
-        args = tuple(
-            value if isinstance(value := walk_path.env.get(register), int) else None
-            for register in self.args
-        )
-        return self._decide(walk_path.pc, known_target, args)
+        args = list(self._arguments(walk_path))
+        for index, (register, offset) in enumerate(self.args):
+            place = _inside(walk_path.env.get(register))
+            if offset is None and place is not None:
+                args[index] = Place(place)
+        return self._decide(walk_path.pc, known_target, tuple(args))
+
+    def _arguments(self, walk_path: _Path) -> tuple[int | None, ...]:
+        """What `args` hold at the call `walk_path` is at, where known."""
+        found: list[int | None] = []
+        for register, offset in self.args:
+            value = walk_path.env.get(register)
+            if offset is not None and isinstance(value, int):
+                value = _held(walk_path.facts, value + offset, 4)
+            found.append(value if isinstance(value, int) else None)
+        return tuple(found)
 
     def _after_call(self, target: Value | None, walk_path: _Path) -> None:
         frame = None
         if target in _FRAMED:
             bits = walk_path.env.get(_FA0)
             frame = round(float_of(bits), 2) if isinstance(bits, int) else None
-        said = self._tell(target, walk_path)
+        said, back = self._tell(target, walk_path), self._back if self._decide else None
         for register in [held for held in walk_path.env if held in _CLOBBERS]:
             del walk_path.env[register]
-        result = said if isinstance(said, int) else None
+        if back is not None:
+            walk_path.facts = back.facts
+            for register in (_V0, _FV0):
+                if isinstance(value := back.env.get(register), int):
+                    walk_path.env[register] = value
+        result = said if isinstance(said, int) else walk_path.env.get(_V0)
         walk_path.env[_V0] = (
             result
             if result is not None
@@ -837,10 +894,14 @@ class Walker:
     def _decode(self, address: int) -> _Step:
         ins = self.code.instruction_at(address)
         act: Callable[[_Path], None] | None = None
-        if ins.doesStore():
+        if ins.doesStore() and ins.uniqueId not in _VECTORS:
             act = self._storing(ins)
         elif ins.uniqueId in _COMPARE:
             act = self._comparing(ins)
+        elif ins.uniqueId in _WIDE:
+            act = _multiplying(ins)
+        elif ins.uniqueId in _VECTORS:
+            act = _vector(ins)
         elif not ins.isNop():
             act = self._computing(ins)
         if address in self.probes and not ins.isNop():
@@ -864,37 +925,37 @@ class Walker:
         return probe
 
     def _storing(self, ins: Instruction) -> Callable[[_Path], None] | None:
-        address, base, offset = ins.vram, _KEYS[ins.rs], ins.getProcessedImmediate()
+        base, offset = _KEYS[ins.rs], ins.getProcessedImmediate()
         if ins.uniqueId == InstrId.cpu_swc1:
             source = _KEYS[ins.ft]
 
             def store_float(walk_path: _Path) -> None:
-                if self._keep is not None and walk_path.env.get(base) == ENTITY:
-                    bits = walk_path.env.get(source)
-                    self._keep(offset, float_of(bits) if isinstance(bits, int) else None)
+                bits, start = walk_path.env.get(source), walk_path.env.get(base)
+                place = _inside(start)
+                if self._keep is not None and place is not None:
+                    self._keep(place + offset, float_of(bits) if isinstance(bits, int) else None)
+                elif isinstance(start, int) and self._hold is not None:
+                    _put(walk_path.facts, start + offset, 4, bits)
 
             return store_float
         if ins.uniqueId not in _WIDTH:
             return None
         source, width = _KEYS[ins.rt], _WIDTH[ins.uniqueId]
-        end, mask = offset + width, (1 << 8 * width) - 1
 
         def store(walk_path: _Path) -> None:
-            if walk_path.env.get(base) != ENTITY:
+            value, start = walk_path.env.get(source), walk_path.env.get(base)
+            place = _inside(start)
+            if place is None:
+                if isinstance(start, int) and self._hold is not None:
+                    _put(walk_path.facts, start + offset, width, value)
                 return
-            facts = walk_path.facts
-            for cell in [fact for fact in facts if fact[0] < end and offset < fact[0] + fact[1]]:
-                del facts[cell]
-            value = walk_path.env.get(source)
-            got = value & mask if isinstance(value, int) else None
-            if got is not None:
-                facts[offset, width] = got
-            if self._persist:
-                out, via = self._found[-1]
-                out.setdefault(Site(address, "store", (offset, width, got), walk_path.guards, via))
-            if width == 4 and self._load is not None and self._load(offset) is not None:
+            at = place + offset
+            got = _put(walk_path.facts, at, width, value)
+            if self._hold is not None:
+                self._hold((at, width), got)
+            if width == 4 and self._load is not None and self._load(at) is not None:
                 assert self._keep is not None
-                self._keep(offset, float_of(value) if isinstance(value, int) else None)
+                self._keep(at, float_of(value) if isinstance(value, int) else None)
 
         return store
 
@@ -936,34 +997,43 @@ class Walker:
         extends = unique_id in (InstrId.cpu_lb, InstrId.cpu_lh)
         cell, method = Tag("cell", offset, size=width), Tag("method", offset)
 
-        def of_entity(walk_path: _Path) -> Value:
-            if is_word and offset == 0:
+        def of_entity(walk_path: _Path, at: int) -> Value:
+            if is_word and at == 0:
                 return VTABLE
-            if is_float:
-                if self._load is not None and (held := self._load(offset)) is not None:
+            if is_float or is_word:
+                if self._load is not None and (held := self._load(at)) is not None:
                     return held
-                if isinstance(word := walk_path.facts.get((offset, 4)), int):
+                if isinstance(word := walk_path.facts.get((at, 4)), int):
                     return word  # the bits of a word the path stored
-            fact = walk_path.facts.get((offset, width))
-            if isinstance(fact, int):
+            fact = _held(walk_path.facts, at, width)
+            if fact is not None:
                 return _extend(fact, width) & WORD_MASK if extends else fact
-            return cell
+            return cell if at == offset else Tag("cell", at, size=width)
 
-        def of_address(address: int) -> Value | None:
-            if is_word:
-                pointer = address in self.pointers
-                return Tag("global", address) if pointer else self._tables.get(address)
+        def of_address(walk_path: _Path, address: int) -> Value | None:
+            if is_word and address in self.pointers:
+                return Tag("global", address)
+            if is_word and address in self._tables:
+                return self._tables[address]
+            if self._hold is None and not is_float:
+                return None
+            fact, size = _held(walk_path.facts, address, width or 4), width or 4
             try:
-                return self.code.mem.u32(address) if is_float else None
+                raw = (
+                    self.code.mem.read(address, size)
+                    if fact is None
+                    else fact.to_bytes(size, "little")
+                )
             except Unmapped:
                 return None
+            return int.from_bytes(raw, "little", signed=extends) & WORD_MASK
 
         def load(walk_path: _Path) -> Value | None:
             base = walk_path.env.get(base_register)
             if isinstance(base, int):
-                return of_address((base + offset) & WORD_MASK)
-            if base == ENTITY:
-                return of_entity(walk_path)
+                return of_address(walk_path, (base + offset) & WORD_MASK)
+            if (place := _inside(base)) is not None:
+                return of_entity(walk_path, place + offset)
             if base is None or not is_word:
                 return None
             if base.kind == "global":
@@ -987,10 +1057,49 @@ def _access(cells: MutableMapping[int, float]) -> tuple[_Load, _Keep]:
     return load, keep
 
 
+def _holding(persist: MutableMapping[Cell, int]) -> _Hold:
+
+    def hold(cell: Cell, value: int | None) -> None:
+        offset, end = cell[0], cell[0] + cell[1]
+        for held in [held for held in persist if held[0] < end and offset < held[0] + held[1]]:
+            del persist[held]
+        if value is not None:
+            persist[cell] = value
+
+    return hold
+
+
 def _cell(value: Value | None) -> Cell | None:
     if isinstance(value, Tag) and value.kind == "cell" and value.source is not None and value.size:
         return (value.source, value.size)
     return None
+
+
+def _put(facts: dict[Cell, Known], offset: int, width: int, value: Value | None) -> int | None:
+    """Store `value` in a cell of `facts`, dropping the cells it covers in part: what it holds."""
+    end = offset + width
+    for cell in [fact for fact in facts if fact[0] < end and offset < fact[0] + fact[1]]:
+        del facts[cell]
+    if not isinstance(value, int):
+        return None
+    facts[offset, width] = got = value & (1 << 8 * width) - 1
+    return got
+
+
+def _held(facts: Facts, offset: int, width: int) -> int | None:
+    """The value of a cell: a fact, part of a wider one or put together from narrower ones."""
+    fact = facts.get((offset, width))
+    if fact is not None or not width:
+        return fact if isinstance(fact, int) else None
+    for size in (2 * width, 4):
+        first = offset & -size
+        if size <= 4 and isinstance(wide := facts.get((first, size)), int):
+            return wide >> 8 * (offset - first) & (1 << 8 * width) - 1
+    half = width // 2
+    if not half:
+        return None
+    low, high = _held(facts, offset, half), _held(facts, offset + half, half)
+    return None if low is None or high is None else low | high << 8 * half
 
 
 def _excluded(fact: Known | None) -> frozenset[int]:
@@ -1014,6 +1123,27 @@ def _unary(
         if isinstance(x, int):
             return operation(x)
         return x if tagged else None
+
+    return compute
+
+
+def _inside(value: Value | None) -> int | None:
+    """The offset `value` points at inside the entity; None where it is no address there."""
+    if value == ENTITY:
+        return 0
+    return value.source if isinstance(value, Tag) and value.kind == "place" else None
+
+
+def _shifted(register: Register, offset: int) -> Callable[[_Path], Value | None]:
+    """An `addiu`: a sum, or an address inside the entity from another."""
+    source = _KEYS[register]
+
+    def compute(walk_path: _Path) -> Value | None:
+        x = walk_path.env.get(source)
+        if isinstance(x, int):
+            return x + offset & WORD_MASK
+        place = _inside(x)
+        return None if place is None else Tag("place", place + offset) if place + offset else ENTITY
 
     return compute
 
@@ -1047,6 +1177,20 @@ def _sum(
     return compute
 
 
+def _moving(ins: Instruction) -> Callable[[_Path], Value | None]:
+    """A move on the condition of a register: unknown where the condition is."""
+    source, kept, tested = _KEYS[ins.rs], _KEYS[ins.rd], _KEYS[ins.rt]
+    on_zero = ins.uniqueId == InstrId.cpu_movz
+
+    def move(walk_path: _Path) -> Value | None:
+        condition = walk_path.env.get(tested)
+        if not isinstance(condition, int):
+            return None
+        return walk_path.env.get(source if (condition == 0) == on_zero else kept)
+
+    return move
+
+
 def _computation(ins: Instruction) -> Callable[[_Path], Value | None]:
     """What an instruction that is no load computes; None where the walker does not know."""
     unique_id = ins.uniqueId
@@ -1055,6 +1199,8 @@ def _computation(ins: Instruction) -> Callable[[_Path], Value | None]:
         return lambda _: upper
     if unique_id in IMMEDIATE_OPS:
         immediate, operation = ins.getProcessedImmediate(), IMMEDIATE_OPS[unique_id]
+        if unique_id == InstrId.cpu_addiu:
+            return _shifted(ins.rs, immediate)
         narrows = unique_id == InstrId.cpu_andi and immediate in (0xFF, 0xFFFF)
         return _unary(ins.rs, lambda x: operation(x, immediate), tagged=narrows)
     if unique_id in (InstrId.cpu_addu, InstrId.cpu_or):
@@ -1068,6 +1214,18 @@ def _computation(ins: Instruction) -> Callable[[_Path], Value | None]:
     if unique_id in _EXTEND:
         width = _EXTEND[unique_id]
         return _unary(ins.rt, lambda x: _extend(x, width) & WORD_MASK, tagged=True)
+    if unique_id == InstrId.r4000allegrex_ext:
+        size, position = ins.getRaw() >> 11 & 0x1F, ins.sa
+        return _unary(ins.rs, lambda x: x >> position & (2 << size) - 1)
+    if unique_id == InstrId.r4000allegrex_ins:
+        place = ins.sa
+        kept = ~((2 << (ins.getRaw() >> 11 & 0x1F)) - (1 << place))
+        return _binary(ins.rt, ins.rs, lambda x, y: x & kept | y << place & ~kept & WORD_MASK)
+    if unique_id in (InstrId.cpu_mfhi, InstrId.cpu_mflo):
+        half = _HI if unique_id == InstrId.cpu_mfhi else _LO
+        return lambda walk_path: walk_path.env.get(half)
+    if unique_id in (InstrId.cpu_movz, InstrId.cpu_movn):
+        return _moving(ins)
     if unique_id in (InstrId.cpu_negu, InstrId.cpu_neg):
         return _unary(ins.rt, lambda x: -x & WORD_MASK)
     if unique_id in _MINMAX:
@@ -1083,11 +1241,28 @@ def _computation(ins: Instruction) -> Callable[[_Path], Value | None]:
         return _unary(ins.fs, lambda x: x, tagged=True)
     if unique_id in _FLOAT:
         return _binary(ins.fs, ins.ft, _float_operation(_FLOAT[unique_id]))
+    if unique_id == InstrId.cpu_neg_s:
+        return _unary(ins.fs, lambda x: x ^ SIGN)
     if unique_id == InstrId.cpu_cvt_s_w:
         return _unary(ins.fs, lambda x: word_of(float(signed(x))))
     if unique_id == InstrId.cpu_trunc_w_s:
         return _unary(ins.fs, _truncated)
     return lambda _: None
+
+
+def _multiplying(ins: Instruction) -> Callable[[_Path], None]:
+    """Its two result words into HI and LO."""
+    compute, left, right = _WIDE[ins.uniqueId], _KEYS[ins.rs], _KEYS[ins.rt]
+
+    def act(walk_path: _Path) -> None:
+        x, y, env = walk_path.env.get(left), walk_path.env.get(right), walk_path.env
+        out = compute(x, y) if isinstance(x, int) and isinstance(y, int) else None
+        for key, value in zip((_HI, _LO), out or (None, None), strict=True):
+            env.pop(key, None)
+            if value is not None:
+                env[key] = value & WORD_MASK
+
+    return act
 
 
 def _float_operation(
@@ -1109,6 +1284,36 @@ def _truncated(bits: int) -> int | None:
         return None
 
 
+_VECTORS = (InstrId.r4000allegrex_lv_s, InstrId.r4000allegrex_sv_s, InstrId.r4000allegrex_vabs_s)
+"""The vector unit's ops a float's absolute value takes: through the stack, for want of a move."""
+
+
+def _vector(ins: Instruction) -> Callable[[_Path], None]:
+    raw, takes = ins.getRaw(), ins.uniqueId == InstrId.r4000allegrex_lv_s
+    if ins.uniqueId == InstrId.r4000allegrex_vabs_s:
+        into, source = _VECTOR + (raw & 0x7F), _VECTOR + (raw >> 8 & 0x7F)
+
+        def absolute(walk_path: _Path) -> None:
+            value = walk_path.env.get(source)
+            walk_path.env[into] = value & ~SIGN if isinstance(value, int) else _UNKNOWN
+
+        return absolute
+    register, base = _VECTOR + (raw >> 16 & 0x1F | (raw & 3) << 5), _KEYS[ins.rs]
+    offset = _extend(raw & 0xFFFC, 2)
+
+    def through(walk_path: _Path) -> None:
+        start = walk_path.env.get(base)
+        if not isinstance(start, int):
+            return
+        if takes:
+            held = _held(walk_path.facts, start + offset, 4)
+            walk_path.env[register] = _UNKNOWN if held is None else held
+        else:
+            _put(walk_path.facts, start + offset, 4, walk_path.env.get(register))
+
+    return through
+
+
 def _dests(ins: Instruction) -> list[Register]:
     """The registers `ins` writes, the main one first."""
     out = []
@@ -1128,6 +1333,12 @@ _MINMAX: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.r4000allegrex_max: max,
     InstrId.r4000allegrex_min: min,
 }
+_WIDE: dict[rabbitizer.Enum, Callable[[int, int], tuple[int, int] | None]] = {
+    InstrId.cpu_mult: lambda x, y: divmod(signed(x) * signed(y), 1 << 32),
+    InstrId.cpu_multu: lambda x, y: divmod(x * y, 1 << 32),
+    InstrId.cpu_divu: lambda x, y: (x % y, x // y) if y else None,
+}
+"""HI and LO, by the instruction that writes them."""
 _EXTEND: dict[rabbitizer.Enum, int] = {InstrId.r4000allegrex_seb: 1, InstrId.r4000allegrex_seh: 2}
 _FIELD_NAMES: dict[int, str] = {
     int(offset): name.lower() for name, offset in addresses.ENTITY.fields.items()

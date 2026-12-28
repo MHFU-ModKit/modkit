@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 
 from mhfu.em.intel import MIN_DWELL_TICKS, Handoff, SpeciesIntel
 from mhfu.findings import Finding, Level
-from mhfu_port import behaviour, build, layout, moves, records
+from mhfu_port import behaviour, build, hit_tables, layout, moves, records
 from mhfu_port.behaviour import KINDS, Behaviour, Rule
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import UNLIMITED_DIST, Hitbox, Hurtbox, Manifest, ManifestError, Move
@@ -836,6 +836,8 @@ def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
         )
         out.append(_finding("warning", "HITBOX_UNCHECKED", "hitbox", msg))
         return out
+    tables = hit_tables.host(intel)
+    rooms = tables.attacks.rooms(manifest) if tables is not None and tables.attacks else {}
     set_count = len(attacks.sets)
     record_count = len(attacks.primary.attacks) if attacks.primary else 0
     for set_index in sorted({hitbox.set for hitbox in manifest.hitboxes}):
@@ -846,10 +848,9 @@ def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
             out.append(_finding("error", "HITBOX_SET_UNKNOWN", "hitbox", msg, target))
             continue
         mine = sum(hitbox.set == set_index for hitbox in manifest.hitboxes)
-        if mine > host_set.capacity:
+        if mine > (fit := rooms.get(set_index, host_set.capacity)):
             msg = (
-                f"hit group {set_index}: {mine} hitboxes but the base monster's holds "
-                f"{host_set.capacity}; "
+                f"hit group {set_index}: {mine} hitboxes but the base monster's holds {fit}; "
                 "the game drops the rest."
             )
             out.append(_finding("warning", "HITBOX_OVER_CAPACITY", "hitbox", msg, target))

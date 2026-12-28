@@ -79,7 +79,7 @@ def translate(
     brain_spec: manifest.Brain | None = None,
     survey: dict[int, script_vars.Var] | None = None,
     slots: dict[str, int] | None = None,
-    picks: dict[str, list[tuple[int, int, str]]] | None = None,
+    picks: dict[str, manifest.Move] | None = None,
     combos: dict[tuple[str, str], int] | None = None,
     **routines: str,
 ) -> tuple[list[str], splice.Translator]:
@@ -696,7 +696,7 @@ def test_latch_with_no_set():
 
 # ---- own moves
 
-OWN = addresses.OWN_MOVE_MAIN
+OWN, COMBO = addresses.OWN_MOVE_MAIN, addresses.OWN_COMBO_MAIN
 SLAM = {"2,3": (1, 2), "7,13": "slam"}
 
 
@@ -799,7 +799,8 @@ def test_every_enter_of_a_list_yields_for_the_latch():
 
 # ---- pickers
 
-TURN = {"turn": [(0, 63, "a"), (64, 127, "b"), (128, 255, "c")]}
+ARCS = [(0, 63, "a"), (64, 127, "b"), (128, 255, "c")]
+TURN = {"turn": manifest.Move(pick=ARCS)}
 VARIANTS = {"a": 1, "b": 2, "c": 3, "slam": 5}
 
 
@@ -820,17 +821,18 @@ def test_a_picker_is_nested_arcs_that_enter_a_variant_each():
     assert dict(translator.uses) == {((7, 13), "a"): 1, ((7, 13), "b"): 1, ((7, 13), "c"): 1}
 
 
-def test_an_own_move_after_a_picker_is_a_combo_with_each_variant():
-    ids = {("a", "slam"): 160, ("b", "slam"): 161, ("c", "slam"): 162}
+@pytest.mark.parametrize(("pairs", "after"), [(["turn", "slam"], None), ("turn", "slam")])
+def test_an_own_move_after_a_picker_is_a_combo_with_each_variant(pairs, after):
+    ids = {("a", "slam"): 0, ("b", "slam"): 1, ("c", "slam"): 2}
     got, translator = translate(
-        spec(pairs={"7,13": ["turn", "slam"]}),
+        spec(pairs={"7,13": pairs}),
         slots=VARIANTS,
-        picks=TURN,
+        picks={"turn": manifest.Move(pick=ARCS, after=after)},
         combos=ids,
         base_0=enter(7, 13),
     )
     assert [line.strip() for line in got if "enter" in line] == [
-        f"enter {OWN} {slot} 0" for slot in (160, 161, 162)
+        f"enter {COMBO} {number} 0" for number in range(3)
     ]
     assert (
         sum(line.startswith("if_target_in_arc") or "if_target_in_arc" in line for line in got) == 2
@@ -844,8 +846,22 @@ def test_an_own_move_after_a_picker_is_a_combo_with_each_variant():
     }
 
 
+def test_what_follows_a_turn_may_go_by_the_side():
+    """The combo of a variant and a picker of the two halves plays either: both are used."""
+    side = manifest.Move(pick=[(0, 127, "b"), (128, 255, "slam")])
+    got, translator = translate(
+        spec(pairs={"7,13": "turn"}),
+        slots=VARIANTS,
+        picks={"turn": manifest.Move(pick=[(0, 255, "a")], after="side"), "side": side},
+        combos={("a", "side"): 7},
+        base_0=enter(7, 13),
+    )
+    assert got == [f"enter {COMBO} 7 0"] and not translator.findings
+    assert dict(translator.uses) == {((7, 13), name): 1 for name in ("a", "b", "slam")}
+
+
 def test_what_follows_a_picker_with_no_combo_is_a_second_enter():
-    ids = {("a", "slam"): 160}  # not every variant: no combo
+    ids = {("a", "slam"): 0}  # not every variant: no combo
     brain_spec = spec(pairs={"7,13": ["turn", "slam"], "2,3": ["turn", (1, 3)]})
     got, translator = translate(
         brain_spec, slots=VARIANTS, picks=TURN, combos=ids, base_0=f"{enter(7, 13)} {enter(2, 3)}"
@@ -1373,6 +1389,18 @@ def test_a_pair_whose_move_another_pair_plays_is_not_unused():
         if finding.code == "P3_PAIR_UNUSED"
     ]
     assert "5,5" not in unused and "5,6" in unused
+
+
+def test_a_pair_whose_move_a_turn_goes_on_with_is_not_unused():
+    splice_result = splice.splice(
+        donor(base_0=enter(2, 3)),
+        host(),
+        spec(pairs=PAIRS | {"5,5": "own", "5,6": "own"}),
+        slots={"turn": 0, "p3_5_5": 1, "p3_5_6": 2},
+        combos={("turn", "p3_5_5"): 0},
+    )
+    said = " ".join(finding.message for finding in splice_result.findings)
+    assert "5,5 is mapped" not in said and "5,6 is mapped" in said
 
 
 def test_a_draw_after_a_draw_is_stepped():

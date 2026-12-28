@@ -1100,26 +1100,26 @@ charge = true
 "1,17" = "own"
 "1,19" = "own"
 "1,20" = "own"
-"2,3" = "dash_stop"
-"2,4" = "dash"
+"2,3" = "own"
+"2,4" = "own"
 "2,5" = "own"
 "2,6" = "own"
 "2,10" = "own"
-"2,11" = "p3_2_10"
+"2,11" = "own"
 "2,12" = "own"
 "2,13" = "own"
-"2,14" = "p3_2_12"
+"2,14" = "own"
 "2,16" = "own"
 "2,17" = "own"
 "2,21" = "own"
 "2,22" = "own"
 "2,23" = "own"
-"2,24" = "p3_2_23"
-"2,25" = "p3_2_23"
+"2,24" = "own"
+"2,25" = "own"
 "2,26" = "own"
 "7,0" = "own"
 "7,4" = "own"
-"7,5" = "p3_7_4"
+"7,5" = "own"
 "7,12" = "own"
 "7,13" = "own"
 "7,14" = "own"
@@ -1127,81 +1127,27 @@ charge = true
 "7,17" = "own"
 "7,19" = "own"
 "7,22" = "own"
-"7,23" = [
-    "own",
-    "p3_7_0",
-]
-"7,24" = [
-    "own",
-    "p3_7_0",
-]
-"7,27" = [
-    "own",
-    "p3_7_86",
-]
-"7,28" = [
-    "own",
-    "p3_7_86",
-]
-"7,29" = [
-    "own",
-    "dash",
-]
-"7,30" = [
-    "own",
-    "dash",
-]
+"7,23" = "own"
+"7,24" = "own"
+"7,27" = "own"
+"7,28" = "own"
+"7,29" = "own"
+"7,30" = "own"
 "7,33" = "own"
 "7,35" = "own"
-"7,38" = [
-    "own",
-    "p3_7_13",
-]
-"7,39" = [
-    "own",
-    "p3_7_12",
-]
+"7,38" = "own"
+"7,39" = "own"
 "7,40" = "own"
-"7,43" = [
-    "own",
-    "p3_7_40",
-]
-"7,44" = [
-    "own",
-    "p3_7_40",
-]
-"7,45" = [
-    "own",
-    "p3_7_35",
-]
-"7,46" = [
-    "own",
-    "p3_7_35",
-]
-"7,55" = [
-    "own",
-    "p3_7_22",
-]
-"7,56" = [
-    "own",
-    "p3_7_22",
-]
-"7,57" = [
-    "own",
-    "p3_2_10",
-]
-"7,58" = [
-    "own",
-    "p3_2_10",
-]
-"7,59" = [
-    "own",
-    "p3_2_10",
-]
-"7,60" = [
-    "own",
-    "p3_2_10",
-]
+"7,43" = "own"
+"7,44" = "own"
+"7,45" = "own"
+"7,46" = "own"
+"7,55" = "own"
+"7,56" = "own"
+"7,57" = "own"
+"7,58" = "own"
+"7,59" = "own"
+"7,60" = "own"
 "7,65" = "own"
 "7,66" = "own"
 "7,67" = "own"
@@ -1209,108 +1155,163 @@ charge = true
 "7,69" = "own"
 "7,70" = "own"
 "7,71" = "own"
-"7,72" = [
-    "own",
-    "p3_7_70",
-]
-"7,73" = [
-    "own",
-    "p3_7_71",
-]
-"7,74" = [
-    "own",
-    "p3_7_67",
-]
-"7,75" = [
-    "own",
-    "p3_7_67",
-]
+"7,72" = "own"
+"7,73" = "own"
+"7,74" = "own"
+"7,75" = "own"
 "7,79" = "own"
 "7,80" = "own"
 "7,81" = "own"
 "7,82" = "own"
-"7,83" = [
-    "own",
-    "p3_7_81",
-]
-"7,84" = [
-    "own",
-    "p3_7_82",
-]
+"7,83" = "own"
+"7,84" = "own"
 "7,85" = "own"
 "7,86" = "own"
 "7,87" = "own"
 "7,89" = "own"
-"7,92" = [
-    "own",
-    "p3_1_19",
-]
-"7,93" = [
-    "own",
-    "p3_1_19",
-]
+"7,92" = "own"
+"7,93" = "own"
 "7,94" = "own"
-"7,95" = [
-    "own",
-    "p3_2_22",
-]
-"7,96" = [
-    "own",
-    "p3_2_22",
-]
-"7,97" = [
-    "own",
-    "p3_7_89",
-]
-"7,98" = [
-    "own",
-    "p3_7_89",
-]
+"7,95" = "own"
+"7,96" = "own"
+"7,97" = "own"
+"7,98" = "own"
 "7,99" = "own"
 "7,100" = "own"
-"7,101" = [
-    "own",
-    "p3_7_99",
-]
-"7,102" = [
-    "own",
-    "p3_7_99",
-]
-"7,103" = [
-    "own",
-    "p3_7_100",
-]
-"7,104" = [
-    "own",
-    "p3_7_100",
-]
-"7,107" = "p3_7_87"
-"7,108" = "p3_7_87"
+"7,101" = "own"
+"7,102" = "own"
+"7,103" = "own"
+"7,104" = "own"
+"7,107" = "own"
+"7,108" = "own"
 "7,109" = "own"
-"7,110" = [
-    "own",
-    "p3_7_109",
-]
-"7,111" = [
-    "own",
-    "p3_7_109",
-]
-"7,113" = "p3_7_94"
-"7,114" = "p3_7_94"
-"7,115" = "p3_7_94"
+"7,110" = "own"
+"7,111" = "own"
+"7,113" = "own"
+"7,114" = "own"
+"7,115" = "own"
 "7,116" = "own"
 "7,117" = "own"
 "7,118" = "own"
 "7,119" = "own"
-"7,120" = [
-    "own",
-    "p3_7_118",
-]
-"7,121" = [
-    "own",
-    "p3_7_119",
-]
+"7,120" = "own"
+"7,121" = "own"
 
 [brain.when]
 if_target_set = true
 if_target_state = true
+
+[[deviation]]
+pair = [
+    7,
+    66,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    87,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    94,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    99,
+]
+measures = [
+    "missing_clip",
+    "path",
+]
+reason = "it ends with its back exactly to the target, where the original's next side turns on a rounding too: 1 degree or 10 units more and it goes the other way"
+
+[[deviation]]
+pair = [
+    7,
+    101,
+]
+measures = [
+    "missing_clip",
+    "path",
+    "turn",
+]
+reason = "it ends with its back exactly to the target, where the original's next side turns on a rounding too: 1 degree or 10 units more and it goes the other way"
+
+[[deviation]]
+pair = [
+    7,
+    102,
+]
+measures = [
+    "missing_clip",
+    "path",
+    "turn",
+]
+reason = "it ends with its back exactly to the target, where the original's next side turns on a rounding too: 1 degree or 10 units more and it goes the other way"
+
+[[deviation]]
+pair = [
+    7,
+    107,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    108,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    113,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    114,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    115,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"

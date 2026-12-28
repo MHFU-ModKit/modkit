@@ -3,9 +3,9 @@
 import dataclasses
 
 import pytest
-from mhfu import checkout
+from mhfu import checkout, steering
 from mhfu_port import behaviour, build, layout, manifest, moves, travel
-from mhfu_port.manifest import ManifestError
+from mhfu_port.manifest import ManifestError, Move, Swing
 from mhfu_port.rig import Tip
 from mhfu_port.testing import CHARGE_TIMING, FATIGUE_BASE, manifest_head, table_text
 
@@ -85,13 +85,13 @@ def test_lua():
     assert _body(text) == [
         "moves = {",
         'lunge = { main = 1, sub = 4, clip = "dash", hold_max = 12, claim = { main = { 1 } } },',
-        'stamp = { entry = 46, slot = 2, clip = "stamp", attacks = { { 56, 6, 80 } }, '
-        'carrier = { 0, 2 }, steer = { walls = false, curve = "000020004000" }, after = "dash" },',
-        'dash = { entry = 20, slot = 0, clip = "dash", carrier = { 0, 2 }, length = 40, '
-        'host_attacks = true, steer = { walls = true, dir = 180.0, turn = "hunter" }, '
-        'after = "lunge" },',
-        "spin = { entry = 9, slot = 1, carrier = { 0, 1 }, "
-        'steer = { walls = true, turn = "fixed", total = 90.0, frames = 50 } },',
+        'stamp = { entry = 46, slot = 2, after = "dash", '
+        'body = "{attacks={{56,6,80}},carrier={0,2},steer={walls=false,curve=@1}}" },',
+        'dash = { entry = 20, slot = 0, after = "lunge", body = "{carrier={0,2},length=40,'
+        'host_attacks=true,steer={walls=true,dir=180.0,turn=hunter}}" },',
+        'spin = { entry = 9, slot = 1, body = "{carrier={0,1},'
+        'steer={walls=true,turn=fixed,total=90.0,frames=50}}" },',
+        'shared = { "000020004000" },',
         "rules = {",
         '{ play = "stamp", from_main = { 0 }, min_frames = 30, dist = { 0.0, 700.0 }, '
         "cooldown = 300 },",
@@ -105,8 +105,8 @@ SPAN = OWN.replace('after = "dash"\n', 'after = "dash"\nstart = 24\nstop = 86\n'
 
 def test_start_and_stop_reach_the_module():
     text = moves.lua(_manifest_with(SPAN), LAYOUT, {6})
-    assert "carrier = { 0, 2 }, start = 24, stop = 86, steer = { walls = false," in text
-    assert " start = " not in moves.lua(_manifest_with(), LAYOUT, {6})
+    assert "carrier={0,2},start=24,stop=86,steer={walls=false," in text
+    assert "start=" not in moves.lua(_manifest_with(), LAYOUT, {6})
 
 
 def test_a_derived_moves_span_is_checked_here():
@@ -134,7 +134,7 @@ def test_steer_window():
         'turn = "hunter"\ndir = 180.0', 'turn = "hunter"\nrate = 546\nwindow = [10, 40]'
     )
     text = moves.lua(_manifest_with(hunter), LAYOUT, {6})
-    assert 'steer = { walls = true, turn = "hunter", rate = 546, window = { 10, 40 } }' in text
+    assert "steer={walls=true,turn=hunter,rate=546,window={10,40}}" in text
     assert "window" not in moves.lua(_manifest_with(), LAYOUT, {6})
 
 
@@ -162,13 +162,13 @@ window = [10, 40]
 def test_travel_lunge_and_fixed_window():
     text = moves.lua(_manifest_with(JUMP), LAYOUT, {6})
     assert (
-        'steer = { walls = true, turn = "fixed", total = 90.0, window = { 10, 40 }, '
-        'travel = "00000000fff600a1000c0190", lunge = { window = { 0, 32 }, near = 400.0, '
-        "span = 1800.0, base = -700.0, range = 1800.0 } } }," in text
+        "steer={walls=true,turn=fixed,total=90.0,window={10,40},travel=@2,"
+        "lunge={window={0,32},near=400.0,span=1800.0,base=-700.0,range=1800.0}}}" in text
     )
+    assert 'shared = { "000020004000", "00000000fff600a1000c0190" },' in text
     plain = moves.lua(_manifest_with(), LAYOUT, {6})
-    assert " travel = " not in plain and "lunge = { window" not in plain
-    assert "total = 90.0, frames = 50 }" in plain  # a fixed turn without a window: its frames
+    assert "travel=" not in plain and "lunge={window" not in plain
+    assert "total=90.0,frames=50}" in plain  # a fixed turn without a window: its frames
 
 
 def test_travel_the_move_player_can_carry_is_not_refused():
@@ -186,10 +186,11 @@ def _refused(**fields: object) -> list[str]:
 
 
 def test_travel_past_the_clip_is_refused():
-    found = _refused(travel=[(0.0, 0.0)] * 52)
-    assert found == ["moves.jump.travel: its 52 samples reach frame 102, past the clip's 100"]
-    found = _refused(travel=[(0.0, 0.0)] * 40, start=24)
-    assert "moves.jump.travel: its 40 samples reach frame 102, past the clip's 100" in found
+    # one may be past it: the AI frame that ends the clip's
+    found = _refused(travel=[(0.0, 0.0)] * 53)
+    assert found == ["moves.jump.travel: its 53 samples reach frame 104, past the clip's 100"]
+    found = _refused(travel=[(0.0, 0.0)] * 41, start=24)
+    assert "moves.jump.travel: its 41 samples reach frame 104, past the clip's 100" in found
 
 
 def test_travel_the_move_player_cannot_hold_is_refused():
@@ -278,12 +279,15 @@ def test_runs_the_registry_holds_twice_count_once():
 
 def test_pools_place_a_run_where_the_pool_holds_it():
     pools = moves.Pools()
-    assert pools.add([1, 2, 3], [(0, 0), (1, 1)], b"a", [5, 6, 7]) == (0, 0, 0, 0)
-    assert pools.add([1, 2, 3], [(0, 0), (1, 1)], b"a", [5, 6, 7]) == (0, 0, 0, 0)
-    assert pools.add([2, 3], [(1, 1)], b"b", [6, 7]) == (1, 1, 1, 1)
-    assert pools.add([3, 4], [(0, 0), (2, 2)], None, [7, 8]) == (3, 2, None, 3)
-    assert pools.add([3], [(2, 2)], b"a") == (2, 3, 0, 0)
-    assert pools.add([], []) == (0, 0, None, 0)
+    one, two = Swing("hunter", 1), Swing("hunter", 2)
+    for _ in range(2):
+        first = pools.add([1, 2, 3], [(0, 0), (1, 1)], b"a", [5, 6, 7], [one, two])
+        assert first == (0, 0, 0, 0, 0)
+    assert pools.add([2, 3], [(1, 1)], b"b", [6, 7], [two]) == (1, 1, 1, 1, 1)
+    assert pools.add([3, 4], [(0, 0), (2, 2)], None, [7, 8], [two, one]) == (3, 2, None, 3, 2)
+    assert pools.add([3], [(2, 2)], b"a") == (2, 3, 0, 0, 0)
+    assert pools.add([], []) == (0, 0, None, 0, 0)
+    assert pools.extras == [one, two, two, one]
     assert (pools.keys, pools.samples, pools.lunges, pools.turns) == (
         [1, 2, 3, 3, 4],
         [(0, 0), (1, 1), (0, 0), (2, 2)],
@@ -298,34 +302,75 @@ AIMED = (
 [moves.turn]
 anim = 9
 carrier = [0, 2]
-aim_out = 6
+blend = 6
+speeds = [[0, 90], [59, 80]]
+along = "target"
+hand = "3333366799a99999"
+after = "dash"
+travel = [[0.0, 0.0], [1.0, -2.0]]
 code_turn = [0, 3000, -2, 32767, -32768]
 [moves.turn.steer]
 turn = "aim"
+settles = 4
+slides = [[16385, 6.25, -14.5], [21846, 30.0, 4.25]]
+[[moves.turn.steer.extra]]
+turn = "hunter"
+rate = 64
+window = [12, 24]
+hold = "stands"
+[[moves.turn.steer.extra]]
+turn = "away"
+hold = "only"
 """
 )
+CODE = "code_turn = [0, 3000, -2, 32767, -32768]\n"
+PER = steering.SCALE // 4
+"""Sample units in a quarter of a world unit."""
 
 
-def test_code_turn_aim_and_aim_out_reach_the_module():
+def test_what_a_derived_move_says_reaches_the_module():
     text = moves.lua(_manifest_with(AIMED), LAYOUT, {6})
-    assert (
-        "turn = { entry = 9, slot = 3, carrier = { 0, 2 }, aim_out = 6, steer = { walls = true, "
-        'turn = "aim", code_turn = "00000bb8fffe7fff8000" } },' in text
-    )
+    [line] = [line for line in _body(text) if line.startswith("turn = ")]
+    for part in (
+        "blend=6",
+        "hand=@2",
+        'after = "dash"',
+        "speeds={{0,90},{59,80}}",
+        "along=target",
+        "settles=4",
+        f"slides={{{{16385,{25 * PER},{-58 * PER}}},{{21846,{120 * PER},{17 * PER}}}}}",
+        "turn=aim",
+        "code_turn=@4",
+        "extras={{turn=hunter,rate=64,window={12,24},hold=stands},{turn=away,hold=only}}",
+    ):
+        assert part in line, line
+    shared = '"3333366799a99999", "000000000004fff8", "00000bb8fffe7fff8000" },'
+    assert f'shared = {{ "000020004000", {shared}' in text
     plain = moves.lua(_manifest_with(), LAYOUT, {6})
-    assert "code_turn" not in plain and "aim_out" not in plain and '"aim"' not in plain
+    for word in ("code_turn", "blend", "hand=", "speeds", "along", "settles", "extras", "=aim"):
+        assert word not in plain
+
+
+def test_a_side_is_two_slots():
+    """An own move goes on with the left or the right variant of a picker of the two halves."""
+    side = "[moves.side]\npick = [[0, 127, 'dash'], [128, 255, 'stamp']]\n"
+    text = OWN + side + "[moves.o]\nanim = 9\ncarrier = [0, 2]\nafter = 'side'\n"
+    port_manifest = _manifest_with(text)
+    assert moves.follows(port_manifest, "side") == ("dash", "stamp")
+    assert moves.follows(port_manifest, "dash") == ("dash",)
+    assert 'after = "dash", after_right = "stamp"' in moves.lua(port_manifest, LAYOUT, {6})
 
 
 def test_an_aim_across_a_window_reaches_the_module():
-    code, aim = "code_turn = [0, 3000, -2, 32767, -32768]\n", 'turn = "aim"\n'
-    text = AIMED.replace(code, "").replace(aim, aim + "window = [10, 22]\nangle = 120\n")
+    aim = 'turn = "aim"\n'
+    text = AIMED.replace(CODE, "").replace(aim, aim + "window = [10, 22]\nangle = 120\n")
     out = moves.lua(_manifest_with(text), LAYOUT, {6})
-    assert 'turn = "aim", window = { 10, 22 }, total = 120' in out and "code_turn" not in out
+    assert "turn=aim,total=120.0,window={10,22}" in out and "code_turn" not in out
 
 
 def test_aim_needs_a_code_turn():
     with pytest.raises(ManifestError, match="moves.turn.steer: turn = aim needs a code_turn"):
-        _manifest_with(AIMED.replace("code_turn = [0, 3000, -2, 32767, -32768]\n", ""))
+        _manifest_with(AIMED.replace(CODE, ""))
     port_manifest = _manifest_with(AIMED)
     port_manifest.moves["turn"].code_turn = None  # a derived move never went through the load
     assert moves.problems(port_manifest, LAYOUT, {6}) == [
@@ -333,40 +378,36 @@ def test_aim_needs_a_code_turn():
     ]
 
 
-def test_code_turn_values_and_aim_out_are_bytes_and_shorts():
-    with pytest.raises(ManifestError, match="code_turn values are signed 16 bits"):
-        _manifest_with(AIMED.replace("32767", "40000"))
-    with pytest.raises(ManifestError, match="aim_out is 0 to 255"):
-        _manifest_with(AIMED.replace("aim_out = 6", "aim_out = 256"))
+def test_code_turn_values_are_shorts():
     port_manifest = _manifest_with(AIMED)
-    port_manifest.moves["turn"].aim_out = -1
     port_manifest.moves["turn"].code_turn = [0, 40000]
     assert moves.problems(port_manifest, LAYOUT, {6}) == [
         "moves.turn.code_turn: 40000 is past the +-32768 YAW units a code-turn value holds",
-        "moves.turn.aim_out: -1 is not 0 to 255 AI frames",
     ]
 
 
-def test_a_pair_move_has_no_code_turn_or_aim_out():
-    plain = HEAD + OWN
-    for extra in ("code_turn = [0, 1]", "aim_out = 3"):
-        with pytest.raises(ManifestError, match="code_turn, aim_out, carrier and host_attacks"):
-            manifest.loads(plain.replace("hold_max = 12\n", f"hold_max = 12\n{extra}\n", 1))
+def test_the_player_holds_so_many_extra_turns_and_speeds():
+    port_manifest = _manifest_with(AIMED)
+    move = port_manifest.moves["turn"]
+    move.steer.extras = [Swing("hunter", rate) for rate in range(1, steering.MOST_EXTRAS + 2)]
+    move.speeds = [(frame, 90) for frame in range(steering.MOST_SPEEDS + 1)]
+    found = moves.problems(port_manifest, LAYOUT, {6})
+    assert len(found) == 2 and all("moves.turn" in text for text in found)
 
 
 def test_code_turn_past_the_clip_or_the_move_player_is_refused():
     port_manifest = _manifest_with(AIMED)
     move = port_manifest.moves["turn"]
-    move.code_turn = [0] * 51  # frames 0, 2 .. 100: the clip's last
+    move.code_turn = [0] * 52  # frames 0, 2 .. 100, the clip's last, and the one that ends it
     assert moves.problems(port_manifest, LAYOUT, {6}) == []
-    move.code_turn = [0] * 52
+    move.code_turn = [0] * 53
     assert moves.problems(port_manifest, LAYOUT, {6}) == [
-        "moves.turn.code_turn: its 52 values reach frame 102, past the clip's 100"
+        "moves.turn.code_turn: its 53 values reach frame 104, past the clip's 100"
     ]
     move.start = 24
-    move.code_turn = [0] * 40
+    move.code_turn = [0] * 41
     assert (
-        "its 40 values reach frame 102, past the clip's 100"
+        "its 41 values reach frame 104, past the clip's 100"
         in moves.problems(port_manifest, LAYOUT, {6})[0]
     )
     move.start, move.code_turn = 0, [0] * (moves.TURNS + 1)
@@ -411,19 +452,19 @@ entry = 'base_12'
 
 def test_combos_are_the_pairs_lists_of_two_own_moves():
     """Both moves own and with a slot: a host pair or a list of three is none, a pair listed twice
-    is one combo; sorted, the enter id is the place past the slots."""
+    is one combo; sorted, its number is its place."""
     port_manifest = _manifest_with(OWN + PAIRS)
     assert moves.combos(port_manifest) == [("dash", "stamp"), ("stamp", "spin")]
-    assert moves.combo_id(port_manifest, "dash", "stamp") == moves.SLOTS
-    assert moves.combo_id(port_manifest, "stamp", "spin") == moves.SLOTS + 1
+    assert moves.combo_id(port_manifest, "dash", "stamp") == 0
+    assert moves.combo_id(port_manifest, "stamp", "spin") == 1
     assert [
         moves.combo_id(port_manifest, *combo)
         for combo in (("spin", "stamp"), ("dash", "lunge"), ("a", "b"))
     ] == [None] * 3
     assert moves.problems(port_manifest, LAYOUT, {6}) == []
     text = moves.lua(port_manifest, LAYOUT, {6})
-    ids = f'{{ {moves.SLOTS}, "dash", "stamp" }}, {{ {moves.SLOTS + 1}, "stamp", "spin" }}'
-    assert f"  combos = {{ {ids} }},\n  rules = {{" in text
+    listed = '{ 0, "dash", "stamp" }, { 1, "stamp", "spin" }'
+    assert f"  combos = {{ {listed} }},\n  rules = {{" in text
     assert (
         "combos" not in moves.lua(_manifest_with(), LAYOUT, {6})
         and moves.combos(_manifest_with()) == []
@@ -471,12 +512,8 @@ def test_more_combos_than_the_table_holds_are_refused():
     last = moves.combos(port_manifest)[-1]
     assert (
         moves.combo_id(port_manifest, *last) is None
-        and moves.combo_id(port_manifest, *moves.combos(port_manifest)[0]) == moves.SLOTS
+        and moves.combo_id(port_manifest, *moves.combos(port_manifest)[0]) == 0
     )
-
-
-def test_the_ids_are_a_byte():
-    assert moves.IDS == 256 and moves.COMBOS == 256 - moves.SLOTS
 
 
 def test_tip():
@@ -550,10 +587,10 @@ def test_a_move_plays_its_clips_facing_whatever_its_turn_is(turn):
     port_manifest.moves["stamp"].steer = manifest.Steer(
         turn=turn, angle=90.0 if turn == "fixed" else None, frames=20 if turn == "fixed" else None
     )
-    (line,) = [x for x in _body(moves.lua(port_manifest, LAYOUT, {6})) if x.startswith("stamp = ")]
-    assert f'curve = "{TURN.lua()}"' in line and (
-        turn in ("clip", "still") or f'turn = "{turn}"' in line
-    )
+    text = moves.lua(port_manifest, LAYOUT, {6})
+    (line,) = [x for x in _body(text) if x.startswith("stamp = ")]
+    assert "curve=@1" in line and f'shared = {{ "{TURN.lua()}" }}' in text
+    assert turn in ("clip", "still") or f"turn={turn}," in line
 
 
 def test_slots_are_the_sorted_names():
@@ -612,7 +649,12 @@ def test_hub():
             None,
             "spin: start 100 is past",
         ),
-        (SPAN.replace("stop = 86", "stop = 229"), LAYOUT, None, "stop 229 is past the clip's 228"),
+        (
+            SPAN.replace("stop = 86", "stop = 293"),
+            LAYOUT,
+            None,
+            "stop 293 is over 64 past the clip's",
+        ),
         (SPAN.replace("stop = 86", "stop = 24"), LAYOUT, None, "stop 24 is not after start 24"),
         (
             SPAN.replace("start = 24", "start = 60"),
@@ -697,12 +739,12 @@ def test_zinogre(data):
         "topple_right_3": 107,
     }
     assert built.layout.frames[46] == 228 and 6 in moves.records(data.mhfu, 75)
-    assert f'curve = "{built.layout.turns[46].lua()}"' in text
+    curves = next(line for line in _body(text) if line.startswith("shared = "))
+    assert f'"{built.layout.turns[46].lua()}"' in curves
     slots_by_name = moves.slots(port_manifest)
     assert sorted(slots_by_name.values()) == list(range(len(own))) and slots_by_name["stamp"] == 5
-    stamp = 'stamp = { entry = 46, slot = 5, clip = "stamp_right_claw", attacks = { { 56, 6, 80 } }'
-    assert stamp + ", carrier = { 0, 2 }" in text
-    assert 'turn = "fixed", total = 90.0, frames = 50' in text and "claim" not in text
+    assert 'stamp = { entry = 46, slot = 5, body = "{attacks={{56,6,80}},carrier={0,2},' in text
+    assert "turn=fixed,total=90.0,frames=50" in text and "claim" not in text
     dash = next(line for line in text.splitlines() if line.strip().startswith("dash = {"))
     assert "after" not in dash, "the brain's pairs end the dash themselves"
     assert '{ play = "flinch_head", on = "part_broken", part = 0' in text
@@ -712,7 +754,7 @@ def test_zinogre(data):
     assert '{ no_play = true, on = "combat_entered", effects = { { "var_set", 0, 1 } }' in text
     assert "  vars = { in_combat = 0 },\n  signals = { roar = 0 },\n  sever_below" in text
     assert '{ play = "notice_howl", on = "noticed", force = true' in text
-    assert "length = 78, steer = { walls = false" in text and 'after = "topple_left_2"' in text
+    assert "length=78,steer={walls=false" in text and 'after = "topple_left_2"' in text
 
 
 def test_lua_key():
@@ -836,7 +878,7 @@ def test_a_picker_has_no_slot_and_is_no_part_of_the_module():
     assert "turn" not in moves.slots(port_manifest) and {"turn_left", "turn_right"} <= set(
         moves.slots(port_manifest)
     )
-    assert moves.picks(port_manifest) == {"turn": [(0, 127, "turn_left"), (128, 255, "turn_right")]}
+    assert moves.picks(port_manifest) == {"turn": port_manifest.moves["turn"]}
     lay = layout.Layout(
         {20: 20, 21: 21, 46: 200, 9: 9, 8: 8},
         turns={46: TURN},
@@ -865,4 +907,16 @@ def test_a_list_of_a_picker_and_an_own_move_is_a_combo_of_each_variant():
         combo: moves.combo_id(port_manifest, *combo) for combo in moves.combos(port_manifest)
     }
     assert ids["turn_left", "stamp"] < ids["turn_right", "dash"]
-    assert min(ids.values()) == moves.SLOTS
+    assert sorted(ids.values()) == [*range(len(ids))]
+
+
+def test_what_follows_a_picker_is_a_combo_of_each_variant():
+    """A picker's own `after` in the brain, here a picker of two halves itself."""
+    port_manifest = _picked()
+    port_manifest.moves["side"] = Move(pick=[(0, 127, "dash"), (128, 255, "stamp")])
+    port_manifest.moves["turn"].after = "side"
+    port_manifest.brain.pairs = {"7,1": "turn"}  # type: ignore[union-attr]
+    assert moves.combos(port_manifest) == [("turn_left", "side"), ("turn_right", "side")]
+    lay = dataclasses.replace(LAYOUT, frames={**LAYOUT.frames, 8: 100})
+    listed = '{ 0, "turn_left", "dash", "stamp" }, { 1, "turn_right", "dash", "stamp" }'
+    assert f"combos = {{ {listed} }}" in moves.lua(port_manifest, lay, {6})

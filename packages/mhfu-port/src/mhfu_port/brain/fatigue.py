@@ -12,7 +12,9 @@ MHP3rd spends stamina when a move ends, by the pair left, and when a reaction st
 reaction's sub (three cost classes); at half while HP is at or below the species' low-HP percent.
 At 0 the monster is tired for the row's frames. The helper charges when the monster enters a pair,
 so each donor pair's cost lands on what `[brain.pairs]` plays in its place: a host pair, or an own
-move (charged by its head, by name). The hub pair that carries own moves costs nothing.
+move (charged by its head, by name). A turn that many pairs share is charged on the move after it,
+and a move another hands over to costs what its own donor pair does. The hub pair that carries own
+moves costs nothing.
 
 em75's reaction pairs (the `EM75_REACTIONS` cases) fall in the same three classes: a knockout where
 a trap's REACTION_CHECK code enters it (`TRAPS`), a fall where it plays `FALL_CLIPS` or more clips
@@ -21,6 +23,7 @@ a trap's REACTION_CHECK code enters it (`TRAPS`), a fall where it plays `FALL_CL
 
 from __future__ import annotations
 
+import re
 import struct
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -37,7 +40,7 @@ from rabbitizer import InstrId
 
 from .. import moves
 from ..data import Data
-from ..manifest import Brain, Manifest
+from ..manifest import Brain, Manifest, own_pair
 from ..p3species import GAME_TASK, Species
 from ._report import hand_over
 from .own import Report
@@ -355,12 +358,14 @@ def derive(
     reactions: Mapping[Pair, str],
     brain_spec: Brain,
     hold: Collection[Pair] = (),
-    pickers: Mapping[str, Collection[str]] | None = None,
+    charged: Mapping[str, Collection[str]] | None = None,
+    follows: Mapping[str, Pair] | None = None,
 ) -> tuple[Fatigue, list[Finding]]:
     """The helper's table from the donor's row: each `[brain.pairs]` donor pair's cost on what it
     plays, each host reaction pair's class cost. Two sources with different costs on one target:
-    the larger. `hold` are pairs that carry own moves, which cost nothing; a picker (`pickers`
-    names its variants) is charged on each of them."""
+    the larger. `hold` are pairs that carry own moves, which cost nothing; `charged` names the
+    moves that take the cost of a picker, `follows` the donor pair of each move that others hand
+    over to, whose cost it takes besides."""
     found: list[Finding] = []
 
     def say(level: Level, code: str, text: str) -> None:
@@ -394,7 +399,7 @@ def derive(
         if not top:
             continue
         if isinstance(target, str):
-            for name in (pickers or {}).get(target, [target]):
+            for name in (charged or {}).get(target, [target]):
                 own[name] = max(own.get(name, 0), top)
         elif target in hold:
             say(
@@ -405,6 +410,9 @@ def derive(
             )
         else:
             pairs[target] = top
+    for name, pair in (follows or {}).items():
+        if cost := donor.costs.get(pair, 0):
+            own[name] = own.get(name, 0) + cost
     if len(pairs) > POOL:
         say("error", "P3_FATIGUE_PAIRS", f"{len(pairs)} pair costs, the helper holds {POOL}")
     if not donor.even:
@@ -421,6 +429,39 @@ def derive(
         own=own,
     )
     return fat, found
+
+
+def charges(port_manifest: Manifest) -> dict[str, set[str]]:
+    """The moves that take the cost of each picker: what follows it, else its variants."""
+    return {
+        name: set(moves.follows(port_manifest, move.after))
+        if move.after is not None
+        else {variant for _, _, variant in move.pick or ()}
+        for name, move in moves.picks(port_manifest).items()
+    }
+
+
+_HEAD = re.compile(r"p3_\d+_\d+(_c\d)?(_a\d+)?")
+
+
+def followers(port_manifest: Manifest) -> dict[str, Pair]:
+    """The donor pair of each derived move that others hand over to, those left out that
+    `[brain.pairs]` plays: they have its cost."""
+    brain_spec, pickers = port_manifest.brain, moves.picks(port_manifest)
+    played: set[Pair | str] = set()
+    for key in [] if brain_spec is None else brain_spec.pairs:
+        assert brain_spec is not None
+        for target in brain_spec.targets(_pair(key)):
+            played.add(target)
+            if isinstance(target, str) and target in pickers:
+                played.update(variant for _, _, variant in pickers[target].pick or ())
+    return {
+        name: pair
+        for move in port_manifest.moves.values()
+        if move.after is not None
+        for name in moves.follows(port_manifest, move.after)
+        if name not in played and _HEAD.fullmatch(name) and (pair := own_pair(name)) is not None
+    }
 
 
 def carriers(port_manifest: Manifest) -> set[Pair]:
@@ -466,12 +507,10 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Fatigue | None, list[Fin
     if not hosts:
         text = f"no reaction table is known for host species {species}: hits cost nothing"
         found.append(finding_at("warning", "P3_FATIGUE_REACTIONS", text, None, "fatigue"))
-    picks = {
-        name: {target for _, _, target in move.pick}
-        for name, move in port_manifest.moves.items()
-        if move.pick is not None
-    }
-    fat, more = derive(donor, hosts, brain_spec, carriers(port_manifest), picks)
+    charged = charges(port_manifest)
+    fat, more = derive(
+        donor, hosts, brain_spec, carriers(port_manifest), charged, followers(port_manifest)
+    )
     return fat, [*found, *more]
 
 

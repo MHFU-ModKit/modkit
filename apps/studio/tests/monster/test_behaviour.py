@@ -445,31 +445,33 @@ def test_renaming_a_move_keeps_its_paths(ports: Path) -> None:
     assert model.compile(z.manifest) == before
 
 
-def test_renaming_a_move_the_brain_plays_follows_its_pairs(ports: Path) -> None:
-    z = PortDocument(manifest.load(ports / "zinogre.toml"))
-    brain_section = z.manifest.brain
-    assert brain_section is not None and brain_section.users("dash") == ["2,4", "7,29", "7,30"]
-    clips.rename_move(z, "dash", "rush")
-    assert z.manifest.brain is not None
-    assert z.manifest.brain.targets((2, 4)) == ["rush"]
-    assert z.manifest.brain.targets((7, 29)) == ["p3_7_29", "rush"]
-    assert clips.move_users(z.manifest, "rush") == [
-        "brain.pairs.2,4",
-        "brain.pairs.7,29",
-        "brain.pairs.7,30",
-    ]
-    z.undo()
-    assert z.manifest.brain is not None and z.manifest.brain.users("dash") == [
-        "2,4",
-        "7,29",
-        "7,30",
-    ]
+@pytest.fixture
+def dashing(ports: Path) -> PortDocument:
+    """The Zinogre with a brain that plays his authored dash, once after another move."""
+    port_manifest = manifest.load(ports / "zinogre.toml")
+    assert port_manifest.brain is not None
+    port_manifest.brain.pairs |= {"2,4": "dash", "7,29": ["stamp", "dash"], "7,30": "dash"}
+    return PortDocument(port_manifest)
 
 
-def test_a_move_the_brain_plays_is_not_deleted(ports: Path) -> None:
-    z = PortDocument(manifest.load(ports / "zinogre.toml"))
+def test_renaming_a_move_the_brain_plays_follows_its_pairs(dashing: PortDocument) -> None:
+    def brain_section() -> manifest.Brain:
+        assert dashing.manifest.brain is not None
+        return dashing.manifest.brain
+
+    clips.rename_move(dashing, "dash", "rush")
+    assert brain_section().targets((2, 4)) == ["rush"]
+    assert brain_section().targets((7, 29)) == ["stamp", "rush"]
+    assert clips.move_users(dashing.manifest, "rush") == [
+        f"brain.pairs.{pair}" for pair in ("2,4", "7,29", "7,30")
+    ]
+    dashing.undo()
+    assert brain_section().users("dash") == ["2,4", "7,29", "7,30"]
+
+
+def test_a_move_the_brain_plays_is_not_deleted(dashing: PortDocument) -> None:
     with pytest.raises(ManifestError, match="brain.pairs.2,4"):
-        clips.drop_move(z, "dash")
+        clips.drop_move(dashing, "dash")
 
 
 def test_a_move_in_use_is_not_deleted(ports: Path) -> None:

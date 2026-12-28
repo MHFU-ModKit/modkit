@@ -16,6 +16,7 @@ import re
 import tomllib
 import typing
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
 
@@ -62,6 +63,7 @@ __all__ = [
     "Skin",
     "Source",
     "Steer",
+    "Swing",
     "TURNS",
     "Target",
     "Turn",
@@ -107,6 +109,10 @@ MOVE_ATTACKS: int = addresses.MOVE.ATTACKS.count or 0
 """Attacks the move player holds per move."""
 OWN_MOVES: int = addresses.EM_MOVES.MOVES.count or 0
 """Own moves the framework holds per port."""
+MOST_BLEND = 0x3F
+"""AI frames a move can blend in: twice that is the signed byte the executor takes."""
+HANDS = 2 * (addresses.EM_OWN.HAND.count or 0)
+"""Steps of the angle to the target a move's `hand` tells apart, up to half a turn."""
 MAX_FRAME = 0xFFFF
 """The clip frame a move's `start` or `stop` can name: the executor stores it in 16 bits."""
 LIFT_RANGE = 2048
@@ -267,15 +273,15 @@ class AttackWindow:
 
 
 @dataclass
-class Steer:
-    """How an own move turns, and whether a wall ends it."""
+class Swing:
+    """One turn an own move makes."""
 
     turn: Turn = "clip"
     """`clip` follows the clip's turn, `hunter` and `away` turn toward or away from the target
     (what the monster aims at: its AI target, the player without one) at `rate`, `fixed` turns
     `angle` degrees over `frames` AI frames or across `window` by cursor, `still` not at all.
-    `aim` turns the angle to the target (the AI target's, as for `hunter`) at its first playing
-    frame: across `window`, or without one along the move's `code_turn` scaled to it."""
+    `aim` turns the angle to the target (the AI target's, as for `hunter`) as its clip
+    starts: across `window`, or without one along the move's `code_turn` scaled to it."""
     rate: int | None = None
     """YAW units an AI frame at clip speed 1 for `hunter` and `away`, times the speed / 2 in play;
     None: the host charge's."""
@@ -283,12 +289,12 @@ class Steer:
     """For an `aim` across a window the most it turns, the short way (None: any angle); over 180
     it always turns to the side of its sign."""
     frames: int | None = None
-    walls: bool = True
-    dir: float = 0.0
-    """Degrees of the travel against the facing, which walls count as ahead (180: backwards)."""
     window: tuple[int, int] | None = None
     """Clip frames `[from, to)` `hunter` and `away` turn in, `fixed` and `aim` turn across; None:
     the whole move."""
+    hold: steering.Hold = "turns"
+    """What `hunter` and `away` do while the clip stands at its start blending in: as the window
+    says, `stands` no turn, `only` turn then and at no other time."""
 
     @property
     def path(self) -> str:
@@ -300,6 +306,29 @@ class Steer:
         if abs(most) > 180:
             way = f"always to the {'left' if most > 0 else 'right'}"
         return f"in frames {self.window[0]}-{self.window[1]}, {way}"
+
+
+@dataclass
+class Steer(Swing):
+    """How an own move turns, and whether a wall ends it."""
+
+    walls: bool = True
+    dir: float = 0.0
+    """Degrees of the travel against the facing, which walls count as ahead (180: backwards)."""
+    extras: list[Swing] = field(default_factory=list, metadata=keyed("extra"))
+    """More turns, made after this one in each AI frame."""
+    settles: int = 0
+    """While the clip stands at its start blending in, the move turns out the angle the move
+    before it left, as that one's `hand` says, if its n is at least this; `travel` and `code_turn`
+    begin after it. 0: it does not; 16, more than any n: they do, and the angle stays."""
+    slides: list[tuple[int, float, float]] | None = None
+    """With `settles`: (the least size of that angle in YAW units, x, z), by the angle: what each AI
+    frame of it moves the monster by at clip speed 1 and size 1, along the world's axes."""
+
+    @property
+    def swings(self) -> list[Swing]:
+        """Every turn it makes, its own first."""
+        return [self, *self.extras]
 
 
 @dataclass
@@ -328,6 +357,8 @@ class Move:
     allow_unentered: bool = False
     """Bind the pair even though the census never saw the engine enter it."""
     after: str | None = None
+    """What follows this move in place when it ends; an own move's may be a picker of the two
+    halves, left (0 to 127) and right. A picker's follows each of its variants."""
     hold_max: int | None = None
     claim: Claim | None = None
     attacks: list[AttackWindow] = field(default_factory=list, metadata=keyed("attack"))
@@ -340,27 +371,55 @@ class Move:
     """Clip frame the move ends at, when the cursor reaches it; 0: where `length` or the clip's
     end says."""
     travel: list[tuple[float, float]] | None = None
-    """An own move's travel by code: cumulative `(x, z)` every 2 clip frames from `start`, in the
-    monster's frame at its first playing frame (x its +x, its left; z forward). Each AI frame it
-    moves by the curve's change since the last cursor, turned by YAW then and scaled by its size;
-    walls and the floor apply as to root motion."""
+    """An own move's travel by code: cumulative `(x, z)` every 2 frames of the move's clock (the
+    clip frames since `start`, and 2 for each AI frame the clip stands there blending in), in the
+    frame `along` says (x its +x, its left; z forward).
+    Each AI frame it moves by the curve's change, scaled by its size; walls and the floor apply as
+    to root motion."""
     lunge: steering.Lunge | None = None
     code_turn: list[int] | None = None
     """An own move's code turn, the donor's entity-yaw curve: cumulative YAW units (a signed 16
-    bits each) every 2 clip frames from `start`. Each AI frame the entity's own yaw moves by the
-    curve's change since the last cursor, as `travel` moves it, the clip's facing riding on top;
-    `steer.turn = "aim"` without a window scales it to the angle to the target."""
-    aim_out: int = 0
-    """AI frames: when this move hands over to its `after` in place, the angle still to turn to the
-    target at the switch is spread over the successor's first `aim_out` AI frames; 0: none."""
+    bits each) every 2 frames of the move's clock, as `travel`. Each AI frame the entity's own yaw
+    moves by the curve's change, the clip's facing riding on top; `steer.turn = "aim"` without a
+    window scales it to the angle to the target."""
     pick: list[tuple[int, int, str]] | None = None
-    """A picker: no clip, no slot and no play of its own. Where the target stands to the left of the
-    move's facing, `(lo, hi, name)` in 256ths of a turn (0 to 127 the left half, as
-    `if_target_in_arc`), the AI script enters the own move `name`, a variant. The arcs cover 0 to
-    255 once; a variant is an own move that is no picker."""
+    """A picker: no clip, no slot and no play of its own, at most an `after`. Where the target
+    stands to the left of the move's facing, `(lo, hi, name)` in 256ths of a turn (0 to 127 the
+    left half, as `if_target_in_arc`), the AI script enters the own move `name`, a variant. The
+    arcs cover 0 to 255 once; a variant is an own move that is no picker."""
     carrier: tuple[int, int] | None = None
     host_attacks: bool = False
     label: str = ""
+    blend: int | None = None
+    """AI frames the clip stands at `start` blending in, negative where no clip moves the monster
+    then; 0: a cut, None: as the host's own play of the entry, or as the `hand` of the move before
+    it says."""
+    speeds: list[tuple[int, int]] | None = None
+    """The clip's speed: from a clip frame on, percent of what the engine gives it."""
+    along: steering.Along = "start"
+    """The frame `travel` is in: the monster's own as its clip starts, its own as it turns
+    (`facing`; `faced`: as it stood before an AI frame's turns, which come after the travel), or
+    with z along the bearing to the target then (`target`); `target_z` keeps only the world z of
+    that and of the `lunge`."""
+    hand: str | None = None
+    """How long the move that follows this one blends in, by the angle to the target when this one
+    ends: a hex digit n for each of `HANDS` equal steps of its size up to half a turn. n is a blend
+    of 2n clip frames, and a follower that `settles` turns 1/n of the angle in each AI frame."""
+    lead: tuple[float, float] | None = None
+    """What an own move's clip moves the monster by in the 2 clip frames before `start`, `(x, z)` as
+    `travel`: while the clip blends in the monster moves by that, by the pose's weight, as MHP3rd's
+    do; with a `blend` below 0 whole in its last AI frame. None: MHFU's root motion."""
+    near: steering.Near | None = None
+    """An own move that ends early with the target near."""
+
+    @property
+    def sides(self) -> tuple[str, str] | None:
+        """The variants of a picker of the two halves, left and right; None for any other move."""
+        if self.pick is None:
+            return None
+        arcs = sorted(self.pick)
+        halves = [(low, high) for low, high, _ in arcs] == [(0, 127), (128, 255)]
+        return (arcs[0][2], arcs[1][2]) if halves else None
 
     @property
     def own(self) -> bool:
@@ -745,8 +804,8 @@ def span_problems(move: Move, frames: int | None = None) -> list[tuple[str, str]
         out.append(("", f"stop {move.stop} is not after start {move.start}"))
     if frames is not None and move.start >= frames:
         out.append(("", f"start {move.start} is past the clip's {frames} frames"))
-    if frames is not None and move.stop > frames:
-        out.append(("", f"stop {move.stop} is past the clip's {frames} frames"))
+    if frames is not None and move.stop > frames + (most := addresses.MOVE_HOLDS):
+        out.append(("", f"stop {move.stop} is over {most} past the clip's {frames} frames"))
     for attack_index, attack in enumerate(move.attacks):
         if attack.frame < move.start:
             out.append(
@@ -759,6 +818,14 @@ def span_problems(move: Move, frames: int | None = None) -> list[tuple[str, str]
                     f"it lasts to {attack.end or attack.frame}, past stop {move.stop}",
                 )
             )
+    if (near := move.near) is not None:
+        ends, holds = move.stop or frames or MAX_FRAME, steering.NEAR_FRAMES
+        if not 1 <= len(near.frames) <= holds:
+            out.append((".near", f"{len(near.frames)} frames, a move holds 1 to {holds}"))
+        if not all(move.start < frame <= ends for frame in near.frames):
+            out.append((".near", f"frames {near.frames} are not all in ({move.start}, {ends}]"))
+        if not (0 < near.distance <= MAX_FRAME and 0 <= near.lets_pass <= 0xF):
+            out.append((".near", f"distance is 1 to {MAX_FRAME}, lets_pass 0 to 15"))
     return out
 
 
@@ -786,47 +853,85 @@ def _own_move(move: Move, where: str) -> None:
         where,
         "carrier main is a main state",
     )
-    steer = move.steer
-    fixed = steer.turn == "fixed"
-    aims = steer.turn == "aim" and steer.window is not None
+    _need(0 <= move.steer.settles <= 0x10, f"{where}.steer", "settles is 0 to 16")
+    slides = move.steer.slides or []
+    _need(not slides or move.steer.settles > 0, f"{where}.steer", "slides go with settles")
     _need(
-        steer.angle is not None if fixed else aims or steer.angle is None,
+        all(0 < slide[0] <= 0x8000 for slide in slides)
+        and all(one[0] < two[0] for one, two in pairwise(slides)),
         f"{where}.steer",
-        "angle goes with turn = fixed, or aim across a window",
+        "slides are (angle of 1 to 32768 YAW units, x, z) by angle",
     )
-    _need(fixed or steer.frames is None, f"{where}.steer", "frames goes with turn = fixed")
-    _need(
-        not fixed or (steer.frames is None) != (steer.window is None),
-        f"{where}.steer",
-        "turn = fixed takes frames or window",
-    )
-    _need(
-        steer.frames is None or 1 <= steer.frames <= 0x7FFF, f"{where}.steer", "frames is 1..32767"
-    )
-    _need(
-        steer.angle is None or abs(steer.angle) < 360 or (aims and abs(steer.angle) == 360),
-        f"{where}.steer",
-        "angle is under one turn",
-    )
-    _need(steer.rate is None or 1 <= steer.rate <= 0xFFFF, f"{where}.steer", "rate is 1..65535")
-    _need(
-        steer.turn != "aim" or aims or bool(move.code_turn),
-        f"{where}.steer",
-        "turn = aim needs a code_turn or a window",
-    )
+    for index, swing in enumerate(move.steer.swings):
+        _swing(swing, move, f"{where}.steer" + (f".extra[{index - 1}]" if index else ""))
+        _need(
+            not index or swing.turn in MAKES,
+            f"{where}.steer.extra[{index - 1}]",
+            "turn is hunter, away, fixed or aim",
+        )
     _need(
         move.code_turn is None or all(-0x8000 <= value < 0x8000 for value in move.code_turn),
         where,
         "code_turn values are signed 16 bits",
     )
-    _need(0 <= move.aim_out <= 0xFF, where, "aim_out is 0 to 255 AI frames")
-    if steer.window is not None:
-        _need(
-            steer.turn in ("hunter", "away", "fixed", "aim"),
-            f"{where}.steer",
-            "window goes with turn = hunter, away, fixed or aim",
-        )
-        _need(0 <= steer.window[0] < steer.window[1], f"{where}.steer", "window is 0 <= from < to")
+    _need(
+        move.blend is None or abs(move.blend) <= MOST_BLEND,
+        where,
+        f"blend is -{MOST_BLEND} to {MOST_BLEND} AI frames",
+    )
+    _need(move.lead is None or bool(move.blend), where, "lead goes with a blend")
+    speeds = move.speeds or []
+    _need(
+        all(0 <= frame <= MAX_FRAME and 1 <= percent <= 0xFFFF for frame, percent in speeds)
+        and all(one[0] < two[0] for one, two in pairwise(speeds)),
+        where,
+        "speeds are (clip frame, percent above 0) by frame",
+    )
+    _need(
+        move.hand is None or re.fullmatch(f"[0-9a-f]{{{HANDS}}}", move.hand) is not None,
+        where,
+        f"hand is {HANDS} hex digits",
+    )
+
+
+MAKES: tuple[Turn, ...] = ("hunter", "away", "fixed", "aim")
+"""The turns beside the clip's own."""
+
+
+def _swing(swing: Swing, move: Move, where: str) -> None:
+    fixed = swing.turn == "fixed"
+    aims = swing.turn == "aim" and swing.window is not None
+    _need(
+        swing.angle is not None if fixed else aims or swing.angle is None,
+        where,
+        "angle goes with turn = fixed, or aim across a window",
+    )
+    _need(fixed or swing.frames is None, where, "frames goes with turn = fixed")
+    _need(
+        not fixed or (swing.frames is None) != (swing.window is None),
+        where,
+        "turn = fixed takes frames or window",
+    )
+    _need(swing.frames is None or 1 <= swing.frames <= 0x7FFF, where, "frames is 1..32767")
+    _need(
+        swing.angle is None or abs(swing.angle) < 360 or (aims and abs(swing.angle) == 360),
+        where,
+        "angle is under one turn",
+    )
+    _need(swing.rate is None or 1 <= swing.rate <= 0xFFFF, where, "rate is 1..65535")
+    _need(
+        swing.turn != "aim" or aims or bool(move.code_turn),
+        where,
+        "turn = aim needs a code_turn or a window",
+    )
+    _need(
+        swing.hold == "turns" or swing.turn in ("hunter", "away"),
+        where,
+        "hold goes with turn = hunter or away",
+    )
+    if swing.window is not None:
+        _need(swing.turn in MAKES, where, "window goes with turn = hunter, away, fixed or aim")
+        _need(0 <= swing.window[0] < swing.window[1], where, "window is 0 <= from < to")
 
 
 def _picker(port_manifest: Manifest, move: Move, where: str) -> None:
@@ -837,12 +942,12 @@ def _picker(port_manifest: Manifest, move: Move, where: str) -> None:
     others = (
         schema_field.name
         for schema_field in dataclasses.fields(Move)
-        if schema_field.name not in ("pick", "label")
+        if schema_field.name not in ("pick", "label", "after")
     )
     _need(
         all(getattr(move, field_name) == getattr(bare, field_name) for field_name in others),
         where,
-        "a picker has only pick",
+        "a picker has only pick and after",
     )
     _need(bool(move.pick), f"{where}.pick", "needs an arc")
     expected = 0
@@ -959,6 +1064,19 @@ def _validate(port_manifest: Manifest) -> None:
             f"after {move.after!r} is not in moves",
         )
         _need(move.after != name, where, "after names the move itself")
+        follower = None if move.after is None else port_manifest.moves[move.after]
+        _need(
+            follower is None or not follower.picker or (move.own and follower.sides is not None),
+            where,
+            f"after {move.after!r} picks among more than left and right"
+            if move.own
+            else f"after {move.after!r} is a picker, for an own move",
+        )
+        _need(
+            follower is None or not follower.picker or follower.after is None,
+            where,
+            f"after {move.after!r} is a picker with an after of its own",
+        )
         _need(move.hold_max is None or move.hold_max >= 1, where, "hold_max is at least 1 tick")
         _need(
             (move.main is None) == (move.sub is None), where, "needs both main and sub, or neither"
@@ -978,7 +1096,12 @@ def _validate(port_manifest: Manifest) -> None:
                 "travel",
                 "lunge",
                 "code_turn",
-                "aim_out",
+                "blend",
+                "speeds",
+                "along",
+                "hand",
+                "lead",
+                "near",
                 "carrier",
                 "host_attacks",
             )
@@ -987,8 +1110,8 @@ def _validate(port_manifest: Manifest) -> None:
                     getattr(move, field_name) == getattr(plain, field_name) for field_name in fields
                 ),
                 where,
-                "attack, steer, length, start, stop, travel, lunge, code_turn, aim_out, carrier "
-                "and host_attacks are for an own move",
+                "attack, steer, length, start, stop, travel, lunge, code_turn, blend, speeds, "
+                "along, hand, lead, near, carrier and host_attacks are for an own move",
             )
         if move.claim is not None:
             _need(bool(move.claim.mains), where, "claim needs a main")

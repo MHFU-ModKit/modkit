@@ -21,7 +21,7 @@ from typing import Any, NamedTuple
 from mhfu.entries import PART_STREAMS
 from mhfu_live import hits
 from mhfu_live.hits import Place
-from mhfu_port import build, verify
+from mhfu_port import build, moves, verify
 from mhfu_port.continuity import Poses
 from mhfu_port.data import Data
 from mhfu_port.fk import entry_of
@@ -116,8 +116,8 @@ class OwnPlay(NamedTuple):
 
     move: str
     start: float
-    stop: float | None
-    """The clip frame it leaves the clip at; None: its end. A loop is left anywhere: `start`."""
+    stop: float
+    """The first clip frame it may leave the clip at. A loop is left anywhere: `start`."""
     attacks: tuple[Spawn, ...]
 
 
@@ -130,7 +130,9 @@ def own_plays(manifest: Manifest, placed: Layout) -> dict[int, list[OwnPlay]]:
         entry = placed.entry(manifest.clips[move.clip])
         if entry is None:
             continue
-        stop = float(move.start) if move.length is not None else float(move.stop) or None
+        # the build's length of the clip: in the game a playing own move raises CLIP_BLOCK.END
+        end = move.start if move.length is not None else move.stop or placed.frames[entry]
+        stop = float(min([end, *(move.near.frames if move.near else ())]))
         attacks = tuple(Spawn(window.id, float(window.frame)) for window in move.attacks)
         out.setdefault(entry, []).append(OwnPlay(name, float(move.start), stop, attacks))
     return out
@@ -190,9 +192,10 @@ def chains(manifest: Manifest, placed: Layout) -> set[tuple[int | None, int | No
     """The entries of each own move's clip and of the one it hands over to: a donor move's steps."""
     entry = {name: placed.entry(clip) for name, clip in manifest.clips.items()}
     return {
-        (entry.get(move.clip or ""), entry.get(manifest.moves[move.after].clip or ""))
+        (entry.get(move.clip or ""), entry.get(manifest.moves[then].clip or ""))
         for move in manifest.moves.values()
         if move.own and move.after
+        for then in moves.follows(manifest, move.after)
     }
 
 
@@ -244,8 +247,7 @@ def cut_short(fight: Fight) -> float | None:
     cut = []
     for play in fight.plays:
         if moves := _starting(play, fight.monster.own):
-            stop = min(play.end if move.stop is None else move.stop for move in moves)
-            cut.append(play.left < stop - NEAR)
+            cut.append(play.left < min(move.stop for move in moves) - NEAR)
     return 100.0 * sum(cut) / len(cut) if cut else None
 
 

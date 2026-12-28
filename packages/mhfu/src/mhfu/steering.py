@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """A move's travel curve and code turn as the game holds them, so that what a port's moves module
-writes and what `mhfu_live.moves` puts in the game agree. Travel is cumulative (x, z) every `STEP`
-clip frames in 16-bit samples of `1 / SCALE` world units (struct TRAVEL_SAMPLE), and as
-`steer.travel` in that module, 8 hex digits a sample (x, then z). The code turn is the donor's
-entity-yaw curve: cumulative YAW units every `STEP` clip frames from the move's start, a signed 16
-bits each (`steer.code_turn`, 4 hex digits a value).
+writes and what `mhfu_live.moves` puts in the game agree. Both go by the move's clock: the clip
+frames since its start, and `STEP` for each AI frame the clip stood there blending in. Travel is
+cumulative (x, z) every `STEP` in 16-bit samples of `1 / SCALE` world units (struct TRAVEL_SAMPLE),
+and as `steer.travel` in that module, 8 hex digits a sample (x, then z). The code turn is the
+donor's entity-yaw curve: cumulative YAW units every `STEP`, a signed 16 bits each
+(`steer.code_turn`, 4 hex digits a value).
 
     hex_of([(0, 0), (-2.5, 40)])   # "00000000fff60000..." for the module
     samples([(0, 0), (-2.5, 40)])  # [(0, 0), (-10, 160)] for the game
@@ -17,17 +18,28 @@ from __future__ import annotations
 import struct
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Literal, get_args
 
 from . import addresses
 
 __all__ = [
+    "ALONG",
+    "Along",
+    "Hold",
     "Lunge",
+    "LungePath",
+    "NEAR_FRAMES",
+    "Near",
     "MOST",
+    "MOST_EXTRAS",
+    "MOST_SPEEDS",
     "MOST_TURNS",
     "Point",
     "REACH",
     "SCALE",
+    "SIGHTS",
     "STEP",
+    "Sight",
     "hex_of",
     "parse",
     "parse_turns",
@@ -42,15 +54,36 @@ __all__ = [
 SCALE = int(addresses.STEER_TRAVEL_SCALE)
 """Sample units to a world unit."""
 STEP = int(addresses.STEER_KEY_STEP)
-"""Clip frames between two samples."""
+"""Clip frames between two samples, and what an AI frame the clip stands still counts."""
 MOST = int(addresses.STEER_SAMPLES)
 """Samples one move holds."""
 REACH = 0x8000 / SCALE
 """A sample's x and z are within -REACH and REACH (exclusive) world units."""
 MOST_TURNS = int(addresses.STEER_TURNS)
 """Code-turn values one move holds."""
+MOST_EXTRAS = int(addresses.STEER_EXTRAS)
+"""Turns one move holds beside its first."""
+MOST_SPEEDS = int(addresses.STEER_SPEEDS)
+"""Clip speeds one move holds."""
+MOST_SLIDES = int(addresses.STEER_SLIDES)
+"""Slides one move holds."""
 
 Point = tuple[float, float]
+Hold = Literal["turns", "stands", "only"]
+"""Whether a turn goes on while its clip stands at its start blending in: as in its window, not, or
+then alone (`STEER_PARAMS.HOLD`, in this order)."""
+
+Along = Literal["start", "facing", "target", "target_z", "faced"]
+"""The frame a move's travel is in (`STEER_SPEC.ALONG`): the monster's own as its clip
+starts, its own as it turns, or with z along the bearing to the target then; `target_z` keeps only
+the world z of that and of the lunge; `faced` is its own before the AI frame's turns, which come
+after the travel."""
+ALONG: tuple[Along, ...] = get_args(Along)
+Sight = Literal["start", "kept", "now"]
+"""The bearing to its target a lunge goes along (`STEER_LUNGE.SIGHT`): as its clip starts or at
+`Lunge.at`, as the clip before it in the chain started, or anew each AI frame."""
+SIGHTS: tuple[Sight, ...] = get_args(Sight)
+"""Each by its number."""
 
 
 def sample(value: float) -> int:
@@ -114,8 +147,9 @@ def parse(text: str) -> tuple[Point, ...]:
 
 
 def point_at(path: Sequence[Point], clip_frame: float, start: float = 0) -> Point:
-    """The curve at `clip_frame`: straight lines between samples `STEP` frames apart from
-    `start`, held before the first and after the last; (0, 0) for an empty path."""
+    """The curve at `clip_frame` of a clip that never stood: straight lines between samples `STEP`
+    frames apart from `start`, held before the first and after the last; (0, 0) for an empty
+    path."""
     if not path:
         return 0.0, 0.0
     position = (clip_frame - start) / STEP
@@ -130,17 +164,29 @@ def point_at(path: Sequence[Point], clip_frame: float, start: float = 0) -> Poin
 
 
 @dataclass(frozen=True)
-class Lunge:
-    """`mhfu_steer_lunge_t`: over the clip frames `window` (lo, hi] the monster travels
+class LungePath:
+    """Over the clip frames `window` (lo, hi] a monster travels
     `base + range * min((d - near) / span, 1)` units along the bearing to its target, nothing
-    while the target's distance `d` at the move's first playing frame is under `near`; `near`,
-    `span`, `base` and `range` are scaled by the monster's size."""
+    while the target's distance `d` as the clip starts is under `near`; `near`, `span`, `base`
+    and `range` are scaled by the monster's size."""
 
-    window: tuple[int, int]
+    window: tuple[float, float]
     near: float
     span: float
     base: float
     range: float
+    sight: Sight = "start"
+    at: float = 0.0
+    """Clip frame `d` and the bearing are taken at, as the cursor comes to it; 0: as the clip
+    starts."""
+
+
+@dataclass(frozen=True)
+class Lunge(LungePath):
+    """`mhfu_steer_lunge_t`: one at whole clip frames."""
+
+    window: tuple[int, int]
+    at: int = 0
 
     def pack(self) -> bytes:
         """struct STEER_LUNGE."""
@@ -149,6 +195,7 @@ class Lunge:
         out = bytearray(fields.size)
         struct.pack_into("<HH", out, fields.LO, *self.window)
         struct.pack_into("<ffff", out, fields.NEAR, self.near, self.span, self.base, self.range)
+        struct.pack_into("<HH", out, fields.SIGHT, SIGHTS.index(self.sight), self.at)
         return bytes(out)
 
     @classmethod
@@ -157,4 +204,45 @@ class Lunge:
         fields = addresses.STEER_LUNGE
         low, high = struct.unpack_from("<HH", raw, fields.LO)
         near, span, base, rng = struct.unpack_from("<ffff", raw, fields.NEAR)
-        return cls((low, high), near, span, base, rng) if high else None
+        sight, at = struct.unpack_from("<HH", raw, fields.SIGHT)
+        return cls((low, high), near, span, base, rng, SIGHTS[sight], at) if high else None
+
+
+NEAR_FRAMES: int = addresses.MOVE.NEAR_FRAMES.count or 0
+"""The clip frames a move can end early at (`Near`)."""
+
+
+@dataclass(frozen=True)
+class Near:
+    """MOVE.NEAR: the move ends as its clip comes to one of `frames`, in a loop each time round, if
+    the target is nearer than `distance`, which is scaled by the monster's size."""
+
+    frames: tuple[int, ...]
+    distance: int
+    ends: bool = False
+    """That ends the pair the move belongs to: what follows it does not play."""
+    once: bool = False
+    """It is enough that the target was near once while the move played."""
+    past: bool = False
+    """Or that the monster has gone further than the target was as the clip started."""
+    lets_pass: int = 0
+    """How many of `frames` it goes on past once the target is near."""
+
+    def pack_into(self, out: bytearray) -> None:
+        """Its fields of a struct MOVE."""
+        fields = addresses.MOVE
+        how = self.ends | self.once << 1 | self.past << 2 | self.lets_pass << 4
+        struct.pack_into("<B", out, fields.NEAR_HOW, how)
+        struct.pack_into(f"<{len(self.frames)}H", out, fields.NEAR_FRAMES, *self.frames)
+        struct.pack_into("<H", out, fields.NEAR, self.distance)
+
+    @classmethod
+    def unpack(cls, raw: bytes) -> Near | None:
+        """Those of a struct MOVE; None where it names no frame."""
+        fields = addresses.MOVE
+        held = struct.unpack_from(f"<{fields.NEAR_FRAMES.count}H", raw, fields.NEAR_FRAMES)
+        frames = tuple(frame for frame in held if frame)
+        how = raw[fields.NEAR_HOW]
+        (distance,) = struct.unpack_from("<H", raw, fields.NEAR)
+        said = cls(frames, distance, bool(how & 1), bool(how & 2), bool(how & 4), how >> 4)
+        return said if frames else None

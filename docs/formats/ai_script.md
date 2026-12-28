@@ -83,7 +83,8 @@ and `if_in_section` match a night area by its day twin, `switch_area` a night ma
   em_vhook on the species, its enter-action stub enters own move k's carrier (em75's hub `(0,2)`
   for an empty or out-of-range slot) and plays the move at the next AI step, forced past the
   notice. The run resumes after it when the move and its `after` chain end and the carrier hands
-  back, as after a native pair. Without the framework the game has no table for main 16.
+  back, as after a native pair. `enter 17 k 0` (`OWN_COMBO_MAIN`) is combo k: two own moves, the
+  second in place of the first's `after`. Without the framework the game has no table for either.
 - `switch_query a` (0x79) asks the species' own query, `MONSTER_VTABLE.QUERY(entity, a)`: em75's is
   game_task's default, which answers 0. With the framework's charge helper armed (`mhfu.em_charge`)
   its stub answers a port's monster 1 to `addresses.CHARGE_QUERY_CHARGED` (0) while the monster is

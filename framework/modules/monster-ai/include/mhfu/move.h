@@ -31,9 +31,10 @@
  * place: the end's attacks are ended and the successor's entry goes to the executor in the same AI
  * frame, before the host step, so the carrier's handler (the hub's clip) never runs between the two.
  * The steering carries over (steer.h): the successor keeps the entity's own YAW, and the turn the
- * clips' facings make is blended out over the successor's blend. A move with AIM_OUT also leaves the
- * angle still to turn to the target at the switch, which the successor turns into its own YAW
- * linearly over its first AIM_OUT AI frames, on top of its own steering.
+ * clips' facings make is blended out over the successor's blend.
+ *
+ * The steering may set the clip's speed from a clip frame on (STEER_SPEC.SPEEDS): the player scales
+ * ENTITY.CLIP_RATE for it from the dispatch on and gives the engine's back when the move ends.
  *
  * A move asked for while the monster's notice runs (the player's ENTITY.AWARE bit set,
  * COMBAT_MODE still 0: the roar, the hub, the AI script's combat entry) waits for it, up to
@@ -62,6 +63,7 @@ extern "C" {
 #endif
 
 #define MHFU_MOVE_MAX_ATTACKS 4
+#define MHFU_MOVE_MAX_NEAR 3
 #define MHFU_MOVE_NO_PAIR 0xFFu   /* back_main: no back pair, the carrier hands off itself */
 
 /* struct MOVE_ATTACK and MOVE in addresses.toml */
@@ -87,18 +89,42 @@ typedef struct {
     uint8_t  hold_script;                 /* 1: entering the back pair clears ENTITY.SCRIPT_WAKE, so the
                                            * AI script does not pick between this move and the one that
                                            * follows (em_vhook sets it for a move with an AFTER) */
-    uint8_t  aim_out;                     /* AI frames; 0 none: a hand-over in place spreads the angle
-                                           * still to turn to the target over the successor's first
-                                           * aim_out AI frames (steer.h out_total) */
+    int8_t   blend;                       /* the executor's a2: twice the AI frames the clip stands
+                                           * at START blending in, negative where the monster has no
+                                           * root motion then, 1 a cut; 0 = the row's own, or the
+                                           * dispatch's before it (MHFU_BLEND_FRAMES) */
     uint16_t start;                       /* clip frame the clip starts at (the executor's a3); 0 = the
                                            * row's own, frame 0 on em75 */
     uint16_t stop;                        /* the move ends when part's cursor reaches this clip
-                                           * frame; 0 = none */
+                                           * frame; past the clip's end it holds the last pose till
+                                           * then (at most MOVE_HOLDS frames); 0 = none */
+    mhfu_travel_sample_t lead;            /* what the clip moves the monster by in the KEY_STEP clip
+                                           * frames before START: with LEADS the monster moves by it
+                                           * while the clip blends in, by the pose's weight, in place
+                                           * of the engine's root motion (steer.h); a negative BLEND
+                                           * takes it whole in the last frame */
+    uint8_t  leads;
+    uint8_t  near_how;                    /* MHFU_MOVE_NEAR_* */
+    uint16_t near_frames[MHFU_MOVE_MAX_NEAR];  /* the move ends already as part's cursor comes to
+                                           * one of these clip frames, in a loop each time round,
+                                           * if the target is nearer than `near`; 0 = none */
+    uint16_t near;                        /* a distance, times the monster's size */
 } mhfu_move_t;
+
+/* near_how: */
+#define MHFU_MOVE_NEAR_OVER 1  /* that ends the move's pair: no AFTER */
+#define MHFU_MOVE_NEAR_ONCE 2  /* it is enough that the target was near once */
+#define MHFU_MOVE_NEAR_PAST 4  /* or that the monster has gone further than the target was */
+#define MHFU_MOVE_NEAR_PASS 4  /* the shift of how many of the frames it lets pass from then on */
 
 /* MOVE_STATE.STATE */
 enum { MHFU_MOVE_IDLE, MHFU_MOVE_ENTERING, MHFU_MOVE_PLAYING, MHFU_MOVE_AFTER, MHFU_MOVE_DONE };
 /* MOVE_STATE.END: MHFU_MOVE_END_* from addresses.toml's [enum.MOVE_END] */
+
+/* MOVE.BLEND for a blend of `frames` AI frames, at most MHFU_BLEND_MOST; negative: without root
+ * motion */
+#define MHFU_BLEND_FRAMES(frames) ((int8_t)((frames) ? 2 * (frames) : 1))
+#define MHFU_BLEND_MOST 63
 
 #define MHFU_MOVE_WAIT 450      /* AI frames a move waits for the monster's notice to run */
 
@@ -110,9 +136,10 @@ enum {
 /* struct MOVE_STATE in addresses.toml */
 typedef struct {
     uint32_t magic, started, pending;
-    uint8_t  state, end, skipping, _pad0;
+    uint8_t  state, end, skipping, over;
     uint32_t entity, frames, skipped;
-    uint16_t end_pair, _pad1;
+    uint16_t end_pair;
+    uint8_t  seen, let_pass;
     uint32_t end_frame;
     uint32_t node[3];
     float    clip_end[3], peak[3];
@@ -135,6 +162,8 @@ typedef struct {
     uint32_t waited;                      /* AI frames NEXT waited for the notice */
     uint32_t events;                      /* the monster-event block (MONSTER_EVENTS) */
     uint32_t end_counts[MHFU_MOVE_END_COUNT];  /* moves ended, END_COUNTS[reason - 1] */
+    float    from[3];                     /* where the clip started, x and z, and the target's
+                                           * distance then */
 } mhfu_move_state_t;
 
 /* em75's alert hub, the carrier a move rides unless it names one (moves.HUBS in mhfu-port) */
@@ -151,7 +180,7 @@ int  mhfu_move_play(uint32_t entity, const mhfu_move_t *move);
 /* Ends the move at the next AI step; the carrier keeps running and hands off itself. */
 void mhfu_move_stop(void);
 
-/* The steering the next move takes on its first playing frame (STEER_STATE.NEXT): give one
+/* The steering the next move takes as its clip starts (STEER_STATE.NEXT): give one
  * before each mhfu_move_play, mhfu_steer_init_spec's for none. */
 void mhfu_move_steer(const mhfu_steer_spec_t *steer);
 
@@ -162,6 +191,9 @@ const volatile mhfu_move_state_t *mhfu_move_state(void);
  * (the player or a comrade), the player's when that is 0 or not in RAM. The one place the target
  * is resolved: the move's turn and lunge, and the brain's distance and side gates, read it. */
 uint32_t mhfu_move_target_pos(uint32_t entity);
+/* The angle to that from the monster's own yaw (STEER_STATE.BASE while a move plays on it, else
+ * YAW), in YAW units, + to its left. */
+int16_t mhfu_move_angle(uint32_t entity);
 
 /* Replaces reaction `kind` of entity with mv (and steer, NULL for none) from the next one on, until
  * called again or a brain rule on the flinch is installed; mv NULL stops it. 0 while nothing is
