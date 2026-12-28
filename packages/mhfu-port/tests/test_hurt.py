@@ -122,3 +122,11 @@ def test_a_part_without_a_source_is_said(data, sources, code):
         part.source = sources.get(name, [])
     out, found = hurt.expand(port_manifest, data)
     assert [finding.code for finding in found] == [code] and out is port_manifest
+
+
+def test_a_volume_left_out_is_said(data, monkeypatch):
+    port_manifest = manifest.load(checkout.ports() / "lagombi.toml")
+    grid = ((100,) * hurt.GRID_COLS,) * hurt.GRID_ROWS
+    monkeypatch.setattr(hurt, "read", lambda *_: ((volume(3), volume(99)), (grid,)))
+    out, found = hurt.expand(port_manifest, data)
+    assert [finding.code for finding in found] == ["P3_HURT_RIG"] and len(out.hurtboxes) == 1

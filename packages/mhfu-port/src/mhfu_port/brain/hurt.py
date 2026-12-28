@@ -140,6 +140,9 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
         return port_manifest, found
     heads = {volume.part for volume in host.volumes if volume.flags & HOST_HEAD}
     laid = lay(hurts, binding.joint_of, bind, len(host.volumes))
+    if off_rig := [str(hurt.bone) for hurt, rows in zip(hurts, laid, strict=True) if not rows]:
+        said = ", ".join(off_rig)
+        say("warning", "P3_HURT_RIG", f"volumes on bones the rig has not, left out: {said}")
     row_of = folded(grids)
     hurtboxes = [
         box

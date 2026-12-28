@@ -431,6 +431,7 @@ them a port is hit in its host's volumes, which sit on the host's joint numbers.
 |---|---|---|
 | `P3_HURT_HOST` | warning | no part names its source, or the host's own volumes are unknown: hit where the host is |
 | `P3_HURT_PART` | error | a donor part that is no part's source |
+| `P3_HURT_RIG` | warning | a volume on a bone the port has not: left out |
 | `P3_HURT_ROOM` | warning | more volumes than the host's table holds |
 | `P3_HURT_ROW` | info | a grid row the host has not, and the one that stands in |
 
