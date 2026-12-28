@@ -220,12 +220,15 @@ def feet(port_manifest: Any) -> Attack:
     return spare
 
 
-def test_the_hit_plan_of_a_brain_port_carries_its_spare_records(brute, em75):
+def test_the_hit_plan_of_a_brain_port_carries_all_it_takes_from_the_donor(brute, em75):
     port_manifest, source = brute
     assert source == "ports/brute_tigrex.toml + the donor's spare attack records"
     host = hit_tables.host(em75)
     plan = hit_tables.plan(port_manifest, host, source)
     assert {write.what for write in plan.writes} == {
+        "hurtboxes",
+        "grid state 0",
+        "grid state 1",
         *(f"attack set {spare.volume}" for spare in port_manifest.attacks),
         *(f"attack {spare.id}" for spare in port_manifest.attacks),
     }
