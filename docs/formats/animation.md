@@ -84,12 +84,12 @@ its keyframes. Every size includes its own header.
 
 | Bit | Channel | One raw unit |
 |---|---|---|
+| 0x001, 0x002, 0x004 | size X, Y, Z | 1 / 16 |
 | 0x008, 0x010, 0x020 | rotation X, Y, Z | pi / 8192 radians (4096 = 90 degrees) |
 | 0x040, 0x080, 0x100 | location X, Y, Z | 1 / 16 |
 | 0x200, 0x400, 0x800 | scale X, Y, Z | 1 / 256 |
 
-Bits 0x001, 0x002 and 0x004 also occur in shipped clips, with values near 16; their meaning is
-not known. Ease values use the channel's unit, per frame.
+Size and scale both scale the joint; MHP3rd's clips use both, MHFU's only the first. Ease values use the channel's unit, per frame.
 
 ## How the engine plays a clip
 
@@ -102,7 +102,11 @@ not known. Ease values use the channel's unit, per frame.
   Before the first key and after the last a channel holds.
 - **Pose**: a joint's rotation is its rotation channels as Euler angles composed Rz Ry Rx; its
   translation is its location channels, an axis without a channel keeping the bind offset. A
-  joint's world matrix is its parent's times its own. Scale channels are not played.
+  joint's world matrix is its parent's times its own.
+- **Size** (MHFU): a joint's size multiplies its parents'. It scales the joint's geometry along the
+  joint's own axes and its children's offsets, and the children's axes stay square: nothing
+  shears. Shipped monsters shrink and grow parts this way, up to 21 times.
+  `mhfu_port.verify.swell` finds the largest.
 
 ### MHFU: parts and streams
 
@@ -146,7 +150,7 @@ What a pack and skeleton must keep for the game to load and play them. The full 
 fixes, is `mhfu_port.constraints.RULES`.
 
 - **No scale channels.** The engine looks each channel up in a table indexed by its bit and
-  crashes on the scale bits. Rotation, location and the three unnamed bits play.
+  crashes on the scale bits. Size, rotation and location play.
 - **No empty track on an animated joint.** A joint without channels keeps a zeroed matrix and
   its geometry collapses to the origin. Hold a joint still with zero-rotation keys spanning the
   clip (`mhfu_port.motion.rest`).

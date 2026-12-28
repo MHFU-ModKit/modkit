@@ -51,10 +51,10 @@ class Target:
 
 def target(bit: int) -> Target:
     named = channel_kind(bit)
-    if named is not None and named[0] != "scl":
+    if named is not None and named[0] in ("rot", "loc"):
         kind, axis = named
         return Target(ROTATION if kind == "rot" else LOCATION, axis, dequantize(kind, 1))
-    step = _UNNAMED_STEP if named is None else dequantize("scl", 1)
+    step = _UNNAMED_STEP if named is None else dequantize(named[0], 1)
     return Target(EXTRA.format(bit), 0, step)
 
 

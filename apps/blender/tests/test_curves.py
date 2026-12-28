@@ -87,7 +87,7 @@ def test_linear_segment_takes_the_chord(curves: ModuleType) -> None:
 
 
 def test_targets(curves: ModuleType) -> None:
-    for bit in [*CHANNEL_BITS, 0x001, 0x002, 0x004]:
+    for bit in CHANNEL_BITS:
         channel_target = curves.target(bit)
         assert curves.bit_of(channel_target.prop, channel_target.index) == bit
         assert channel_target.custom == (bit < 0x008 or bit >= 0x200)

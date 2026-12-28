@@ -37,6 +37,7 @@ detect(pac.entries[0])  # -> Skeleton
 | `tmh` | Texture banks: every pixel and palette format the games use, DXT1 included |
 | `skeleton` | Skeletons of both games |
 | `anim`, `fu.anim`, `p3rd.anim` | Animation packs; only the clip encoding differs between the games |
+| `frontier` | Monster Hunter Frontier's models and clip packs, already decrypted and decompressed |
 | `fu.stage` | MHFU stages: terrain, textures, environment and the collision grid |
 | `databin`, `iso` | DATA.BIN and getting a game's files out of its ISO |
 | `detect` | Which format a blob is |

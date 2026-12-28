@@ -42,9 +42,12 @@ __all__ = [
 EMPTY = 0xFFFFFFFF
 """A slot without a clip."""
 
-Kind = Literal["rot", "loc", "scl"]
+Kind = Literal["size", "rot", "loc", "scl"]
 
 CHANNEL_BITS: dict[int, tuple[Kind, int]] = {
+    0x001: ("size", 0),
+    0x002: ("size", 1),
+    0x004: ("size", 2),
     0x008: ("rot", 0),
     0x010: ("rot", 1),
     0x020: ("rot", 2),
@@ -55,11 +58,12 @@ CHANNEL_BITS: dict[int, tuple[Kind, int]] = {
     0x400: ("scl", 1),
     0x800: ("scl", 2),
 }
-"""Channel bit -> (kind, axis). Bits 0x1/0x2/0x4 also occur, with values near 16; their meaning
-is not known. MHFU's engine crashes on the scale bits."""
+"""Channel bit -> (kind, axis). `size` and `scl` both scale the joint: MHFU plays `size` and
+crashes on `scl`, which MHP3rd adds."""
 
-_STEP: dict[Kind, float] = {"rot": math.pi / 8192, "loc": 1 / 16, "scl": 1 / 256}
-"""What one raw unit is worth: 4096 = 90 degrees, 16 = 1.0, 256 = 1.0."""
+_STEP: dict[Kind, float] = {"size": 1 / 16, "rot": math.pi / 8192, "loc": 1 / 16, "scl": 1 / 256}
+"""What one raw unit is worth: 4096 = 90 degrees, 16 = 1.0 of a size or location, 256 = 1.0 of a
+`scl`."""
 
 _MAX_HEADER = 0x800
 
@@ -207,21 +211,30 @@ class AnimPack:
             cursor += cls._track_struct.size
             track = Track()
             for _ in range(channels):
-                bit, keys, size = cls._read_channel_header(
-                    cls._channel_struct.unpack_from(data, cursor)
-                )
-                header_size = cls._channel_struct.size
-                if size != header_size + 8 * keys or cursor + size > track_end:
-                    raise FormatError(f"channel at {cursor:#x}: size {size:#x}")
-                keyframes = read_keyframes(data[cursor + header_size : cursor + size])
-                track.channels.append(Channel(bit, keyframes))
-                cursor += size
+                channel, cursor = cls._read_channel(data, cursor, track_end)
+                track.channels.append(channel)
             if cursor != track_end or not cls._track_tag_matches(tag, track.mask):
                 raise FormatError(f"track ending at {cursor:#x}, not {track_end:#x}, or bad tag")
             tracks.append(track)
         if cursor != end:
             raise FormatError(f"clip at {off:#x} ends at {cursor:#x}, not {end:#x}")
         return Clip(tracks, loop, loop_start), end
+
+    @classmethod
+    def _read_channel(cls, data: memoryview, cursor: int, end: int) -> tuple[Channel, int]:
+        """The channel at `cursor`, within a track that ends at `end`, and where it ends."""
+        bit, keys, size = cls._read_channel_header(cls._channel_struct.unpack_from(data, cursor))
+        start = cursor + cls._channel_struct.size
+        if cursor + size != start + 8 * keys or cursor + size > end:
+            raise FormatError(f"channel at {cursor:#x}: size {size:#x}")
+        return Channel(bit, read_keyframes(data[start : cursor + size])), cursor + size
+
+    @classmethod
+    def _write_channel(cls, channel: Channel) -> bytes:
+        keys = len(channel.keyframes)
+        size = cls._channel_struct.size + 8 * keys
+        header = cls._channel_struct.pack(*cls._write_channel_header(channel.bit, keys, size))
+        return header + write_keyframes(channel.keyframes)
 
     @classmethod
     def _write_clip(cls, clip: Clip, out: bytearray) -> None:
@@ -232,13 +245,7 @@ class AnimPack:
                 track_start = len(out)
                 out += bytes(cls._track_struct.size)
                 for channel in track.channels:
-                    keys = len(channel.keyframes)
-                    out += cls._channel_struct.pack(
-                        *cls._write_channel_header(
-                            channel.bit, keys, cls._channel_struct.size + 8 * keys
-                        )
-                    )
-                    out += write_keyframes(channel.keyframes)
+                    out += cls._write_channel(channel)
                 size = len(out) - track_start
                 cls._track_struct.pack_into(
                     out,
