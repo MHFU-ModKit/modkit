@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -232,16 +233,21 @@ def builder_digest() -> str:
 
 def built_port(manifest: Path) -> Path:
     """A port built once per manifest, builder and game data: its `inject/`, `mods/lib/` and
-    report, in the cache."""
+    report, in the cache. Two runs may build it at once: the first one done files it."""
     key = _sha256(manifest.read_bytes() + builder_digest().encode())
     built = cache.cache_root() / "ports" / key
     if not built.is_dir():
-        partial = built.with_name(f"{key}.partial")
-        shutil.rmtree(partial, ignore_errors=True)
-        (partial / INJECT_DIR).mkdir(parents=True)
-        (partial / stick_module.MODS_DIR / inject.LIB).mkdir(parents=True)
-        _run_inject(manifest, partial)
-        partial.rename(built)
+        built.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f"{key}.", dir=built.parent) as folder:
+            fresh = Path(folder) / "port"
+            (fresh / INJECT_DIR).mkdir(parents=True)
+            (fresh / stick_module.MODS_DIR / inject.LIB).mkdir(parents=True)
+            _run_inject(manifest, fresh)
+            try:
+                fresh.rename(built)
+            except OSError:
+                if not built.is_dir():
+                    raise
     return built
 
 

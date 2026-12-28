@@ -201,6 +201,20 @@ def test_a_built_port_is_cached_by_its_manifest(root, tmp_path, ports):
     assert ports.calls == ["zin.toml", "zin.toml"]
 
 
+def test_two_runs_may_build_a_port_at_once(ports, monkeypatch):
+    build, other = run._run_inject, []
+
+    def beside_another(path, built):
+        monkeypatch.setattr(run, "_run_inject", build)
+        other.append(run.built_port(path))
+        build(path, built)
+
+    monkeypatch.setattr(run, "_run_inject", beside_another)
+    built = run.built_port(ports.manifest)
+    assert other == [built] and ports.calls == ["zin.toml"] * 2
+    assert (built / "inject/zin.bin").is_file() and list(built.parent.iterdir()) == [built]
+
+
 def test_an_edited_builder_or_other_game_data_is_a_new_key(root, tmp_path, ports, monkeypatch):
     scenario = model.loads(PORT_BUILD)
     package = tmp_path / "fakebuilder"
