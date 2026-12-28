@@ -74,6 +74,7 @@ def _bones(context: Any, owner: Any, model: Model, names: Sequence[str]) -> None
             bone.head = head
             bone.tail = head + (0.0, length, 0.0)
             bone.roll = 0.0
+            bone.inherit_scale = "ALIGNED"
             made.append(bone)
         for bone, parent in zip(made, model.rig.parents, strict=True):
             if parent >= 0:
@@ -176,7 +177,7 @@ def _actions(owner: Any, model: Model, names: Sequence[str]) -> None:
         action[stored.LOOP_START] = float(clip.source.loop_start)
         found = curves.to_curves(clip.source, names, model.rig.bind_local, clip.joint_tracks)
         for curve in found:
-            if curve.prop not in (curves.ROTATION, curves.LOCATION):
+            if curve.prop not in curves.POSED:
                 extra.setdefault(
                     (curve.bone, curve.prop),
                     float(curve.coords[0, 1]) if len(curve.coords) else 0.0,

@@ -89,7 +89,8 @@ its keyframes. Every size includes its own header.
 | 0x040, 0x080, 0x100 | location X, Y, Z | 1 / 16 |
 | 0x200, 0x400, 0x800 | scale X, Y, Z | 1 / 256 |
 
-Size and scale both scale the joint; MHP3rd's clips use both, MHFU's only the first. Ease values use the channel's unit, per frame.
+Size and scale both scale the joint; MHP3rd's clips use both, MHFU's only the first. Ease
+values use the channel's unit, per frame.
 
 ## How the engine plays a clip
 

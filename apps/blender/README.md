@@ -38,8 +38,8 @@ em id, which picks the record map, from its file name unless you give it.
   and Pose Mode and leave the mesh objects' own transforms alone.
 - **Bones** are `jNN` (joint NN, plus the MHP3rd name) and all rest pointing up, so a pose bone's
   channels are the game's: rotation is Euler XYZ in radians, location is the offset from the bind
-  position. Size and scale ride on the bone's `mhfu_ch_*` custom properties and move nothing in
-  Blender: MHFU plays size and crashes on scale.
+  position, scale is the size channel. The channels MHFU crashes on or whose use is unknown ride
+  on the bone's `mhfu_ch_*` custom properties and move nothing.
 - **Meshes**: one object per PMO group, weighted by the file's own skin; keep each group's vertex
   order.
 - **Clips**: one Action per animation slot, named `clip_NN`. Pick one in the MHFU tab, which also
