@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
 from mhfu.em.intel import HitSphere
+from mhfu_port.hit_tables import AttackTables
 from mhfu_port.manifest import Hitbox, ManifestError
 from mhfu_studio.monster import attacks
 
@@ -45,7 +46,7 @@ def test_adopt_set(doc):
 def test_volumes(doc):
     document = doc(SETS)
     session = attacks.AttackSession(document)
-    session.capacities = {2: 1}
+    session.tables = AttackTables(0, 0, (), 0, {0: (0x1000, 1), 2: (0x2000, 1)})
     assert session.over_capacity(2) == 1 and session.over_capacity(0) == 0
     assert session.over_capacity_all() == {2: 1}
     session.scale_volume(0, 0.5)

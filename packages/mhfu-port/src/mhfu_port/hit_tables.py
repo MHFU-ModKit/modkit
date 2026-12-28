@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import struct
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -114,6 +115,14 @@ class AttackTables:
     @property
     def set_count(self) -> int:
         return len(self.sets)
+
+    def rooms(self, port_manifest: Manifest) -> dict[int, int]:
+        """Set -> how many volumes of `port_manifest` fit there: where its own place is too small,
+        over the sets behind it that neither the host nor the port uses."""
+        wanted = Counter(hitbox.set for hitbox in port_manifest.hitboxes)
+        free = self.spare - {*wanted, *(attack.volume for attack in port_manifest.attacks)}
+        runs = {index: covered(self.sets, free, index, wanted[index]) for index in self.sets}
+        return {index: room(self.sets, run or (index,)) for index, run in runs.items()}
 
 
 @dataclass(frozen=True)
@@ -313,18 +322,16 @@ def plan(port_manifest: Manifest, host: Host | None, source: str = "") -> Plan:
             )
     attacks = host.attacks
     if attacks is not None:
-        by_set = sets_of(port_manifest)
-        free = attacks.spare - {*by_set, *(attack.volume for attack in port_manifest.attacks)}
-        for set_index, vols in by_set.items():
+        rooms = attacks.rooms(port_manifest)
+        for set_index, vols in sets_of(port_manifest).items():
             address = attacks.sets[set_index][0]
-            over = covered(attacks.sets, free, set_index, len(vols)) or (set_index,)
             rows = [(attack_volume(hitbox), _hit_label(hitbox)) for hitbox in vols]
             writes.append(
                 _set(
                     f"attack set {set_index}",
                     address,
                     rows,
-                    room(attacks.sets, over),
+                    rooms[set_index],
                     attacks.volumes_va + 4 * set_index,
                     notes,
                 )
