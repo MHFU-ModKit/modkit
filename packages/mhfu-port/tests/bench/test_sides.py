@@ -3,6 +3,7 @@
 """Both halves on made-up memory: what they find in it and what they make of a replay's rows."""
 
 import struct
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -136,6 +137,26 @@ def test_the_target_stands_at_its_bearing(donor, tmp_path):
     assert struct.unpack("<3f", bytes.fromhex(target)) == pytest.approx(
         struct.unpack("<3f", left), abs=1e-3
     )
+
+
+@pytest.mark.parametrize("make", [original_side, port_side], ids=["original", "port"])
+def test_a_job_starts_where_the_monster_stood(make, donor, host, tmp_path, monkeypatch):
+    """The clip a snapshot caught it in still moves it in the first frame."""
+    side = make(donor if make is original_side else host, tmp_path)
+    sent = []
+
+    def replay(_, commands):
+        sent[:] = commands.lines
+        return SimpleNamespace(output=bytes(3 * side.row.itemsize))
+
+    monkeypatch.setattr("mhfu_port.bench.side.replay", replay)
+    monkeypatch.setattr(side, "_step", lambda commands: commands.lines.append("step"))
+    monkeypatch.setattr(side, "_track", lambda rows, _: len(rows))
+    assert side.tracks([JOB], 3) == [3]
+    place = struct.pack("<3f", *PLACE).hex()
+    first = sent.index("step")
+    placed = [f"write {MONSTER + offset:x} {place}" for offset in side.positions]
+    assert sent[first:] == ["step", *placed, "step", "step"]
 
 
 def test_the_donor_plays_what_its_brain_begins(donor, tmp_path):
