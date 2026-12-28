@@ -297,6 +297,7 @@ def test_ports(data, name, clips, odd):
     pins = {clip.slot for clip in port_manifest.clips.values() if clip.slot is not None}
     donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
     got = build.layout(port_manifest, donor_info, host_info)
+    assert got.frames.keys() == got.entries.keys()
     held = list(got.entries.values())
     cut = len(held) - len(set(held))
     assert (len(donor_info.clips), len(held) - cut, got.unplaced) == (clips, clips, ())

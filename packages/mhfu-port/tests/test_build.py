@@ -83,6 +83,13 @@ def host() -> build.Host:
     return build.Host(Pac(entries, 16, b"tail"), Skeleton(), None, anim(2, 1))
 
 
+def test_a_layout_knows_how_long_its_clips_are():
+    donor_info = donor(1, 1, 1)
+    donor_info.clips[2].tracks[0].channels.append(Channel(0x008, [Keyframe(0, 0), Keyframe(9, 9)]))
+    got = build.layout(manifest.loads(HEAD), donor_info, host())
+    assert got.frames == {entry: {1: 0, 2: 9}[clip_id] for entry, clip_id in got.entries.items()}
+
+
 def test_pac():
     host_info, new = host(), anim(2, 1)
     out = Pac.from_bytes(build.pac(host_info, rig([2, 1], 3), pmo.Pmo(), b"textures", new))

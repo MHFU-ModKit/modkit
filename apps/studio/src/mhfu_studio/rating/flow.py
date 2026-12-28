@@ -116,9 +116,8 @@ class OwnPlay(NamedTuple):
 
     move: str
     start: float
-    stop: float | None
-    """The first clip frame it may leave the clip at; None: its end, not known. A loop is left
-    anywhere: `start`."""
+    stop: float
+    """The first clip frame it may leave the clip at. A loop is left anywhere: `start`."""
     attacks: tuple[Spawn, ...]
 
 
@@ -132,9 +131,8 @@ def own_plays(manifest: Manifest, placed: Layout) -> dict[int, list[OwnPlay]]:
         if entry is None:
             continue
         # the build's length of the clip: in the game a playing own move raises CLIP_BLOCK.END
-        end = move.start if move.length is not None else move.stop or placed.frames.get(entry)
-        stops = [*([end] if end is not None else []), *(move.near.frames if move.near else ())]
-        stop = float(min(stops)) if stops else None
+        end = move.start if move.length is not None else move.stop or placed.frames[entry]
+        stop = float(min([end, *(move.near.frames if move.near else ())]))
         attacks = tuple(Spawn(window.id, float(window.frame)) for window in move.attacks)
         out.setdefault(entry, []).append(OwnPlay(name, float(move.start), stop, attacks))
     return out
@@ -249,8 +247,7 @@ def cut_short(fight: Fight) -> float | None:
     cut = []
     for play in fight.plays:
         if moves := _starting(play, fight.monster.own):
-            stop = min(play.end if move.stop is None else move.stop for move in moves)
-            cut.append(play.left < stop - NEAR)
+            cut.append(play.left < min(move.stop for move in moves) - NEAR)
     return 100.0 * sum(cut) / len(cut) if cut else None
 
 

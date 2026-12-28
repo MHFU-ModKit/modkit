@@ -264,7 +264,11 @@ def skin(
 
 def layout(port_manifest: Manifest, donor_source: Donor, host_source: Host) -> Layout:
     """Each donor clip's executor entry: the manifest's, else the packer's."""
-    return layouts.for_manifest(port_manifest, donor_source.clips, host_source.anim)
+    placed = layouts.for_manifest(port_manifest, donor_source.clips, host_source.anim)
+    clips = layouts.clips(placed, donor_source.clips)
+    return dataclasses.replace(
+        placed, frames={entry: motion.frames(clip) for entry, clip in clips.items()}
+    )
 
 
 def animation(
@@ -356,11 +360,7 @@ def build(port_manifest: Manifest, data: Data) -> Built:
         donor_source, host_source, bind, record_of, placed, port_manifest.build.ground_lift
     )
     turned = travel.turns(anim, bind.rig.skeleton, authored(port_manifest, placed))
-    frames = {
-        entry: motion.frames(clip)
-        for entry, clip in layouts.clips(placed, donor_source.clips).items()
-    }
-    placed = dataclasses.replace(placed, turns=turned, frames=frames)
+    placed = dataclasses.replace(placed, turns=turned)
     out = pac(host_source, bind.rig, model, donor_source.textures, anim)
     summary = Summary(
         mode=bind.mode,

@@ -187,6 +187,6 @@ def test_a_silent_attack_is_the_time_in_an_attack_clip_that_built_nothing():
         play(51, 60.0, seconds=2.0),
     ]
     assert flow.silent_attack(fight(plays)) == 2.0
-    may_be_quiet = {6: [BITES, OwnPlay("feint", 0.0, None, ())]}
+    may_be_quiet = {6: [BITES, OwnPlay("feint", 0.0, 90.0, ())]}
     assert flow.silent_attack(fight(plays, may_be_quiet)) == 0.0
     assert flow.silent_attack(fight(plays, {})) is None
