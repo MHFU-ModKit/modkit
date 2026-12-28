@@ -136,7 +136,7 @@ def test_hit_tables_come_with_the_port(world: World, tmp_path: Path) -> None:
 
 def test_api_version(world: World) -> None:
     world.lua.execute("mhfu.api_version = 0")
-    with pytest.raises(LuaError, match=r"api_version >= 1"):
+    with pytest.raises(LuaError, match=r"api_version >= 12"):
         world.lua.execute('require("mhfu_port")')
 
 
