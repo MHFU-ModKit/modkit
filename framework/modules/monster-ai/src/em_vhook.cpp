@@ -709,8 +709,8 @@ static mhfu_steer_settle_t hand_over(int slot, uint32_t ent, mhfu_move_t *move, 
     mhfu_steer_settle_t settle = {0, {0, 0}};
     if (!steer->settles) return settle;
     if (share >= steer->settles) settle.turn = (int16_t)(angle / (int32_t)share);
-    for (unsigned at = 0; at < MHFU_STEER_SLIDES; at++)
-        if (steer->slides[at].from && size >= steer->slides[at].from) settle.slide = steer->slides[at].step;
+    for (unsigned side = 0; side < MHFU_STEER_SLIDES; side++)
+        if (steer->slides[side].from && size >= steer->slides[side].from) settle.slide = steer->slides[side].step;
     return settle;
 }
 

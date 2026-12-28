@@ -680,9 +680,10 @@ function Port:calm()
 end
 
 --- An own move's em_move table: its `body` unpacked, its `after` and `after_right` as slots, or `after` as the back pair of a pair move.
+---@return mhfu.OwnMove
 function Port:_seam_move(name)
   local move = self.moves[name]
-  local seam = move.body and unpacked(move.body, self._shared) or {}
+  local seam = move.body and unpacked(move.body, self._shared) or {} --[[@as table]]
   for key, value in pairs(move) do seam[key] = value end
   seam.after, seam.slot, seam.body = nil, nil, nil
   local next_move = move.after and self.moves[move.after]

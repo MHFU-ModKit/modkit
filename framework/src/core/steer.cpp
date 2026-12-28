@@ -194,37 +194,37 @@ typedef struct {
     bool  stood; /* still on the frame it started at, blending in */
 } advance_t;
 
-INLINE bool turns_now(const volatile mhfu_steer_t *steer, const advance_t *on)
+INLINE bool turns_now(const volatile mhfu_steer_t *steer, const advance_t *advance)
 {
-    if (steer->hold == MHFU_STEER_HOLD_ONLY) return on->stood;
-    if (on->stood && steer->hold == MHFU_STEER_HOLD_STANDS) return false;
-    return in_window(steer->win_from, steer->win_to, on->before);
+    if (steer->hold == MHFU_STEER_HOLD_ONLY) return advance->stood;
+    if (advance->stood && steer->hold == MHFU_STEER_HOLD_STANDS) return false;
+    return in_window(steer->win_from, steer->win_to, advance->before);
 }
 
 /* the YAW units one of a move's modes turns `base` by in this AI frame */
 INLINE int32_t turn_of(volatile mhfu_steer_t *steer, const volatile float *pos,
-                       const mhfu_vec3_t *target, uint16_t base, uint32_t frame, const advance_t *on)
+                       const mhfu_vec3_t *target, uint16_t base, uint32_t frame, const advance_t *advance)
 {
     const uint8_t mode = steer->turn;
-    if (mode == MHFU_STEER_AIM && steer->win_to && on->first)
+    if (mode == MHFU_STEER_AIM && steer->win_to && advance->first)
         steer->total = aim_total(aim_of(pos, target, base), steer->total);
-    if (on->first) return 0;
+    if (advance->first) return 0;
     if (mode == MHFU_STEER_HUNTER || mode == MHFU_STEER_AWAY) {
-        if (!target || !turns_now(steer, on)) return 0;
+        if (!target || !turns_now(steer, advance)) return 0;
         uint16_t want = bearing(target->x - pos[0], target->z - pos[2]);
         if (mode == MHFU_STEER_AWAY) want = (uint16_t)(want + MHFU_STEER_TURN / 2);
-        return (int16_t)(uint16_t)(toward(base, want, paced(steer->rate, on->speed)) - base);
+        return (int16_t)(uint16_t)(toward(base, want, paced(steer->rate, advance->speed)) - base);
     }
     if ((mode == MHFU_STEER_FIXED || mode == MHFU_STEER_AIM) && steer->win_to) {
         const uint16_t low = steer->win_from, high = steer->win_to;
         const int32_t units = steer->total;
         if (high <= low || units >= MHFU_STEER_TURN || units <= -MHFU_STEER_TURN) return 0;
         const float total = (float)units;
-        int32_t turned = round_to(total * ramp(low, high, on->cursor))
-                       - round_to(total * ramp(low, high, on->before));
-        if (on->loop)
-            turned += round_to(total * ramp(low, high, on->end))
-                    - round_to(total * ramp(low, high, on->loop_start));
+        int32_t turned = round_to(total * ramp(low, high, advance->cursor))
+                       - round_to(total * ramp(low, high, advance->before));
+        if (advance->loop)
+            turned += round_to(total * ramp(low, high, advance->end))
+                    - round_to(total * ramp(low, high, advance->loop_start));
         return turned;
     }
     if (mode == MHFU_STEER_FIXED)
@@ -394,16 +394,16 @@ int mhfu_steer_move(void *entity, const mhfu_vec3_t *target, volatile mhfu_steer
         if (loop) /* the turn of the frames it skipped back over stays */
             state->base = (uint16_t)(state->base + curve(spec, end, end) - curve(spec, loop_start, end));
     }
-    const advance_t on = {before, cursor, loop_start, end, clip->speed, loop, first,
-                          !first && before == start && cursor == start};
+    const advance_t advance = {before, cursor, loop_start, end, clip->speed, loop, first,
+                               !first && before == start && cursor == start};
     state->cursor = cursor;
     /* what a cursor is on the clock, before this AI frame and from it on */
     const float clock_before = before - start + stood;
-    if (on.stood && !spec->settles) state->stood = stood += MHFU_STEER_KEY_STEP;
+    if (advance.stood && !spec->settles) state->stood = stood += MHFU_STEER_KEY_STEP;
     const float offset = stood - start;
     const auto travel = [&](uint16_t heading) __attribute__((noinline)) {
         float start_x = 0, start_z = 0, end_x, end_z;
-        if (!on.first) path(spec, clock_before, &start_x, &start_z);
+        if (!advance.first) path(spec, clock_before, &start_x, &start_z);
         path(spec, cursor + offset, &end_x, &end_z);
         float local_x = end_x - start_x, local_z = end_z - start_z;
         if (loop) {
@@ -418,7 +418,7 @@ int mhfu_steer_move(void *entity, const mhfu_vec3_t *target, volatile mhfu_steer
     };
     const bool leads = spec->along == MHFU_STEER_ALONG_FACED;
     if (spec->sample_count && leads) travel(state->base);
-    if (on.stood && spec->settles) {
+    if (advance.stood && spec->settles) {
         const float reach = size * clip->speed / (MHFU_STEER_KEY_STEP * MHFU_STEER_TRAVEL_SCALE);
         state->base = (uint16_t)(state->base + state->settle.turn);
         pos[0] += (float)state->settle.slide.x * reach;
@@ -426,12 +426,12 @@ int mhfu_steer_move(void *entity, const mhfu_vec3_t *target, volatile mhfu_steer
     }
     for (unsigned index = 0; index <= spec->extra_count && index <= MHFU_STEER_EXTRAS; index++) {
         volatile mhfu_steer_t *steer = index ? &spec->extras[index - 1] : &spec->steer;
-        state->base = (uint16_t)(state->base + turn_of(steer, pos, target, state->base, frame, &on));
+        state->base = (uint16_t)(state->base + turn_of(steer, pos, target, state->base, frame, &advance));
     }
     if (spec->turn_count) {
         const float scale = state->turn_scale;
         int32_t turned = round_to(scale * code_turn(spec, cursor + offset));
-        if (!on.first) turned -= round_to(scale * code_turn(spec, clock_before));
+        if (!advance.first) turned -= round_to(scale * code_turn(spec, clock_before));
         if (loop)
             turned += round_to(scale * code_turn(spec, end + offset))
                     - round_to(scale * code_turn(spec, loop_start + offset));
