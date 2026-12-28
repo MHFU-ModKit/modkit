@@ -245,7 +245,13 @@ def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
         port_manifest, donor, slots.anim_of(data.mhfu.read(port_manifest.port.host_frame))
     )
     seen: list = []
-    write(port_manifest, SimpleNamespace(layout=placed, tip=None), tmp_path, data, seen.append)  # type: ignore[arg-type]
+    write(
+        port_manifest,
+        SimpleNamespace(layout=placed, rig=SimpleNamespace(tip=None)),
+        tmp_path,
+        data,
+        seen.append,
+    )  # type: ignore[arg-type]
     text = (tmp_path / moves.module_name(port_manifest)).read_text()
     entry = placed.ids[59]
     assert f"p3_7_14_a0 = {{ entry = {entry}, slot = " in text

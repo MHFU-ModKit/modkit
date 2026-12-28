@@ -19,12 +19,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Literal, NamedTuple
 
-import numpy as np
-from mhfu import hitbox, hitzone
-from numpy.typing import NDArray
+from mhfu import hitbox
 
 from ..manifest import Attack, Hitbox, Manifest
 from ..p3hits import Hits, Record, Volume
+from ..volumes import Floats, Ridden, ride
 
 __all__ = [
     "HOST_NO_DAMAGE",
@@ -38,7 +37,6 @@ __all__ = [
     "family",
 ]
 
-Floats = NDArray[np.float64]
 Family = Literal["hit", "weak", "roar"]
 
 NO_DAMAGE = 0x34
@@ -98,22 +96,6 @@ def labelled_record(label: str) -> int | None:
     """The donor record `record_label` named; None for any other label."""
     name, _, number = label.partition(" ")
     return int(number) if name == "donor" and number.isdigit() else None
-
-
-class Row(NamedTuple):
-    """One donor volume on the port's rig."""
-
-    joint: int
-    shape: Literal["sphere", "capsule"]
-    radius: float
-    offset: list[float]
-    far: list[float] | None
-
-    @classmethod
-    def between(cls, joint: int, radius: float, start: Floats, end: Floats | None) -> Row:
-        """A sphere, or the capsule to `end`."""
-        far = None if end is None else end.tolist()
-        return cls(joint, "sphere" if end is None else "capsule", radius, start.tolist(), far)
 
 
 class Spares:
@@ -256,31 +238,11 @@ class Spares:
             attack_index,
         )
 
-    def _rows(self, volumes: Sequence[Volume], stands: Sequence[float], halved: bool) -> list[Row]:
-        """The donor's volumes on the port's joints, joint 0 being at `stands`: markers, bones
-        off the rig and empty volumes are left out. The host has no capsule across two bones: one
-        becomes two, each on its bone from its own end to the middle of both in bind pose, or
-        without `halved` one on the first."""
-        out = []
-        for volume in volumes:
-            joint = self.joint_of.get(volume.bone)
-            if volume.bone in hitzone.MARKER_BONES or volume.radius <= 0 or joint is None:
-                continue
-            radius, start = float(volume.radius), np.asarray(volume.offset, float)
-            far = np.asarray(volume.far, float)
-            second = self.joint_of.get(volume.bone2) if volume.shape == "capsule2" else None
-            if second is None:
-                if joint == 0:
-                    start, far = start - stands, far - stands
-                end = far if volume.shape == "capsule" else None
-                out.append(Row.between(joint, radius, start, end))
-                continue
-            across = self.bind[second] + far - self.bind[joint]
-            if not halved:
-                out.append(Row.between(joint, radius, start, across))
-                continue
-            middle = (start + across) / 2
-            out.append(Row.between(joint, radius, start, middle))
-            back = self.bind[joint] + middle - self.bind[second]
-            out.append(Row.between(second, radius, far, back))
-        return out
+    def _rows(
+        self, volumes: Sequence[Volume], stands: Sequence[float], halved: bool
+    ) -> list[Ridden]:
+        return [
+            row
+            for volume in volumes
+            for row in ride(volume, self.joint_of, self.bind, halved, stands)
+        ]

@@ -92,7 +92,10 @@ class Side(ABC):
         commands = self._ready(Commands()).keep()
         for job in jobs:
             self._start(commands.restore(), job)
-            for _ in range(frames):
+            self._step(commands)
+            # the first frame still carries it by the clip the snapshot caught it in
+            self._put(commands, self.entity, self.place)
+            for _ in range(frames - 1):
                 self._step(commands)
         output = replay(self.snapshot, commands).output
         rows = np.frombuffer(output, self.row).reshape(len(jobs), frames)

@@ -16,7 +16,7 @@ from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
 from mhfu_port import behaviour, fk, manifest, moves, sequence
 from mhfu_port import build as builds
-from mhfu_port.brain import charge, fatigue, own, p3, splice
+from mhfu_port.brain import charge, fatigue, look, own, p3, splice
 from mhfu_port.build import build as build_port
 from mhfu_port.cli import main
 from mhfu_port.cli.splice import routines
@@ -674,6 +674,20 @@ def test_the_moves_module_carries_fatigue_and_charge(module_text):
         'transform = "p3_1_4", chip_gauge = 5, chip_durability = 5, cooldown_up = 420, '
         "cooldown_out = 900, discharge = { { 4, 16 }, { 4, 29 }, { 4, 30 }, { 4, 31 } } },"
     )
+
+
+def test_the_zinogre_looks_as_the_donor_does(zinogre, data, module_text):
+    """Its neck, 20, 20 and 30 degrees; slower as it stands (clip 1). Clip 220 is only in pairs
+    others hand over to."""
+    text, built = module_text
+    got, found = look.table(zinogre.manifest, data, built)
+    assert got is not None and not found
+    assert got.joints == ((33, 39, 3641), (34, 39, 3641), (35, 39, 5461))
+    assert {built.layout.entries[entry]: rate for entry, rate in got.clips} == {
+        1: 0.02,
+        **dict.fromkeys((4, 5, 23, 24, 40, 41, 65, 220, 223), 0.03),
+    }
+    assert "  look = { joints = { { 33, 39, 3641 }, " in text
 
 
 def test_the_cli_splices_the_port(data, capsys):

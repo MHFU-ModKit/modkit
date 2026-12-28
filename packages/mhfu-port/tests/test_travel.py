@@ -369,6 +369,11 @@ def test_carry_keeps_shared_clips_shared():
     assert after.streams[0][0] is after.streams[0][1]
 
 
+def test_a_turn_that_never_turns_is_none():
+    still = travel.carry(pack(dash([], [HIP], 0.0)), rig())
+    assert travel.turns(still, rig()) == {}
+
+
 def test_authored_turn():
     built_rig = rig()
     still = travel.carry(pack(dash([], [loc(2, (0, 0), (40, 300))])), built_rig)

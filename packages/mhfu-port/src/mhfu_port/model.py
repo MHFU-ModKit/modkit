@@ -124,7 +124,6 @@ class Model:
         path: Path | None = None,
         geometry: bytes | None = None,
         moveset: bytes | None = None,
-        em_id: int | None = None,
     ) -> None:
         self.name = name
         self.game = game
@@ -145,8 +144,7 @@ class Model:
         self.path = path
         self.geometry = geometry
         self.moveset = moveset
-        self.em_id = em_id
-        """A donor's companions and em id as `from_bytes` was given them, to read it again."""
+        """A donor's companions as `from_bytes` was given them, to read it again."""
         self._by_slot = {clip.slot: clip for clip in self.clips}
         self._by_name: dict[str, Clip] = {}
         self._curves: dict[int, fk.Curves] = {}
@@ -161,13 +159,12 @@ class Model:
         name: str,
         geometry: bytes | None = None,
         moveset: bytes | None = None,
-        em_id: int | None = None,
         bone_offset: int | None = None,
         skip_bones: Sequence[int] | None = None,
         path: Path | None = None,
     ) -> Self:
-        """A model PAC; for a donor, its geometry companion, its moveset, its em id (negative:
-        unmapped) and overrides of its record map (`records.for_monster`)."""
+        """A model PAC; for a donor, its geometry companion, its moveset and overrides of its record
+        map (`records.for_moveset`)."""
         try:
             entries = Pac.from_bytes(data).entries
         except ValueError as error:
@@ -188,8 +185,7 @@ class Model:
                 donor = mesh.donor(data, geometry)
                 groups = _donor_groups(donor, bone_count, by_image)
                 moves = motion.moveset(moveset) if moveset is not None else {}
-                species = em_id if em_id is not None and em_id >= 0 else None
-                clips, r2b = _donor_clips(moves, skeleton, species, bone_offset, skip_bones, notes)
+                clips, r2b = _donor_clips(moves, skeleton, bone_offset, skip_bones, notes)
             except ValueError as error:
                 raise ModelError(f"{name}: {error}") from None
             return cls(
@@ -205,7 +201,6 @@ class Model:
                 path=path,
                 geometry=geometry,
                 moveset=moveset,
-                em_id=em_id,
             )
         try:
             if skeleton_index != SKELETON:
@@ -235,12 +230,11 @@ class Model:
     def from_path(
         cls,
         path: Path,
-        em_id: int | None = None,
         geometry: Path | None = None,
         moveset: Path | None = None,
     ) -> Self:
         """A model PAC file. A donor's geometry and moveset default to the files `records.GEO`
-        and `records.ANIM` after a `file_NNNNN` name, its em id to `records.em_for_model`."""
+        and `records.ANIM` after a `file_NNNNN` name."""
         data = path.read_bytes()
         given = [geometry, moveset]
         notes = []
@@ -256,10 +250,8 @@ class Model:
                         given[step_index] = other
                     else:
                         notes.append(f"{other.name} is missing")
-            if em_id is None and file_id is not None:
-                em_id = records.em_for_model(file_id)
         geo, moves = (None if path is None else path.read_bytes() for path in given)
-        out = cls.from_bytes(data, path.stem, geo, moves, em_id, path=path)
+        out = cls.from_bytes(data, path.stem, geo, moves, path=path)
         out.notes[:0] = notes
         return out
 
@@ -460,7 +452,6 @@ def _fu_clips(pack: fu.Anim, skeleton: Skeleton, notes: list[str]) -> list[Clip]
 def _donor_clips(
     moves: Mapping[int, anim.Clip],
     skeleton: Skeleton,
-    species: int | None,
     bone_offset: int | None,
     skip_bones: Sequence[int] | None,
     notes: list[str],
@@ -469,14 +460,12 @@ def _donor_clips(
     if not moves:
         notes.append("no MHP3rd moveset was loaded: bind pose only")
         return [], None
-    if species is None:
-        notes.append(
-            f"no em id for the original, so the record map falls back to offset "
-            f"{records.DEFAULT_OFFSET} with no skips: very probably WRONG. Pin it with the fork "
-            "rule (mhfu_port.records)."
-        )
+    try:
+        bone_record = records.for_moveset(moves.values(), skeleton, bone_offset, skip_bones)
+    except records.Unmapped as error:
+        notes.append(f"{error}; bind pose only")
+        return [], None
     bone_count = len(skeleton.bones)
-    bone_record = records.for_moveset(moves.values(), species, bone_count, bone_offset, skip_bones)
     parents = [bone.parent for bone in skeleton.bones]
     loc = {
         bone

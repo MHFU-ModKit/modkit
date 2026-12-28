@@ -131,7 +131,9 @@ def _pairs(moveset: p3moveset.Moveset) -> dict[str, list[p3moveset.Pair]]:
         if pair.handler is None or moveset.code.function(pair.handler).start not in near:
             continue
         sites = walker.run(
-            pair.handler, None, known({p3moveset.MAIN: pair.main, p3moveset.SUB: pair.sub})
+            pair.handler,
+            None,
+            {**moveset.facts, **known({p3moveset.MAIN: pair.main, p3moveset.SUB: pair.sub})},
         )
         for kind in sorted({site.kind for site in sites}):
             out[kind].append(pair)

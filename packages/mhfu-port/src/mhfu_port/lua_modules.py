@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import data, hit_tables, layout, manifest, moves
-from .brain import charge, fatigue, own
+from .brain import charge, fatigue, look, own
 from .build import Built
 
 __all__ = ["texts", "write"]
@@ -23,12 +23,13 @@ def texts(
     """The port's clips, turns, moves and hit table modules by file name. `built` is of
     `port_manifest` as `own.expanded` leaves it: a build of the manifest before it lacks the lifted
     copies of jumps the moves play. The moves module carries the own moves `[brain.pairs]` derive (a
-    no-op on an expanded `port_manifest`) and, with `[brain] fatigue` and `charge`, the stamina and
-    charge tables (`fatigue.table`, `charge.table`), each finding of which goes to `report`. Raises
-    `ManifestError` for a move or a hit table the game cannot carry."""
+    no-op on an expanded `port_manifest`), the look (`look.table`) and, with `[brain] fatigue` and
+    `charge`, the stamina and charge tables (`fatigue.table`, `charge.table`), each finding of which
+    goes to `report`. Raises `ManifestError` for a move or a hit table the game cannot carry."""
     port_manifest = own.expanded(port_manifest, games, report)
     stamina = fatigue.expanded(port_manifest, games, report)
     charging = charge.expanded(port_manifest, games, report)
+    looking = look.expanded(port_manifest, games, built, report)
     species = port_manifest.port.host_species
     known = moves.records(games.mhfu, species)
     return {
@@ -38,9 +39,10 @@ def texts(
             port_manifest,
             built.layout,
             known,
-            built.tip,
+            built.rig.tip,
             None if stamina is None else stamina.module(),
             None if charging is None else charging.module(),
+            None if looking is None else looking.module(),
             moves.spawner(games.mhfu, species),
         ),
         hit_tables.module_name(port_manifest): hit_tables.lua(
