@@ -106,9 +106,10 @@ class Layout:
         return entry if entry is not None and self.entries.get(entry) == clip.id else None
 
 
-def capacity(host: AnimPack, species: int) -> int:
-    """The executor entries the host plays: `ENTRIES`, within the slots its pack has."""
-    rows = ENTRIES.get(species, max(ENTRY_BANK, max(filled(host), default=-1) + 1))
+def capacity(host: AnimPack, species: int, rows: int | None = None) -> int:
+    """The executor entries the host plays: `rows` (default `ENTRIES`), within its pack's slots."""
+    if rows is None:
+        rows = ENTRIES.get(species, max(ENTRY_BANK, max(filled(host), default=-1) + 1))
     return min(rows, _addressable(host))
 
 

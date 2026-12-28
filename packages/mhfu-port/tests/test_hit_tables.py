@@ -221,6 +221,17 @@ def test_block():
     assert all(address >= 0x6008 for address in held if address > 0x6000), "no link lands on one"
 
 
+def test_block_with_action_rows():
+    held = tuple(bytes([entry]) * 8 for entry in range(3))
+    host = replace(HOST, actions=(0x7000, held))
+    own = hit_tables.block(hit_tables.Brought(actions=(b"\3" * 8,)), host)
+    assert own.data == b"".join(held) + b"\3" * 8 and own.actions == (0x7000, 0)
+    assert own.links == (hit_tables.Link("action rows", addresses.ACTION_LISTS + 4 * 75, 0),)
+    assert own.guards == ((0x7010, held[-1]),)
+    with pytest.raises(ManifestError, match="action rows are unknown"):
+        hit_tables.block(hit_tables.Brought(actions=(b"\3" * 8,)), HOST)
+
+
 def test_block_needs_room():
     sets = ((b"v" * REC,),) * 31
     with pytest.raises(ManifestError, match="no room"):

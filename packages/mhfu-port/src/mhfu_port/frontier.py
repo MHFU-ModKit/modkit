@@ -59,12 +59,12 @@ class Converted:
     """The clips MHFU cannot play, and why."""
     filled: list[str] = field(default_factory=list)
     """The slots per stream that play the host's clip."""
+    parks: bool = False
+    """The host's own clips do not fit the rig, so its moves wait forever on an empty slot."""
     glow_mesh: int | None = None
     """The model's mesh that is drawn additively."""
     tip: Tip | None = None
     """How the tail's tip rides the tail."""
-    parks: bool = False
-    """The host's own clips do not fit the rig, so its moves wait forever on an empty slot."""
 
 
 def read(folder: Path) -> Monster:
@@ -108,7 +108,7 @@ def convert(monster: Monster, frame: Pac, glow: Collection[int] = ()) -> Convert
     encoded = [monster.skeleton.to_bytes(), model.to_bytes(), bank.to_bytes(), anim.to_bytes()]
     pac = Pac([*encoded, *frame.entries[len(encoded) :]])
     glow_mesh = len(model.meshes) - 1 if any(part.glow for part in drawn) else None
-    return Converted(pac, clip_count, left_out, filled, glow_mesh, tip, not fits)
+    return Converted(pac, clip_count, left_out, filled, not fits, glow_mesh, tip)
 
 
 def _same_rig(first: Skeleton, second: Skeleton) -> bool:

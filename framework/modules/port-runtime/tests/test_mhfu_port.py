@@ -3,6 +3,7 @@
 """mhfu_port as a library, on the simulator."""
 
 import struct
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -1240,6 +1241,26 @@ def test_a_block_of_its_own(world: World, tmp_path: Path) -> None:
     world.lua.execute("ticks(3)")
     assert world.lua.eval('count("HIT TABLES APPLIED")') == 1
     assert memory.read(ENT + 0x4000, 0x1400) == before
+
+
+def test_longer_action_rows(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    old, held = ENT + 0x1800, (b"\0" * 8, b"\1" + b"\0" * 7)
+    host, memory = replace(host_tables(world), actions=(old, held)), world.memory
+    memory.write(old, b"".join(held))
+    cell = ENT + int(addresses.ENTITY.ACTION_LIST)
+    brought = hit_tables.Brought(actions=(b"\2" + b"\0" * 7,))
+    port_manifest = manifest.loads(manifest_head(name="zinogre", species=1))
+    text = hit_tables.lua(port_manifest, host, brought=brought)
+    (mods_lib(world, tmp_path) / "zinogre_hit.lua").write_text(text)
+    memory.write_u32(cell, old)
+    world.lua.execute(BLOCK + "ticks(1)")
+    rows = memory.u32(addresses.ACTION_LISTS + 4)
+    assert memory.read(rows, 24) == b"".join(held) + brought.actions[0], world.log
+    assert memory.u32(cell) == rows
+    memory.write_u32(cell, addresses.ACTION_LIST_REMAP)
+    world.lua.execute("ticks(1)")
+    assert memory.u32(cell) == addresses.ACTION_LIST_REMAP, "the game's other list stays"
 
 
 def test_no_room_for_a_block(world: World, tmp_path: Path) -> None:

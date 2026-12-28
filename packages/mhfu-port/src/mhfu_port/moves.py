@@ -444,6 +444,8 @@ def problems(
             out.append(str(err))
             continue
         frames = layout.frames.get(clip_entry)
+        if clip_entry >= layout.capacity:
+            out.append(f"{where}: entry {clip_entry} is past the host's {layout.capacity}")
         out += [f"{where}{sub}: {text}" for sub, text in span_problems(move, frames)]
         out += [f"{where}{sub}: {text}" for sub, text in motion_problems(move, frames)]
         for attack_index, attack in enumerate(move.attacks):

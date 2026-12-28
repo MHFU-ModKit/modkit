@@ -75,6 +75,9 @@ All at addresses known for that one build (`mhfu_port.brain.frontier_hits`). A v
   and 0x1800 on one sphere about the body, neither known to MHFU; the head has no flag.
 - **Damage grids** in `mhfemd.bin`: from 0x7A0 a record of 0xC0 bytes a species, at 0xC a pointer to
   the grid of each quest rank, 70 bytes a state. Espinas has two, the second while he is enraged.
+- **Action rows**, how the executor blends into each clip: the word at 0x14 of the species' 0x28 bytes
+  leads to 12 bytes an action, MHFU's row (`ACTION_ROW` in `addresses.toml`) and a word more.
+  Rathian's list in MHFU ends at 100, Espinas plays up to 149.
 
 ## Porting
 

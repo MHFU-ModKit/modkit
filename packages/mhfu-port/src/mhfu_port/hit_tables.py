@@ -25,16 +25,16 @@ import hashlib
 import struct
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from mhfu import addresses, hitzone, inject
 from mhfu.em import intel
 from mhfu.em.intel import SpeciesIntel
-from mhfu.files import Extracted, em_label
+from mhfu.files import GAME_TASK, Extracted, em_label
 from mhfu.hitbox import covered, room, spare_sets
 from mhfu.writes import Plan, Write
 
-from .layout import source_of
+from .layout import ENTRIES, source_of
 from .manifest import Hitbox, Hurtbox, Manifest, ManifestError
 
 __all__ = [
@@ -141,6 +141,8 @@ class Host:
     grid_table: int | None = None
     grids: tuple[int, ...] = ()
     attacks: AttackTables | None = None
+    actions: tuple[int, tuple[bytes, ...]] | None = None
+    """Its action rows (ACTION_ROW) and where they lie."""
 
     @property
     def row(self) -> int:
@@ -161,6 +163,8 @@ class Brought:
     """The volumes of each set, the first the one after the host's last."""
     grids: tuple[bytes, ...] = ()
     """A damage grid per hitzone state, in place of the host's."""
+    actions: tuple[bytes, ...] = ()
+    """Action rows, the first for the entry after the host's last."""
 
 
 @dataclass(frozen=True)
@@ -181,6 +185,9 @@ class Block:
     base: tuple[int, ...]
     links: tuple[Link, ...]
     guards: tuple[tuple[int, bytes], ...]
+    actions: tuple[int, int] | None = None
+    """The list a monster made before the links has at ENTITY.ACTION_LIST, and the offset of the
+    one that replaces it."""
 
 
 def block(brought: Brought, host: Host) -> Block:
@@ -223,7 +230,16 @@ def block(brought: Brought, host: Host) -> Block:
         pointer = host.row + addresses.SPECIES.HITZONE_STATES
         links.append(Link("grid states", pointer, table))
         guards.append((host.grid_table, _u32(host.grids[0])))
-    return Block(bytes(data), tuple(base), tuple(links), tuple(guards))
+    actions = None
+    if brought.actions:
+        if host.actions is None:
+            raise ManifestError(f"{host.label}: its action rows are unknown")
+        address, rows = host.actions
+        actions = address, put(b"".join((*rows, *brought.actions)))
+        pointer = addresses.ACTION_LISTS + WORD * host.species
+        links.append(Link("action rows", pointer, actions[1]))
+        guards.append((address + addresses.ACTION_ROW.step * (len(rows) - 1), rows[-1]))
+    return Block(bytes(data), tuple(base), tuple(links), tuple(guards), actions)
 
 
 def host(species_intel: SpeciesIntel | None) -> Host | None:
@@ -256,8 +272,15 @@ def host(species_intel: SpeciesIntel | None) -> Host | None:
 
 
 def host_in(game: Extracted, species: int) -> Host | None:
-    """`host` of `species` in the extracted game."""
-    return host(SpeciesIntel(intel.hits(intel.Game(game), species)))
+    """`host` of `species` in the extracted game, with its action rows where their number is known
+    (`layout.ENTRIES`)."""
+    found = host(SpeciesIntel(intel.hits(intel.Game(game), species)))
+    if found is None or species not in ENTRIES:
+        return found
+    address = game.overlay(GAME_TASK).u32(addresses.ACTION_LISTS + WORD * species)
+    step, overlay = addresses.ACTION_ROW.step, game.species_overlay(species)
+    rows = tuple(overlay.read(address + step * row, step) for row in range(ENTRIES[species]))
+    return replace(found, actions=(address, rows))
 
 
 def sets_of(port_manifest: Manifest) -> dict[int, list[Hitbox]]:
@@ -453,11 +476,13 @@ def _block_lines(own: Block) -> list[str]:
     ]
     guards = ", ".join(f'{{ 0x{address:08X}, "{_hex(data)}" }}' for address, data in own.guards)
     width = addresses.HIT_VOLUME.step
+    actions = own.actions
     rows = [own.data[start : start + width] for start in range(0, len(own.data), width)]
     return [
         "  block = {",
         f"    size = {len(own.data)}, base = {{ {', '.join(map(str, own.base))} }},",
         f"    guard = {{ {guards} }},",
+        *([] if actions is None else [f"    actions = {{ 0x{actions[0]:08X}, {actions[1]} }},"]),
         "    links = {",
         *links,
         "    },",

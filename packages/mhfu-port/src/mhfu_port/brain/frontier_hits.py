@@ -24,7 +24,16 @@ from ..manifest import Hurtbox, Manifest, ManifestError
 from .frontier import Client
 from .hurt import HOST_HEAD
 
-__all__ = ["ENEMIES", "Tables", "attack_record", "carry", "grids", "hurtboxes", "volumes"]
+__all__ = [
+    "ENEMIES",
+    "Tables",
+    "action_rows",
+    "attack_record",
+    "carry",
+    "grids",
+    "hurtboxes",
+    "volumes",
+]
 
 ENEMIES = "mhfemd.bin"
 """The client's file of what each species is made of."""
@@ -44,6 +53,8 @@ TABLES: Mapping[int, Tables] = {
 }
 """By the client's link time."""
 SPECIES_STEP = 0x28
+ROWS_AT, ROW_STEP = 0x14, 12
+"""A species' record leads to its action rows: MHFU's, with a word of Frontier's behind each."""
 
 RECORD = struct.Struct("<4HBxBx4B4HI12s")
 """An attack record: lead, active, power, kind, +8, family, angle, +0xD, tag, element, volume set,
@@ -132,6 +143,17 @@ def grids(enemies: bytes, species: int) -> tuple[bytes, ...]:
     if not out:
         raise ValueError(f"no {ENEMIES} as ReFrontier unpacks it: species {species} has no grid")
     return tuple(out)
+
+
+def action_rows(client: Client, species: int, entries: range) -> tuple[bytes, ...]:
+    """The donor's action rows for `entries`; `ManifestError` for one the host cannot take over."""
+    at = client.space.u32(_tables(client).species + SPECIES_STEP * species + ROWS_AT)
+    kind = addresses.ACTION_ROW
+    rows = tuple(client.space.read(at + ROW_STEP * entry, kind.step) for entry in entries)
+    for entry, row in zip(entries, rows, strict=True):
+        if row[kind.ENTRY] != entry or row[kind.CHAIN] or row[kind.ALTERNATE]:
+            raise ManifestError(f"em{species:03d}: action {entry} plays by other rows as well")
+    return rows
 
 
 def carry(

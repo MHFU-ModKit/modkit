@@ -58,6 +58,7 @@ local OFF_SECTION   = ENTITY_OFFSETS.SECTION
 local OFF_HP        = ENTITY_OFFSETS.HP             -- current HP; MAX_HP is only the clamp
 local OFF_MAX_HP    = ENTITY_OFFSETS.MAX_HP
 local OFF_HZ_STATE  = ENTITY_OFFSETS.HITZONE_STATE
+local OFF_ACTIONS   = ENTITY_OFFSETS.ACTION_LIST
 local OFF_FLAGS     = ENTITY_OFFSETS.FLAGS          -- 0x8000 visible, 0x20 enraged
 local OFF_MESH_MASK = ENTITY_OFFSETS.MESH_MASK      -- a byte per mesh, 0 leaves it undrawn
 local OFF_FREEZE    = ENTITY_OFFSETS.FREEZE_GATE
@@ -1025,13 +1026,14 @@ local function own_block(name, block)
     writes[#writes + 1] = { what = link.what, at = link.at, guards = {},
                             bin = string.pack("<I4", (base + link.to) & 0xFFFFFFFF) }
   end
-  return writes
+  local actions = block.actions
+  return writes, actions and { from = actions[1], to = (base + actions[2]) & 0xFFFFFFFF }
 end
 
 local function prepare(name, plan)
   local writes, size = {}, 0
   if plan.block then
-    writes = own_block(name, plan.block)
+    writes, plan._actions = own_block(name, plan.block)
     if writes == nil then
       plan._w, plan.writes, plan.block = {}, nil, nil
       log("[port:%s] hit tables FAILED, the host's stay: no memory for a block of its own", name)
@@ -1055,7 +1057,7 @@ end
 --- A port's hit tables from mods/lib/<name>_hit.lua, which `mhfu-port inject` and the studio
 --- generate from the manifest: { species, id, notes, writes = {{ what, at, guard = {{at, hex}, ...},
 --- data = {hex, ...} }, ...}, block = { size, guard, data, base = {offset, ...}, links = {{ what,
---- at, to }, ...} } }. The tick reads the module where `require` keeps it, so a changed
+--- at, to }, ...}, actions = { the host's list, offset of the port's } } }. The tick reads the module where `require` keeps it, so a changed
 --- file applies once lua_host re-ran it. Without it the host's own hitboxes and damage stay and
 --- nothing on screen says so: logged once.
 function port.hit_tables(name)
@@ -1093,6 +1095,19 @@ local function rage_tick(handle)
     for _, mesh in ipairs(enraged.meshes or {}) do cells[#cells + 1] = OFF_MESH_MASK + mesh end
     for _, cell in ipairs(cells) do
       if mhfu.read_u8(ent + cell) ~= on then mhfu.write_u8(ent + cell, on) end
+    end
+  end
+end
+
+--- A monster takes its species' list of action rows when it is made: one made before the port's
+--- longer list was in still has the host's.
+local function actions_tick(handle)
+  local plan = package.loaded[handle.name .. "_hit"]
+  local actions = handle._hit_id and type(plan) == "table" and plan._actions
+  if not actions then return end
+  for _, ent in ipairs(mhfu.entities_of_type(handle.species)) do
+    if mhfu.read_u32(ent + OFF_ACTIONS) == actions.from then
+      mhfu.write_u32(ent + OFF_ACTIONS, actions.to)
     end
   end
 end
@@ -1458,6 +1473,7 @@ function mhfu_tick()
         local ok, message = pcall(hit_tick, handle)
         if not ok then log("[port:%s] hit error: %s", handle.name, tostring(message)) end
         rage_tick(handle)
+        actions_tick(handle)
       end
       if handle._brain then
         local ok, message = pcall(handle._brain, port_state(handle))

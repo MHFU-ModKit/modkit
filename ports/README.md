@@ -271,6 +271,7 @@ file, so it sits apart from the ports the scenario suite builds.
   reads that attack's record and volumes, his hurt volumes and his damage grids from the client and
   its `mhfemd.bin` (unpacked by ReFrontier), so none of them is in the file. A second grid is the
   enraged one.
+- A clip number past the host's list of actions works too: the build brings his rows for it.
 
 ```bash
 uv run mhfu-port frontier em080.pac.unpacked --port ports/frontier/espinas.toml \

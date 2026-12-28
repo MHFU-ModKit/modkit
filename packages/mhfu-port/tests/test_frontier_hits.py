@@ -131,3 +131,16 @@ def test_an_unknown_client(client):
     client = replace(client, stamp=1)
     with pytest.raises(ValueError, match="not known"):
         frontier_hits.carry(port(1), client, enemies(), HOST)
+
+
+def test_action_rows(client):
+    at = ROWS + 0x28 * SPECIES + frontier_hits.ROWS_AT
+    rows = [bytes([entry, 0xFF, 0, entry // 3, 0, 0, 4, 6]) + b"more" for entry in range(4)]
+    image = client.space.images[0]
+    data = bytearray(image.data)
+    struct.pack_into("<I", data, at - BASE, BASE + 0x1300)
+    data[0x1300 : 0x1300 + 48] = b"".join(rows)
+    client = replace(client, space=Space([Image(bytes(data), BASE)]))
+    assert frontier_hits.action_rows(client, SPECIES, range(1, 3)) == (rows[1][:8], rows[2][:8])
+    with pytest.raises(ManifestError, match="action 3 plays by other rows"):
+        frontier_hits.action_rows(client, SPECIES, range(1, 4))
