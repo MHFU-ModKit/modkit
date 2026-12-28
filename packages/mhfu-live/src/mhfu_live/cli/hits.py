@@ -17,11 +17,10 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu.files import Extracted
 from ppsspp_debug import DebuggerError
 
 from mhfu_live import clips, hits, survival
-from mhfu_live.cli.live import launcher, launcher_args
+from mhfu_live.cli.live import game_if_any, launcher, launcher_args
 from mhfu_live.rig import Rig
 
 if TYPE_CHECKING:
@@ -73,19 +72,9 @@ def register(sub: Subparsers) -> None:
     parser.set_defaults(run=run)
 
 
-def _game(path: Path | None) -> Extracted | None:
-    """The extracted game; None when none is given and none is set (em75 needs none)."""
-    try:
-        return Extracted.find(path)
-    except FileNotFoundError:
-        if path is not None:
-            raise
-        return None
-
-
 def run(args: argparse.Namespace) -> int:
     try:
-        game = _game(args.data)
+        game = game_if_any(args.data)
         with Rig.attach(launcher(args)) as rig:
             session = rig.session
             slot, monster = clips.monster(session, args.slot)

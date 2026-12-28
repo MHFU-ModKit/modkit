@@ -9,8 +9,10 @@ import dataclasses
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mhfu.files import Extracted
 from ppsspp_debug import DebuggerError
 
 from mhfu_live.session import Launcher, Session
@@ -18,10 +20,28 @@ from mhfu_live.session import Launcher, Session
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
 
-__all__ = ["RIG_ERRORS", "fail", "launcher", "launcher_args", "register", "timed_log"]
+__all__ = [
+    "RIG_ERRORS",
+    "fail",
+    "game_if_any",
+    "launcher",
+    "launcher_args",
+    "register",
+    "timed_log",
+]
 
 RIG_ERRORS = (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError)
 """What a command that drives a running rig turns into a failure line."""
+
+
+def game_if_any(path: Path | None) -> Extracted | None:
+    """The extracted game; None when none is given and none is set (em75 needs none)."""
+    try:
+        return Extracted.find(path)
+    except FileNotFoundError:
+        if path is not None:
+            raise
+        return None
 
 
 def register(sub: Subparsers) -> None:
