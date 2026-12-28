@@ -23,7 +23,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from mhfu import addresses, steering
-from mhfu.blocks import own_registry
 from mhfu.entries import entry_clip
 from mhfu.memory import Unmapped
 from mhfu.mips import float_of
@@ -49,7 +48,6 @@ __all__ = [
     "Stale",
     "Steer",
     "TURNS",
-    "own_registry",
     "play",
     "play_own",
     "published",

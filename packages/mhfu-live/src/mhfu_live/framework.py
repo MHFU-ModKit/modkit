@@ -13,10 +13,7 @@ from mhfu import addresses, blocks
 from mhfu.memory import Image, Memory
 from mhfu.structs import FrameworkStatus
 
-__all__ = ["WINDOW", "locate", "read", "stalled", "status"]
-
-WINDOW = blocks.WINDOW
-"""`mhfu.blocks.WINDOW`."""
+__all__ = ["locate", "read", "stalled", "status"]
 
 
 def locate(mem: Memory) -> int | None:
