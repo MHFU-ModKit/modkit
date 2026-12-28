@@ -60,6 +60,7 @@ from .manifest import (
     ManifestError,
     Move,
     Swing,
+    launches,
     pair_of,
     span_problems,
 )
@@ -109,6 +110,10 @@ FLOAT_MAX = 3.4e38
 HUBS: dict[int, Pair] = {1: (0, 17), 75: (0, 2)}
 """Host species -> the pair an own move rides when it names no carrier: the alert hub, which takes
 one clip and hands back to the brain once it ends (em01's and em75's are the same code)."""
+SPRITE_PROJECTILES = frozenset({0, 11, 12})
+"""Projectile kinds any monster can fire: Rathian's fireball and Fatalis' two. The others draw the
+second model of the firing monster's PAC, which a port does not carry: the game reads its texture
+out of nowhere."""
 KEYS: int = addresses.STEER_SPEC.KEYS.count or 0
 """Turn keys the move player holds for one move."""
 POOL: int = addresses.EM_MOVES.KEYS.count or 0
@@ -460,6 +465,17 @@ def problems(
                     f"{where}.attack[{attack_index}]: frame {attack.frame} is past the clip's "
                     f"{frames}"
                 )
+        for index, projectile in enumerate(move.projectiles):
+            if projectile.kind not in SPRITE_PROJECTILES:
+                out.append(
+                    f"{where}.projectile[{index}]: kind {projectile.kind} draws a model the port "
+                    f"does not carry, use one of {sorted(SPRITE_PROJECTILES)}"
+                )
+        out += [
+            f"{where}.{key}[{index}]: frame {launch.frame} is past the clip's {frames}"
+            for key, index, launch in launches(move)
+            if frames is not None and launch.frame >= frames
+        ]
         keys = len(keys_of(curve(port_manifest, name, layout)))
         if keys > KEYS:
             out.append(f"{where}: the clip's turn has {keys} keys, a move holds {KEYS}")
@@ -624,6 +640,13 @@ def _own_move(
         ]
         if spawns is not None:
             out["spawner"] = spawns
+    if move.projectiles:
+        out["projectiles"] = [
+            [shot.frame, shot.kind, shot.bone, shot.variant, shot.pitch, shot.yaw]
+            for shot in move.projectiles
+        ]
+    if move.flames:
+        out["flames"] = [[flame.frame, flame.kind, flame.bone] for flame in move.flames]
     out["carrier"] = list(carrier(port_manifest, name))
     if move.length is not None:
         out["length"] = move.length

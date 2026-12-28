@@ -34,8 +34,8 @@
 --
 -- More: framework/README.md (Lua mods); a port's clips and moves: ports/README.md.
 
-if (mhfu.api_version or 0) < 15 then
-  error("mhfu_port needs mhfu.api_version >= 15, this framework has "
+if (mhfu.api_version or 0) < 16 then
+  error("mhfu_port needs mhfu.api_version >= 16, this framework has "
         .. tostring(mhfu.api_version or 0))
 end
 

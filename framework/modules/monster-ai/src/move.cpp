@@ -55,6 +55,8 @@
 static_assert(sizeof(mhfu_move_attack_t) == MHFU_MOVE_ATTACK_SIZE, "MOVE_ATTACK layout");
 static_assert(offsetof(mhfu_move_attack_t, id) == MHFU_MOVE_ATTACK_ID, "MOVE_ATTACK layout");
 static_assert(offsetof(mhfu_move_attack_t, end) == MHFU_MOVE_ATTACK_END, "MOVE_ATTACK layout");
+static_assert(offsetof(mhfu_move_attack_t, bone) == MHFU_MOVE_ATTACK_BONE, "MOVE_ATTACK layout");
+static_assert(offsetof(mhfu_move_attack_t, yaw) == MHFU_MOVE_ATTACK_YAW, "MOVE_ATTACK layout");
 static_assert(sizeof(mhfu_move_t) == MHFU_MOVE_SIZE, "MOVE layout");
 static_assert(offsetof(mhfu_move_t, carrier_main) == MHFU_MOVE_CARRIER_MAIN, "MOVE layout");
 static_assert(offsetof(mhfu_move_t, back_mode) == MHFU_MOVE_BACK_MODE, "MOVE layout");
@@ -176,6 +178,16 @@ static uint32_t spawn(uint32_t spawner, uint32_t ent, uint32_t id)
 {
     return mhfu_call(spawner, mhfu_mem_read_u32(MHFU_COLLISION_WORLD_PTR), ent, id);
 }
+static void project(uint32_t ent, uint32_t bone, uint32_t kind, uint32_t variant,
+                    uint32_t pitch, uint32_t yaw)
+{
+    mhfu_call(MHFU_PROJECTILE_SPAWN, mhfu_mem_read_u32(MHFU_COLLISION_WORLD_PTR), ent, bone, kind,
+              variant, pitch, yaw);
+}
+static void flame(uint32_t ent, uint32_t bone, uint32_t kind)
+{
+    mhfu_call(MHFU_FLAME_SPAWN, ent, bone, kind, 0);
+}
 static void end_node(uint32_t node, uint32_t vtable)
 {
     mhfu_call(mhfu_mem_read_u32(vtable + MHFU_ATTACK_NODE_VTABLE_END), node);
@@ -186,6 +198,9 @@ extern "C" void     mhfu_host_enter(uint32_t ent, uint32_t main_state, uint32_t 
 extern "C" void     mhfu_host_execute(uint32_t ent, uint32_t entry, uint32_t blend,
                                        uint32_t start);
 extern "C" uint32_t mhfu_host_spawn(uint32_t spawner, uint32_t ent, uint32_t id);
+extern "C" void     mhfu_host_project(uint32_t ent, uint32_t bone, uint32_t kind, uint32_t variant,
+                                       uint32_t pitch, uint32_t yaw);
+extern "C" void     mhfu_host_flame(uint32_t ent, uint32_t bone, uint32_t kind);
 extern "C" void     mhfu_host_end(uint32_t node, uint32_t vtable);
 static void     enter(uint32_t ent, uint32_t main_state, uint32_t sub_state, uint32_t mode)
 {
@@ -199,6 +214,12 @@ static uint32_t spawn(uint32_t spawner, uint32_t ent, uint32_t id)
 {
     return mhfu_host_spawn(spawner, ent, id);
 }
+static void     project(uint32_t ent, uint32_t bone, uint32_t kind, uint32_t variant,
+                        uint32_t pitch, uint32_t yaw)
+{
+    mhfu_host_project(ent, bone, kind, variant, pitch, yaw);
+}
+static void flame(uint32_t ent, uint32_t bone, uint32_t kind) { mhfu_host_flame(ent, bone, kind); }
 static void     end_node(uint32_t node, uint32_t vtable) { mhfu_host_end(node, vtable); }
 extern "C" void *mhfu_host_at(uint32_t addr);
 #endif
@@ -338,6 +359,23 @@ static int noticing(uint32_t ent)
     return mhfu_monster_state(ent, &monster_state) && monster_state.noticing;
 }
 
+/* puts `attack` in the game: the attack's node, 0 refused; 0 for the rest, which the game ends itself */
+static uint32_t launch(uint32_t ent, const mhfu_move_attack_t *attack)
+{
+    const uint32_t kind = attack->id & 0xFFu, variant = attack->id >> 8;
+    if (!attack->bone)
+        return spawn(g_state->move.spawner ? g_state->move.spawner : MHFU_TIGREX_ATTACK_SPAWN, ent,
+                     attack->id);
+    if (variant == MHFU_MOVE_FLAME)
+        flame(ent, attack->bone, kind);
+    else
+        project(ent, attack->bone, kind, variant, attack->end, (uint32_t)(attack->yaw * 0x100));
+    return 0;
+}
+
+/* an attack with a window; the game ends projectiles and flames itself */
+static int ends(const mhfu_move_attack_t *attack) { return attack->end && !attack->bone; }
+
 /* attack i's node, if it is still ours and live, through its end state */
 static void end_attack(int attack_index, uint32_t ent)
 {
@@ -361,7 +399,7 @@ static void end_attack(int attack_index, uint32_t ent)
 static void end_attacks(uint32_t ent)
 {
     for (int attack_index = 0; attack_index < g_state->move.attack_count; attack_index++)
-        if (g_state->move.attacks[attack_index].end) end_attack(attack_index, ent);
+        if (ends((const mhfu_move_attack_t *)&g_state->move.attacks[attack_index])) end_attack(attack_index, ent);
 }
 
 /* the one writer of MOVE_STATE.END: 0 clears it, a reason is counted once per move ended */
@@ -504,15 +542,13 @@ static void attacks(uint32_t ent, float prev, float cursor)
         const mhfu_move_attack_t *attack =
             (const mhfu_move_attack_t *)&g_state->move.attacks[attack_index];
         if (g_state->spawn_frame[attack_index] == NEVER && crosses(prev, cursor, attack->frame)) {
-            uint32_t spawner =
-                g_state->move.spawner ? g_state->move.spawner : MHFU_TIGREX_ATTACK_SPAWN;
-            uint32_t node = spawn(spawner, ent, attack->id);
+            uint32_t node = launch(ent, attack);
             g_state->spawn_node[attack_index] = node;
-            g_state->node_vtable[attack_index] = node ? mhfu_mem_read_u32(node) : 0;
+            g_state->node_vtable[attack_index] = node && !attack->bone ? mhfu_mem_read_u32(node) : 0;
             g_state->spawn_frame[attack_index] = g_state->frames;
             g_state->spawn_cursor[attack_index] = cursor;
         }
-        if (attack->end && g_state->spawn_frame[attack_index] != NEVER
+        if (ends(attack) && g_state->spawn_frame[attack_index] != NEVER
             && crosses(prev, cursor, attack->end))
             end_attack(attack_index, ent);
     }

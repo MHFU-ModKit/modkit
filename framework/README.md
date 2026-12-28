@@ -116,7 +116,9 @@ and when the clip ends the carrier hands back to the monster's own brain. A reac
 that flinches it for one, ends the move at once. An attack can also end at a frame
 (`{ 56, 6, 80 }`), and while the move plays the host's own attacks and effects for the entry
 its clip sits in are skipped (`host_attacks = true` keeps them). It runs in C on the AI step
-em_vhook wraps (`include/mhfu/move.h`), so it needs a cold boot and a spawned big monster. From
+em_vhook wraps (`include/mhfu/move.h`), so it needs a cold boot and a spawned big monster.
+`projectiles = { { 26, 0, 34, 0, 40 } }` fires the game's projectile kind 0 from bone 34 at frame
+26, 40 degrees down, and `flames = { { 20, 2, 36 } }` lights the mouth's flame at bone 36 (`mhfu.Move`). From
 the debugger: `mhfu move ride <port>`, then `mhfu move play 46 --attack 6@56-80`. A move asked
 for while the monster's notice runs (it knows the player, not yet in combat) waits for the roar
 and the combat entry; the call's `force` starts it at once (`mhfu.move_play(ent, spec, true)`).

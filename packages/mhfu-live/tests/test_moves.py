@@ -40,6 +40,23 @@ def test_start_and_stop_round_trip() -> None:
     assert moves.Move(53).pack()[addresses.MOVE.START : addresses.MOVE.LEAD] == bytes(4)
 
 
+def test_projectiles_and_flames_round_trip() -> None:
+    launches = (
+        moves.Attack(6, 56, 80),
+        moves.Projectile(11, 26, 34, 2, pitch=45, yaw=-90),
+        moves.Flame(2, 30, 36),
+    )
+    raw = moves.Move(46, launches).pack()
+    assert struct.unpack_from("<3HBb", raw, addresses.MOVE.ATTACKS + 8) == (
+        26,
+        11 | 2 << 8,
+        0x2000,
+        34,
+        -64,
+    )
+    assert moves.Move.unpack(raw).attacks == launches
+
+
 @pytest.mark.parametrize(("blend", "held"), [(None, 0), (0, 1), (3, 6), (-3, 0xFA)])
 def test_blend_round_trips(blend: int | None, held: int) -> None:
     """MOVE.BLEND is the executor's a2: twice the AI frames, 1 a cut, 0 the row's own."""

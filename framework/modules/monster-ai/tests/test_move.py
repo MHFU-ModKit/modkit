@@ -67,9 +67,10 @@ class Game(HostEntity):
             if name == "attacks":
                 continue
             setattr(move, name, value)
-        for index, (frame, id_, *end) in enumerate(kwargs.get("attacks", ())):  # type: ignore[attr-defined]
-            move.attacks[index].frame, move.attacks[index].id = frame, id_
-            move.attacks[index].end = end[0] if end else 0
+        for index, (frame, id_, *rest) in enumerate(kwargs.get("attacks", ())):  # type: ignore[attr-defined]
+            attack = move.attacks[index]
+            attack.frame, attack.id = frame, id_
+            attack.end, attack.bone, attack.yaw = (*rest, 0, 0, 0)[:3]
             move.attack_count = index + 1
         assert self.lib.mhfu_move_play(ENT, ctypes.byref(move)) == 1
 
@@ -169,6 +170,21 @@ def test_attack_spawns_when_the_cursor_crosses_its_frame(game: Game) -> None:
     assert game.state("SPAWN_FRAME") == (28,) and game.state("SPAWN_CURSOR", "f") == (56.0,)
     assert game.state("SPAWN_NODE") == (NODE6,)
     assert game.state("ENDED_FRAME") == (NEVER,)  # no end frame: the node's own life
+
+
+def test_projectiles_and_flames_leave_their_bones(game: Game) -> None:
+    fireball = (56, 11 | 2 << 8, 0x1C72, 34, -19)
+    flame = (60, 2 | addresses.MOVE_FLAME << 8, 0, 36)
+    game.play(46, attacks=[fireball, flame])  # type: ignore[arg-type]
+    while game.state("STATE", "B")[0] != DONE:
+        game.frame()
+    calls = [call for call in game.calls() if call[0] in "PFSK"]
+    assert calls == [
+        ("P", ENT, 34, 11 | 2 << 8, 0x1C72 << 16 | (-19 * 0x100 & 0xFFFF)),
+        ("F", ENT, 36, 2, 0),
+    ]
+    assert game.state("SPAWN_FRAME", "II") == (28, 30)
+    assert game.state("ENDED_FRAME", "II") == (NEVER, NEVER), "the pitch is no end frame"
 
 
 def test_a_reaction_ends_the_move(game: Game) -> None:

@@ -69,9 +69,11 @@ extern "C" {
 /* struct MOVE_ATTACK and MOVE in addresses.toml */
 typedef struct {
     uint16_t frame;   /* clip frame */
-    uint16_t id;      /* the species' attack record */
-    uint16_t end;     /* clip frame the node is ended at; 0 = its own life */
-    uint16_t _pad;
+    uint16_t id;      /* the species' attack record; a projectile's kind | variant << 8; an
+                       * flame's kind | MHFU_MOVE_FLAME << 8 */
+    uint16_t end;     /* clip frame the node is ended at; 0 = its own life; a projectile's pitch */
+    uint8_t  bone;    /* the bone a projectile or a flame leaves; 0 = an attack */
+    int8_t   yaw;     /* a projectile's, 0x100 a turn */
 } mhfu_move_attack_t;
 
 typedef struct {

@@ -43,6 +43,7 @@ __all__ = [
     "Deviation",
     "EVENTS",
     "Effect",
+    "Flame",
     "Hitbox",
     "HitzoneState",
     "Hurtbox",
@@ -59,6 +60,7 @@ __all__ = [
     "Pair",
     "Part",
     "Plays",
+    "Projectile",
     "ROWS",
     "SEAM_RULES",
     "SHAPES",
@@ -73,6 +75,7 @@ __all__ = [
     "check",
     "discover",
     "dumps",
+    "launches",
     "load",
     "loads",
     "own_name",
@@ -286,6 +289,30 @@ class AttackWindow:
 
 
 @dataclass
+class Projectile:
+    """A projectile of the game's `kind` that leaves `bone` when the clip reaches `frame`; degrees,
+    `pitch` down, `yaw` to the monster's facing."""
+
+    frame: int
+    bone: int
+    kind: int = 0
+    variant: int = 0
+    pitch: int = 0
+    yaw: int = 0
+    label: str = ""
+
+
+@dataclass
+class Flame:
+    """The flame at a fire breather's mouth, of `kind` 1 or 2, at `bone` on clip frame `frame`."""
+
+    frame: int
+    bone: int
+    kind: int = 2
+    label: str = ""
+
+
+@dataclass
 class Swing:
     """One turn an own move makes."""
 
@@ -390,9 +417,10 @@ class Move:
     has stood `hold_max` ticks; `claim` substitutes it for the host brain's own picks.
 
     An own move plays its clip on every body part, riding `carrier` (None: the host's hub),
-    spawns `attacks` at its clip frames and turns as `steer` says; the host's attacks for the
-    clip's entry are muted unless `host_attacks`. It plays from clip frame `start` to `stop` (or
-    the clip's end), both clip frames, so they hold at any blend and cursor rate.
+    spawns `attacks`, `projectiles` and `flames` at its clip frames and turns as `steer` says; the
+    host's attacks for the clip's entry are muted unless `host_attacks`. It plays from clip frame
+    `start` to `stop` (or the clip's end), both clip frames, so they hold at any blend and cursor
+    rate.
     """
 
     main: int | None = None
@@ -411,6 +439,8 @@ class Move:
     hold_max: int | None = None
     claim: Claim | None = None
     attacks: list[AttackWindow] = field(default_factory=list, metadata=keyed("attack"))
+    projectiles: list[Projectile] = field(default_factory=list, metadata=keyed("projectile"))
+    flames: list[Flame] = field(default_factory=list, metadata=keyed("flame"))
     steer: Steer = field(default_factory=Steer)
     length: int | None = None
     """AI frames from the clip's dispatch, the blend's among them; None: until the clip ends."""
@@ -855,6 +885,14 @@ def _vec3(vector: list[float] | None, where: str) -> None:
     _need(vector is None or len(vector) == 3, where, "needs x, y, z")
 
 
+def launches(move: Move) -> list[tuple[str, int, Projectile | Flame]]:
+    """An own move's projectiles and flames, each with its manifest key and index."""
+    return [
+        *(("projectile", index, launch) for index, launch in enumerate(move.projectiles)),
+        *(("flame", index, launch) for index, launch in enumerate(move.flames)),
+    ]
+
+
 def span_problems(move: Move, frames: int | None = None) -> list[tuple[str, str]]:
     """What is wrong with an own move's `start`, `stop` and attack windows, as (where under the
     move, text); with the clip's `frames`, also what lies past it."""
@@ -879,6 +917,11 @@ def span_problems(move: Move, frames: int | None = None) -> list[tuple[str, str]
                     f"it lasts to {attack.end or attack.frame}, past stop {move.stop}",
                 )
             )
+    out += [
+        (f".{key}[{index}]", f"frame {launch.frame} is outside start to stop")
+        for key, index, launch in launches(move)
+        if launch.frame < move.start or (move.stop and launch.frame > move.stop)
+    ]
     if (near := move.near) is not None:
         ends, holds = move.stop or frames or MAX_FRAME, steering.NEAR_FRAMES
         if near.covers:
@@ -898,7 +941,21 @@ def _own_move(move: Move, where: str) -> None:
     _need(
         move.claim is None and move.hold_max is None, where, "an own move has no claim or hold_max"
     )
-    _need(len(move.attacks) <= MOVE_ATTACKS, where, f"the move player holds {MOVE_ATTACKS} attacks")
+    _need(
+        len(move.attacks) + len(launches(move)) <= MOVE_ATTACKS,
+        where,
+        f"the move player holds {MOVE_ATTACKS} attacks, projectiles and flames together",
+    )
+    for key, index, launch in launches(move):
+        at = f"{where}.{key}[{index}]"
+        _need(launch.frame >= 0 and 0 < launch.bone <= 0xFF, at, "frame 0 on, bone 1..255")
+        if isinstance(launch, Flame):
+            _need(launch.kind in (1, 2), at, "kind is 1 or 2")
+            continue
+        _need(0 <= launch.kind <= 0xFF, at, "kind is 0..255")
+        _need(0 <= launch.variant < addresses.MOVE_FLAME, at, "variant is 0..254")
+        _need(abs(launch.pitch) <= 90, at, "pitch is -90..90 degrees")
+        _need(abs(launch.yaw) < 180, at, "yaw is -179..179 degrees")
     for attack_index, attack in enumerate(move.attacks):
         _need(
             attack.id >= 0 and attack.frame >= 0,

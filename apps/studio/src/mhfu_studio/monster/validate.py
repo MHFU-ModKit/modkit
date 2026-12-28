@@ -24,7 +24,15 @@ from mhfu.findings import Finding, Level
 from mhfu_port import behaviour, hit_tables, layout, moves
 from mhfu_port.behaviour import KINDS, Behaviour, Rule
 from mhfu_port.layout import Layout
-from mhfu_port.manifest import UNLIMITED_DIST, Hitbox, Hurtbox, Manifest, ManifestError, Move
+from mhfu_port.manifest import (
+    UNLIMITED_DIST,
+    Hitbox,
+    Hurtbox,
+    Manifest,
+    ManifestError,
+    Move,
+    launches,
+)
 from mhfu_port.records import ANIM, GEO
 from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
@@ -211,7 +219,8 @@ def _pac(manifest: Manifest, pac: bytes | None, sources: Mapping[int, int]) -> l
         table = None
     if table is not None:
         out += _clips(manifest, table, sources)
-    if manifest.hurtboxes or manifest.effects or manifest.hitboxes:
+    fires = any(launches(move) for move in manifest.moves.values())
+    if manifest.hurtboxes or manifest.effects or manifest.hitboxes or fires:
         try:
             pac_bones = bone_count(pac)
         except ValueError as error:
@@ -332,6 +341,17 @@ def _bones(manifest: Manifest, pac_bones: int) -> list[Finding]:
                     f"joint {effect.bone} is not on your skeleton ({pac_bones} joints).",
                 )
             )
+    out.extend(
+        _finding(
+            "error",
+            "LAUNCH_BONE_RANGE",
+            f"moves.{name}.{key}[{index}]",
+            f"joint {launch.bone} is not on your skeleton ({pac_bones} joints).",
+        )
+        for name, move in manifest.moves.items()
+        for key, index, launch in launches(move)
+        if not 0 <= launch.bone < pac_bones
+    )
     return out
 
 

@@ -118,6 +118,63 @@ def test_start_and_stop_reach_the_module():
     assert "start=" not in moves.lua(_manifest_with(), LAYOUT, {6})
 
 
+FLAME = "[[moves.stamp.flame]]\nframe = 57\nbone = 36\n"
+FIRE = OWN.replace(
+    "[moves.stamp.steer]",
+    "[[moves.stamp.projectile]]\nframe = 60\nbone = 34\npitch = 40\nyaw = -27\n"
+    + FLAME
+    + "[moves.stamp.steer]",
+)
+
+
+def test_projectiles_and_flames_reach_the_module():
+    text = moves.lua(_manifest_with(FIRE), LAYOUT, {6})
+    assert (
+        "{attacks={{56,6,80}},projectiles={{60,0,34,0,40,-27}},flames={{57,2,36}},carrier" in text
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "why"),
+    [
+        (FIRE.replace("frame = 60", "frame = 228"), "frame 228 is past the clip's 228"),
+        (FIRE.replace("bone = 34", "bone = 34\nkind = 5"), "kind 5 draws a model"),
+        (
+            FIRE.replace("frame = 57", "frame = 228"),
+            r"flame\[0\]: frame 228 is past the clip's 228",
+        ),
+    ],
+)
+def test_a_launch_the_game_cannot_carry(extra: str, why: str):
+    with pytest.raises(ManifestError, match=why):
+        moves.check(_manifest_with(extra), LAYOUT, {6})
+
+
+@pytest.mark.parametrize(
+    ("extra", "why"),
+    [
+        (FIRE.replace("bone = 34", "bone = 0"), "bone 1..255"),
+        (FIRE.replace("pitch = 40", "pitch = 91"), "pitch is"),
+        (FIRE.replace("yaw = -27", "yaw = 180"), "yaw is"),
+        (FIRE.replace("yaw = -27", "yaw = 0\nvariant = 255"), "variant is"),
+        (
+            FIRE.replace('after = "dash"', 'after = "dash"\nstart = 24\nstop = 59', 1).replace(
+                "end = 80", "end = 58"
+            ),
+            "frame 60 is outside start to stop",
+        ),
+        (
+            FIRE.replace("[moves.stamp.steer]", FLAME * 2 + "[moves.stamp.steer]"),
+            "4 attacks, projectiles and flames together",
+        ),
+        (FIRE.replace("bone = 36", "bone = 36\nkind = 3"), "kind is 1 or 2"),
+    ],
+)
+def test_a_launch_the_manifest_refuses(extra: str, why: str):
+    with pytest.raises(ManifestError, match=why):
+        _manifest_with(extra)
+
+
 def test_a_derived_moves_span_is_checked_here():
     """Derived moves never go through the manifest's load: `problems` is what refuses them."""
     port_manifest = _manifest_with(SPAN)
