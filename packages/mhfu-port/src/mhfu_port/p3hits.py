@@ -75,6 +75,7 @@ __all__ = [
     "HIT_SETS",
     "Hit",
     "Hits",
+    "LOOK",
     "Length",
     "Note",
     "PHASE",
@@ -141,6 +142,12 @@ LAST_BLEND = (0xF6C, 1)
 ANGLE_SHARE = 0xFD8
 """The float cell of what a follower turns of that angle in each AI frame it blends in. One that
 is left none does not set it, and adds what an earlier pair left there: nothing, for the walk."""
+LOOK, LOOK_RATE = 0xA48, 0xA44
+"""The entity byte a handler sets in each AI frame its monster turns its neck toward the target in,
+and the float cell of the share of each joint's reach that turns at most; both are the engine's
+again after the frame."""
+USUAL_RATE = 0.03
+"""That share where the handler sets none."""
 LEFT = 0x100
 """The bit of `carried` for a blend that is in `LAST_BLEND` too."""
 FROM = 16
@@ -552,6 +559,9 @@ class Step:
     """How it ends earlier with the target near: the rest of it is for one far off."""
     waits: int = 0
     """AI frames it stays at its clip's end."""
+    look: float = 0.0
+    """The share of each joint's reach the neck turns toward the target by in an AI frame
+    (`brain.look`); 0: it does not."""
 
     @property
     def speed(self) -> float:
@@ -563,7 +573,7 @@ class Step:
 class Note:
     """What a plan cannot say."""
 
-    code: Literal["branch", "motion", "unresolved", "limit", "record"]
+    code: Literal["branch", "motion", "unresolved", "limit", "record", "look"]
     text: str
 
 
@@ -706,6 +716,8 @@ class _Step:
     yaws: dict[float, int] = field(default_factory=dict)
     """`turned` after each AI frame, as `trace`."""
     speeds: list[tuple[float, float]] = field(default_factory=list)
+    looks: list[float] = field(default_factory=list)
+    """`Step.look` of each AI frame."""
 
     @property
     def moves(self) -> Along:
@@ -1416,8 +1428,10 @@ class Walk:
                 run.cells.setdefault(cell, before[cell])
             if self._hook is not None and run.clip is not None:
                 sites += self._hook_walker.run(self._hook, None, None, decide)
+            rate = run.kin.cells.pop(LOOK_RATE, USUAL_RATE)
+            look = rate if run.cells.pop((LOOK, 1), 0) else 0.0
             self._apply(run, sites)
-            self._sample(run)
+            self._sample(run, look)
             if run.finished:
                 break
             if later is not None:
@@ -1551,11 +1565,12 @@ class Walk:
         elif run.drifts and run.off is not None:
             run.bearing = run.kin.target = signed16(run.off + run.ticks)
 
-    def _sample(self, run: _Run) -> None:
-        """Where the AI frame left the monster, for the step it ended in."""
+    def _sample(self, run: _Run, look: float) -> None:
+        """Where the AI frame left the monster, for the step it ended in, and its `Step.look`."""
         step = run.current
         if step is None:
             return
+        step.looks.append(look)
         self._trace(run, step, _Mark(run.kin.now(), run.kin.yaw, run.kin.steered))
         if run.kin.speed != (step.speeds[-1][1] if step.speeds else 1.0):
             step.speeds.append((run.cursor, run.kin.speed))
@@ -1935,6 +1950,9 @@ class Walk:
         ]
         ticks = step.ticks + 1
         aims = any(spread.aims or spread.total is None for spread in step.spreads)
+        look = max(step.looks, default=0.0)
+        if any(rate != look for rate in step.looks[1:]):
+            run.notes.append(Note("look", f"clip {step.clip} looks at the target for a part of it"))
         facing = bool((step.turns or aims) and not step.kept)
         run.ran.append(step)
         run.done.append(
@@ -1959,6 +1977,7 @@ class Walk:
                 self._next_cursor(run),
                 still=step.still and step.held > 0,
                 waits=step.stood,
+                look=look,
             )
         )
         run.steps.pop()

@@ -525,6 +525,14 @@ def test_tip():
     )
 
 
+def test_look():
+    look = {"joints": ((33, 39, 3641),), "clips": [(1001, 0.02)]}
+    text = moves.lua(_manifest_with(), LAYOUT, {6}, None, None, None, look)
+    assert _body(text)[-1] == (
+        "look = { joints = { { 33, 39, 3641 } }, clips = { { 1001, 0.02 } } },"
+    )
+
+
 def test_fatigue():
     table = {**FATIGUE_BASE, "pairs": [[3, 3, 5]], "own": {"stamp": 15}}
     text = moves.lua(_manifest_with(), LAYOUT, {6}, None, table)
@@ -716,7 +724,7 @@ def test_mode_is_a_pairs():
 def test_zinogre(data):
     port_manifest = manifest.load(PORTS / "zinogre.toml")
     built = build.build(port_manifest, data)
-    text = moves.lua(port_manifest, built.layout, moves.records(data.mhfu, 75), built.tip)
+    text = moves.lua(port_manifest, built.layout, moves.records(data.mhfu, 75), built.rig.tip)
     assert "  tip = { { 46, 42 }, { 47, 42 }, { 48, 43 }, { 49, 44 }, { 50, 45 } },\n" in text
     own = {
         name: moves.entry(port_manifest, name, built.layout)

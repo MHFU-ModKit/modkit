@@ -190,7 +190,7 @@ def test_a_charge_ups_repeats_are_counted_where_the_port_charges(monkeypatch, ch
     port_manifest = SimpleNamespace(
         brain=SimpleNamespace(donor=40, slot=0, charge=charge), source=SimpleNamespace(anim=1)
     )
-    assert own._donor_walk(port_manifest, Mock()) == ("counting" if charge else "plain")
+    assert own.donor_walk(port_manifest, Mock()) == ("counting" if charge else "plain")
     own._walk.cache_clear()
 
 

@@ -483,6 +483,43 @@ def test_motion_noted_once():
     assert plan_of_ticks(first_phase, moves).notes == (note,)
 
 
+def looks(assembler: Asm, rate: str | None = "slow", until: int = 0) -> None:
+    """Turns the neck, at the float labelled `rate`, up to clip frame `until` (its high half)."""
+    if until:
+        gate(assembler, 3, F0, until)
+        assembler.branch("beq", "v0", "zero", "straight")
+    if rate is not None:
+        assembler.load_float(4, rate)
+        assembler(asm.swc1(4, p3hits.LOOK_RATE, "s0"))
+    assembler(asm.li("v0", 1), asm.sb("v0", p3hits.LOOK, "s0"))
+    if until:
+        assembler.label("straight")
+    assembler(asm.addu("a0", "s0", "zero"))
+    assembler.call(p3hits.CLIP_ENDED)
+    assembler.branch("beq", "v0", "zero", "done")
+    leave(assembler)
+
+
+@pytest.mark.parametrize(
+    ("phase", "rate", "notes"),
+    [
+        (looks, 0.02, ()),
+        (partial(looks, rate=None), p3hits.USUAL_RATE, ()),
+        (leave, 0.0, ()),
+        (
+            partial(looks, until=F40),
+            0.02,
+            (p3hits.Note("look", "clip 61 looks at the target for a part of it"),),
+        ),
+    ],
+    ids=["at its rate", "at the usual rate", "not at all", "for a part"],
+)
+def test_a_step_says_how_fast_the_neck_turns(phase, rate, notes):
+    plan = walk(species(phase, first_phase, {"slow": 0.02})).plan(pair())
+    assert [step.look for step in plan.steps] == [pytest.approx(rate)]
+    assert plan.notes == notes
+
+
 @pytest.mark.parametrize(
     ("first", "note"),
     [
