@@ -57,7 +57,7 @@ def anim_of(pac: bytes) -> fu.Anim:
 
 
 def driven(moveset: Moveset, species: int) -> dict[int, tuple[Pair, ...]]:
-    """Entry -> the pairs whose handler plays it, by a literal action id."""
+    """Entry -> the pairs whose handler plays it by a literal action id, on host `species`."""
     out: dict[int, list[Pair]] = {}
     for key, pair in sorted(moveset.pairs.items()):
         for a1 in moveset.animations(pair).ids:
