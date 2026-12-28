@@ -156,20 +156,30 @@ HITS = Hits(RECORDS, ())
 LENGTHS = {61: Length(100.0)}
 
 
-def walk(code: Code, lengths=LENGTHS, **options) -> Walk:
+def walk(code: Code, lengths=LENGTHS, translator=None, **options) -> Walk:
     tick = BASE
     moveset = SimpleNamespace(
         code=code,
         ovl=None,
         vtable=None,
         tick_entry=tick,
-        translator={},
+        translator=translator or {},
+        facts={},
     )
     return Walk(moveset, HITS, lengths, **options)  # type: ignore[arg-type]
 
 
 def pair() -> p3moveset.Pair:
     return p3moveset.Pair(0, 0, BASE, (), False, "move", (), (), frozenset(), ())
+
+
+@pytest.mark.parametrize(
+    ("into", "dispatched"), [({(1, 17)}, (1, 17)), ({(0, 0), (1, 17)}, (0, 0)), (None, (0, 0))]
+)
+def test_a_rewrite_only_some_state_makes_is_not_the_rule(into, dispatched):
+    code = species(lambda assembler: play(assembler, 61), lambda assembler: play(assembler, 61))
+    walker = walk(code, translator=into and {(0, 0): into})
+    assert walker.dispatched((0, 0)) == dispatched
 
 
 def test_window():

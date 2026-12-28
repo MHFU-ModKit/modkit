@@ -3,7 +3,7 @@
 """What an MHP3rd big monster's pair does to the hunter: its hit block and, per pair, the clips it
 plays, the attack nodes it spawns with their frames, and how it turns.
 
-    ms = Moveset(extracted.overlay(slot.file))
+    ms = Moveset(extracted.overlay(slot.file), monster)
     hits = Hits.read(ms.ovl, slot.addr)         # the species' attack records and volume sets
     plan = Walk(ms, hits, lengths).plan(ms.pairs[7, 13])
     plan.steps[0].clip, plan.steps[0].hits      # 61, the nodes with their active frames
@@ -842,7 +842,7 @@ class Walk:
     ) -> None:
         """`facts` are the values entity cells (offset, width) hold when a run starts."""
         self.moveset, self.hits, self.lengths, self.step = moveset, hits, lengths, step
-        self.facts = dict(facts or {})
+        self.facts = {**moveset.facts, **(facts or {})}
         self._walker = Walker(
             moveset.code,
             WATCH,
@@ -896,7 +896,7 @@ class Walk:
         found = Species.read(extracted).slots.get(monster, ())
         if slot >= len(found):
             raise ValueError(f"monster {monster} has {len(found)} slots, not {slot + 1}")
-        moveset = _moveset(extracted, found[slot].file)
+        moveset = _moveset(extracted, found[slot].file, monster)
         clips = motion.moveset(anim)
         lengths = {
             clip_id: Length(
@@ -1427,7 +1427,7 @@ class Walk:
             for cell in (YAW, (PHASE, 1)):  # a store of a value it does not know changes neither
                 run.cells.setdefault(cell, before[cell])
             if self._hook is not None and run.clip is not None:
-                sites += self._hook_walker.run(self._hook, None, None, decide)
+                sites += self._hook_walker.run(self._hook, None, self.moveset.facts, decide)
             rate = run.kin.cells.pop(LOOK_RATE, USUAL_RATE)
             look = rate if run.cells.pop((LOOK, 1), 0) else 0.0
             self._apply(run, sites)
@@ -1462,7 +1462,9 @@ class Walk:
             if function is not None and function in self.moveset.code.text:
                 main, sub = self.dispatched((pair.main, pair.sub))
                 seed = seed_of({"a1": main, "a2": sub})
-                self._walker.run(function, seed, cells.copy(), _entering, {}, cells)
+                self._walker.run(
+                    function, seed, {**self.moveset.facts, **cells}, _entering, {}, cells
+                )
             self._entries[pair, carried] = cells
         return self._entries[pair, carried]
 
@@ -1994,9 +1996,9 @@ def _spawns(run: _Run) -> int:
 
 
 @lru_cache(maxsize=1)
-def _moveset(extracted: Extracted, file: int) -> Moveset:
+def _moveset(extracted: Extracted, file: int, monster: int) -> Moveset:
     """The moveset of an overlay, whose pairs every `Walk` of the monster starts from."""
-    return Moveset(extracted.overlay(file))
+    return Moveset(extracted.overlay(file), monster)
 
 
 ANSWERS: dict[int, Callable[[Walk, _Run, _Asked], float | None]] = {

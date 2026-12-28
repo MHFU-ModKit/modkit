@@ -39,7 +39,7 @@ def register(sub: Subparsers) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    moveset = Moveset(_overlay(args))
+    moveset = Moveset(_overlay(args), args.id)
     if not moveset.pairs:
         raise ValueError(f"{moveset.ovl.name} has no action tick: is it an MHP3rd em overlay?")
     with args.out.open("w", newline="") if args.out else nullcontext(sys.stdout) as out:
