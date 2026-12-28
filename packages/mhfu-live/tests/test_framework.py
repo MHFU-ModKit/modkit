@@ -4,7 +4,7 @@
 
 import struct
 
-from mhfu import addresses
+from mhfu import addresses, blocks
 from mhfu.memory import Image
 from mhfu_live import framework
 
@@ -18,7 +18,7 @@ SIZE = addresses.FW_STATUS.size or 0
 
 def image(beats: dict[str, int], *, layout: int = addresses.FW_LAYOUT, table: bool = True) -> bytes:
     """The PRX image: the block with these beats and `layout`, and the table's canary before it."""
-    raw = bytearray(framework.WINDOW)
+    raw = bytearray(blocks.WINDOW)
     at = BLOCK - PRX
     struct.pack_into("<2I", raw, at, addresses.FW_CANARY, layout)
     for name, beat in beats.items():
@@ -38,7 +38,7 @@ def test_found_past_the_address_table(counting_space) -> None:
 
 
 def test_none_without_a_framework(counting_space) -> None:
-    mem = counting_space([Image(bytes(framework.WINDOW), PRX)])
+    mem = counting_space([Image(bytes(blocks.WINDOW), PRX)])
     assert framework.status(mem) is None
 
 

@@ -4,9 +4,9 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from mhfu import addresses
+from mhfu import addresses, blocks
 from mhfu.scenario import model, names, verdict
-from mhfu.structs import BigMonster, Screen
+from mhfu.structs import BigMonster, EmMoves, Screen
 from mhfu_live import framework as framework_status
 from mhfu_live import hits, moves
 from mhfu_live.scenario import run
@@ -208,7 +208,7 @@ def series_execution(live_session, fake, clock, tmp_path, monkeypatch):
     fake.poke("I", registry + addresses.EM_MOVES.PLAYS, 3)
     state = moves.MoveState(live_session.mem, block)
     monkeypatch.setattr(moves, "published", lambda session: state)
-    monkeypatch.setattr(moves, "own_registry", lambda mem: moves.EmMoves(mem, registry))
+    monkeypatch.setattr(blocks, "own_registry", lambda mem: EmMoves(mem, registry))
     world = run.World(SimpleNamespace(session=live_session), model.loads(SERIES), tmp_path)
     world.monsters["giadrome"] = BigMonster(live_session.mem, MONSTER)
     return run.Execution(world, Sources(), tmp_path, None)
@@ -223,7 +223,7 @@ def test_a_sample_reads_the_move_player_and_the_own_registry(series_execution):
 
 def test_a_view_the_expressions_do_not_read_is_not_looked_for(execution, monkeypatch):
     monkeypatch.setattr(moves, "published", lambda session: pytest.fail("looked for moves"))
-    monkeypatch.setattr(moves, "own_registry", lambda mem: pytest.fail("scanned for own"))
+    monkeypatch.setattr(blocks, "own_registry", lambda mem: pytest.fail("scanned for own"))
     execution.bind_views()
     execution.sample(0.5)
     assert execution.moves is None and execution.own is None

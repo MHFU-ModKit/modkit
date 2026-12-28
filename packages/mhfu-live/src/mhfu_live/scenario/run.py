@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from mhfu import addresses, checkout, codec, inject, points
+from mhfu import addresses, blocks, checkout, codec, inject, points
 from mhfu.files import Extracted, em_label
 from mhfu.scenario import model, names, verdict
 from mhfu.scenario.expr import Expression, Scope, metric_scope
@@ -850,7 +850,7 @@ class Execution:
         if self._reads["moves"] and self.moves is None:
             self.moves = moves.published(session)
         if self._reads["own"] and self.own is None:
-            self.own = moves.own_registry(session.mem)
+            self.own = blocks.own_registry(session.mem)
 
     def scope(self, time_now: float, status: FrameworkStatus | None, extra: object = None) -> Scope:
         return Scope(

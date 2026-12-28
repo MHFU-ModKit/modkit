@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from mhfu import addresses
 from mhfu.memory import Image
-from mhfu_live import framework, moves
+from mhfu_live import moves
 from mhfu_live.shell_anim import MAGIC, Opcode
 
 MON = addresses.RAM.start + 0x90_0000  # inside the fake's memory
@@ -68,32 +68,6 @@ def test_a_build_waits_for_the_module(live_session, fake):
     game.stale = 99
     with pytest.raises(moves.Stale):
         moves.play_own(live_session, "stamp", build=7, wait=0.3)
-
-
-def framework_memory(*cells: tuple[int, int]) -> Image:
-    """The window above the PRX image, zeroed, with a u32 `value` at each (address, value)."""
-    image = Image(bytes(framework.WINDOW), int(addresses.FRAMEWORK_PRX))
-    for address, value in cells:
-        image.write_u32(address, value)
-    return image
-
-
-def test_the_own_registry_is_found_by_its_magic() -> None:
-    block = int(addresses.FRAMEWORK_PRX) + 0x4_0000
-    mem = framework_memory((block + addresses.EM_MOVES.MAGIC, addresses.EM_MOVES_CANARY))
-    found = moves.own_registry(mem)
-    assert found is not None and found.base == block and found.magic == addresses.EM_MOVES_CANARY
-    assert moves.own_registry(framework_memory()) is None
-
-
-def test_a_magic_that_is_no_registry_is_refused() -> None:
-    """The word in a table of constants, with a TAG_SLOT no slot or NO_OWN_MOVE can be."""
-    block = int(addresses.FRAMEWORK_PRX) + 0x100
-    mem = framework_memory(
-        (block + addresses.EM_MOVES.MAGIC, addresses.EM_MOVES_CANARY),
-        (block + addresses.EM_MOVES.TAG_SLOT, 0x1234),
-    )
-    assert moves.own_registry(mem) is None
 
 
 def test_the_move_player_is_published_once_the_bridge_has_written_its_pointer() -> None:
