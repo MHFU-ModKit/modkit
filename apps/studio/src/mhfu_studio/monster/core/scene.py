@@ -128,10 +128,15 @@ class Scene(Model):
         """The groups not drawn: the tip's, when `severed`."""
         return set(self.tip_groups()) if self.severed else set()
 
-    def world(self, rot: fk.Floats | None = None, loc: fk.Floats | None = None) -> fk.Floats:
+    def world(
+        self,
+        rot: fk.Floats | None = None,
+        loc: fk.Floats | None = None,
+        size: fk.Floats | None = None,
+    ) -> fk.Floats:
         """`fk.Rig.world`, the tip's chain posed as its carriers unless `severed`, as the game
         does while the tail is whole."""
-        world = self.rig.world(rot, loc)
+        world = self.rig.world(rot, loc, size)
         return world if self.severed or self.tip is None else fk.attach(world, self.tip.pairs)
 
     def clip_table(self) -> dict[int, tuple[int, bool]]:
@@ -140,8 +145,9 @@ class Scene(Model):
     def pose(self, key: int | str | Clip, frame: float = 0.0) -> Pose:
         """Frames outside the clip hold per channel."""
         clip = self.clip(key)
-        rot, loc = self.curves(clip).pose(float(frame))
-        return Pose(self.rig, float(frame), self.world(rot, loc), clip.slot)
+        curves = self.curves(clip)
+        world = self.world(*curves.pose(float(frame)), curves.size(float(frame)))
+        return Pose(self.rig, float(frame), world, clip.slot)
 
     def bind_pose(self) -> Pose:
         return Pose(self.rig, 0.0, self.world())

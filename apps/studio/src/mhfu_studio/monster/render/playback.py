@@ -209,7 +209,7 @@ def pose_at(
         if joints:
             loc = loc.copy()
             loc[joints] = curves.pose(0.0)[1][joints]
-    world = scene.world(rot, loc)
+    world = scene.world(rot, loc, curves.size(float(frame)))
     angle = yaw_at(scene, clip, frame, steer, speed)
     if angle:
         world = yaw_matrix(angle) @ world

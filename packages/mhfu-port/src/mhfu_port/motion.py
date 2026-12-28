@@ -51,8 +51,8 @@ _BIT = {kind: bit for bit, kind in CHANNEL_BITS.items()}
 _ROTATION = tuple(_BIT["rot", axis] for axis in range(3))
 _LOC_Y = _BIT["loc", 1]
 _PLAYABLE = 0x1FF
-"""Rotation, location and the three unnamed bits below them, which native clips carry too. The
-engine looks a channel up in a table indexed by its bit and crashes on the scale bits."""
+"""Size, rotation and location. The engine looks a channel up in a table indexed by its bit and
+crashes on the scale bits."""
 _MIN_SPAN = 2
 """Frames a rest track spans on a clip without keyframes, so the interpolator has a span."""
 SOURCE_BANK = 100

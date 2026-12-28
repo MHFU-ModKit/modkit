@@ -87,19 +87,20 @@ def test_linear_segment_takes_the_chord(curves: ModuleType) -> None:
 
 
 def test_targets(curves: ModuleType) -> None:
-    for bit in [*CHANNEL_BITS, 0x001, 0x002, 0x004]:
+    for bit in CHANNEL_BITS:
         channel_target = curves.target(bit)
         assert curves.bit_of(channel_target.prop, channel_target.index) == bit
-        assert channel_target.custom == (bit < 0x008 or bit >= 0x200)
+        assert channel_target.custom == (bit >= 0x200)
     assert curves.target(0x010) == curves.Target("rotation_euler", 1, np.pi / 8192)
     assert curves.target(0x200).prop == "mhfu_ch_200" and curves.target(0x002).step == 1 / 16
-    assert curves.bit_of("scale", 0) is None and curves.bit_of("mhfu_ch_zz", 0) is None
+    assert curves.target(0x002).prop == "scale" and curves.bit_of("mhfu_ch_002", 0) == 0x002
+    assert curves.bit_of("scale", 3) is None and curves.bit_of("mhfu_ch_zz", 0) is None
     assert curves.bit_of("mhfu_ch_040", 0) is None
 
 
 def test_paths(curves: ModuleType) -> None:
     for bone in BONES + ["a\\b"]:
-        for prop in ("location", "mhfu_ch_001"):
+        for prop in ("location", "scale", "mhfu_ch_200"):
             assert curves.parse_path(curves.data_path(bone, prop)) == (bone, prop)
     assert curves.data_path('j01 "neck"', "location") == 'pose.bones["j01 \\"neck\\""].location'
     assert curves.parse_path("location") is None

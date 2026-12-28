@@ -4,9 +4,10 @@
 
 Bones rest at their bind joint with an identity orientation, so a pose bone's channels are the
 engine's: `rotation_euler` (mode XYZ, the engine's Rz·Ry·Rx) is the rotation channel, `location`
-the location channel less the bind offset. A key is Bezier with FREE handles a third of the span
+the location channel less the bind offset, `scale` the size channel (the bones inherit scale
+ALIGNED, as the engine sizes joints). A key is Bezier with FREE handles a third of the span
 out, which makes Blender's curve the engine's spline (`fk.spline`): a handle's slope is its ease.
-Channels Blender does not pose (scale, the unnamed bits) ride on custom properties of the pose
+Channels Blender does not pose (`scl`, the unnamed bits) ride on custom properties of the pose
 bone, so they come back unchanged and move nothing.
 """
 
@@ -25,6 +26,11 @@ Floats = NDArray[np.float64]
 
 ROTATION = "rotation_euler"
 LOCATION = "location"
+SIZE = "scale"
+POSED = (ROTATION, LOCATION, SIZE)
+"""The pose-bone properties that move it."""
+_KIND_PROPS = {"rot": ROTATION, "loc": LOCATION, "size": SIZE}
+_FIRST_BITS = {ROTATION: 0x008, LOCATION: 0x040, SIZE: 0x001}
 EXTRA = "mhfu_ch_{:03x}"
 """The pose-bone custom property carrying a channel Blender does not pose, by bit."""
 LINEAR = "LINEAR"
@@ -39,43 +45,42 @@ class Target:
     """Where a channel lives on its pose bone."""
 
     prop: str
-    """`ROTATION`, `LOCATION` or a custom property name."""
+    """One of `POSED` or a custom property name."""
     index: int
     step: float
     """What one raw unit is worth there."""
 
     @property
     def custom(self) -> bool:
-        return self.prop not in (ROTATION, LOCATION)
+        return self.prop not in POSED
 
 
 def target(bit: int) -> Target:
     named = channel_kind(bit)
-    if named is not None and named[0] != "scl":
+    if named is not None and named[0] in _KIND_PROPS:
         kind, axis = named
-        return Target(ROTATION if kind == "rot" else LOCATION, axis, dequantize(kind, 1))
-    step = _UNNAMED_STEP if named is None else dequantize("scl", 1)
+        return Target(_KIND_PROPS[kind], axis, dequantize(kind, 1))
+    step = _UNNAMED_STEP if named is None else dequantize(named[0], 1)
     return Target(EXTRA.format(bit), 0, step)
 
 
 def bit_of(prop: str, index: int) -> int | None:
-    """The channel bit `target` puts on `prop[index]`; None for anything else."""
-    if prop in (ROTATION, LOCATION):
-        if not 0 <= index < 3:
-            return None
-        return (0x008 if prop == ROTATION else 0x040) << index
+    """The channel bit `target` puts on `prop[index]`; None for anything else. A size channel
+    on a custom property, as add-on 0.1.1 stored it, still reads."""
+    if prop in POSED:
+        return _FIRST_BITS[prop] << index if 0 <= index < 3 else None
     if index == 0 and prop.startswith("mhfu_ch_"):
         try:
             bit = int(prop.removeprefix("mhfu_ch_"), 16)
         except ValueError:
             return None
-        return bit if target(bit).prop == prop else None
+        return bit if target(bit).prop in (prop, SIZE) else None
     return None
 
 
 def data_path(bone: str, prop: str) -> str:
     owner = f'pose.bones["{_escape(bone)}"]'
-    return f"{owner}.{prop}" if prop in (ROTATION, LOCATION) else f'{owner}["{_escape(prop)}"]'
+    return f"{owner}.{prop}" if prop in POSED else f'{owner}["{_escape(prop)}"]'
 
 
 def parse_path(path: str) -> tuple[str, str] | None:

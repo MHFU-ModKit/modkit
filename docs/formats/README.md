@@ -11,6 +11,7 @@ does it.
 | PMO | [pmo.md](pmo.md) | `mhp_formats.pmo`, `mhp_formats.p3rd.pmo`, `mhp_formats.psp` | Models: meshes, materials, bone palette, GE display lists |
 | TMH | [tmh.md](tmh.md) | `mhp_formats.tmh.Tmh` | Texture banks |
 | Skeleton, animation | [animation.md](animation.md) | `mhp_formats.skeleton`, `mhp_formats.anim`, `mhp_formats.fu.anim`, `mhp_formats.p3rd.anim`; `mhfu_port.fk` | Bone trees, bind poses, clip packs, and how the engine plays them |
+| Frontier | [frontier.md](frontier.md) | `mhp_formats.frontier` | Monster Hunter Frontier's models and clip packs, read for porting |
 | Stage | [stage.md](stage.md) | `mhp_formats.fu.stage.Stage`; `mhfu.stage`; `mhfu_map_edit` | `st<NNN>.pac`: terrain, textures, collision, and the rules for editing a map |
 | AI script | [ai_script.md](ai_script.md) | `mhfu_ai_script` | A big monster's brain: the bytecode that picks its next move |
 | Brain file | [brain_file.md](brain_file.md) | `mhfu_ai_script.brainfile`, `build` | A species' edits to its brain, against the game's own script (`brains/emNN.toml`) |

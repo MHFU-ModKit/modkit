@@ -63,6 +63,11 @@ MHP3rd, 0x30 bytes: `f32[4]` scale (x, y, z, and a fourth value kept as is), `f3
 `f32[2]` UV offset, then lighting, blend and the same 8 bytes of counts. The mesh scale replaces
 the header's for the mesh's groups.
 
+A few retail monsters draw a glow (lighting 0x80000006: fog and blending, unlit) with blend word
+0xDF0000A2, source alpha and a fixed factor: the texture is added to what is behind it, so its
+black vanishes. Unlit, the texture is multiplied by the material's shadow colour: 0 there adds
+nothing at all, retail has mostly 0xFFFFFF. `mhfu_port.mesh.GLOW_BLEND`.
+
 Meshes are contiguous: each starts its groups and remap entries where the one before ended.
 
 ## Group record (0x10)

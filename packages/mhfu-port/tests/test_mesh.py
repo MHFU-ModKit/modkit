@@ -231,6 +231,24 @@ def test_build_tip():
         mesh.build(parts, SCALE, tip=TIP)
 
 
+def test_build_glow():
+    parts = _tail()
+    glowing = _part([[(1, 1.0)]] * 3, texture=0)
+    glowing.glow = True
+    parts.append(Skinned(glowing, glowing.influences))
+    built = pmo.Pmo.from_bytes(mesh.build(parts, SCALE, tip=TIP).to_bytes())
+    assert [(record.lighting, record.blend) for record in built.meshes] == [
+        (mesh.LIGHTING, 0),
+        (mesh.LIGHTING, 0),
+        (mesh.GLOW_LIGHTING, mesh.GLOW_BLEND),
+    ]
+    assert built.meshes[2].materials == [4] and built.materials[4].texture == 0
+    assert [material.shadow for material in built.materials] == [0] * 4 + [mesh.GLOW_SHADOW]
+    parts[1].part.glow = True
+    with pytest.raises(ValueError, match="glowing part rides the tail tip"):
+        mesh.build(parts, SCALE, tip=TIP)
+
+
 def test_group():
     part = _part([[(5, 0.5), (2, 0.5)]] * 4, texture=3)
     skinned = Skinned(part, part.influences)

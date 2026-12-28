@@ -20,6 +20,9 @@ from .rig import OFFSET_TOL, Tip
 
 __all__ = [
     "COLOR",
+    "GLOW_BLEND",
+    "GLOW_LIGHTING",
+    "GLOW_SHADOW",
     "LIGHTING",
     "NO_NORMAL",
     "PALETTE",
@@ -47,6 +50,12 @@ PALETTE = 8
 # 0x7F7F7F, which are untried on a port.
 LIGHTING = 0
 BLEND = 0
+GLOW_LIGHTING = 0x80000006
+GLOW_BLEND = 0xDF0000A2
+GLOW_SHADOW = 0xFFFFFF
+"""A glowing mesh's values, as a few retail monsters have them: the texture, by its alpha, is
+added to what is behind it. Unlit, the GE multiplies the texture by the material's shadow colour,
+so `SHADOW` would add black."""
 SHADOW = 0
 COLOR = 0xFFFFFFFF
 NO_NORMAL = (0.0, 0.0, 0.0)
@@ -81,6 +90,8 @@ class Part:
     """Per vertex, (donor bone, weight)."""
     texture: int
     """The donor's TMH image."""
+    glow: bool = False
+    """Drawn additively: black adds nothing."""
 
     def dominant(self) -> int:
         """The donor bone carrying the most weight over the part, the first seen on a tie; -1
@@ -289,11 +300,15 @@ def build(skinned: Sequence[Skinned], scale: Vec3, *, tip: Tip | None) -> pmo.Pm
     the parts riding the `tip`'s chain (`split`; None for a rig without one): its material 0
     the tip's, 1 the cut face's (`cut_parts`; em75 hides it until the cut; a copy of 0 without
     one), then the tip's other textures. A group per part, one material per texture of a mesh
-    in texture order, and positions quantised against `scale` (the donor's `Pmo.scale`).
+    in texture order, and positions quantised against `scale` (the donor's `Pmo.scale`). The
+    parts that `glow` make a last mesh, drawn over the others.
     Vertex colours are not written."""
     kept, ends = split([skinned_part.influences for skinned_part in skinned], tip)
     cut = [] if tip is None else cut_parts(skinned, ends, tip.offset)
-    body = [skinned[part_index] for part_index in kept]
+    if any(skinned[part_index].part.glow for part_index in ends):
+        raise ValueError("a glowing part rides the tail tip, whose mesh is drawn opaque")
+    body = [skinned[part_index] for part_index in kept if not skinned[part_index].part.glow]
+    glowing = [skinned[part_index] for part_index in kept if skinned[part_index].part.glow]
     textures = sorted({skinned_part.part.texture for skinned_part in body})
     meshes = [[(skinned_part, textures.index(skinned_part.part.texture)) for skinned_part in body]]
     slots = [textures]
@@ -316,18 +331,26 @@ def build(skinned: Sequence[Skinned], scale: Vec3, *, tip: Tip | None) -> pmo.Pm
                 for part_index in ends
             ]
         )
+    states = [(LIGHTING, BLEND, SHADOW)] * len(meshes)
+    if glowing:
+        textures = sorted({skinned_part.part.texture for skinned_part in glowing})
+        slots.append(textures)
+        meshes.append(
+            [(skinned_part, textures.index(skinned_part.part.texture)) for skinned_part in glowing]
+        )
+        states.append((GLOW_LIGHTING, GLOW_BLEND, GLOW_SHADOW))
     out: list[pmo.Mesh] = []
     materials: list[pmo.Material] = []
-    for laid, textures in zip(meshes, slots, strict=True):
+    for laid, textures, (lighting, blend, shadow) in zip(meshes, slots, states, strict=True):
         first = len(materials)
         materials += [
-            pmo.Material(color=COLOR, shadow=SHADOW, texture=texture) for texture in textures
+            pmo.Material(color=COLOR, shadow=shadow, texture=texture) for texture in textures
         ]
         groups = [
             group(skinned_part, scale, material_index) for skinned_part, material_index in laid
         ]
         out.append(
-            pmo.Mesh(groups, list(range(first, len(materials))), lighting=LIGHTING, blend=BLEND)
+            pmo.Mesh(groups, list(range(first, len(materials))), lighting=lighting, blend=blend)
         )
     # the engine's cull sphere (Pmo.clip): 0 culls the model as a point near its feet
     return pmo.Pmo(out, materials, scale, max(scale))

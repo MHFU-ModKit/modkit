@@ -157,6 +157,34 @@ def test_audit_donor():
     assert not short["vertex count kept"].ok
 
 
+def sized(joint, *raw):
+    """A clip whose `joint` takes these raw sizes, 4 frames apart."""
+    clip = rest()
+    clip.tracks[joint].channels.append(
+        Channel(0x1, [Keyframe(value, 4 * index) for index, value in enumerate(raw)])
+    )
+    return clip
+
+
+def test_swell():
+    name = "clips do not blow a joint up"
+    assert checks(port(rest()))[name].detail == "no size channels"
+    small = port(rest(), sized(1, 16, 320))
+    assert verify.swell(small) == verify.Swell(20.0, 1, 4, 1) and checks(small)[name].ok
+    angle = quantize("rot", 1.0)
+    broken = checks(port(rest(), sized(1, angle)))[name]
+    assert not broken.ok and broken.detail == "163.0 times (slot 1 frame 0, joint 1)"
+    both = sized(1, 16 * 10)
+    both.tracks[4].channels.append(Channel(0x1, [Keyframe(16 * 5, 0)]))
+    both.tracks[2].channels.append(Channel(0x1, [Keyframe(16 * 5, 0)]))
+    assert verify.swell(port(both)).size == 250.0
+
+
+def test_swell_only_where_vertices_ride():
+    assert verify.swell(port(sized(0, 16, 1600), pmo=model([0, 0, 0, 0]))).size == 100.0
+    assert verify.swell(port(sized(4, 1600), pmo=model([2, 3, 1, 2]))).size == 1.0
+
+
 def test_commands(tmp_path, capsys):
     torn, flat = tmp_path / "torn.bin", tmp_path / "flat.bin"
     torn.write_bytes(pac(rest(), lifted(3, 400.0)))
@@ -230,14 +258,14 @@ def printed(capsys, *argv: str) -> tuple[int, list[str]]:
 def test_verify_listing(tmp_path, capsys):
     torn = written(tmp_path, "torn.bin", rest(), lifted(3, 400.0))
     code, lines = printed(capsys, "verify", torn)
-    assert code == 1 and len(lines) == 19 and lines[-1] == "17 checks, 1 failed"
+    assert code == 1 and len(lines) == 20 and lines[-1] == "18 checks, 1 failed"
     assert lines[0].rstrip() == "PASS  every parent precedes its child"
-    assert lines[-3] == (
+    assert lines[-4] == (
         "FAIL  clips do not tear the mesh across the body fork"
         "          252 units (slot 1 frame 6, group 0, joints 2-3)"
     )
     code, lines = printed(capsys, "verify", written(tmp_path, "ok.bin", rest()))
-    assert code == 0 and lines[-1] == "17 checks, 0 failed"
+    assert code == 0 and lines[-1] == "18 checks, 0 failed"
 
 
 WORST = [
@@ -342,6 +370,7 @@ def test_audit_details():
             True,
             "0 units (slot 0 frame 2, group 0, joints 2-3)",
         ),
+        ("clips do not blow a joint up", True, "no size channels"),
     ]
 
 
@@ -364,6 +393,7 @@ def test_audit_unreached():
             True,
             "0 units (slot 0 frame 2, group 0, joints 2-3)",
         ),
+        ("clips do not blow a joint up", True, "no size channels"),
     ]
 
 
@@ -375,19 +405,19 @@ def test_audit_against_donor():
         ("every vertex keeps the donor's joints", True, "0 differ"),
         ("weights within one u8 step", True, "worst 0.000000"),
     ]
-    assert rows(verify.audit(port(rest()), skeleton(), parts))[17:] == tail
-    moved = rows(verify.audit(port(rest(), pmo=model([2, 3, 1, 2])), skeleton(), parts))[17:]
+    assert rows(verify.audit(port(rest()), skeleton(), parts))[18:] == tail
+    moved = rows(verify.audit(port(rest(), pmo=model([2, 3, 1, 2])), skeleton(), parts))[18:]
     assert moved == [
         *tail[:2],
         ("every vertex keeps the donor's joints", False, "1 differ"),
         tail[3],
     ]
-    assert rows(verify.audit(port(rest()), skeleton(), [*parts, parts[0]]))[17:] == [
+    assert rows(verify.audit(port(rest()), skeleton(), [*parts, parts[0]]))[18:] == [
         tail[0],
         ("vertex count kept", False, "4, donor 8"),
     ]
     donor = skeleton()
     donor.bones.append(Bone(parent=4, position=(0.0, 1.0, 0.0)))
-    assert rows(verify.audit(port(rest()), donor))[17:] == [
+    assert rows(verify.audit(port(rest()), donor))[18:] == [
         ("every donor bone survives in the port's rig", False, "missing 5")
     ]

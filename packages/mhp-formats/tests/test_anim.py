@@ -47,13 +47,13 @@ def test_units():
     assert dequantize("rot", 4096) == pytest.approx(math.pi / 2)
     assert dequantize("rot", -8192) == pytest.approx(-math.pi)
     assert dequantize("loc", 16) == 1.0
-    assert dequantize("scl", 256) == 1.0
+    assert dequantize("scl", 256) == dequantize("size", 16) == 1.0
     assert quantize("rot", math.pi / 4) == 2048
     assert quantize("loc", -2.5) == -40
     assert quantize("scl", 0.5) == 128
 
 
-@pytest.mark.parametrize("kind", ["rot", "loc", "scl"])
+@pytest.mark.parametrize("kind", ["size", "rot", "loc", "scl"])
 def test_quantize_inverts(kind):
     assert all(quantize(kind, dequantize(kind, raw)) == raw for raw in range(-0x8000, 0x8000))
 
@@ -78,12 +78,11 @@ def test_quantize_edges(kind, value, raw):
 
 
 def test_channel_kind():
-    assert [channel_kind(1 << bit_index) for bit_index in range(3, 12)] == list(
-        CHANNEL_BITS.values()
-    )
+    assert [channel_kind(1 << bit_index) for bit_index in range(12)] == list(CHANNEL_BITS.values())
     assert channel_kind(0x10) == ("rot", 1)
     assert channel_kind(0x100) == ("loc", 2)
-    assert channel_kind(0x1) is None
+    assert channel_kind(0x1) == ("size", 0)
+    assert channel_kind(0x1000) is None
     assert channel_kind(0x18) is None
 
 

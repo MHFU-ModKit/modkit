@@ -88,7 +88,7 @@ def test_synthetic(
     clips = owner[stored.CLIPS]
     assert {slot: action.name for slot, action in clips.items()} == {"1": "clip_01", "2": "clip_02"}
     assert (clips["1"][stored.LOOP], clips["1"][stored.LOOP_START]) == (1, 4.0)
-    assert "mhfu_ch_001" in owner.pose.bones["j01"]
+    assert owner.data.bones["j01"].inherit_scale == "ALIGNED"
     model = Model.from_bytes(synthetic, "file_09999")
     check_poses(posed, module, owner, model, 41)
     check_round_trip(module, owner)
