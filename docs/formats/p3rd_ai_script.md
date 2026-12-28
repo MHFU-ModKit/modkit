@@ -406,6 +406,34 @@ donor looks at a point of its walk that the port has not. The moves module's
 | `P3_LOOK_RIG` | info, error | a port on its host's skeleton does not look; a neck the port's rig lacks |
 | `P3_LOOK_SIZE` | error | more joints or clips than the framework holds |
 
+### Where it is hit
+
+`brain.hurt` reads a donor's hurt volumes and damage grids at each build and adds them to the
+*expanded* manifest as `[[hurtbox]]` and `[[hitzone]]`, where the saved one has no hurtbox. Without
+them a port is hit in its host's volumes, which sit on the host's joint numbers.
+
+- **The volumes**: descriptor `+0x1C` points at records of 0x2C bytes (six u16: bone, second bone,
+  shape as in an attack's volume, grid row, part, kind; u32 flags; f32 radius; offset and far end),
+  ended by bone 0xFFFF. Flag 1 is a volume that goes with the cut tail: the host's marker record
+  (bone 0x7D) goes before it.
+- **The kind** becomes the host's flags, by the monsters both games have: 9, the lower legs, is
+  0x101; 0x12, the sphere about the body no weapon meets, is the host's pair 0x5 and 0x300; others
+  are 0. A volume of the part the host marks as the head gets that mark (0x8000000).
+- **The grids**: the hit block's `+0x14` and `+0x18` point at 8 rows of 10 percentages, the host's
+  columns 1 to 9 in the host's order and one more. The host has 7 rows: a volume on the eighth
+  takes the row most like it. A donor with one grid has it in each of the host's states.
+- **The parts** are the one thing a manifest says: `[parts.<name>] source` lists the donor parts
+  that feed the host's part `index`, by which the host flinches, breaks and cuts.
+- **Capsules** across two bones are halved as an attack's are, the longest first, while the host's
+  table (42 records in em75) has room; the others stay whole on their first bone.
+
+| Finding | Level | What |
+|---|---|---|
+| `P3_HURT_HOST` | warning | no part names its source, or the host's own volumes are unknown: hit where the host is |
+| `P3_HURT_PART` | error | a donor part that is no part's source |
+| `P3_HURT_ROOM` | warning | more volumes than the host's table holds |
+| `P3_HURT_ROW` | info | a grid row the host has not, and the one that stands in |
+
 ## Checking
 
 `mhfu-port brain --check` lifts every id and slot and compares each routine with its bytes. It

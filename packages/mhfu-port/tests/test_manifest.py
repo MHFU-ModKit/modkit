@@ -414,6 +414,14 @@ def test_sever_below():
     assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
 
 
+def test_a_donor_part_is_one_part_s_source():
+    two = "[parts.{}]\nindex = {}\nsource = [{}]\n"
+    good = _with(two.format("a", 0, "1, 2") + two.format("b", 1, "3"))
+    assert manifest.loads(manifest.dumps(manifest.loads(good))).parts["a"].source == [1, 2]
+    with pytest.raises(ManifestError, match="donor part 2 is a source twice"):
+        manifest.loads(_with(two.format("a", 0, "1, 2") + two.format("b", 1, "2")))
+
+
 def test_claim_shorthand():
     for claim in ("1", "{ main = 1 }", "{ main = [1] }"):
         port_manifest = manifest.loads(

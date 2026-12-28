@@ -15,6 +15,7 @@ import dataclasses
 import re
 import tomllib
 import typing
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -511,6 +512,8 @@ class Part:
     label: str = ""
     sever_below: int | None = None
     """An HP percent, 1..100: the tail cuts only below it; None: whenever it can."""
+    source: list[int] = field(default_factory=list)
+    """The donor's parts it stands for (`brain.hurt`)."""
 
 
 @dataclass
@@ -1206,6 +1209,10 @@ def _validate(port_manifest: Manifest) -> None:
                 f"parts.{name}",
                 "sever_below is an HP percent, 1..100",
             )
+        _need(all(0 <= donor <= 0xFF for donor in part.source), f"parts.{name}", "source is 0..255")
+    fed = Counter(donor for part in port_manifest.parts.values() for donor in part.source)
+    twice = [str(donor) for donor, count in fed.items() if count > 1]
+    _need(not twice, "parts", f"donor part {', '.join(twice)} is a source twice")
     gated = [name for name, part in port_manifest.parts.items() if part.sever_below is not None]
     _need(len(gated) <= 1, "parts", f"{', '.join(gated)} all set sever_below; the gate holds one")
     for index, hurtbox in enumerate(port_manifest.hurtboxes):

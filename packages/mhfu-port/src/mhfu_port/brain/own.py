@@ -71,6 +71,7 @@ from ..p3motion import Spread
 from ..p3moveset import RESTS
 from ..travel import KEY_STEP
 from ..volumes import Point, Prim, distance, rows
+from . import hurt
 from ._report import hand_over
 from .spare import (
     HOST_NO_DAMAGE,
@@ -1179,7 +1180,9 @@ def volume_shares(port_manifest: Manifest, data: Data) -> list[Share]:
 
 
 def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Manifest:
-    """`expand`, each finding handed to `report`; `ManifestError` for the first error."""
+    """`expand` and `hurt.expand`, each finding handed to `report`; `ManifestError` for the first
+    error."""
     out, found = expand(port_manifest, data)
-    hand_over(found, report)
+    out, more = hurt.expand(out, data)
+    hand_over([*found, *more], report)
     return out

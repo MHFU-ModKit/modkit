@@ -273,8 +273,9 @@ def _parts(draw: st.DrawFn) -> dict[str, Part]:
     for position, index in enumerate(indexes):
         severable = draw(st.booleans())
         gate = draw(st.none() | st.integers(1, 100)) if severable and position == 0 else None
+        source = [index] if draw(st.booleans()) else []
         parts[f"part{index}"] = Part(
-            index, draw(st.none() | st.sampled_from(ROWS)), severable, draw(_TEXT), gate
+            index, draw(st.none() | st.sampled_from(ROWS)), severable, draw(_TEXT), gate, source
         )
     return parts
 

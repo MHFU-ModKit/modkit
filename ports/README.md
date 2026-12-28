@@ -223,13 +223,14 @@ below that share of the monster's HP; the module carries it as `sever_below`, an
 lands whenever the engine allows. A donor without a tail tip is never cut: the build says so by
 itself, and refuses a `severable` part.
 
-An event fires in the AI frame it is seen; `part` narrows a flinch or a break to one part
-(`[parts]` names them; em75's: 0 head, 1 neck, 2 body, 3 tail, 4/6 the left/right foreleg, 5/7 the
-left/right hind leg). `on_flinch` plays an own move in place of the host's flinch: the engine
-counts the flinch and applies the damage, then enters the move's carrier instead of `(4,x)`; a
-flinch that breaks a part plays the break path's move instead. An own move asked while the
-monster's notice runs waits for combat, so the "!" and the roar are not cut; a `force` block plays
-it at once (its carrier `[0, 4]` is the roar pair, which the notice enters itself).
+An event fires in the AI frame it is seen; `part` narrows a flinch or a break to one part (`[parts]`
+names them; em75's: 0 head, 1 neck, 2 body, 3 tail, 4/6 the left/right foreleg, 5/7 the left/right
+hind leg). With `source`, the donor parts each stands for, the build takes the volumes the port is
+hit in and their damage from the donor. `on_flinch` plays an own move in place of the host's flinch:
+the engine counts the flinch and applies the damage, then enters the move's carrier instead of
+`(4,x)`; a flinch that breaks a part plays the break path's move instead. An own move asked while
+the monster's notice runs waits for combat, so the "!" and the roar are not cut; a `force` block
+plays it at once (its carrier `[0, 4]` is the roar pair, which the notice enters itself).
 
 A schema 1 file lists `[[rule]]` tables instead; it loads as one chain of blocks a rule, in the
 same order, and the next save writes schema 2.
