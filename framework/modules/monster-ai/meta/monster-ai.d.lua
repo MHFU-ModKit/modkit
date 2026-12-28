@@ -76,6 +76,23 @@ function mhfu.em_status() end
 ---@return boolean
 function mhfu.em_tip(pairs) end
 
+---A neck and the clips it turns in, for `mhfu.em_look`.
+---@class mhfu.EmLook
+---@field joints integer[][] `{ joint, end, reach }`, the lowest first, at most 6: it turns the joints from `joint` up to `end` by at most `reach` YAW units
+---@field clips number[][] `{ input, rate }`, at most 32: a clip as `ENTITY.ANIM_INPUT[0]` has it, and the share of its reach a joint turns by a frame
+
+---Turns a port's neck toward its target while one of `clips` plays in combat, else back: MHP3rd's
+---look, in the picture and in the hit volumes, on every monster of the wrapped species. Nil turns
+---it off. False while nothing is wrapped or for a look it cannot run. Dropped at the quest's end.
+---
+---```lua
+----- joint 33 with all up to 39 turns by 20 degrees at most, while entry 23 plays
+---mhfu.em_look({ joints = { { 33, 39, 3641 } }, clips = { { 1023, 0.03 } } })
+---```
+---@param look mhfu.EmLook?
+---@return boolean
+function mhfu.em_look(look) end
+
 ---Any sub state, for `mhfu.em_substitute` and `mhfu.em_rule`.
 mhfu.EM_ANY = 0xFE -- MHFU_EM_SUB_ANY
 ---A fire budget that never runs out (-1 in the 32-bit lua_Integer).
@@ -117,6 +134,8 @@ mhfu.EM_UNLIMITED = -1 -- MHFU_EM_UNLIMITED
 ---@field events_muted integer animation-event steps a move skipped (its host_attacks off)
 ---@field tip_pairs integer the tail tip's pairs in force (`mhfu.em_tip`)
 ---@field tip_copies integer frames the tip was posed
+---@field look_joints integer the look's joints in force (`mhfu.em_look`)
+---@field look_frames integer frames it turned a neck
 ---@field cut_waits integer AI frames the tail cut held requests, plays and rules for its drop
 ---@field vars integer[] the board's counters, by index + 1
 ---@field broken integer the board's broken parts, bit k: part k

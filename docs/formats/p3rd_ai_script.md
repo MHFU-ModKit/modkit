@@ -250,6 +250,7 @@ clip that hands to the next by `after`:
 | `P3_OWN_BRANCH`, `P3_OWN_MOTION` | info | a branch taken one way; code movement the walk could not follow, or a window cut or left out |
 | `P3_OWN_AIR` | info, error | a jump's lifted copy of its clip and its entry (an error where no entry is free), or its height left out |
 | `P3_OWN_NEXT` | info | a hand-over not followed, and why |
+| `P3_OWN_LOOK` | info | a clip that looks at the target for a part of it: the port looks for all of it |
 | `P3_OWN_SPLIT`, `P3_OWN_GROUP`, `P3_OWN_ACTIVE` | info | a node split per clip; records that land one hit between them in the donor; a window longer than the host record's life |
 
 ### Spare attack records
@@ -365,6 +366,29 @@ is written with the module (`mhfu-port build`, `inject`, the studio's deploy).
 | `P3_CHARGE_UNMAPPED`, `P3_CHARGE_MOVE` | error for the transform, warning for a charge-up | no own move for the donor pair: no `[brain.pairs]` entry, a host pair, or a name `[moves]` lacks |
 | `P3_CHARGE_REACTIONS` | warning | no reaction table for the host: nothing discharges |
 | `P3_CHARGE_SHARED` | info | the larger gain of two charge-ups on one move |
+
+### Look
+
+MHP3rd turns the neck of some species toward the target, in the picture and in the hit volumes.
+`brain.look` reads it at each build of a port on its donor's own skeleton; a manifest says nothing
+about it.
+
+- **The joints**: descriptor `+0x94` points at records of 0x18 bytes (s32 bone, u8 kind, s32 slot,
+  s32 reach in YAW units), ended by bone -1; kind 1 turns. The Zinogre has three.
+- **When**: a handler sets the byte `+0xA48` in each AI frame it looks in, and the float `+0xA44`,
+  the share of a joint's reach it turns by in a frame at most (0.03 unless set).
+- **How far**: the target's bearing from the lowest joint, less YAW, held to the sum of the
+  reaches and shared out by reach. A frame without the byte turns the neck back at 0.03.
+
+The port looks by clip, as MHFU's handlers know nothing of it, and only in combat: outside it the
+donor looks at a point of its walk that the port has not. The moves module's
+`look = { joints = {{joint, end, reach}}, clips = {{input, rate}} }` goes to `mhfu.em_look`.
+
+| Finding | Level | What |
+|---|---|---|
+| `P3_LOOK_CLIP` | warning | a clip looks in one donor pair and not, or at another rate, in the next: the higher rate |
+| `P3_LOOK_RIG` | info, error | a port on its host's skeleton does not look; a neck the port's rig lacks |
+| `P3_LOOK_SIZE` | error | more joints or clips than the framework holds |
 
 ## Checking
 

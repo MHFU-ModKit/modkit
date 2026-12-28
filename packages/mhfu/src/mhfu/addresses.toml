@@ -1340,6 +1340,8 @@ EM_KEYS = { value = 5696, doc = "turn keys all own moves share in EM_MOVES.KEYS,
 EM_SAMPLES = { value = 2304, doc = "travel samples all own moves share in EM_MOVES.SAMPLES, a run held twice once: the Zinogre's hold 1916, and this is that and a fifth, up to a multiple of 64" }
 EM_TURNS = { value = 512, doc = "code-turn values all own moves share in EM_MOVES.TURNS, a run held twice once: the Zinogre's hold 403, and this is that and a fifth, up to a multiple of 64" }
 EM_LUNGES = { value = 16, doc = "lunges the registry holds, an equal one of two moves once: the Zinogre's hold 11, and this is that and a fifth, up to a multiple of 4" }
+EM_LOOK_JOINTS = { value = 6, doc = "neck joints a look turns (mhfu_em_look), as many as an MHP3rd entity holds the angles of" }
+EM_LOOK_CLIPS = { value = 32, doc = "executor entries a look plays in (mhfu_em_look); the Zinogre looks in 11" }
 EM_EXTRAS = { value = 32, doc = "extra turns all own moves share in EM_MOVES.EXTRAS, a run held twice once: the Zinogre's hold 19, and this is that and a fifth, up to a multiple of 16" }
 STEER_KEYS = { value = 256, doc = "turn keys one move holds (STEER_SPEC.KEYS)" }
 STEER_KEY_STEP = { value = 2, doc = "clip frames between a move's turn keys, and between its travel samples and code-turn values on its clock: the cursor's step at speed 2, so it lands on them" }

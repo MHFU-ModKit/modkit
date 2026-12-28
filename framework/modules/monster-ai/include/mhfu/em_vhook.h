@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* em_vhook: the core wraps slots of the spawned big monster's species vtable,
  * MONSTER_VTABLE.ENTER_ACTION (provisions a behaviour pair), .AI_STEP (every frame), .ANIM_EVENTS,
- * .QUERY (the AI script's switch_query) and OBJ_VTABLE.BRAIN (the tail tip).
+ * .QUERY (the AI script's switch_query) and OBJ_VTABLE.BRAIN (the tail tip, the look).
  *
  *   substitution  the engine's (main, id) is rewritten before enter-action runs, so our
  *                 pair is provisioned like a native one;
@@ -27,7 +27,8 @@
  *                 charge-up own moves, hits and a transform own move, answered to the AI script's
  *                 switch_query (mhfu/charge.h);
  *   step          a C function on every AI frame, on the game thread, before the host step;
- *   tail tip      a port's tip joints posed from carriers of the live tail until the drop.
+ *   tail tip      a port's tip joints posed from carriers of the live tail until the drop;
+ *   look          a port's neck turned toward its target while certain clips play.
  *
  * The tail cut runs to its drop first: while an entity is in em75's cut pair (4,4) with
  * ENTITY.SEVERED and the drop (ENTITY.FLAGS 0x4000, then (4,15)) still to come, requests, plays,
@@ -110,6 +111,8 @@ typedef struct {
     uint32_t events_muted;       /* animation-event steps skipped (mhfu_em_mute_events) */
     uint32_t tip_pairs;          /* the tail tip's pairs in force (mhfu_em_tip) */
     uint32_t tip_copies;         /* frames the tip was posed */
+    uint32_t look_joints;        /* the look's joints in force (mhfu_em_look) */
+    uint32_t look_frames;        /* frames it turned a neck */
     uint32_t cut_waits;          /* AI frames the cut held what we start */
     int32_t  vars[MHFU_EM_VARS]; /* the board's counters */
     uint32_t broken;             /* the board's BROKEN: bit k, part k broke */
@@ -168,6 +171,32 @@ void mhfu_em_status(mhfu_em_status_t *out);
 /* pairs[i] = {joint, carrier}; count 0 clears. 0 while nothing is wrapped or count is over
  * MHFU_EM_TIP_MAX. Dropped with the wrap at the quest's end. */
 int  mhfu_em_tip(const uint8_t (*pairs)[2], int count);
+
+/* --- the look --------------------------------------------------------------------------------
+ * MHP3rd's: while a clip of `clips` plays and the monster is in combat, its neck turns toward its
+ * target, else back. The bearing from the first joint's place, less the yaw, is shared out by
+ * `reach` and held to it; each joint turns about the vertical through itself, with every joint on
+ * it, in the draw (JOINT.POSE) and in the hit volumes (JOINT.WORLD) alike. After the species brain,
+ * on every entity of the wrapped species. */
+typedef struct {
+    uint8_t  joint, end;   /* the joint; what hangs on it are the joints up to `end` */
+    uint16_t reach;        /* the most it turns, YAW units */
+} mhfu_em_neck_t;
+
+typedef struct {
+    uint32_t input;        /* the clip as ENTITY.ANIM_INPUT[0] has it */
+    float    rate;         /* the share of its reach a joint turns by a frame, 0..1 */
+} mhfu_em_look_clip_t;
+
+typedef struct {
+    uint32_t joint_count, clip_count;
+    mhfu_em_neck_t      joints[MHFU_EM_LOOK_JOINTS];   /* the lowest first */
+    mhfu_em_look_clip_t clips[MHFU_EM_LOOK_CLIPS];
+} mhfu_em_look_t;
+
+/* NULL turns it off. 0 while nothing is wrapped or for a look it cannot run, logged. Dropped with
+ * the wrap at the quest's end. */
+int  mhfu_em_look(const mhfu_em_look_t *wanted);
 
 /* --- own moves ------------------------------------------------------------------------------
  * A port's own moves, by slot, in partition memory. The brain, in C on the wrapped AI step, plays

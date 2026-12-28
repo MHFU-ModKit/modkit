@@ -28,7 +28,7 @@ from .layout import Layout
 from .manifest import Build, Manifest, Skin
 from .mesh import Part, Skinned
 from .model import ANIMATION, MODEL, SKELETON, TEXTURES
-from .rig import Rig, Tip
+from .rig import Rig
 
 __all__ = [
     "Binding",
@@ -132,8 +132,7 @@ class Built:
     pac: bytes
     summary: Summary
     layout: Layout
-    tip: Tip | None = None
-    """The tail tip's chain and the joints it rides, for `<port>_moves.lua`; None without one."""
+    rig: Rig
 
 
 # 1. the inputs
@@ -376,4 +375,4 @@ def build(port_manifest: Manifest, data: Data) -> Built:
         size=len(out),
         host_size=len(host_source.pac.to_bytes()),
     )
-    return Built(out, summary, placed, bind.rig.tip)
+    return Built(out, summary, placed, bind.rig)

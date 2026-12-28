@@ -153,7 +153,9 @@ move before it ends on its clip, its length, its stop or a wall and names it as 
 says (`play_move`, and `from_move` to fire while one plays). `mhfu_port.lua` does all of it from the
 port's generated `<name>_moves.lua`: `port:move("stamp")` (`ports/README.md` "Moves and
 behaviour"). Its `tip` goes to `mhfu.em_tip`: each tip joint takes its carrier's pose after the
-species brain, so the tail stays whole until it drops.
+species brain, so the tail stays whole until it drops. Its `look` goes to `mhfu.em_look`: the neck
+turns toward the target while a clip plays that the donor looks in, and the head's hit volumes with
+it.
 
 An own move's `steer` (`mhfu.MoveSteer`) sets how YAW follows its clip: a turn curve, a turn
 toward or away from the hunter at `rate` units a frame, a fixed turn, walls that end the move. The

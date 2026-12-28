@@ -703,6 +703,7 @@ def lua(
     tip: Tip | None = None,
     fatigue: Mapping[str, Any] | None = None,
     charge: Mapping[str, Any] | None = None,
+    look: Mapping[str, Any] | None = None,
 ) -> str:
     """The module; `check`s first."""
     check(port_manifest, layout, known)
@@ -759,6 +760,8 @@ def lua(
         out.append(f"  fatigue = {lua_value(fatigue)},")
     if charge is not None:
         out.append(f"  charge = {lua_value(charge)},")
+    if look is not None:
+        out.append(f"  look = {lua_value(look)},")
     out += ["}", ""]
     text = "\n".join(out)
     build = zlib.crc32(text.encode("utf-8")) & 0x7FFF_FFFF or 1

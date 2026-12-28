@@ -191,8 +191,10 @@ const volatile mhfu_move_state_t *mhfu_move_state(void);
  * (the player or a comrade), the player's when that is 0 or not in RAM. The one place the target
  * is resolved: the move's turn and lunge, and the brain's distance and side gates, read it. */
 uint32_t mhfu_move_target_pos(uint32_t entity);
-/* The angle to that from the monster's own yaw (STEER_STATE.BASE while a move plays on it, else
- * YAW), in YAW units, + to its left. */
+/* The monster's own yaw: STEER_STATE.BASE while a move plays on it, whose clip's turn YAW has on
+ * top, else YAW. */
+uint16_t mhfu_move_yaw(uint32_t entity);
+/* The angle to the target from that, in YAW units, + to its left. */
 int16_t mhfu_move_angle(uint32_t entity);
 
 /* Replaces reaction `kind` of entity with mv (and steer, NULL for none) from the next one on, until

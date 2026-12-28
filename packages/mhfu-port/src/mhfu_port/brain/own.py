@@ -92,6 +92,7 @@ __all__ = [
     "Report",
     "Share",
     "anchored",
+    "donor_walk",
     "expand",
     "expanded",
     "overlap",
@@ -563,6 +564,7 @@ class Derivation:
             "record": ("info", "P3_OWN_BRANCH"),
             "limit": ("info", "P3_OWN_BRANCH"),
             "motion": ("info", "P3_OWN_MOTION"),
+            "look": ("info", "P3_OWN_LOOK"),
             "unresolved": ("warning", "P3_OWN_PARTIAL"),
         }
         for note in plan.notes:
@@ -1048,7 +1050,8 @@ def _walk(p3rd: Extracted, monster: int, anim: bytes, slot: int, charge: bool) -
     return (p3charge.walk_of if charge else Walk.from_monster)(p3rd, monster, anim, slot)
 
 
-def _donor_walk(port_manifest: Manifest, data: Data) -> Walk:
+def donor_walk(port_manifest: Manifest, data: Data) -> Walk:
+    """The donor's moves as a port with a `[brain]` reads them; one walk for every caller."""
     brain, anim = port_manifest.brain, port_manifest.source.anim
     assert brain is not None
     return _walk(data.p3rd, brain.donor, data.p3rd.read(anim), brain.slot, brain.charge)
@@ -1070,7 +1073,7 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
     assert port_manifest.brain is not None
     found: list[Finding] = []
     out = copy.deepcopy(port_manifest)
-    walk = _donor_walk(port_manifest, data).again()
+    walk = donor_walk(port_manifest, data).again()
     cache: list[Matcher] = []
 
     def matcher() -> Matcher:
@@ -1128,7 +1131,7 @@ def volume_shares(port_manifest: Manifest, data: Data) -> list[Share]:
     ]
     if port_manifest.brain is None or not windows:
         return []
-    walk = _donor_walk(port_manifest, data)
+    walk = donor_walk(port_manifest, data)
     matcher = Matcher(port_manifest, data, walk.hits)
     return [
         Share(name, record, host, matcher.share(record, host))

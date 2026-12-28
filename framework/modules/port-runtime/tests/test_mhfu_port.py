@@ -1030,6 +1030,33 @@ def test_tip_on_latch(world: World) -> None:
     world.lua.execute(TIP)
 
 
+LOOK = """
+local LOOK, calls = "unset", 0
+function mhfu.em_installed() return true end
+function mhfu.em_look(look) LOOK, calls = look, calls + 1; return true end
+package.loaded.z_moves = {
+  moves = {}, rules = {}, look = { joints = { { 33, 39, 3641 } }, clips = { { 1001, 0.02 } } },
+}
+package.loaded.y_moves = { moves = {}, rules = {} }
+local port = require("mhfu_port")
+port.define{ name = "z", species = 75 }.ent = ENT
+ticks(2)
+assert(calls == 1 and LOOK.joints[1][3] == 3641 and count("look: armed") == 1)
+port.ports.z = nil
+port.define{ name = "y", species = 75 }.ent = ENT
+ticks(1)
+assert(calls == 2 and LOOK == nil, "a port without one turns it off")
+mhfu.em_look = nil
+for _ = 1, 2 do port.define{ name = "z", species = 75 }.ent = ENT; ticks(1) end
+assert(count("no mhfu.em_look") == 1)
+"""
+
+
+def test_look_on_latch(world: World) -> None:
+    prepare(world)
+    world.lua.execute(LOOK)
+
+
 CONDITIONS = """
 local SEAM = { rules = {}, vars = {}, signals = {} }
 function mhfu.em_installed() return true end
