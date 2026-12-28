@@ -38,7 +38,7 @@ def folder(tmp_path):
     meshes = [fmod_mesh(SQUARE, STRIP, ROOT, [0]), fmod_mesh(SQUARE, STRIP, ROOT, [1])]
     (body / "0001_00.jkr.bin").write_bytes(fmod(meshes, [1, 0], [1, 0]))
     bones = [Bone(parent=-1), Bone(parent=0, position=(0.0, 5.0, 0.0))]
-    (body / "0002_40.jkr.bin").write_bytes(Skeleton(bones, [0, 2]).to_bytes())
+    (body / "0002_40.jkr.bin").write_bytes(Skeleton(bones, [0]).to_bytes())
     for name in ("0001_00.bin", "0002_40.bin"):
         (root / name).write_bytes(b"")
     Image.new("RGB", (16, 16), (255, 0, 0)).save(images / "0001_00.png")
