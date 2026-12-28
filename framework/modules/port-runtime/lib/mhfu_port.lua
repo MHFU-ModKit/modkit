@@ -1033,13 +1033,13 @@ end
 local function prepare(name, plan)
   local writes, size = {}, 0
   if plan.block then
-    writes, plan._actions = own_block(name, plan.block)
-    if writes == nil then
+    local own, actions = own_block(name, plan.block)
+    if own == nil then
       plan._w, plan.writes, plan.block = {}, nil, nil
       log("[port:%s] hit tables FAILED, the host's stay: no memory for a block of its own", name)
       return
     end
-    plan.block = nil
+    writes, plan._actions, plan.block = own, actions, nil
     for _, write in ipairs(writes) do size = size + #write.bin end
   end
   for _, write in ipairs(plan.writes) do
