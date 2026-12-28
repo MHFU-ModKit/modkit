@@ -6,11 +6,11 @@ data into byte writes, which two routes apply as given: the module the port's bu
 
 The plan owns where every record goes and what is refused: the hurtboxes over the set the host
 species walks, then a sentinel, at most that set's record count; the grid over the species'
-state blocks; each hitbox set over the host's set of that index, at most its count; each attack
-record whole, the host's own bytes but for the levers the manifest names. Every write carries
-guards, bytes the game must already hold (the pointer that leads to the table, the host set's own
-sentinel) that no write changes: another or a relocated overlay fails them, and then nothing is
-written.
+state blocks; each hitbox set over the host's set of that index, at most its count, or on over the
+sets behind it that nobody uses (`hitbox.covered`); each attack record whole, the host's own bytes
+but for the levers the manifest names. Every write carries guards, bytes the game must already
+hold (the pointer that leads to the table, the host set's own sentinel) that no write changes:
+another or a relocated overlay fails them, and then nothing is written.
 
 A port with a `[brain]` is planned as `brain.own.expanded` leaves it, with the spare attack records
 its own moves play.
@@ -27,6 +27,7 @@ from mhfu import addresses, hitzone, inject
 from mhfu.em import intel
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted, em_label
+from mhfu.hitbox import covered, room, spare_sets
 from mhfu.writes import Plan, Write
 
 from .layout import source_of
@@ -103,6 +104,8 @@ class AttackTables:
     """The set-pointer table, one u32 per set."""
     sets: Mapping[int, tuple[int, int]] = field(default_factory=dict)
     """Set -> (its address, its record count: what fits in place)."""
+    spare: frozenset[int] = frozenset()
+    """The sets the host's own records leave alone."""
 
     @property
     def record_count(self) -> int:
@@ -147,6 +150,11 @@ def host(species_intel: SpeciesIntel | None) -> Host | None:
             tuple(record.raw for record in table.attacks),
             table.volume_table_va,
             {found.index: (found.address, found.capacity) for found in table.sets},
+            spare_sets(
+                species_intel.host_species,
+                [record.volume for record in table.attacks],
+                len(table.sets),
+            ),
         )
     return Host(
         species_intel.host_species,
@@ -305,15 +313,18 @@ def plan(port_manifest: Manifest, host: Host | None, source: str = "") -> Plan:
             )
     attacks = host.attacks
     if attacks is not None:
-        for set_index, vols in sets_of(port_manifest).items():
-            address, cap = attacks.sets[set_index]
+        by_set = sets_of(port_manifest)
+        free = attacks.spare - {*by_set, *(attack.volume for attack in port_manifest.attacks)}
+        for set_index, vols in by_set.items():
+            address = attacks.sets[set_index][0]
+            over = covered(attacks.sets, free, set_index, len(vols)) or (set_index,)
             rows = [(attack_volume(hitbox), _hit_label(hitbox)) for hitbox in vols]
             writes.append(
                 _set(
                     f"attack set {set_index}",
                     address,
                     rows,
-                    cap,
+                    room(attacks.sets, over),
                     attacks.volumes_va + 4 * set_index,
                     notes,
                 )

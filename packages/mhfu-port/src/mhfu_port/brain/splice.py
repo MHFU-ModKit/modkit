@@ -22,8 +22,8 @@ A donor pair that `[brain.pairs]` maps to an own move becomes `enter OWN_MOVE_MA
 move's slot in `slots` (`moves.slots`, the one numbering the moves module and `mhfu_port.lua`
 use); em_vhook plays that move in place of a host pair. A list there enters each item in turn. A
 picker (`Move.pick`, `moves.picks`) becomes nested `if_target_in_arc lo hi`, one enter per
-variant; with an own move after it in the list, each enter is the combo of the variant and that
-move (`moves.combo_ids`: `enter OWN_MOVE_MAIN id 0`, the id past the slots).
+variant; with an own move after it, in the list or as the picker's `after`, each enter is the combo
+of the variant and that move (`moves.combo_ids`: `enter OWN_COMBO_MAIN k 0`).
 
 A donor `random` of more live arms than MHFU's 13 branches is split: an outer `random` over groups
 of arms and an inner one per group. MHFU's `random` reads the entity's counter without advancing it
@@ -52,6 +52,7 @@ from mhfu_ai_script.editset import Anchor, EditSet, Insert
 from mhfu_ai_script.opcodes import Shape
 
 from .. import manifest
+from ..manifest import Move
 from ..p3species import GLOBAL_540
 from . import p3, p3ops
 
@@ -223,16 +224,16 @@ class Translator:
         spec: manifest.Brain,
         survey: Mapping[int, script_vars.Var] | None = None,
         slots: Mapping[str, int] | None = None,
-        picks: Mapping[str, Sequence[tuple[int, int, str]]] | None = None,
+        picks: Mapping[str, Move] | None = None,
         combos: Mapping[tuple[str, str], int] | None = None,
     ) -> None:
         self.donor, self.spec, self.survey = donor, spec, survey
         self.slots: Mapping[str, int] = slots or {}
         """The registry slot of each own move, by name."""
-        self.picks: Mapping[str, Sequence[tuple[int, int, str]]] = picks or {}
+        self.picks: Mapping[str, Move] = picks or {}
         """The arcs of each picker, `(lo, hi, variant)`, by name."""
         self.combos: Mapping[tuple[str, str], int] = combos or {}
-        """The enter id of each combo of two own moves."""
+        """The number of each combo of two own moves."""
         self.findings: list[Finding] = []
         self.routines: dict[str, list[ir.Node]] = {}
         """The new routines, by name."""
@@ -503,7 +504,7 @@ class Translator:
 
     def _enter(self, insn: p3.Insn, where: Where) -> list[ir.Node]:
         """One `enter` per target of the pair, in order; a picker is the arcs of its variants, and
-        takes the own move after it in the list along as the combo of each."""
+        takes the own move after it, in the list or its own, along as the combo of each."""
         pair = (insn.args["main"], insn.args["sub"])
         targets = self.spec.targets(pair)
         if not targets:
@@ -541,8 +542,11 @@ class Translator:
         self, pair: Pair, picker: str, then: Pair | str | None, where: Where
     ) -> tuple[list[ir.Node], int]:
         """A picker as nested arcs, each entering its variant, and how many targets after it that
-        took in: one where every variant has a combo with `then`, else none."""
-        arcs = sorted(self.picks[picker])
+        took in: one where every variant has a combo with `then`, else none. Where nothing comes
+        after it, its own `after` is `then`."""
+        arcs = sorted(self.picks[picker].pick or ())
+        listed = then is not None
+        then = then if listed else self.picks[picker].after
         ids = (
             {target: self.combos.get((target, then)) for _, _, target in arcs}
             if isinstance(then, str)
@@ -555,13 +559,15 @@ class Translator:
                 return self._play(pair, variant, where)
             assert isinstance(then, str) and (ident := ids[variant]) is not None
             self.uses[pair, variant] += 1
-            self.uses[pair, then] += 1
-            return [edit.insn("enter", addresses.OWN_MOVE_MAIN, ident, 0)]
+            last = self.picks.get(then)
+            for follower in (then,) if last is None else last.sides or ():
+                self.uses[pair, follower] += 1
+            return [edit.insn("enter", addresses.OWN_COMBO_MAIN, ident, 0)]
 
         nodes = enter(arcs[-1][2])
         for low, high, variant in reversed(arcs[:-1]):
             nodes = self.if_(where, "enter", "if_target_in_arc", (low, high), enter(variant), nodes)
-        return nodes, int(together)
+        return nodes, int(together and listed)
 
     def _end(self, node: p3.Insn, where: Where) -> list[ir.Node]:
         if not where.tail:
@@ -995,7 +1001,7 @@ def splice(
     slots: Mapping[str, int] | None = None,
     overlay: Overlay | None = None,
     named: Collection[Pair] = (),
-    picks: Mapping[str, Sequence[tuple[int, int, str]]] | None = None,
+    picks: Mapping[str, Move] | None = None,
     combos: Mapping[tuple[str, str], int] | None = None,
 ) -> Spliced:
     """The host's `spec.splice` routine with the donor's `spec.entry` in its place, as edits to
@@ -1052,8 +1058,10 @@ def _unused(
     spec: manifest.Brain, translator: Translator, named: Collection[Pair] = ()
 ) -> list[Finding]:
     """Manifest entries that match nothing in the donor's code, that the charge table does not name
-    and whose move no other entry plays."""
-    met = {f"{main},{sub}" for main, sub in [*translator.entered, *named, *spec.shared()]}
+    and whose move no other entry plays and no turn goes on with."""
+    led_to = filter(None, (manifest.own_pair(then) for _, then in translator.combos))
+    pairs = [*translator.entered, *named, *spec.shared(), *led_to]
+    met = {f"{main},{sub}" for main, sub in pairs}
     out = [
         finding_at(
             "warning", "P3_PAIR_UNUSED", f"{key} is mapped but the donor code never enters it"

@@ -39,6 +39,13 @@ def rot(axis: int, *keys: tuple[int, float]) -> Channel:
     )
 
 
+def test_a_location_is_told_at_every_whole_frame():
+    clip = Clip([Track(), Track([loc(1, (0, 0.0), (4, 40.0)), loc(2, (0, 0.0), (4, 0.0))])])
+    assert motion.places(clip, 1, 1) == (0.0, 6.25, 20.0, 33.75, 40.0)
+    for track, axis in ((1, 0), (1, 2), (0, 1), (9, 1)):  # no channel, no way, no track
+        assert motion.places(clip, track, axis) == ()
+
+
 def dash(base: list[Channel], top: list[Channel], turn: float = 0.0) -> Clip:
     """A donor's clip: travel on joint 0 (`base`), the hip on the root (`top`), and a body
     that turns `turn` degrees."""

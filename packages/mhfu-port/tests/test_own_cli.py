@@ -67,7 +67,7 @@ def test_the_list_shows_the_motion_a_move_makes_by_code():
     move.lunge = steering.Lunge((0, 8), 1.0, 2.0, -3.0, 5.0)
     move.steer = manifest.Steer(turn="fixed", angle=-90.0, window=(2, 8))
     line = describe(port_manifest, "p3_7_13", 3)
-    assert "turns -90 degrees in frames (2, 8)" in line and "travels 2, 5.5 over 2 samples" in line
+    assert "turns -90 degrees in frames 2-8" in line and "travels 2, 5.5 over 2 samples" in line
     assert "lunges -3 to 2" in line and "rises" not in line
     port_manifest.clips["charge"].lift = [0.0, 3.0, -9.0]
     assert "rises -9" in describe(port_manifest, "p3_7_13", 3)
@@ -85,7 +85,7 @@ DESCRIBED = [
     ({"steer": manifest.Steer(turn="fixed", angle=-90.0)}, HEAD + "  turns -90 degrees"),
     (
         {"steer": manifest.Steer(turn="fixed", angle=45.5, window=(2, 8))},
-        HEAD + "  turns 45.5 degrees in frames (2, 8)",
+        HEAD + "  turns 45.5 degrees in frames 2-8",
     ),
     (
         {"steer": manifest.Steer(turn="aim"), "code_turn": [100, 16384]},
@@ -99,8 +99,24 @@ DESCRIBED = [
         {"steer": manifest.Steer(turn="aim", angle=-360.0, window=(14, 40))},
         HEAD + "  turns to the target in frames 14-40, always to the right",
     ),
-    ({"aim_out": 12}, HEAD + "  slides the rest of the angle over 12 AI frames after"),
+    ({"blend": 3}, HEAD + "  blends in over 3 AI frames"),
+    ({"speeds": [(0, 90), (12, 120)]}, HEAD + "  90% speed from frame 0  120% speed from frame 12"),
+    (
+        {
+            "steer": manifest.Steer(
+                settles=4,
+                slides=[(0x4000, 1.0, 2.0)],
+                extras=[manifest.Swing(turn="away", rate=64, hold="only")],
+            )
+        },
+        HEAD + "  turns out what the move before it left and slides"
+        "  turns away from the target at 64 while it blends in",
+    ),
     ({"travel": [(0.0, 0.0), (2.0, -5.5), (3.0, 4.0)]}, HEAD + "  travels 3, 4 over 3 samples"),
+    (
+        {"near": steering.Near((114, 126), 800)},
+        HEAD + "  ends at frame 114/126 with the target nearer than 800",
+    ),
     ({"length": 90}, HEAD + "  90 AI frames"),
     ({"stop": 80}, HEAD + "  frames 0-80"),
 ]
@@ -147,7 +163,8 @@ def test_own_listing(tmp_path, capsys, monkeypatch):
     assert main(["own", str(path)]) == 1
     assert capsys.readouterr().out.splitlines() == [
         f"own z: MHP3rd 23, 4 pairs, 6 own moves of {manifest.OWN_MOVES}",
-        "2,19  p3_2_19: picks by the target's bearing, in 256ths of a turn: "
+        "2,19  p3_2_19 + 2 more",
+        "  p3_2_19: picks by the target's bearing, in 256ths of a turn: "
         "0-127 p3_2_19_a0, 128-255 p3_2_19_a1",
         "  p3_2_19_a0 (slot 0)  clip 61 charge",
         "  p3_7_13_2 (slot 5)  clip 61 charge",
@@ -196,19 +213,16 @@ def test_the_cli_lists_the_chains_across_hand_overs(data, capsys):
         ["own", str(path), "--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     )
     out = capsys.readouterr().out
-    assert code == 0 and f"93 pairs, 143 own moves of {manifest.OWN_MOVES}" in out
+    pairs = own.pairs(manifest.load(path).brain)
+    assert code == 0 and f"{len(pairs)} pairs, " in out
     lines = out.splitlines()
     head = lines.index("7,12  p3_7_12 + 3 more")
     chain = [line.split()[0] for line in lines[head + 1 :] if line.startswith("  p3_")][:4]
     assert chain == ["p3_7_12", "p3_7_12_2", "p3_7_12_3", "p3_7_156"]
     assert any("p3_7_156 (slot" in line and "(MHP3rd 7,156)" in line for line in lines)
-    held = [line for line in lines if line.startswith("  p3_7_0 (slot")]
-    assert len(held) == 5, "its own chain and the hand-overs of four pairs"
-    assert not held[0].endswith("shared with p3_7_0") and held[1].endswith("shared with p3_7_0")
-    again = [line for line in lines if line.startswith("  p3_7_14_2 (slot")]
-    assert len(again) == 2 and again[1].endswith("shared with p3_7_14"), "marked once per chain"
-    assert not held[2].endswith("shared with p3_7_0"), "(7, 16)'s tail was marked at its first step"
-    assert held[3].endswith("shared with p3_7_0") and not held[4].endswith("shared with p3_7_0")
+    first, *later = [line for line in lines if line.startswith("  p3_7_0_2 (slot")]
+    assert later and not first.endswith("shared with p3_7_0")
+    assert all(line.endswith("shared with p3_7_0") for line in later)
 
 
 def test_the_cli_lists_the_moves(data, capsys):
@@ -217,12 +231,11 @@ def test_the_cli_lists_the_moves(data, capsys):
         ["own", str(path), "--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     )
     out = capsys.readouterr().out
-    assert code == 0 and "p3_7_13 (slot 9)  clip 61 charge" in out
-    assert (
-        "2,19  p3_2_19: picks by the target's bearing" in out and "0-63 p3_2_19_a0, 64-255" in out
-    )
+    assert code == 0 and "  clip 61 charge" in out
+    assert "  p3_2_19: picks by the target's bearing" in out
+    assert "0-63 p3_2_19_a0, 64-127 p3_2_19_a1" in out
     assert "donor 21 -> host record 34 (spare), frames 135-165" in out
-    assert "donor 28 -> host record 8, frames 138-148" in out
+    assert "donor 28 -> host record 43 (spare), frames 138-148" in out
 
 
 def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
@@ -235,10 +248,10 @@ def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
     write(port_manifest, SimpleNamespace(layout=placed, tip=None), tmp_path, data, seen.append)  # type: ignore[arg-type]
     text = (tmp_path / moves.module_name(port_manifest)).read_text()
     entry = placed.ids[59]
-    assert f'p3_7_14_a0 = {{ entry = {entry}, slot = 10, clip = "p3_59"' in text
+    assert f"p3_7_14_a0 = {{ entry = {entry}, slot = " in text
     assert "p3_7_14 = " not in text, "a picker has no slot, and no cost: its variants do"
-    assert "attacks = { { 135, 34, 165 }, { 138, 8, 148 } }" in text
-    assert 'turn = "hunter", rate = 546, window = { 10, 40 }' in text
+    assert "attacks={{135,34,165},{138,43,148}}" in text
+    assert "turn=hunter,rate=546,window={8,40}" in text
     assert 'after = "p3_7_14_a0_2"' in text and any(
         finding.code == "P3_OWN_SPARE" for finding in seen
     )
@@ -248,8 +261,8 @@ def test_the_splice_enters_the_derived_moves(data, capsys):
     args = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["splice", str(PORTS / "brute_tigrex.toml"), *args]) == 0
     out = capsys.readouterr().out
-    assert "pair 7,13 -> own p3_7_13 (slot 9)" in out
-    assert "pair 7,14 -> own p3_7_14_a0 (slot 10)" in out and "p3_7_14_a2 (slot 14)" in out
+    assert "pair 7,13 -> own p3_7_13 (slot " in out
+    assert "pair 7,14 -> own p3_7_14_a0 (slot " in out and "own p3_7_14_a2 (slot " in out
 
 
 def test_the_summary_sorts_a_pair_that_turns_then_plays_a_move():

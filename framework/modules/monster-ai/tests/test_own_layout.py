@@ -24,8 +24,9 @@ SOURCES = (
 @pytest.mark.parametrize(
     ("const", "value"),
     [
-        ("OWN_MOVES", 160),
+        ("OWN_MOVES", 250),
         ("OWN_MOVES", 97),
+        ("EM_COMBOS", 200),
         ("EM_KEYS", 8000),
         ("EM_SAMPLES", 901),
         ("EM_LUNGES", 33),

@@ -5,12 +5,12 @@ import struct
 import pytest
 from mhfu.files import Extracted
 from mhfu.memory import Image
+from mhfu.steering import LungePath
 from mhfu_port import p3motion
 from mhfu_port.p3motion import (
     ACCELERATION,
     VELOCITY,
     Curve,
-    Lunge,
     Motion,
     Spread,
     X,
@@ -20,6 +20,7 @@ from mhfu_port.p3motion import (
 
 BASE = 0x0010_0000
 KEYS = BASE + 0x100
+UNKNOWN = (None,) * len(p3motion.ARGS)
 
 
 def float_bits(x: float) -> int:
@@ -74,7 +75,7 @@ def test_a_curve_that_claims_too_many_keys_is_refused():
 
 
 def motion() -> Motion:
-    return Motion(Image(bytes(8), BASE), rest=0.0)
+    return Motion(Image(bytes(8), BASE))
 
 
 def read_cell(kinematics: Motion, off: int) -> float:
@@ -88,29 +89,50 @@ def test_the_clip_speed_cell_starts_at_one():
 def test_velocity_moves_and_then_accelerates():
     kinematics = motion()
     kinematics.cells.update({VELOCITY + 4: 10.0, ACCELERATION + 4: -3.0})
-    kinematics.call(p3motion.VEL_ACC, ())
+    kinematics.call(p3motion.VEL_ACC, UNKNOWN)
     assert (read_cell(kinematics, Y), read_cell(kinematics, VELOCITY + 4)) == (10.0, 7.0)
-    kinematics.call(p3motion.VEL_ACC, ())
+    kinematics.call(p3motion.VEL_ACC, UNKNOWN)
     assert (read_cell(kinematics, Y), read_cell(kinematics, VELOCITY + 4)) == (17.0, 4.0)
-    kinematics.call(p3motion.VEL_APPLY, ())
+    kinematics.call(p3motion.VEL_APPLY, UNKNOWN)
     assert read_cell(kinematics, Y) == 21.0
 
 
 def test_the_yaw_turns_a_move_toward_its_left():
     kinematics = motion()
     kinematics.cells[VELOCITY + 8] = 100.0  # forward
-    kinematics.yaw = 0x4000  # a quarter turn the way YAW grows: toward +x
-    kinematics.call(p3motion.VEL_APPLY, ())
+    kinematics.words[p3motion.YAW] = 0x4000  # a quarter turn the way YAW grows: toward +x
+    kinematics.call(p3motion.VEL_APPLY, UNKNOWN)
     assert (read_cell(kinematics, X), read_cell(kinematics, Z)) == pytest.approx((100.0, 0.0))
     kinematics.call(p3motion.VEL_WORLD, ())  # unturned
     assert (read_cell(kinematics, X), read_cell(kinematics, Z)) == pytest.approx((100.0, 100.0))
 
 
+def test_a_velocity_goes_by_the_yaw_it_is_given():
+    """A kept yaw, not the one the monster has turned to since."""
+    kinematics = motion()
+    kinematics.cells[VELOCITY + 8] = 100.0
+    kinematics.words[p3motion.YAW] = 0x4000
+    kinematics.call(p3motion.VEL_APPLY, (*UNKNOWN[:-1], 0))
+    assert (read_cell(kinematics, X), read_cell(kinematics, Z)) == (0.0, 100.0)
+    assert kinematics.kept
+
+
+@pytest.mark.parametrize(
+    ("cursor", "value"), [(0.0, 2.0), (4.0, 2.0), (6.0, 6.0), (8.0, 10.0), (30.0, 10.0)]
+)
+def test_a_speed_curve_is_straight_between_its_points_and_held_outside(cursor, value):
+    blob = struct.pack("<6f", 4.0, 2.0, 8.0, 10.0, -1.0, 0.0)
+    kinematics = Motion(Image(blob, BASE))
+    kinematics.begin(cursor, 70.0)
+    speed = kinematics.call(p3motion.CURVE_SPEED, (BASE, *UNKNOWN[1:]))
+    assert speed == pytest.approx(value * kinematics.step)
+
+
 def test_a_handler_turns_its_velocity_into_world_axes():
     kinematics = motion()
     kinematics.cells[VELOCITY + 8] = 5.0
-    kinematics.yaw = 0x8000
-    kinematics.call(p3motion.ROT_Y, ())
+    kinematics.words[p3motion.YAW] = 0x8000
+    kinematics.call(p3motion.ROT_Y, UNKNOWN)
     assert (read_cell(kinematics, VELOCITY), read_cell(kinematics, VELOCITY + 8)) == pytest.approx(
         (0.0, -5.0)
     )
@@ -118,11 +140,11 @@ def test_a_handler_turns_its_velocity_into_world_axes():
 
 def test_a_lift_is_the_next_steps_height():
     kinematics = motion()
-    kinematics.begin(0.0, 70.0, 2.0)
-    kinematics.call(p3motion.VEL_APPLY, ())
+    kinematics.begin(0.0, 70.0)
+    kinematics.call(p3motion.VEL_APPLY, UNKNOWN)
     kinematics.call(p3motion.LIFT, (None,) * 4 + (float_bits(25.0),))
     assert read_cell(kinematics, Y) == 25.0 and kinematics.before_hand_over().y == 0.0
-    kinematics.begin(2.0, 70.0, 2.0)
+    kinematics.begin(2.0, 70.0)
     assert kinematics.before_hand_over().y == 25.0
 
 
@@ -143,16 +165,16 @@ def test_a_spread_turns_by_its_total_across_the_window_and_is_noted_once():
     kinematics = motion()
     args = spread_args(-1200, 4.0, 16.0)  # 100 units a clip frame
     for cursor in range(0, 20, 2):
-        kinematics.begin(float(cursor), 70.0, 2.0)
+        kinematics.begin(float(cursor), 70.0)
         kinematics.call(p3motion.YAW_SPREAD, args)
-    assert kinematics.yaw == -1200
+    assert p3motion.signed16(kinematics.yaw) == -1200
     assert kinematics.events == [Spread(-1200, (4.0, 16.0))]
     assert Spread(-16384, (0, 1)).degrees == -90.0
 
 
 def test_a_spread_of_an_unknown_total_is_noted_and_loses_nothing():
     kinematics = motion()
-    kinematics.begin(6.0, 70.0, 2.0)
+    kinematics.begin(6.0, 70.0)
     kinematics.call(p3motion.YAW_SPREAD, (None, *spread_args(0, 4.0, 16.0)[1:]))
     assert (kinematics.yaw, kinematics.lost) == (0, "")
     assert kinematics.events == [Spread(None, (4.0, 16.0))]
@@ -187,7 +209,7 @@ def test_near(value, target, near):
 
 def test_a_spread_outside_its_window_turns_nothing():
     kinematics = motion()
-    kinematics.begin(30.0, 70.0, 2.0)
+    kinematics.begin(30.0, 70.0)
     kinematics.call(p3motion.YAW_SPREAD, spread_args(1000, 4.0, 16.0))
     assert kinematics.yaw == 0
 
@@ -197,11 +219,11 @@ def test_a_curve_walk_moves_by_the_curve_in_the_yaw_it_began_in():
         [(0.0, 0, 1.0, 1.0), (100.0, 100, 1.0, 1.0)],
         [(0.0, 0, 3.0, 3.0), (300.0, 100, 3.0, 3.0)],
     )
-    kinematics = Motion(img, rest=0.0)
-    kinematics.yaw = 0x4000
+    kinematics = Motion(img)
+    kinematics.words[p3motion.YAW] = 0x4000
     kinematics.call(p3motion.CURVE_MOVE_INIT, ())
-    kinematics.yaw = 0  # the curve walk keeps the yaw it began at
-    kinematics.begin(10.0, 70.0, 2.0)
+    kinematics.words[p3motion.YAW] = 0  # the curve walk keeps the yaw it began at
+    kinematics.begin(10.0, 70.0)
     kinematics.call(p3motion.CURVE_MOVE, (BASE, 0, BASE + 8, 0, None, None, 0))
     assert read_cell(kinematics, VELOCITY + 4) == 0.0
     # x 2 and z 6 turned a quarter toward +x
@@ -210,18 +232,24 @@ def test_a_curve_walk_moves_by_the_curve_in_the_yaw_it_began_in():
 
 def test_a_curve_delta_call_answers_the_curves_step():
     img = image([(0.0, 0, 1.0, 1.0), (100.0, 100, 1.0, 1.0)])
-    kinematics = Motion(img, rest=0.0)
-    kinematics.begin(10.0, 70.0, 2.0)
+    kinematics = Motion(img)
+    kinematics.begin(10.0, 70.0)
     assert kinematics.call(
         p3motion.CURVE_DELTA, (BASE, None, None, None, float_bits(10.0))
     ) == pytest.approx(2.0)
 
 
 def lunge_args(
-    low: float, high: float, near: float, far: float, start_speed: float, end_speed: float
+    low: float,
+    high: float,
+    near: float,
+    far: float,
+    start_speed: float,
+    end_speed: float,
+    bearing: int | None = None,
 ):
     return (
-        None,
+        bearing,
         None,
         None,
         None,
@@ -239,7 +267,21 @@ def lunge_args(
 def test_a_lunge_is_taken_down_as_its_constants():
     kinematics = motion()
     kinematics.call(p3motion.LUNGE, lunge_args(0, 32, 400, 2200, -700, 1100))
-    assert kinematics.events == [Lunge((0.0, 32.0), 400.0, 1800.0, -700.0, 1800.0)]
+    # a sixteenth in each of the AI frames drawn at 0 to 32
+    assert kinematics.events == [LungePath((-2.0, 32.0), 400.0, 1800.0, -743.75, 1912.5)]
+
+
+@pytest.mark.parametrize("bearing", [0x100, 0x9000])
+def test_a_lunge_along_the_bearing_away_from_the_target_is_a_negative_one(bearing: int):
+    kinematics = motion()
+    kinematics.target = bearing
+    lengths = (0, 32, 0, 800, 800, 0)
+    kinematics.call(p3motion.LUNGE, lunge_args(*lengths, bearing))
+    kinematics.call(p3motion.LUNGE, lunge_args(*lengths, bearing + 0x8000))
+    toward, away = kinematics.events
+    assert (toward.base, toward.range) == (850.0, -850.0)
+    assert (away.base, away.range) == (-850.0, 850.0)
+    assert kinematics.sight == bearing
 
 
 def test_what_the_model_cannot_follow_is_said():
@@ -248,7 +290,7 @@ def test_what_the_model_cannot_follow_is_said():
     assert "lunge" in kinematics.lost
     velocity_kinematics = motion()
     del velocity_kinematics.cells[VELOCITY]
-    velocity_kinematics.call(p3motion.VEL_APPLY, ())
+    velocity_kinematics.call(p3motion.VEL_APPLY, UNKNOWN)
     assert "0xB0" in velocity_kinematics.lost
     curve_kinematics = motion()
     curve_kinematics.call(p3motion.CURVE_DELTA, (BASE + 0x300, None, None, None, float_bits(1.0)))
@@ -257,7 +299,7 @@ def test_what_the_model_cannot_follow_is_said():
 
 def test_clip_reads_answer_the_cursor_and_the_clips_end():
     kinematics = motion()
-    kinematics.begin(12.0, 70.0, 2.0)
+    kinematics.begin(12.0, 70.0)
     assert [
         kinematics.call(helper, ())
         for helper in (p3motion.CURSOR, p3motion.CLIP_END, p3motion.SCALE)
@@ -266,7 +308,7 @@ def test_clip_reads_answer_the_cursor_and_the_clips_end():
         70.0,
         1.0,
     ]
-    kinematics.begin(None, None, 2.0)
+    kinematics.begin(None, None)
     assert kinematics.call(p3motion.CURSOR, ()) is None
 
 

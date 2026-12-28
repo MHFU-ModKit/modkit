@@ -15,7 +15,16 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from mhfu.entries import PART_STREAMS
 from mhp_formats import fu, p3rd
-from mhp_formats.anim import CHANNEL_BITS, AnimPack, Channel, Clip, Keyframe, Track, quantize
+from mhp_formats.anim import (
+    CHANNEL_BITS,
+    AnimPack,
+    Channel,
+    Clip,
+    Keyframe,
+    Track,
+    dequantize,
+    quantize,
+)
 from mhp_formats.skeleton import Skeleton
 
 from .fk import entry_of, entry_slot, part_clip, part_joints, rig_clip, spline
@@ -77,6 +86,20 @@ def frames(clip: Clip) -> int:
             for keyframe in channel.keyframes
         ),
         default=0,
+    )
+
+
+def places(clip: Clip, track: int, axis: int) -> tuple[float, ...]:
+    """What the location of `track` is on `axis` (1 the height) at each whole frame, in world
+    units; empty where it has none."""
+    channels = clip.tracks[track].channels if track < len(clip.tracks) else []
+    keys = next(
+        (one.keyframes for one in channels if CHANNEL_BITS.get(one.bit) == ("loc", axis)), []
+    )
+    if not any(keyframe.value for keyframe in keys):
+        return ()
+    return tuple(
+        dequantize("loc", round(value_at(keys, frame))) for frame in range(frames(clip) + 1)
     )
 
 

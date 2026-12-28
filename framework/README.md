@@ -158,24 +158,40 @@ species brain, so the tail stays whole until it drops.
 An own move's `steer` (`mhfu.MoveSteer`) sets how YAW follows its clip: a turn curve, a turn
 toward or away from the hunter at `rate` units a frame, a fixed turn, walls that end the move. The
 hunter and away turns apply on every frame of the move unless the steer has a `window = { from,
-to }`: then only while the clip frame (part 0's cursor) is in `[from, to)`, as the donor turns in
-a cursor window.
+to }`: then only while the clip frame part 0's cursor leaves is in `[from, to)`, as the donor turns
+in a cursor window. `hold` says what such a turn does while the clip still stands at `start`,
+blending in: as the window says, `"stands"`, or turns `"only"` then. `extras` is a list of up to
+`STEER_EXTRAS` more turns, each with its own window, taken in the same AI frame.
+
+`blend` is the AI frames the clip stands at `start` while it blends in from the pose before, 0 a cut,
+below 0 as many in which no clip moves the monster;
+without it the entry's own blend applies, or what the dispatch before left. While a clip blends in
+MHFU moves the monster by the step after `start`, MHP3rd by the one before it: a `lead`, that step as
+a sample of `travel`, plays it MHP3rd's way, by the weight the clip has in the pose, or whole in the
+blend's last AI frame with a `blend` below 0. `speeds = { { frame,
+percent }, ... }` plays the clip at `percent` of the engine's speed from a clip frame on: the player
+writes `ENTITY.CLIP_RATE` for it and gives the engine's value, 1 or the rage's, back when the move
+ends.
 
 A move can travel by code, as MHP3rd's airborne steps do, where the clip carries nothing.
-`steer.travel` is the monster's own (x, z) every `mhfu.addr.STEER_KEY_STEP` clip frames from the
-move's `start`: cumulative, x toward its left and z forward in its frame when the move began, as
+`steer.travel` is the monster's own (x, z) every `mhfu.addr.STEER_KEY_STEP` on the
+move's clock, the clip frames since its `start` and `STEER_KEY_STEP` for each AI frame the clip stood
+there blending in: cumulative, x toward its left and z forward in its frame when the move began, as
 16-bit samples of 1/`STEER_TRAVEL_SCALE` units (8 hex digits a sample in the moves module,
 `mhfu.steering`), at most `STEER_SAMPLES` a move. Each AI frame the move player adds the curve's
-change since the clip cursor's last frame (straight lines between samples, so any cursor rate
-and the blend's hold are right) to POSITION, turned by the entity's own YAW when the move began
-(the base the clips' facing rides on, as the donor's travel is in the start yaw) and scaled by the
-monster's size.
+change (straight lines between samples; the frame that starts the clip adds the first) to POSITION,
+turned by the entity's own YAW when the move began (the base the clips' facing rides on), or as
+`along` says: `"facing"` by that YAW as it turns, `"faced"` the same before the AI frame's turns, which
+come after the travel then, `"target"` by the bearing to the target when the move began, `"target_z"`
+the same and only its world z. It is scaled by the monster's size.
 It does so before the engine's root motion, wall push-out and floor in the same frame: walls
 undo it as they undo root motion, and the floor keeps the height. `steer.lunge = { window = {
-lo, hi }, near, span, base, range }` travels toward the target across the clip frames (lo, hi]: by
+lo, hi }, near, span, base, range, sight, at }` travels toward the target across the clip frames (lo, hi]: by
 the target's XZ distance `d` when the move began, nothing under `near`, else `base + range *
 min((d - near) / span, 1)` units along the bearing to the target then, in world axes, with `near`,
-`span`, `base` and `range` times the monster's size. The target is what `ENTITY.TARGET` points at,
+`span`, `base` and `range` times the monster's size. `sight = "kept"` goes along the bearing as
+the clip before it began, `"now"` along the one of each AI frame, and one with an `at` takes `d` and
+the bearing as the cursor comes to that clip frame. The target is what `ENTITY.TARGET` points at,
 the player when it is 0 or not RAM: the turn reads it every frame, the lunge at the move's first,
 the brain's distance and side gates too. A turn's `rate` is YAW units a frame at clip speed 1 (times
 the clip's speed / 2 in play) and turns the entity's own YAW, which the clip's turn rides on. An
@@ -186,15 +202,13 @@ is data in the registry and in `mhfu.move_play`'s steer; a move without it write
 did.
 
 A move's own yaw can follow a code turn, MHP3rd's entity-yaw curves. `steer.code_turn` is the YAW
-units turned since the move's `start`, cumulative, every `STEER_KEY_STEP` clip frames (4 hex digits
+units turned since the move's `start`, cumulative, every `STEER_KEY_STEP` on the clock (4 hex digits
 a value, signed 16 bits, at most `STEER_TURNS` a move; `mhfu.steering`). Each AI frame the entity's
-own YAW (the base the clips' facing rides on) moves by the curve's change since the cursor's last
-frame, as travel does, a loop included. `turn = "aim"` scales it by the angle to the target on the
-move's first playing frame over the curve's total, so the move turns exactly that angle along the
+own YAW (the base the clips' facing rides on) moves by the curve's change, as travel does, a loop
+included. `turn = "aim"` scales it by the angle to the target on the
+frame that starts the clip over the curve's last value, so the move turns exactly that angle along the
 curve's shape; with a `window` it spreads that angle across it instead, at most `total` degrees, a
-`total` over 180 always to the side of its sign. A move's `aim_out` (AI frames) makes a hand-over
-in place carry what is still to turn to the target at the switch into the successor's own YAW,
-linearly over its first `aim_out` AI frames, on top of its own steering.
+`total` over 180 always to the side of its sign.
 
 An AI script plays own move k with `enter 16 k 0` (`mhfu.addr.OWN_MOVE_MAIN`): the enter-action
 stub enters the slot's carrier (the hub `(0,2)` for an empty slot, the game never sees main 16),
@@ -202,12 +216,16 @@ files a forced play, and the brain starts the move at the next AI step; the scri
 its `enter` once the move and its `after` chain end and the carrier hands back. `mhfu.em_status()`
 has `own_enters` and `own_last`, and the ring shows `(16, k)`.
 
-An id k from `OWN_MOVES` to 255 is a combo, registered with `mhfu.em_combo(k, first, then)` once
-the moves are: the stub enters the hub and files the id (it reads no slot past the registry), and
-the brain plays slot `first`, which must ride the hub, with slot `then` following in place in the
+`enter 17 k 0` (`OWN_COMBO_MAIN`) is combo k, from 0, registered with `mhfu.em_combo(k, first, then)`
+once the moves are: the stub enters the hub and files the id (it reads no slot past the registry),
+and the brain plays slot `first`, which must ride the hub, with slot `then` following in place in the
 AI frame it ends, as an `after` does and instead of `first`'s own. Only that play follows: any
 other play of `first`, a reaction, a stop or a replacement drops the `then`. It is how one shared
 move hands over to a different attack for each caller without a slot per pair.
+
+A move ends early at one of its `near.frames` with the target nearer than `near.distance`
+(`mhfu.MoveNear`); with `ends` its `after` does not play, a combo's `then` still does. A `stop` up to
+`MOVE_HOLDS` past the end of a clip that does not loop holds its last pose.
 
 ## Rules on monster events
 

@@ -6,6 +6,7 @@ import math
 from typing import Any
 
 import pytest
+from mhfu import steering
 from mhfu_live import hits
 from mhfu_live.hits import Place
 from mhfu_port import manifest
@@ -129,11 +130,28 @@ def test_own_plays_come_from_the_manifest():
     assert found == {6: [BITES], 0: [OwnPlay("run", 4.0, 4.0, ())]}
 
 
+@pytest.mark.parametrize(
+    ("stop", "near", "leaves"),
+    [(0, None, 80.0), (95, None, 95.0), (0, steering.Near((40, 60), 1000), 40.0)],
+)
+def test_an_own_move_leaves_at_its_first_way_out(stop, near, leaves):
+    port_manifest = manifest.loads(manifest_head())
+    port_manifest.clips = {"bite": Clip(source=106)}
+    port_manifest.moves = {"bite": Move(clip="bite", stop=stop, near=near)}
+    ((bite,),) = flow.own_plays(port_manifest, Layout({6: 106}, frames={6: 80})).values()
+    assert bite.stop == leaves
+
+
 def test_the_chains_are_the_steps_a_move_hands_over_to():
     port_manifest = manifest.loads(manifest_head())
     port_manifest.clips = {"bite": Clip(source=106), "run": Clip(source=100)}
     port_manifest.moves = {"run": Move(clip="run", after="bite"), "bite": Move(clip="bite")}
     assert flow.chains(port_manifest, Layout({6: 106, 0: 100})) == {(0, 6)}
+    port_manifest.moves |= {
+        "run": Move(clip="run", after="side"),
+        "side": Move(pick=[(0, 127, "bite"), (128, 255, "run")]),
+    }
+    assert flow.chains(port_manifest, Layout({6: 106, 0: 100})) == {(0, 6), (0, 0)}
 
 
 @pytest.mark.parametrize("left, value", [(60.0, 0.0), (57.0, 0.0), (40.0, 100.0)])

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import re
+from dataclasses import replace
 
 import pytest
 from mhfu import addresses, hitzone
@@ -103,6 +104,25 @@ def test_plan_carries_a_spare_record(make):
     assert [write.what for write in plan.writes] == ["attack set 19", "attack 34"]
     write = plan.writes[1]
     assert (write.address, write.data) == record(34, POWER=18, VOLUME_SET=19, KIND=2, UNKNOWN_01=59)
+
+
+def test_a_set_runs_on_over_the_unused_ones_behind_it(make):
+    port_manifest = make()
+    port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * 4
+    near = {index: (0x7000 + 3 * REC * index, 2) for index in range(56)}
+
+    def write(spare, **more):
+        tables = replace(TABLES, sets=near, spare=frozenset(spare), **more)
+        plan = hit_tables.plan(port_manifest, replace(HOST, attacks=tables))
+        return plan.writes[0], plan.notes
+
+    got, notes = write({19, 20})
+    assert len(got.data) == 5 * REC and notes == ()
+    assert got.guards[1] == (near[20][0] + 2 * REC, b"\xff\xff"), "the last one's own sentinel"
+    got, (note,) = write({19})
+    assert len(got.data) == 3 * REC and "4 volume(s), the host's set holds 2" in note
+    port_manifest.attacks = [Attack(34, volume=20)]
+    assert len(write({19, 20})[0].data) == 3 * REC, "a set the port uses is no room"
 
 
 def test_plan_leaves_out(make):

@@ -337,6 +337,25 @@ def bc1f(target: int, address: int) -> int:
     return 0x11 << 26 | 0x08 << 21 | (target - address - 4) >> 2 & 0xFFFF
 
 
+def _vector_word(opcode: int, vector: int, offset: int, base: Reg) -> int:
+    return opcode << 26 | gpr(base) << 21 | (vector & 0x1F) << 16 | offset & 0xFFFC | vector >> 5
+
+
+def lv_s(vector: int, offset: int, base: Reg) -> int:
+    """`lv.s vector, offset(base)`: a float into the vector unit."""
+    return _vector_word(0x32, vector, offset, base)
+
+
+def sv_s(vector: int, offset: int, base: Reg) -> int:
+    """`sv.s vector, offset(base)`: a float out of the vector unit."""
+    return _vector_word(0x3A, vector, offset, base)
+
+
+def vabs_s(vector_dest: int, vector_source: int) -> int:
+    """`vabs.s vector_dest, vector_source`: the absolute value."""
+    return 0xD0010000 | vector_source << 8 | vector_dest
+
+
 NOP = 0
 RET = jr("ra")
 # a frame of 0x10 bytes (the epilogue's `addiu` fills the return's delay slot) and a bodyless leaf

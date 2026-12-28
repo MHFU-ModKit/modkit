@@ -21,11 +21,13 @@ import struct
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from typing import get_args
 
 from mhfu import addresses, steering
 from mhfu.entries import entry_clip
 from mhfu.memory import Unmapped
 from mhfu.mips import float_of
+from mhfu.steering import Hold
 from mhfu.structs import MoveState
 from mhfu.views import View, f32, s16, u8, u16
 
@@ -77,6 +79,8 @@ ENDS: dict[int, str] = {
 """MOVE_STATE.END in words."""
 TURNS = ("still", "hunter", "away", "fixed", "aim")
 """STEER_PARAMS.TURN by name."""
+HOLDS: tuple[Hold, ...] = get_args(Hold)
+"""STEER_PARAMS.HOLD by name."""
 FULL_TURN = 0x10000
 """ENTITY.YAW units in a turn."""
 SPEED = 2.0
@@ -123,9 +127,13 @@ class Move:
     stop: int = 0
     """Clip frame `part`'s cursor ends the move at, whatever the blend and the rate (MOVE.STOP);
     0: none."""
-    aim_out: int = 0
-    """AI frames (MOVE.AIM_OUT): a hand-over in place spreads the angle still to turn to the target
-    over the successor's first that many AI frames; 0: none."""
+    blend: int | None = None
+    """AI frames the clip stands at `start` blending in (MOVE.BLEND), negative where the monster has
+    no root motion then, 0 a cut; None: the row's, or what the dispatch before left."""
+    lead: tuple[float, float] | None = None
+    """What the monster moves by while the clip blends in, in place of the engine's root motion
+    (MOVE.LEAD); None: that."""
+    near: steering.Near | None = None
 
     @classmethod
     def unpack(cls, raw: bytes) -> Move:
@@ -136,6 +144,7 @@ class Move:
             "<BBBBB", raw, fields.CARRIER_MAIN
         )
         skip, part, attack_count = struct.unpack_from("<BBB", raw, fields.SKIP)
+        (blend,) = struct.unpack_from("<b", raw, fields.BLEND)
         assert addresses.MOVE_ATTACK.size
         attacks = []
         for index in range(min(attack_count, addresses.MOVE.ATTACKS.count or 0)):
@@ -145,6 +154,7 @@ class Move:
             attacks.append(Attack(id_, frame, end or None))
         (spawner,) = struct.unpack_from("<I", raw, fields.SPAWNER)
         start, stop = struct.unpack_from("<HH", raw, fields.START)
+        (lead,) = steering.path_of([struct.unpack_from("<hh", raw, fields.LEAD)])
         return cls(
             entry,
             tuple(attacks),
@@ -158,7 +168,9 @@ class Move:
             bool(raw[fields.FORCE]),
             start,
             stop,
-            raw[fields.AIM_OUT],
+            int(blend / 2) if blend else None,
+            lead if raw[fields.LEADS] else None,
+            steering.Near.unpack(raw),
         )
 
     def pack(self) -> bytes:
@@ -180,8 +192,46 @@ class Move:
         struct.pack_into("<I", out, fields.SPAWNER, self.spawner)
         struct.pack_into("<BB", out, fields.HOST_ATTACKS, int(self.host_attacks), int(self.force))
         struct.pack_into("<HH", out, fields.START, self.start, self.stop)
-        struct.pack_into("<B", out, fields.AIM_OUT, self.aim_out)
+        blend = 0 if self.blend is None else 2 * self.blend or 1
+        struct.pack_into("<b", out, fields.BLEND, blend)
+        if self.lead is not None:
+            struct.pack_into("<hh", out, fields.LEAD, *steering.samples([self.lead])[0])
+            out[fields.LEADS] = 1
+        if self.near is not None:
+            self.near.pack_into(out)
         return bytes(out)
+
+
+@dataclass(frozen=True)
+class Turn:
+    """What `mhfu_steer_t` holds of a turn: one of a move's, its own or an extra (`Steer`)."""
+
+    turn: str = "still"
+    rate: int = 64
+    total: float = 0.0
+    frames: int = 1
+    window: tuple[int, int] = (0, 0)
+    hold: Hold = "turns"
+
+    def pack_into(self, out: bytearray, offset: int, walls: bool = False, dir_: int = 0) -> None:
+        """struct STEER_PARAMS at `offset`."""
+        params = addresses.STEER_PARAMS
+        total = round(self.total * FULL_TURN / 360)
+        turn = TURNS.index(self.turn)
+        struct.pack_into("<BBH", out, offset + params.TURN, turn, walls, self.rate)
+        struct.pack_into("<iHH", out, offset + params.TOTAL, total, self.frames, dir_)
+        struct.pack_into("<HH", out, offset + params.WIN_FROM, *self.window)
+        out[offset + params.HOLD] = HOLDS.index(self.hold)
+
+    @classmethod
+    def unpack_from(cls, raw: bytes, offset: int) -> Turn:
+        """struct STEER_PARAMS at `offset`."""
+        params = addresses.STEER_PARAMS
+        turn, _, rate = struct.unpack_from("<BBH", raw, offset + params.TURN)
+        total, frames = struct.unpack_from("<iH", raw, offset + params.TOTAL)
+        low, high = struct.unpack_from("<HH", raw, offset + params.WIN_FROM)
+        hold = HOLDS[raw[offset + params.HOLD]]
+        return cls(TURNS[turn], rate, total * 360 / FULL_TURN, frames, (low, high), hold)
 
 
 @dataclass(frozen=True)
@@ -189,8 +239,8 @@ class Steer:
     """What `mhfu_steer_spec_t` holds: the clip's turn curve (`curve`, YAW every 2 clip frames:
     a port's turns module, `turns_of`), a turn mode on top, whether a wall ends the move, a
     class-2 one into `stuck`, and the move's own travel: `travel`, the monster's (x, z) every
-    `steering.STEP` clip frames from the move's start, a `lunge` toward the target, and its code
-    turn: `code_turn`, the entity's own yaw every `steering.STEP` clip frames, cumulative (turn
+    `steering.STEP` on the move's clock, a `lunge` toward the target, and its code
+    turn: `code_turn`, the entity's own yaw every `steering.STEP` of it, cumulative (turn
     "aim" without a window scales it to the angle to the target)."""
 
     curve: tuple[int, ...] = ()
@@ -212,23 +262,38 @@ class Steer:
     travel: tuple[steering.Point, ...] = ()
     lunge: steering.Lunge | None = None
     code_turn: tuple[int, ...] = ()
+    hold: Hold = "turns"
+    """What a turn to or from the target does while the clip stands at the move's start blending
+    in: "turns" as the window says, "stands", or turns "only" then."""
+    extras: tuple[Turn, ...] = ()
+    """More turns, after this one in the same AI frame."""
+    speeds: tuple[tuple[int, int], ...] = ()
+    """(clip frame, percent of the engine's clip speed from it on), by frame."""
+    along: steering.Along = "start"
+    """The frame the travel is in."""
 
     def pack(self) -> bytes:
         """struct STEER_SPEC."""
-        fields, params = addresses.STEER_SPEC, addresses.STEER_PARAMS
+        fields = addresses.STEER_SPEC
         most = addresses.STEER_SPEC.KEYS.count or 0
         if len(self.curve) > most:
             raise ValueError(f"at most {most} curve keys")
+        if len(self.extras) > steering.MOST_EXTRAS or len(self.speeds) > steering.MOST_SPEEDS:
+            raise ValueError(
+                f"at most {steering.MOST_EXTRAS} extra turns and {steering.MOST_SPEEDS} speeds"
+            )
         assert fields.size and addresses.TRAVEL_SAMPLE.size
+        assert addresses.STEER_PARAMS.size and addresses.STEER_SPEED.size
         out = bytearray(fields.size)
-        total = round(self.total * FULL_TURN / 360)
-        struct.pack_into(
-            "<BBH", out, fields.STEER + params.TURN, TURNS.index(self.turn), self.walls, self.rate
-        )
-        struct.pack_into(
-            "<iHH", out, fields.STEER + params.TOTAL, total, self.frames, _yaw(self.dir)
-        )
-        struct.pack_into("<HH", out, fields.STEER + params.WIN_FROM, *self.window)
+        own = Turn(self.turn, self.rate, self.total, self.frames, self.window, self.hold)
+        own.pack_into(out, fields.STEER, self.walls, _yaw(self.dir))
+        out[fields.ALONG] = steering.ALONG.index(self.along)
+        out[fields.EXTRA_COUNT] = len(self.extras)
+        out[fields.SPEED_COUNT] = len(self.speeds)
+        for index, extra in enumerate(self.extras):
+            extra.pack_into(out, fields.EXTRAS + index * addresses.STEER_PARAMS.size)
+        for index, key in enumerate(self.speeds):
+            struct.pack_into("<HH", out, fields.SPEEDS + index * addresses.STEER_SPEED.size, *key)
         struct.pack_into("<HBBB", out, fields.KEY_COUNT, len(self.curve), *self.stuck)
         struct.pack_into(
             f"<{len(self.curve)}H",
@@ -254,10 +319,9 @@ class Steer:
     def unpack(cls, raw: bytes) -> Steer:
         """struct STEER_SPEC; `dir` comes back in [0, 360)."""
         fields, params = addresses.STEER_SPEC, addresses.STEER_PARAMS
-        assert addresses.TRAVEL_SAMPLE.size
-        turn, walls, rate = struct.unpack_from("<BBH", raw, fields.STEER + params.TURN)
-        total, frames, dir_ = struct.unpack_from("<iHH", raw, fields.STEER + params.TOTAL)
-        window = struct.unpack_from("<HH", raw, fields.STEER + params.WIN_FROM)
+        assert addresses.TRAVEL_SAMPLE.size and params.size and addresses.STEER_SPEED.size
+        own = Turn.unpack_from(raw, fields.STEER)
+        (dir_,) = struct.unpack_from("<H", raw, fields.STEER + params.DIR)
         key_count, *stuck = struct.unpack_from("<HBBB", raw, fields.KEY_COUNT)
         (count,) = struct.unpack_from("<H", raw, fields.SAMPLE_COUNT)
         (turn_count,) = struct.unpack_from("<H", raw, fields.TURN_COUNT)
@@ -267,19 +331,29 @@ class Steer:
         ]
         return cls(
             struct.unpack_from(f"<{key_count}H", raw, fields.KEYS),
-            TURNS[turn],
-            rate,
-            total * 360 / FULL_TURN,
-            frames,
-            bool(walls),
+            own.turn,
+            own.rate,
+            own.total,
+            own.frames,
+            bool(raw[fields.STEER + params.WALLS]),
             dir_ * 360 / FULL_TURN,
             (stuck[0], stuck[1], stuck[2]),
-            (window[0], window[1]),
+            own.window,
             steering.path_of(held),
             steering.Lunge.unpack(
                 raw[fields.LUNGE : fields.LUNGE + (addresses.STEER_LUNGE.size or 0)]
             ),
             struct.unpack_from(f"<{min(turn_count, steering.MOST_TURNS)}h", raw, fields.TURNS),
+            own.hold,
+            tuple(
+                Turn.unpack_from(raw, fields.EXTRAS + index * params.size)
+                for index in range(min(raw[fields.EXTRA_COUNT], steering.MOST_EXTRAS))
+            ),
+            tuple(
+                struct.unpack_from("<HH", raw, fields.SPEEDS + index * addresses.STEER_SPEED.size)
+                for index in range(min(raw[fields.SPEED_COUNT], steering.MOST_SPEEDS))
+            ),
+            steering.ALONG[raw[fields.ALONG]],
         )
 
 
@@ -309,14 +383,17 @@ class SteerState(View):
     wall = u8(addresses.STEER_STATE.WALL)
     yaw0 = u16(addresses.STEER_STATE.YAW0)
     yaw = u16(addresses.STEER_STATE.YAW)
+    sight_x = f32(addresses.STEER_STATE.SIGHT_X)
+    sight_z = f32(addresses.STEER_STATE.SIGHT_Z)
     lunge_x = f32(addresses.STEER_STATE.LUNGE_X)
     lunge_z = f32(addresses.STEER_STATE.LUNGE_Z)
     keep = u8(addresses.STEER_STATE.KEEP)
     blend = u16(addresses.STEER_STATE.BLEND)
     ramp = s16(addresses.STEER_STATE.RAMP)
     turn_scale = f32(addresses.STEER_STATE.TURN_SCALE)
-    out_total = s16(addresses.STEER_STATE.OUT_TOTAL)
-    out_frames = u16(addresses.STEER_STATE.OUT_FRAMES)
+    stood = f32(addresses.STEER_STATE.STOOD)
+    rate = f32(addresses.STEER_STATE.RATE)
+    paced = u8(addresses.STEER_STATE.PACED)
 
 
 @dataclass(frozen=True)
@@ -389,7 +466,7 @@ class Played:
     """The emulated clock at the ask, in microseconds cut to 32 bits: the zero of every `time`."""
     steer: Steer = NO_STEER
     yaw0: int = 0
-    """The entity's own yaw (BASE) on the move's first playing frame."""
+    """The entity's own yaw (BASE) as the move's clip starts."""
     yaw: int = 0
     """YAW as the move's last step left it."""
 

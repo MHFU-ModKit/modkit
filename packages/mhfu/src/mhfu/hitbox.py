@@ -15,6 +15,7 @@ position, which is how a projectile carries a hitbox.
 
 from __future__ import annotations
 
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from rabbitizer import InstrId
@@ -31,9 +32,13 @@ __all__ = [
     "AttackTable",
     "ID_OFFSETS",
     "RECORD",
+    "covered",
     "id_offset",
+    "own_ids",
     "primary_table",
+    "room",
     "setter_calls",
+    "spare_sets",
     "tables",
 ]
 
@@ -57,6 +62,41 @@ def id_offset(overlay_species: int, entity_species: int) -> int | None:
     if entity_species == overlay_species:
         return 0
     return ID_OFFSETS.get(overlay_species, {}).get(entity_species)
+
+
+def own_ids(species: int, count: int) -> range:
+    """The ids of `species` in a table of `count` records: up to where another species' start."""
+    starts = [offset for offset in ID_OFFSETS.get(species, {}).values() if offset > 0]
+    return range(min([*starts, count]))
+
+
+def spare_sets(species: int, asked: Sequence[int], sets: int) -> frozenset[int]:
+    """The volume sets of a table of `sets` that no record of `species` walks; `asked` is each
+    record's set."""
+    own = {asked[index] for index in own_ids(species, len(asked))}
+    return frozenset(range(sets)) - own
+
+
+def covered(
+    places: Mapping[int, tuple[int, int]], free: Container[int], first: int, count: int
+) -> tuple[int, ...]:
+    """The sets `count` records written at set `first` lie over: `first`, then the `free` ones that
+    follow it in memory, each behind the sentinel of the one before; empty where they do not reach.
+    `places` has a set's address and its own record count."""
+    by_address = {address: index for index, (address, _) in places.items()}
+    out = [first]
+    while room(places, out) < count:
+        address, size = places[out[-1]]
+        after = by_address.get(address + (size + 1) * STRIDE)
+        if after is None or after not in free:
+            return ()
+        out.append(after)
+    return tuple(out)
+
+
+def room(places: Mapping[int, tuple[int, int]], sets: Sequence[int]) -> int:
+    """How many records fit over adjacent `sets`, one place left for the sentinel."""
+    return sum(places[index][1] + 1 for index in sets) - 1
 
 
 class Attack(View):

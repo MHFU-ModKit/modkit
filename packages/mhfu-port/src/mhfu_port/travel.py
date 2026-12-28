@@ -425,8 +425,9 @@ def _turned(
         path = loc[0, [X, Z]][:, None] + np.hstack([[[0.0], [0.0]], np.cumsum(steps, axis=1)])
         x, z = bake(grid, path, root_joint)
         travel = _track(travel, {X: x, Y: None, Z: z}, frame_count)
-    slope = -np.gradient(turn_samples, grid)
-    rot = Channel(_ROT_Y, _keys(grid, -turn_samples, slope, slope, "rot"))
+    lines = -np.diff(turn_samples) / np.diff(grid)
+    ins, outs = np.append(0.0, lines), np.append(lines, 0.0)
+    rot = Channel(_ROT_Y, _keys(grid, -turn_samples, ins, outs, "rot"))
     tracks[root_track] = Track(sorted([*travel.channels, rot], key=lambda channel: channel.bit))
     return Clip(tracks, own.loop, own.loop_start)
 
@@ -459,25 +460,12 @@ def _ease(
 
 
 def _curve(grid: fk.Floats, values: fk.Floats) -> Callable[[ArrayLike], fk.Floats]:
-    """The curve `_keys` makes of `values` at `grid` with central-difference slopes, held
-    outside it: what the root's turn and `Turn.yaw` follow."""
-    slope = np.gradient(values, grid) if len(grid) > 1 else np.zeros(1)
+    """`values` at `grid` joined by straight lines, held outside it, as the framework joins YAW's
+    keys: what the root's turn and `Turn.yaw` follow, so the two cancel on every frame."""
 
     def evaluate(frame: ArrayLike) -> fk.Floats:
-        clamped = np.clip(np.asarray(frame, dtype=np.float64), grid[0], grid[-1])
-        if len(grid) < 2:
-            return np.full(clamped.shape, float(values[0]))
-        upper = np.clip(np.searchsorted(grid, clamped, side="right"), 1, len(grid) - 1)
-        lower = upper - 1
-        return fk.spline(
-            clamped,
-            grid[lower],
-            values[lower],
-            slope[lower],
-            grid[upper],
-            values[upper],
-            slope[upper],
-        )
+        out: fk.Floats = np.interp(np.asarray(frame, dtype=np.float64), grid, values)
+        return out
 
     return evaluate
 

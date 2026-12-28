@@ -349,7 +349,8 @@ def test_act_stub_takes_only_its_parts(stubs: Stubs, mips: Any) -> None:
 
 
 MOVES = 0x60000  # the own-move registry in the machine
-OWN = int(addresses.OWN_MOVE_MAIN)
+OWN, COMBO = int(addresses.OWN_MOVE_MAIN), int(addresses.OWN_COMBO_MAIN)
+COMBO_ID = int(addresses.EM_COMBO_ID)
 SLOTS = addresses.EM_MOVES.MOVES.count or 0
 HUB = (0, 2)
 
@@ -399,7 +400,7 @@ def _run_own(
 def _req(stubs: Stubs, machine: Any) -> list[int]:
     """The play filed (EM_MOVES REQ_ENT, REQ_SLOT, REQ_FORCE), then own_enters and own_last."""
     reg = (addresses.EM_MOVES.REQ_ENT, addresses.EM_MOVES.REQ_SLOT, addresses.EM_MOVES.REQ_FORCE)
-    last = machine.unicorn.mem_read(RUN_CFG + stubs.lib.cfg_own_last(), 1)[0]
+    last = machine.read(RUN_CFG + stubs.lib.cfg_own_last())[0]
     return [
         *(machine.read(MOVES + int(offset))[0] for offset in reg),
         machine.read(RUN_CFG + stubs.lib.cfg_own_enters())[0],
@@ -424,27 +425,30 @@ def test_own_enter_of_an_empty_slot_goes_to_the_hub(stubs: Stubs, mips: Any) -> 
     assert _req(stubs, machine) == [0, 0, 0, 1, 0]  # counted, no play filed
 
 
-@pytest.mark.parametrize("sub", [SLOTS, SLOTS + 1, 200, 254, 255])
-def test_a_combo_id_enters_the_hub_and_files_the_play(stubs: Stubs, mips: Any, sub: int) -> None:
-    """An id from the slots up is a combo's: em75's hub, no main 16, the id filed as the slot is
-    (the brain refuses an id with no combo), and nothing read past the registry."""
-    machine, got, strays = _run_own(stubs, mips, OWN, sub, valid=(0, 3))  # slot 0 holds a move
+@pytest.mark.parametrize(("main", "sub"), [(COMBO, 0), (COMBO, 3), (COMBO, 255), (OWN, SLOTS)])
+def test_a_combo_enters_the_hub_and_files_the_play(
+    stubs: Stubs, mips: Any, main: int, sub: int
+) -> None:
+    """A combo's enter: em75's hub, no main 17, its id filed as a slot is (the brain refuses an
+    id with no combo), and nothing read past the registry; a slot past it is filed the same way."""
+    machine, got, strays = _run_own(stubs, mips, main, sub, valid=(0, 3))  # slot 0 holds a move
     assert got == [ENTITY, *HUB, 1]
-    assert _req(stubs, machine) == [ENTITY, sub, 1, 1, (sub + 1) & 0xFF]  # own_last is a byte
+    ident = sub + COMBO_ID * (main == COMBO)
+    assert _req(stubs, machine) == [ENTITY, ident, 1, 1, ident + 1]
     assert strays == []
     ring = machine.read(
         RUN_CFG + stubs.lib.cfg_ring() + 4 * machine.read(RUN_CFG + stubs.lib.cfg_ring_idx())[0]
     )
-    assert ring == [(1 << 16) | (OWN << 8) | sub]
+    assert ring == [(1 << 16) | (main << 8) | sub]
 
 
-def test_a_combo_id_with_no_registry_goes_to_the_hub(stubs: Stubs, mips: Any) -> None:
-    machine, got, _ = _run_own(stubs, mips, OWN, SLOTS + 3, moves=0)
+def test_a_combo_with_no_registry_goes_to_the_hub(stubs: Stubs, mips: Any) -> None:
+    machine, got, _ = _run_own(stubs, mips, COMBO, 3, moves=0)
     assert got == [ENTITY, *HUB, 1] and _req(stubs, machine) == [0, 0, 0, 1, 0]
 
 
 def test_a_second_combo_enter_replaces_the_play(stubs: Stubs, mips: Any) -> None:
-    machine, _, _ = _run_own(stubs, mips, OWN, SLOTS + 3, valid=(3,))
+    machine, _, _ = _run_own(stubs, mips, COMBO, 3, valid=(3,))
     machine.set_reg("a0", ENTITY)
     for reg, value in (("a1", OWN), ("a2", 3), ("a3", 1), ("ra", CALLER), ("sp", 0x3F000)):
         machine.set_reg(reg, value)
@@ -463,7 +467,7 @@ def test_own_enter_without_a_registry_goes_to_the_hub(stubs: Stubs, mips: Any) -
     assert got == [ENTITY, *HUB, 1] and _req(stubs, machine) == [0, 0, 0, 1, 0]
 
 
-@pytest.mark.parametrize("main", [0, 1, 4, 7, 15, 17, 255])
+@pytest.mark.parametrize("main", [0, 1, 4, 7, 15, 18, 255])
 @pytest.mark.parametrize("sub", [3, SLOTS, 255])
 def test_any_other_main_is_left_alone(stubs: Stubs, mips: Any, main: int, sub: int) -> None:
     machine, got, _ = _run_own(stubs, mips, main, sub, valid=(3,))

@@ -5,7 +5,7 @@
 from pathlib import Path
 
 import pytest
-from lupa.lua54 import LuaError
+from lupa.lua54 import LuaError, lua_type
 from mhfu import addresses
 from mhfu_port import layout, manifest, moves, travel
 from mhfu_sim.world import World
@@ -532,6 +532,70 @@ def test_own_moves(world: World, tmp_path: Path) -> None:
     world.lua.execute(OWN)
 
 
+def plain(value: object) -> object:
+    """A Lua table as a list or a dict, all the way down."""
+    if lua_type(value) != "table":
+        return value
+    items = {key: plain(item) for key, item in value.items()}  # type: ignore[attr-defined]
+    return list(items.values()) if list(items) == [*range(1, len(items) + 1)] else items
+
+
+def test_a_packed_move_arrives_as_it_was_written(world: World, tmp_path: Path) -> None:
+    port_manifest = manifest.loads(
+        '[port]\nname = "z"\nhost_species = 75\npac = "z.bin"\n[source]\nmodel = 5339\n'
+        "[moves.hop]\nanim = 9\ncarrier = [0, 2]\nblend = -7\nspeeds = [[0, 90], [59, 80]]\n"
+        "along = 'target_z'\nhand = '3333366799a99999'\ntravel = [[0.0, 0.0], [1.0, -2.5]]\n"
+        "lead = [2.0, -0.5]\n"
+        "near = { frames = [40, 60], distance = 800, once = true, lets_pass = 1 }\n"
+        "[moves.hop.lunge]\nwindow = [34, 44]\nnear = 0.0\nspan = 1000.0\nbase = -500.0\n"
+        'range = 1000.0\nsight = "kept"\nat = 36\n'
+        "[moves.hop.steer]\nturn = 'fixed'\nangle = -90.0\nwindow = [10, 20]\nsettles = 4\n"
+        "slides = [[16385, 6.25, -14.5]]\n"
+        "[[moves.hop.steer.extra]]\nturn = 'hunter'\nrate = 64\nwindow = [12, 24]\n"
+        "hold = 'stands'\n"
+    )
+    lay = layout.Layout({9: 9})
+    module = moves.lua(port_manifest, lay)
+    (mods_lib(world, tmp_path) / moves.module_name(port_manifest)).write_text(module)
+    prepare(world)
+    seen: dict[int, object] = {}
+    world.stub("em_installed", lambda: True)
+    world.stub("em_moves_clear", lambda: True)
+    world.stub("em_move", lambda slot, move: seen.update({slot: plain(move)}) or True)
+    world.lua.execute(
+        'z = require("mhfu_port").define{ name = "z", species = 75 }; z.ent = ENT; ticks(1)'
+    )
+    assert seen[0] == {
+        "entry": 9,
+        "carrier": [0, 2],
+        "blend": -7,
+        "hand": "3333366799a99999",
+        "lead": "0008fffe",
+        "near": {"frames": [40, 60], "distance": 800, "once": True, "lets_pass": 1},
+        "steer": {
+            "turn": "fixed",
+            "total": -90.0,
+            "window": [10, 20],
+            "walls": True,
+            "settles": 4,
+            "slides": [[16385, 25, -58]],
+            "extras": [{"turn": "hunter", "rate": 64, "window": [12, 24], "hold": "stands"}],
+            "along": "target_z",
+            "speeds": [[0, 90], [59, 80]],
+            "travel": "000000000004fff6",
+            "lunge": {
+                "window": [34, 44],
+                "near": 0.0,
+                "span": 1000.0,
+                "base": -500.0,
+                "range": 1000.0,
+                "sight": "kept",
+                "at": 36,
+            },
+        },
+    }
+
+
 SLOTS = """
 local SEAM = { moves = {} }
 function mhfu.em_installed() return true end
@@ -660,11 +724,12 @@ function mhfu.em_move(slot, t) SEAM.moves[slot] = t; return true end
 function mhfu.em_moves_clear() SEAM.moves = {}; return true end
 local port = require("mhfu_port")
 
--- a moves module's code turn, aim and aim_out reach the registry as they are
+-- a moves module's code turn, aim, blend and hand reach the registry as they are
 package.loaded.z_moves = {
   moves = {
-    wheel = { entry = 9, slot = 0, aim_out = 6,
-              steer = { turn = "aim", code_turn = "00000bb8fffe7fff8000" } },
+    wheel = { entry = 9, slot = 0, blend = 6, hand = "3333336679", after = "left",
+              after_right = "right", steer = { turn = "aim", code_turn = "00000bb8fffe7fff8000" } },
+    left = { entry = 10, slot = 4 }, right = { entry = 11, slot = 5 },
   },
   rules = {},
 }
@@ -672,7 +737,9 @@ local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 local w = SEAM.moves[0]
-assert(w.aim_out == 6 and w.steer.turn == "aim" and w.steer.code_turn == "00000bb8fffe7fff8000")
+assert(w.after == 4 and w.after_right == 5 and SEAM.moves[4].after_right == nil)
+assert(w.blend == 6 and w.hand == "3333336679" and w.steer.turn == "aim")
+assert(w.steer.code_turn == "00000bb8fffe7fff8000")
 """
 
 
@@ -689,39 +756,39 @@ function mhfu.em_moves_clear()
   SEAM.moves, SEAM.combos, SEAM.clears = {}, {}, SEAM.clears + 1
   return true
 end
-function mhfu.em_combo(id, first, after)
-  if id < mhfu.addr.OWN_MOVES then return false end   -- the registry's refusal of a slot's id
-  SEAM.combos[id] = { first, after }
+function mhfu.em_combo(number, first, after, right)
+  if number >= mhfu.addr.EM_COMBOS then return false end   -- the registry's refusal
+  SEAM.combos[number] = { first, after, right }
   return true
 end
 local port = require("mhfu_port")
-local OWN = mhfu.addr.OWN_MOVES
+local PAST = mhfu.addr.EM_COMBOS
 
 -- a moves module's combos are registered by slot, after the moves; one that names a move the port
 -- does not have, or that the registry refuses, is dropped and said once
 package.loaded.z_moves = {
   moves = { stamp = { entry = 46, slot = 0 }, spin = { entry = 9, slot = 1 },
             dash = { entry = 20, slot = 3 }, lunge = { main = 1, sub = 4 } },
-  combos = { { OWN, "stamp", "spin" }, { OWN + 1, "spin", "ghost" }, { OWN + 2, "dash", "stamp" },
-             { OWN + 3, "lunge", "spin" }, { 3, "stamp", "spin" } },
+  combos = { { 0, "stamp", "spin" }, { 1, "spin", "ghost" }, { 2, "dash", "stamp", "spin" },
+             { 3, "lunge", "spin" }, { 4, "stamp", "spin", "ghost" }, { PAST, "stamp", "spin" } },
   rules = {},
 }
 local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
-assert(SEAM.combos[OWN][1] == 0 and SEAM.combos[OWN][2] == 1)
-assert(SEAM.combos[OWN + 2][1] == 3 and SEAM.combos[OWN + 2][2] == 0)
-assert(SEAM.combos[OWN + 1] == nil and SEAM.combos[OWN + 3] == nil and SEAM.combos[3] == nil)
+assert(SEAM.combos[0][1] == 0 and SEAM.combos[0][2] == 1 and SEAM.combos[0][3] == nil)
+assert(SEAM.combos[2][1] == 3 and SEAM.combos[2][2] == 0 and SEAM.combos[2][3] == 1)
+assert(SEAM.combos[1] == nil and SEAM.combos[3] == nil and SEAM.combos[4] == nil)
 assert(count("3 combo%(s%) registered") == 0 and count("2 combo%(s%) registered") == 1)
 assert(count("combo %d+ %('spin', 'ghost'%) not registered") == 1)
 assert(count("combo %d+ %('lunge', 'spin'%) not registered") == 1)
-assert(count("combo 3 %('stamp', 'spin'%) not registered") == 1)
+assert(count("combo [4" .. PAST .. "]+ %('stamp', 'spin'%) not registered") == 2)
 
 -- a redefine (hot reload) clears the registry and registers again
 z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
-assert(SEAM.clears == 2 and SEAM.combos[OWN] ~= nil and SEAM.combos[OWN + 2] ~= nil)
+assert(SEAM.clears == 2 and SEAM.combos[0] ~= nil and SEAM.combos[2] ~= nil)
 
 -- a framework without combos, and a module without any, register none
 mhfu.em_combo = nil

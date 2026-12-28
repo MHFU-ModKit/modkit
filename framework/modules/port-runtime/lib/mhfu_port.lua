@@ -206,7 +206,7 @@ function port.layout(name)
 end
 
 --- A port's moves and rules from mods/lib/<name>_moves.lua, which `mhfu-port inject` generates
---- from the manifest with the clips module: { moves = {...}, combos = { {id, first, then}, ... },
+--- from the manifest with the clips module: { moves = {...}, combos = { {k, first, then}, ... },
 --- rules = {...}, vars = {name = index}, signals = {name = index}, sever_below = pct,
 --- natural_rage = false, fatigue = {...}, charge = {...} }. Empty, logged once, without it.
 function port.behaviour(name)
@@ -223,6 +223,31 @@ end
 --- An own move: an executor entry the move player plays, with no host pair.
 local function is_own(move) return move ~= nil and move.main == nil and move.entry ~= nil end
 port.is_own = is_own
+
+--- The table a moves module packed into `text` (mhfu_port.moves.packed): a Lua literal without
+--- spaces or quotes, `@n` the n-th string of `shared`.
+local function unpacked(text, shared)
+  local position = 1
+  local function value()
+    if text:byte(position) ~= 123 then   -- not "{"
+      local word, after = text:match("^([^,{}]+)()", position)
+      position = after
+      if word == "true" or word == "false" then return word == "true" end
+      return shared[tonumber(word:match("^@(%d+)$"))] or tonumber(word) or word
+    end
+    local out = {}
+    position = position + 1
+    while text:byte(position) ~= 125 do  -- "}"
+      local key, after = text:match("^(%a[%w_]*)=()", position)
+      position = after or position
+      out[key or #out + 1] = value()
+      if text:byte(position) == 44 then position = position + 1 end   -- ","
+    end
+    position = position + 1
+    return out
+  end
+  return value()
+end
 
 --- Declare a ported monster.
 --
@@ -243,11 +268,14 @@ port.is_own = is_own
 --           first free one by name. Its `steer` goes to the move player as it is (mhfu.MoveSteer:
 --           turn, rate, `window = { from, to }` the clip frames a turn keeps to or a fixed turn
 --           spreads across, `travel` the move's own travel by code, `code_turn` its own yaw's
---           curve, `lunge` toward the target); its `aim_out` spreads the angle left to the target
---           over the next move's first AI frames. Default: the manifest's (port.behaviour)
---   combos  { {id, first, then}, ... }: enter id `id` (mhfu.addr.OWN_MOVES..255, the brain
---           splice's `enter 16 id 0`) plays own move `first` on the hub, then `then` in place
---           (mhfu.em_combo); moves by name, registered after the moves; default: the manifest's
+--           curve, `lunge` toward the target, `extras` more turns, `speeds` the clip's); its `blend`
+--           is the AI frames the clip blends in, `lead` what it moves by meanwhile, `near` where
+--           a near target ends it (mhfu.MoveNear), `after_right` the move that follows in place of
+--           `after` with the target to its right, `hand` how that one blends in (mhfu.OwnMove).
+--           Default: the manifest's (port.behaviour)
+--   combos  { {k, first, then, then_right}, ... }: the brain splice's `enter 17 k 0` plays own
+--           move `first` on the hub, then `then` in place, or `then_right`, if given, with the
+--           target to the right (mhfu.em_combo); moves by name, registered after the moves; default: the manifest's
 --   rules   port:rule{} specs installed with the port; default: the manifest's
 --   vars, signals  name -> index of the board's counters and signals (port:var, port:fire); default:
 --           the manifest's
@@ -275,6 +303,7 @@ function port.define(spec)
     clips   = spec.clips or port.layout(spec.name),
     moves   = spec.moves or made.moves or {},
     combos  = spec.combos or made.combos or {},
+    _shared = made.shared or {},   -- the strings the moves' `body` names
     tip     = spec.tip or made.tip,
     fatigue = spec.fatigue or made.fatigue,
     charge  = spec.charge or made.charge,
@@ -650,14 +679,15 @@ function Port:calm()
   return mhfu.em_rage ~= nil and mhfu.em_rage(false) == true
 end
 
---- An own move's em_move table: its `after` as a slot, or as the back pair of a pair move.
+--- An own move's em_move table: its `body` unpacked, its `after` and `after_right` as slots, or `after` as the back pair of a pair move.
 function Port:_seam_move(name)
   local move = self.moves[name]
-  local seam = {}
+  local seam = move.body and unpacked(move.body, self._shared) or {}
   for key, value in pairs(move) do seam[key] = value end
-  seam.after, seam.slot = nil, nil
+  seam.after, seam.slot, seam.body = nil, nil, nil
   local next_move = move.after and self.moves[move.after]
-  if is_own(next_move) then seam.after = self._slot[move.after]
+  if is_own(next_move) then
+    seam.after, seam.after_right = self._slot[move.after], self._slot[move.after_right]
   elseif next_move and next_move.main then seam.back = { next_move.main, next_move.sub, 0 } end
   return seam
 end
@@ -753,7 +783,7 @@ function Port:_arm_native()
       if name ~= nil then
         made = made + 1
         if not mhfu.em_move(index, self:_seam_move(name)) then
-          log("[port:%s] own move '%s' not registered: no room for its turn keys, travel or lunge",
+          log("[port:%s] own move '%s' not registered: no room for its turns, travel or lunge",
               self.name, name)
         end
       end
@@ -761,13 +791,13 @@ function Port:_arm_native()
     if made > 0 then log("[port:%s] %d own move(s) registered", self.name, made) end
     local combos = 0
     for _, combo in ipairs(self.combos) do
-      local first, after = self._slot[combo[2]], self._slot[combo[3]]
-      if first ~= nil and after ~= nil and mhfu.em_combo ~= nil
-         and mhfu.em_combo(combo[1], first, after) then
+      local first, after, right = self._slot[combo[2]], self._slot[combo[3]], self._slot[combo[4]]
+      if first ~= nil and after ~= nil and (right ~= nil or combo[4] == nil)
+         and mhfu.em_combo ~= nil and mhfu.em_combo(combo[1], first, after, right) then
         combos = combos + 1
       else
         log("[port:%s] combo %s ('%s', '%s') not registered: no such own move, a first off the "
-            .. "hub, an id past the table, or a framework without combos",
+            .. "hub, a number past the table, or a framework without combos",
             self.name, tostring(combo[1]), tostring(combo[2]), tostring(combo[3]))
       end
     end

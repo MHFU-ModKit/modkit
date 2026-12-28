@@ -25,6 +25,7 @@ import numpy as np
 from mhfu import addresses
 from mhfu.em.intel import MIN_DWELL_TICKS
 from mhfu.scenario import Result, load_result
+from mhfu_ai_script.check import OWN_MAINS
 from mhfu_live import hits
 from mhfu_live.scenario.run import CENSUS_FILE, SERIES_FILE
 from mhfu_port.rating.model import Metric, MetricVerdict, Scalar
@@ -185,7 +186,7 @@ def _pairs_held(run: Run) -> float | None:
     durations = [
         seconds
         for key, pair in run.census["pairs"].items()
-        if int(key.split(",")[0]) != int(addresses.OWN_MOVE_MAIN)
+        if int(key.split(",")[0]) not in OWN_MAINS
         for seconds in pair["durations_s"]
     ]
     held = sum(seconds >= HELD_SECONDS for seconds in durations)

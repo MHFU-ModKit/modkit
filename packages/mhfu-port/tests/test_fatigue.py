@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
+from dataclasses import replace
 
 import pytest
 from mhfu import addresses, checkout
@@ -260,11 +261,39 @@ def test_table_wiring(monkeypatch):
     port_manifest.moves["plain"] = manifest.Move(main=1, sub=2)
     fat, found = fatigue.table(port_manifest, data)
     assert (fat, found) == ("table", [DeriveSpy.MORE])
-    [(donor, hosts, port_brain, carried, picks)] = spy.calls
+    [(donor, hosts, port_brain, carried, charged, follows)] = spy.calls
     assert donor == ("donor", "p3rd", 23, port_manifest.brain.slot)
     assert hosts == {"hosts": ("mhfu", 75)}
     assert (port_brain, carried) == (port_manifest.brain, {(0, 2)})
-    assert picks == {"pick": {"a", "b"}}
+    assert charged == {"pick": {"a", "b"}} and follows == {}
+
+
+OWNS = "".join(f"[moves.{name}]\nanim = 9\n" for name in ("p3_7_23_a0", "p3_7_23_a1", "p3_7_13_c1"))
+TURNS = (
+    TEXT
+    + OWNS
+    + """[moves.p3_7_23]
+pick = [[0, 127, "p3_7_23_a0"], [128, 255, "p3_7_23_a1"]]
+after = "p3_7_13_c1"
+[moves.p3_7_1]
+anim = 9
+after = "p3_2_10"
+[moves.p3_2_10]
+anim = 9
+"""
+)
+
+
+def test_a_turn_is_charged_on_what_follows_it():
+    """The variants of a turn are many pairs', so the pair's cost is the follower's, which costs
+    what its own donor pair does besides; one that the script plays too has that cost already."""
+    port_manifest = manifest.loads(TURNS)
+    port_manifest.brain.pairs = {"7,23": "own", "7,1": "own", "2,10": "own"}
+    charged, follows = fatigue.charges(port_manifest), fatigue.followers(port_manifest)
+    assert charged == {"p3_7_23": {"p3_7_13_c1"}} and follows == {"p3_7_13_c1": (7, 13)}
+    donor = replace(DONOR, costs={**DONOR.costs, (7, 23): 7})
+    fat, _ = fatigue.derive(donor, {}, port_manifest.brain, (), charged, follows)
+    assert fat.own == {"p3_7_13_c1": 27, "p3_7_1": 5, "p3_2_10": 15}
 
 
 def test_no_reactions_warns(monkeypatch):
