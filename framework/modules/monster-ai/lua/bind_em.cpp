@@ -503,6 +503,7 @@ int lb_em_charge(lua_State *L)
     luaL_checktype(L, 1, LUA_TTABLE);
     mhfu_charge_cfg_t config = {};
     config.transform = (uint8_t)table_ranged(L, 1, "transform", MHFU_CHARGE_NO_SLOT, 0, 255);
+    config.grid = (uint8_t)table_ranged(L, 1, "grid", 0, 0, 255);
     config.chip_gauge = (int16_t)table_ranged(L, 1, "chip_gauge", 0, -32768, 32767);
     config.chip_durability = (int16_t)table_ranged(L, 1, "chip_durability", 0, -32768, 32767);
     config.cooldown_up = (uint16_t)table_ranged(L, 1, "cooldown_up", 420, 0, 65535);

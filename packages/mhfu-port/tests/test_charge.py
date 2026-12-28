@@ -250,6 +250,20 @@ def test_table_wiring(monkeypatch):
     assert played == {"slam": False, "own": True}
 
 
+@pytest.mark.parametrize(
+    ("second", "zones", "grid"), [(True, 2, 1), (True, 0, 0), (True, 1, 0), (False, 2, 0)]
+)
+def test_the_charge_picks_the_donors_second_grid(monkeypatch, second, zones, grid):
+    donor = p3charge.Donor(**{**vars(DONOR), "second_grid": second})
+    made, _ = charge.derive(donor, HOSTS, brain(**ALL))
+    port_manifest, data = flagged(monkeypatch, read=lambda *_: donor, derive=lambda *_: (made, []))
+    monkeypatch.setattr(fatigue, "host_reactions", lambda *_: HOSTS)
+    port_manifest.hitzones = [manifest.HitzoneState(str(state), []) for state in range(zones)]
+    charging, _ = charge.table(port_manifest, data)
+    assert charging is not None and charging.grid == grid
+    assert ("grid" in charging.module()) == bool(grid)
+
+
 def test_no_reactions_warns(monkeypatch):
     port_manifest, data = flagged(monkeypatch, read=lambda *_: DONOR, derive=lambda *_: (None, []))
     monkeypatch.setattr(fatigue, "host_reactions", lambda *_: {})
@@ -319,6 +333,7 @@ def test_zinogres_table(data):
     ]
     assert charge_table.ups == ZINOGRE_UPS
     assert_zinogre_charge_timing(charge_table)
+    assert charge_table.grid == 0  # the port has no grids of the donor's yet
     assert "p3_1_16 takes 1,15 (25, 35, 40, 55), 1,16 (40, 55, 65, 100)" in found[2].message
     assert {pair for pair in charge_table.named} >= {(1, 3), (1, 20), (1, 4)}
 

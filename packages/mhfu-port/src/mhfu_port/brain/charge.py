@@ -18,7 +18,7 @@ classifier).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from mhfu import addresses
@@ -60,6 +60,8 @@ class Charge:
     """Host pairs that discharge a charged monster."""
     named: frozenset[Pair] = field(default_factory=frozenset, compare=False)
     """The donor pairs it reads, whether or not the script enters them."""
+    grid: int = 0
+    """The damage grid it is hit by while charged, the first while not; 0 leaves it to the host."""
 
     def module(self) -> dict[str, Any]:
         """The moves module's `charge` table: `mhfu.em_charge`'s, `ups` and `transform` by name."""
@@ -71,6 +73,7 @@ class Charge:
             "cooldown_up": self.cooldown_up,
             "cooldown_out": self.cooldown_out,
             "discharge": [list(pair) for pair in self.discharge],
+            **({"grid": self.grid} if self.grid else {}),
         }
 
 
@@ -180,6 +183,8 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Charge | None, list[Find
     charging, more = derive(
         donor, hosts, brain_spec, {name: move.played for name, move in port_manifest.moves.items()}
     )
+    if charging and len(port_manifest.hitzones) > 1 and donor.second_grid:
+        charging = replace(charging, grid=1)
     return charging, [*found, *more]
 
 

@@ -446,6 +446,7 @@ function mhfu.em_charge_status() end
 ---@class mhfu.Charge
 ---@field ups? table<integer, integer[]> up to `mhfu.addr.CHARGE_CFG.UPS_COUNT` charge-up own moves by slot, each { g95, g75, g40, glow }: the gauge it gains at or above 95, 75, 40 percent of the monster's HP, and below (a `mhfu_port` module may key it by the move's name)
 ---@field transform? integer own-move slot played when the gauge is full (a name in a `mhfu_port` module); default none
+---@field grid? integer the damage grid (`HITZONE_STATE`) it is hit by while charged, the first while not; default 0, the species' own choice
 ---@field chip_gauge? integer gauge a hit takes while not charged, 0..100, default 0
 ---@field chip_durability? integer durability a hit takes while charged, 0..100, default 0
 ---@field cooldown_up? integer AI frames of cooldown after a charge-up starts, default 420

@@ -27,6 +27,9 @@
  * takes the transform slot, from the helper or from anywhere else: charged 1, durability 100,
  * gauge 100. A charged monster takes no gain from a charge-up.
  *
+ * With `grid` set the monster is hit by that damage grid while charged and by the first while not:
+ * the species' own step picks one each frame, em75's by rage, so this is written after it.
+ *
  * The pure arithmetic is src/charge_logic.h; the seam is em_vhook.cpp's brain. The calls
  * only write the charge block, so they are safe from any thread. */
 #ifndef MHFU_CHARGE_H
@@ -63,7 +66,7 @@ typedef struct {
     uint8_t  transform;          /* own-move slot, MHFU_CHARGE_NO_SLOT for none */
     uint8_t  up_count;           /* ups[] in use, at most MHFU_CHARGE_MAX_UPS */
     uint8_t  pair_count;         /* pairs[] in use, at most MHFU_CHARGE_MAX_PAIRS */
-    uint8_t  _pad;
+    uint8_t  grid;               /* ENTITY.HITZONE_STATE while charged, 0 while not; 0 leaves it alone */
     int16_t  chip_gauge;         /* 0..100 */
     int16_t  chip_durability;    /* 0..100 */
     uint16_t cooldown_up;        /* AI frames */
