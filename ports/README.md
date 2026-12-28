@@ -254,6 +254,19 @@ measures = ["missing_hit"]       # see bench.toml
 reason = "why this cannot be as in the original"
 ```
 
+## From Monster Hunter Frontier
+
+`ports/frontier/` holds what is known of a Frontier monster: `[source] game = "frontier"` with its
+`emNNN` number as `model`, and a `[brain]` whose `donor` is that number. `mhfu-port splice` reads the
+script from the PC client (`--frontier-data`, or `MHFZ_DATA`: the directory of `mhfo-hd.dll`) and
+puts it into the host's; every pair it enters needs a host pair, none can be `"own"`. The model comes
+from `mhfu-port frontier`; `build` and `inject` refuse such a file, so it sits apart from the ports
+the scenario suite builds.
+
+```bash
+uv run mhfu-port splice ports/frontier/espinas.toml -o em01.toml    # then mhfu brain deploy --doc
+```
+
 ## Example
 
 `framework/lua/examples/ported_brute.lua` loads the Brute Tigrex in place of a Giadrome;

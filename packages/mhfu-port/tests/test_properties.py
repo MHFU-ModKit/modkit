@@ -88,7 +88,7 @@ def test_p3_brain_routines_round_trip(brain: p3.Brain) -> None:
 
 # shipped manifests and, with the game, real routines: the same mutations of what exists
 
-PORTS = sorted(checkout.ports().glob("*.toml"))
+PORTS = sorted(checkout.ports().rglob("*.toml"))
 SAMPLE_IDS = (23, 40, 62)
 
 

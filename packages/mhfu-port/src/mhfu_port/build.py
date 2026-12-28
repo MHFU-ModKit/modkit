@@ -151,7 +151,7 @@ def em_of(port_manifest: Manifest) -> int | None:
 
 def donor(port_manifest: Manifest, data: Data) -> Donor:
     """The donor's model PAC, geometry and moveset."""
-    raw = data.p3rd.read(port_manifest.source.model)
+    raw = data.p3rd.read(port_manifest.source.file)
     entries = Pac.from_bytes(raw).entries
     skeleton = next(
         (Skeleton.from_bytes(entry) for entry in entries if Skeleton.sniff(entry)), None

@@ -37,6 +37,8 @@ tired), become the host's `if_gauge_a_low`, which the framework's fatigue helper
 
 from __future__ import annotations
 
+import re
+from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -64,12 +66,15 @@ __all__ = [
     "MODES",
     "OPS",
     "QUERIES",
+    "Graft",
     "Spliced",
     "TOTAL",
     "TRANSFERS",
     "Translator",
     "WHEN",
+    "graft",
     "layout",
+    "pair_in",
     "shares",
     "splice",
 ]
@@ -215,19 +220,25 @@ def _branches(block: p3.Block) -> tuple[list[p3.Node], list[p3.Node]]:
     return block.head, next((arm.body for arm in block.arms if arm.sub == p3ops.ELSE), [])
 
 
-class Translator:
-    """MHP3rd nodes as MHFU nodes: `paste` the entry, and `routines` holds the new routines."""
+def pair_in(insn: p3.Insn | ir.Insn) -> Pair:
+    """The pair an `enter` of a game's own script names."""
+    main, sub = insn.args["main"], insn.args["sub"]
+    assert isinstance(main, int) and isinstance(sub, int)
+    return main, sub
+
+
+class Graft(ABC):
+    """A donor's code as MHFU nodes: `paste` the entry, and `routines` holds the new routines.
+    What a donor's game does not change: the enters, the randoms, the findings."""
 
     def __init__(
         self,
-        donor: p3.Brain,
         spec: manifest.Brain,
-        survey: Mapping[int, script_vars.Var] | None = None,
         slots: Mapping[str, int] | None = None,
         picks: Mapping[str, Move] | None = None,
         combos: Mapping[tuple[str, str], int] | None = None,
     ) -> None:
-        self.donor, self.spec, self.survey = donor, spec, survey
+        self.spec = spec
         self.slots: Mapping[str, int] = slots or {}
         """The registry slot of each own move, by name."""
         self.picks: Mapping[str, Move] = picks or {}
@@ -246,6 +257,180 @@ class Translator:
         """The donor pairs the routines the entry reaches enter, whether or not they are kept."""
         self.asked: set[str] = set()
         """The `[brain.when]` tests the translation looked up."""
+
+    @abstractmethod
+    def paste(self, name: str, item: str) -> list[ir.Node]:
+        """The routine `name` as nodes for the host routine `item`."""
+
+    @abstractmethod
+    def origin(self, name: str) -> str | None:
+        """Where the donor's routine `name` is, for a note; None when it has none."""
+
+    def add(self, where: Where | str, level: Level, code: str, text: str) -> None:
+        item = where if isinstance(where, str) else where.item
+        self.findings.append(finding_at(level, code, text, None, item))
+
+    def if_(
+        self,
+        where: Where | str,
+        what: str,
+        name: str,
+        args: Sequence[int],
+        then: list[ir.Node],
+        other: list[ir.Node],
+    ) -> list[ir.Node]:
+        """An if, unless both its arms are empty."""
+        if not then and not other:
+            self.add(where, "info", "P3_DROPPED", f"{what}: every arm is empty")
+            return []
+        return [edit.if_(name, *args, then=then, else_=other or None)]
+
+    def _enter(self, insn: p3.Insn | ir.Insn, where: Where | str) -> list[ir.Node]:
+        """One `enter` per target of the pair, in order; a picker is the arcs of its variants, and
+        takes the own move after it, in the list or its own, along as the combo of each."""
+        pair = pair_in(insn)
+        targets = self.spec.targets(pair)
+        if not targets:
+            self.add(
+                where, "error", "P3_PAIR_UNMAPPED", f"enter {pair[0]},{pair[1]} has no host pair"
+            )
+        out: list[ir.Node] = []
+        consumed = 0
+        while consumed < len(targets):
+            target = targets[consumed]
+            if isinstance(target, str) and target in self.picks:
+                then = targets[consumed + 1] if consumed + 1 < len(targets) else None
+                nodes, took = self._pick(pair, target, then, where)
+                out += nodes
+                consumed += 1 + took
+            else:
+                out += self._play(pair, target, where)
+                consumed += 1
+        return out
+
+    def _play(self, pair: Pair, target: Pair | str, where: Where | str) -> list[ir.Node]:
+        """The `enter` of a host pair or an own move."""
+        if isinstance(target, str):
+            slot = self.slots.get(target)
+            if slot is None:
+                text = f"enter {pair[0]},{pair[1]} plays own move {target}, which has no slot"
+                self.add(where, "error", "P3_OWN_MISSING", text)
+                return []
+            self.uses[pair, target] += 1
+            return [edit.insn("enter", addresses.OWN_MOVE_MAIN, slot, 0)]
+        self.uses[pair, target] += 1
+        return [edit.insn("enter", *target, 0)]
+
+    def _pick(
+        self, pair: Pair, picker: str, then: Pair | str | None, where: Where | str
+    ) -> tuple[list[ir.Node], int]:
+        """A picker as nested arcs, each entering its variant, and how many targets after it that
+        took in: one where every variant has a combo with `then`, else none. Where nothing comes
+        after it, its own `after` is `then`."""
+        arcs = sorted(self.picks[picker].pick or ())
+        listed = then is not None
+        then = then if listed else self.picks[picker].after
+        ids = (
+            {target: self.combos.get((target, then)) for _, _, target in arcs}
+            if isinstance(then, str)
+            else {}
+        )
+        together = bool(ids) and all(combo_id is not None for combo_id in ids.values())
+
+        def enter(variant: str) -> list[ir.Node]:
+            if not together:
+                return self._play(pair, variant, where)
+            assert isinstance(then, str) and (ident := ids[variant]) is not None
+            self.uses[pair, variant] += 1
+            last = self.picks.get(then)
+            for follower in (then,) if last is None else last.sides or ():
+                self.uses[pair, follower] += 1
+            return [edit.insn("enter", addresses.OWN_COMBO_MAIN, ident, 0)]
+
+        nodes = enter(arcs[-1][2])
+        for low, high, variant in reversed(arcs[:-1]):
+            nodes = self.if_(where, "enter", "if_target_in_arc", (low, high), enter(variant), nodes)
+        return nodes, int(together and listed)
+
+    def _raised(
+        self, where: Where | str, values: Sequence[int], raised: Sequence[int], what: str
+    ) -> None:
+        for index in raised:
+            text = f"{what} weight {values[index]} is raised to 1 of {TOTAL}"
+            self.add(where, "info", "P3_WEIGHT", text)
+
+    def _weighted(
+        self,
+        values: Sequence[int],
+        whole: int,
+        body: Callable[[int], list[ir.Node]],
+        where: Where | str,
+    ) -> list[ir.Node]:
+        """A random whose weights `values` add up to `whole` or less; `body` translates an arm."""
+        weights, raised = shares(values, whole)
+        if len(values) + (sum(weights) < TOTAL) > ARMS:
+            return self._split(values, weights, raised, body, where)
+        self._raised(where, values, raised, "random")
+        bodies = [body(index) for index in range(len(values))]
+        if not any(bodies):
+            self.add(where, "info", "P3_DROPPED", "random: every arm is empty")
+            return []
+        return [edit.random(list(zip(weights, bodies, strict=True)))]
+
+    def _split(
+        self,
+        values: Sequence[int],
+        weights: Sequence[int],
+        raised: Sequence[int],
+        body: Callable[[int], list[ir.Node]],
+        where: Where | str,
+    ) -> list[ir.Node]:
+        """A random with more live arms than MHFU's takes: an outer random over groups of at most
+        `GROUP`, each group an inner random, every one reading the same draw. `weights` are the
+        arms' shares of it (`shares` over all of them); `layout` lays the inner weights out over
+        the outer's, so no arm falls outside its group's band. A group of one arm is its body."""
+        count = -(-len(values) // GROUP)
+        size = -(-len(values) // count)
+        cuts = range(0, len(values), size)
+        if len(cuts) + (sum(weights) < TOTAL) > ARMS:
+            text = (
+                f"random has {len(values)} live arms, a split over {len(cuts)} groups is too wide"
+            )
+            self.add(where, "error", "P3_WIDE", text)
+            return []
+        self._raised(where, values, raised, "random")
+        placed = layout([weights[start : start + size] for start in cuts])
+        branches: list[tuple[int, list[ir.Node]]] = []
+        for start, (weight, inner) in zip(cuts, placed, strict=True):
+            bodies = [body(index) for index in range(len(values))[start : start + size]]
+            pick: list[ir.Node] = []
+            if len(bodies) == 1:
+                pick = bodies[0]
+            elif any(bodies):
+                pick.append(edit.random(list(zip(inner, bodies, strict=True))))
+            branches.append((weight, pick))
+        if not any(pick for _, pick in branches):
+            self.add(where, "info", "P3_DROPPED", "random: every arm is empty")
+            return []
+        text = f"random with {len(values)} live arms is split into {len(cuts)} inner randoms"
+        self.add(where, "info", "P3_SPLIT", text)
+        return [edit.random(branches)]
+
+
+class Translator(Graft):
+    """MHP3rd nodes as MHFU nodes: `paste` the entry, and `routines` holds the new routines."""
+
+    def __init__(
+        self,
+        donor: p3.Brain,
+        spec: manifest.Brain,
+        survey: Mapping[int, script_vars.Var] | None = None,
+        slots: Mapping[str, int] | None = None,
+        picks: Mapping[str, Move] | None = None,
+        combos: Mapping[tuple[str, str], int] | None = None,
+    ) -> None:
+        super().__init__(spec, slots, picks, combos)
+        self.donor, self.survey = donor, survey
         self.var: int | None = None
         """The history variable, once the region is known to read the call before."""
         self._stack: list[str] = []
@@ -253,11 +438,11 @@ class Translator:
         """The history reads whose routine has noted its call, by `id` (held, so no other node
         takes it): a routine that inlines one sees a call there, no read of its own."""
 
-    def add(self, where: Where | str, level: Level, code: str, text: str) -> None:
-        item = where if isinstance(where, str) else where.item
-        self.findings.append(finding_at(level, code, text, None, item))
-
     # ---- entry
+
+    def origin(self, name: str) -> str | None:
+        routine = self.donor.routines.get(name)
+        return f"MHP3rd {self.donor.id} {name} 0x{routine.address:08X}" if routine else None
 
     def paste(self, name: str, item: str) -> list[ir.Node]:
         """The routine `name` as nodes for the host routine `item`."""
@@ -451,21 +636,6 @@ class Translator:
         out: list[ir.Node] = handler(self, node, where)
         return out
 
-    def if_(
-        self,
-        where: Where,
-        what: str,
-        name: str,
-        args: Sequence[int],
-        then: list[ir.Node],
-        other: list[ir.Node],
-    ) -> list[ir.Node]:
-        """An if, unless both its arms are empty."""
-        if not then and not other:
-            self.add(where, "info", "P3_DROPPED", f"{what}: every arm is empty")
-            return []
-        return [edit.if_(name, *args, then=then, else_=other or None)]
-
     def fold(self, node: p3.Block, where: Where, answer: bool, why: str) -> list[ir.Node]:
         """An if whose test is decided: the arm it takes, in its place."""
         then, other = _branches(node)
@@ -502,73 +672,6 @@ class Translator:
 
     # ---- ops
 
-    def _enter(self, insn: p3.Insn, where: Where) -> list[ir.Node]:
-        """One `enter` per target of the pair, in order; a picker is the arcs of its variants, and
-        takes the own move after it, in the list or its own, along as the combo of each."""
-        pair = (insn.args["main"], insn.args["sub"])
-        targets = self.spec.targets(pair)
-        if not targets:
-            self.add(
-                where, "error", "P3_PAIR_UNMAPPED", f"enter {pair[0]},{pair[1]} has no host pair"
-            )
-        out: list[ir.Node] = []
-        consumed = 0
-        while consumed < len(targets):
-            target = targets[consumed]
-            if isinstance(target, str) and target in self.picks:
-                then = targets[consumed + 1] if consumed + 1 < len(targets) else None
-                nodes, took = self._pick(pair, target, then, where)
-                out += nodes
-                consumed += 1 + took
-            else:
-                out += self._play(pair, target, where)
-                consumed += 1
-        return out
-
-    def _play(self, pair: Pair, target: Pair | str, where: Where) -> list[ir.Node]:
-        """The `enter` of a host pair or an own move."""
-        if isinstance(target, str):
-            slot = self.slots.get(target)
-            if slot is None:
-                text = f"enter {pair[0]},{pair[1]} plays own move {target}, which has no slot"
-                self.add(where, "error", "P3_OWN_MISSING", text)
-                return []
-            self.uses[pair, target] += 1
-            return [edit.insn("enter", addresses.OWN_MOVE_MAIN, slot, 0)]
-        self.uses[pair, target] += 1
-        return [edit.insn("enter", *target, 0)]
-
-    def _pick(
-        self, pair: Pair, picker: str, then: Pair | str | None, where: Where
-    ) -> tuple[list[ir.Node], int]:
-        """A picker as nested arcs, each entering its variant, and how many targets after it that
-        took in: one where every variant has a combo with `then`, else none. Where nothing comes
-        after it, its own `after` is `then`."""
-        arcs = sorted(self.picks[picker].pick or ())
-        listed = then is not None
-        then = then if listed else self.picks[picker].after
-        ids = (
-            {target: self.combos.get((target, then)) for _, _, target in arcs}
-            if isinstance(then, str)
-            else {}
-        )
-        together = bool(ids) and all(combo_id is not None for combo_id in ids.values())
-
-        def enter(variant: str) -> list[ir.Node]:
-            if not together:
-                return self._play(pair, variant, where)
-            assert isinstance(then, str) and (ident := ids[variant]) is not None
-            self.uses[pair, variant] += 1
-            last = self.picks.get(then)
-            for follower in (then,) if last is None else last.sides or ():
-                self.uses[pair, follower] += 1
-            return [edit.insn("enter", addresses.OWN_COMBO_MAIN, ident, 0)]
-
-        nodes = enter(arcs[-1][2])
-        for low, high, variant in reversed(arcs[:-1]):
-            nodes = self.if_(where, "enter", "if_target_in_arc", (low, high), enter(variant), nodes)
-        return nodes, int(together and listed)
-
     def _end(self, node: p3.Insn, where: Where) -> list[ir.Node]:
         if not where.tail:
             self.add(where, "error", "P3_UNSUPPORTED", "end before the end of the routine")
@@ -601,57 +704,10 @@ class Translator:
             return []
         return self.pasted(name, where.item)
 
-    def _raised(
-        self, where: Where, values: Sequence[int], raised: Sequence[int], what: str
-    ) -> None:
-        for index in raised:
-            text = f"{what} weight {values[index]} is raised to 1 of {TOTAL}"
-            self.add(where, "info", "P3_WEIGHT", text)
-
     def _random(self, node: p3.Block, where: Where) -> list[ir.Node]:
         live = [arm for arm in node.arms if arm.value]
         values = [arm.value or 0 for arm in live]
-        weights, raised = shares(values)
-        if len(live) + (sum(weights) < TOTAL) > ARMS:
-            return self._split(live, weights, raised, where)
-        self._raised(where, values, raised, "random")
-        bodies = [self.sub(arm.body, where) for arm in live]
-        if not any(bodies):
-            self.add(where, "info", "P3_DROPPED", "random: every arm is empty")
-            return []
-        return [edit.random(list(zip(weights, bodies, strict=True)))]
-
-    def _split(
-        self, live: Sequence[p3.Arm], weights: Sequence[int], raised: Sequence[int], where: Where
-    ) -> list[ir.Node]:
-        """A random with more live arms than MHFU's takes: an outer random over groups of at most
-        `GROUP`, each group an inner random, every one reading the same draw. `weights` are the
-        arms' shares of it (`shares` over all of them); `layout` lays the inner weights out over
-        the outer's, so no arm falls outside its group's band. A group of one arm is its body."""
-        count = -(-len(live) // GROUP)
-        size = -(-len(live) // count)
-        cuts = range(0, len(live), size)
-        if len(cuts) + (sum(weights) < TOTAL) > ARMS:
-            text = f"random has {len(live)} live arms, a split over {len(cuts)} groups is too wide"
-            self.add(where, "error", "P3_WIDE", text)
-            return []
-        self._raised(where, [arm.value or 0 for arm in live], raised, "random")
-        placed = layout([weights[start : start + size] for start in cuts])
-        branches: list[tuple[int, list[ir.Node]]] = []
-        for start, (weight, inner) in zip(cuts, placed, strict=True):
-            bodies = [self.sub(arm.body, where) for arm in live[start : start + size]]
-            pick: list[ir.Node] = []
-            if len(bodies) == 1:
-                pick = bodies[0]
-            elif any(bodies):
-                pick.append(edit.random(list(zip(inner, bodies, strict=True))))
-            branches.append((weight, pick))
-        if not any(pick for _, pick in branches):
-            self.add(where, "info", "P3_DROPPED", "random: every arm is empty")
-            return []
-        text = f"random with {len(live)} live arms is split into {len(cuts)} inner randoms"
-        self.add(where, "info", "P3_SPLIT", text)
-        return [edit.random(branches)]
+        return self._weighted(values, 100, lambda index: self.sub(live[index].body, where), where)
 
     def _clone(self, nodes: list[ir.Node]) -> list[ir.Node]:
         """Copies of translated `nodes`, the history reads among them still noted."""
@@ -955,10 +1011,6 @@ class Spliced:
     """The slot of each own move the enters name."""
 
 
-def _origin(donor: p3.Brain, name: str) -> str:
-    return f"MHP3rd {donor.id} {name} 0x{donor.routines[name].address:08X}"
-
-
 def _home(nodes: list[ir.Node], target: ir.Located) -> list[ir.Node] | None:
     """The list of nodes, `nodes` or one under it, that holds `target` itself."""
     if any(node is target for node in nodes):
@@ -1010,32 +1062,55 @@ def splice(
     `slots` (`moves.slots`) numbers the own moves that `spec.pairs` plays, `picks` and `combos`
     (`moves.picks`, `moves.combo_ids`) the pickers and the combos of them; `overlay` (the host's
     species overlay) lets `spec.fatigue` see whether its code drains gauge A."""
+    return graft(host, Translator(donor, spec, survey, slots, picks, combos), overlay, named)
+
+
+def _targets(host: ir.Program, name: str) -> list[ir.Routine]:
+    """The host routine `name` and, when it is the first header's, the ones the other headers (map
+    types) have in the same list slot."""
+    twin = re.compile(rf"(h\d+_)?{re.escape(name)}")
+    found = [routine for routine in host.routines() if twin.fullmatch(routine.name)]
+    return found if any(routine.name == name for routine in found) else []
+
+
+def graft(
+    host: ir.Program,
+    translator: Graft,
+    overlay: Overlay | None = None,
+    named: Collection[Pair] = (),
+) -> Spliced:
+    """`splice` for any donor: `translator`'s entry in place of `spec.splice`, on every map."""
+    spec = translator.spec
     edits = EditSet.from_lift(host)
-    target = next((routine for routine in host.routines() if routine.name == spec.splice), None)
-    last = target.body[-1] if target and target.body else None
-    if target is None:
+    targets = _targets(host, spec.splice)
+    if not targets:
         return _failed(edits, spec, f"the host has no routine {spec.splice}")
-    if spec.entry not in donor.routines:
+    origin = translator.origin(spec.entry)
+    if origin is None:
         return _failed(edits, spec, f"the donor has no routine {spec.entry}")
-    if not (isinstance(last, ir.Insn) and last.opcode.name == "end"):
-        return _failed(edits, spec, f"{spec.splice} has no end to keep")
-    keep = 0
-    while keep < len(target.body) - 1 and isinstance(target.body[keep], ir.Insn):
-        keep += 1
-    for node in target.body[keep:-1]:
-        edits.node(node.id).delete = True
-    translator = Translator(donor, spec, survey, slots, picks, combos)
+    for target in targets:
+        last = target.body[-1] if target.body else None
+        if not (isinstance(last, ir.Insn) and last.opcode.name == "end"):
+            return _failed(edits, spec, f"{target.name} has no end to keep")
     nodes = translator.paste(spec.entry, spec.splice)
     for label, body in translator.routines.items():
         edits.routines[label] = body
-        edits.notes[label] = _origin(donor, translator.sources[label])
-    if nodes:
-        key = edits.new_key()
-        where = (
-            Anchor("after", target.body[keep - 1].id) if keep else Anchor("into", spec.splice, 0)
-        )
-        edits.inserts[key] = Insert(where, nodes)
-        edits.notes[key] = _origin(donor, spec.entry)
+        edits.notes[label] = translator.origin(translator.sources[label]) or ""
+    for position, target in enumerate(targets):
+        keep = 0
+        while keep < len(target.body) - 1 and isinstance(target.body[keep], ir.Insn):
+            keep += 1
+        for node in target.body[keep:-1]:
+            edits.node(node.id).delete = True
+        if nodes:
+            key = edits.new_key()
+            where = (
+                Anchor("after", target.body[keep - 1].id)
+                if keep
+                else Anchor("into", target.name, 0)
+            )
+            edits.inserts[key] = Insert(where, edit.clone(nodes) if position else nodes)
+            edits.notes[key] = origin
     _steps(host, edits)
     own = {
         own_name: translator.slots[own_name]
@@ -1054,9 +1129,7 @@ def _failed(edits: EditSet, spec: manifest.Brain, text: str) -> Spliced:
     return Spliced(edits, [finding_at("error", "P3_ROUTINE", text, None, spec.splice)], {})
 
 
-def _unused(
-    spec: manifest.Brain, translator: Translator, named: Collection[Pair] = ()
-) -> list[Finding]:
+def _unused(spec: manifest.Brain, translator: Graft, named: Collection[Pair] = ()) -> list[Finding]:
     """Manifest entries that match nothing in the donor's code, that the charge table does not name
     and whose move no other entry plays and no turn goes on with."""
     led_to = filter(None, (manifest.own_pair(then) for _, then in translator.combos))

@@ -50,6 +50,18 @@ clips. The upper half of a channel's tag names the form of its keys:
 
 `mhp_formats.frontier.anim.narrow` turns a clip of the first two into MHFU's keys.
 
+## AI script
+
+A monster's brain is bytecode in the client's `mhfo-hd.dll`, in its data sections, with MHFU's
+header, lists and opcodes ([ai_script.md](ai_script.md)) but for two (`mhfu_ai_script.FRONTIER`):
+
+- a random has up to 32 branches, not 13; the weights still add up to 32;
+- a `switch_class` (0x57) case is a `u16`.
+
+The headers are found through a table, a pointer per map type to a pointer per `emNNN` number. Its
+address is known for one build of the client, told by its link time (`mhfu_port.brain.frontier`).
+The moves the script enters are x86 code, which nothing here reads.
+
 ## Porting
 
 `mhfu-port frontier` puts the model, textures and clips into a host's PAC (`mhfu_port.frontier`).
@@ -57,3 +69,8 @@ It refuses a model that breaks an engine rule, whose tail tip fits no tail joint
 untextured material: 28 of the 303. A mesh drawn as a glow is named by hand (`--glow`); section
 0xF0000 marks many of them, but whole bodies too. A slot it leaves empty takes the host's clip when
 both rigs have the same joint tree and body parts: a host's move that plays an empty slot never ends.
+
+`mhfu-port splice` puts the combat part of a monster's script into the host's, from a manifest with
+`[source] game = "frontier"` ([ports/README.md](../../ports/README.md)). `[brain.pairs]` names a host
+move for each of its own, so the choice is the monster's and the attack is the host's. How near
+"near" is stays the host's too: the limits of `switch_range` are species data, not script.

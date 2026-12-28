@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu import addresses
+from mhfu.files import Extracted
 from mhfu.findings import Finding
 from mhfu_ai_script import brainfile, source
 from mhfu_ai_script import vars as script_vars
@@ -20,12 +21,23 @@ from mhfu_ai_script.budget import LIMIT
 from mhfu_ai_script.build import Built, lift_row
 
 from .. import data, manifest, moves
-from ..brain import charge, fatigue, own, p3, splice
+from ..brain import charge, fatigue, frontier, own, p3, splice
 
 if TYPE_CHECKING:
     from . import Subparsers
 
-__all__ = ["SpliceReport", "brain_file", "register", "routines", "splice_report", "summary"]
+__all__ = [
+    "SpliceReport",
+    "brain_file",
+    "frontier_report",
+    "register",
+    "routines",
+    "splice_report",
+    "summary",
+]
+
+
+DONORS: Mapping[manifest.Game, str] = {"mhp3rd": "MHP3rd", "frontier": "Frontier"}
 
 
 def register(sub: Subparsers) -> None:
@@ -45,6 +57,11 @@ def register(sub: Subparsers) -> None:
         "workspace, never in a repo",
     )
     data.add_arguments(parser)
+    parser.add_argument(
+        "--frontier-data",
+        type=Path,
+        help=f"the Frontier client's directory, or its {frontier.CLIENT} (default: $MHFZ_DATA)",
+    )
     parser.set_defaults(run=run)
 
 
@@ -52,14 +69,20 @@ def run(args: argparse.Namespace) -> int:
     port_manifest = manifest.load(args.manifest)
     if port_manifest.brain is None:
         raise ValueError(f"{args.manifest} has no [brain] table")
-    games = data.from_arguments(args)
-    port_manifest, derived = own.expand(port_manifest, games)
-    report = splice_report(port_manifest, games, derived)
+    if port_manifest.source.game == manifest.FRONTIER:
+        report = frontier_report(
+            port_manifest, Extracted.find(args.data), frontier.find(args.frontier_data)
+        )
+    else:
+        games = data.from_arguments(args)
+        port_manifest, derived = own.expand(port_manifest, games)
+        report = splice_report(port_manifest, games, derived)
     spliced, built, findings = report.spliced, report.built, report.findings
     brain_spec = report.brain
     row = port_manifest.port.host_species
     print(
-        f"splice {port_manifest.port.name}: MHP3rd {brain_spec.donor} {brain_spec.entry} into "
+        f"splice {port_manifest.port.name}: {DONORS[port_manifest.source.game]} "
+        f"{brain_spec.donor} {brain_spec.entry} into "
         f"em{row} {brain_spec.splice}"
     )
     print(summary(spliced, built, findings, report.stamina, report.charging))
@@ -134,6 +157,29 @@ def splice_report(
     built = Built.from_lift(host, spliced.edits)
     findings = [*derived, *helper, *powered, *spliced.findings, *built.findings]
     return SpliceReport(brain_spec, spliced, built, findings, stamina, charging)
+
+
+def frontier_report(
+    port_manifest: manifest.Manifest, mhfu: Extracted, client: Path
+) -> SpliceReport:
+    """`splice_report` for a Frontier donor, its script read from the library `client`."""
+    brain_spec = port_manifest.brain
+    if brain_spec is None:
+        raise ValueError(f"{port_manifest.port.name} has no [brain] table")
+    row = port_manifest.port.host_species
+    host = lift_row(mhfu, row, row)
+    translator = frontier.Translator(
+        frontier.lift(client, brain_spec.donor, brain_spec.entry),
+        brain_spec,
+        moves.slots(port_manifest),
+        moves.picks(port_manifest),
+        moves.combo_ids(port_manifest),
+    )
+    spliced = splice.graft(host, translator)
+    built = Built.from_lift(host, spliced.edits)
+    return SpliceReport(
+        brain_spec, spliced, built, [*spliced.findings, *built.findings], None, None
+    )
 
 
 def summary(

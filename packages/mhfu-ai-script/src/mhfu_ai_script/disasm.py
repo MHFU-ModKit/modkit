@@ -103,21 +103,21 @@ class BadScript(ValueError):
         self.problem = Problem(kind, pc, text)
 
 
-def op_at(read: Reader, pc: int) -> Opcode:
+def op_at(read: Reader, pc: int, table: Mapping[int, Opcode] = OPCODES) -> Opcode:
     code = read(pc)
     try:
-        return OPCODES[code]
+        return table[code]
     except KeyError:
         raise BadScript(
             "opcode", pc, f"0x{code:02X} at 0x{pc:08X} has no case in the dispatch"
         ) from None
 
 
-def length(read: Reader, pc: int) -> int:
+def length(read: Reader, pc: int, table: Mapping[int, Opcode] = OPCODES) -> int:
     """Bytes of the instruction at `pc`, as the game's skipper counts them, except that a header
     counts apart from the marker after it, which the skipper steps with it. A sub-code the
     opcode has none for counts as one byte; `Op.valid` tells it apart."""
-    opcode = op_at(read, pc)
+    opcode = op_at(read, pc, table)
     return opcode.lengths.get(read(pc + 1), opcode.size) if opcode.lengths else opcode.size
 
 
@@ -133,12 +133,18 @@ class Scan:
     """Why it ended early: `sentinel`, `stall` or `guard`; None when it reached the block's end."""
 
 
-def sweep(read: Reader, pc: int, step: Callable[[Reader, int], int], guard: int) -> Scan:
+def sweep(
+    read: Reader,
+    pc: int,
+    step: Callable[[Reader, int], int],
+    guard: int,
+    table: Mapping[int, Opcode] = OPCODES,
+) -> Scan:
     """The markers of the block the instruction at `pc` opens or sits in, found by stepping
     with `step`: a block of the same marker inside is skipped whole, one of another opcode is
     stepped over. It stops at SENTINEL, where `step` gives 0, and after `guard` steps between
     two markers."""
-    opcode = op_at(read, pc)
+    opcode = op_at(read, pc, table)
     end = CLOSE[opcode.shape]
     found: list[int] = []
     depth = since = longest = 0
@@ -166,10 +172,10 @@ def sweep(read: Reader, pc: int, step: Callable[[Reader, int], int], guard: int)
             return Scan(found, max(longest, since), "guard")
 
 
-def markers(read: Reader, pc: int) -> list[int]:
+def markers(read: Reader, pc: int, table: Mapping[int, Opcode] = OPCODES) -> list[int]:
     """The markers of the block the instruction at `pc` opens or sits in, up to the one that
     ends it, as the game's scan finds them (`sweep` with the lengths of `length`)."""
-    scan = sweep(read, pc, length, SCAN_LIMIT)
+    scan = sweep(read, pc, partial(length, table=table), SCAN_LIMIT, table)
     if scan.stop is not None:
         raise BadScript("structure", pc, f"no end for the block at 0x{pc:08X}")
     return scan.markers
@@ -222,13 +228,13 @@ def _operands(opcode: Opcode, sub: int | None, raw: bytes) -> dict[str, int]:
     return out
 
 
-def fetch(read: Reader, pc: int) -> Insn:
+def fetch(read: Reader, pc: int, table: Mapping[int, Opcode] = OPCODES) -> Insn:
     """The instruction at `pc` without its flow: length, operands and the routines it names."""
-    opcode = op_at(read, pc)
+    opcode = op_at(read, pc, table)
     sub = read(pc + 1) if opcode.coded else None
     if sub is not None and not opcode.valid(sub):
         raise BadScript("sub-code", pc, f"{opcode.name} at 0x{pc:08X} has no sub-code 0x{sub:02X}")
-    raw = bytes(read(pc + offset) for offset in range(length(read, pc)))
+    raw = bytes(read(pc + offset) for offset in range(length(read, pc, table)))
     args = _operands(opcode, sub, raw)
     if opcode.flow is Flow.END and args["kind"] not in END_KINDS:
         raise BadScript(
@@ -263,7 +269,11 @@ class Routine:
 
 
 def _flow(
-    read: Reader, ins: Insn, loops: dict[int, int], ends: dict[int, int]
+    read: Reader,
+    ins: Insn,
+    loops: dict[int, int],
+    ends: dict[int, int],
+    table: Mapping[int, Opcode],
 ) -> tuple[list[int], list[int]]:
     """Where control goes after `ins`, the first successor being the fall-through, and the
     markers of the block it opens, which belong to the routine whether or not a path runs
@@ -276,32 +286,33 @@ def _flow(
     if role is None:
         return [nxt], []
     if role == "mid":
-        end = ends[pc] if pc in ends else markers(read, pc)[-1]
-        return [end + length(read, end)], []
+        end = ends[pc] if pc in ends else markers(read, pc, table)[-1]
+        return [end + length(read, end, table)], []
     if role == "close":
         return [nxt, *([loops[pc]] if pc in loops else [])], []
-    found = markers(read, pc)
+    found = markers(read, pc, table)
     end = found[-1]
     ends.update(dict.fromkeys(found, end))
-    bodies = [address + length(read, address) for address in found[:-1]]
+    bodies = [address + length(read, address, table) for address in found[:-1]]
     match opcode.shape:
         case Shape.IF_ELSE:
-            return [nxt, bodies[0] if bodies else end + length(read, end)], found
+            return [nxt, bodies[0] if bodies else end + length(read, end, table)], found
         case Shape.REPEAT:
             loops[end] = nxt
             return [nxt], found
         case Shape.SWITCH:
             default = any(read(address + 1) == 2 for address in found)
-            return [*bodies, *([] if default else [end + length(read, end)])], found
+            return [*bodies, *([] if default else [end + length(read, end, table)])], found
         case Shape.ZONE:
             return [nxt, *bodies], found
     return bodies, found
 
 
-def decode(read: Reader, entry: int) -> Routine:
+def decode(read: Reader, entry: int, table: Mapping[int, Opcode] = OPCODES) -> Routine:
     """The routine at `entry`: every instruction a path from it reaches, and the markers of
     every block it opens. A path ends at a goto or an `end`; bytes that are no instruction, and
-    a block with no end, are problems and not guesses. What was decoded before them is kept."""
+    a block with no end, are problems and not guesses. What was decoded before them is kept.
+    `table` is the game's opcodes (`opcodes.FRONTIER` for Frontier's)."""
     insns: dict[int, Insn] = {}
     succs: dict[int, tuple[int, ...]] = {}
     problems: list[Problem] = []
@@ -313,12 +324,12 @@ def decode(read: Reader, entry: int) -> Routine:
         pc = todo.pop()
         while pc not in insns:
             try:
-                ins = fetch(read, pc)
+                ins = fetch(read, pc, table)
             except (BadScript, Unmapped) as error:
                 problems.append(_problem(error, pc))
                 break
             try:
-                succ, found = _flow(read, ins, loops, ends)
+                succ, found = _flow(read, ins, loops, ends, table)
             except (BadScript, Unmapped) as error:
                 problems.append(_problem(error, pc))
                 succ, found = [pc + ins.length], []

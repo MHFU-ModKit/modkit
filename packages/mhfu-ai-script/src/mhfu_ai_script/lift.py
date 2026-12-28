@@ -17,14 +17,23 @@ from __future__ import annotations
 
 import hashlib
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from mhfu.files import em_label
 
 from mhfu_ai_script import disasm, ir
 from mhfu_ai_script.disasm import BadScript, Scripts
-from mhfu_ai_script.opcodes import COUNT, NUMBERED, Shape, derived_count, marker_sub, slot
+from mhfu_ai_script.opcodes import (
+    COUNT,
+    NUMBERED,
+    OPCODES,
+    Opcode,
+    Shape,
+    derived_count,
+    marker_sub,
+    slot,
+)
 
 __all__ = ["LiftError", "lift", "lift_all", "routine"]
 
@@ -97,11 +106,15 @@ def _tree(row: int, insns: Sequence[disasm.Insn]) -> list[ir.Node]:
 
 
 def routine(
-    read: disasm.Reader, entry: int, row: int = 0, dec: disasm.Routine | None = None
+    read: disasm.Reader,
+    entry: int,
+    row: int = 0,
+    dec: disasm.Routine | None = None,
+    table: Mapping[int, Opcode] = OPCODES,
 ) -> tuple[list[ir.Node], int]:
     """The tree of the routine at `entry` and where its last instruction ends; `row` prefixes
-    the node ids, `dec` is the routine decoded already."""
-    dec = disasm.decode(read, entry) if dec is None else dec
+    the node ids, `dec` is the routine decoded already, `table` the game's opcodes."""
+    dec = disasm.decode(read, entry, table) if dec is None else dec
     if not dec.clean or not dec.insns:
         why = dec.problems[0].text if dec.problems else "no instructions"
         raise LiftError(f"the routine at 0x{entry:08X} does not decode: {why}")
@@ -110,7 +123,7 @@ def routine(
     pc = entry
     try:
         while pc < stop:
-            insns.append(disasm.fetch(read, pc))
+            insns.append(disasm.fetch(read, pc, table))
             pc += insns[-1].length
         if pc != stop:
             raise LiftError(f"the routine at 0x{entry:08X} does not end where its flow does")
