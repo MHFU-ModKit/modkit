@@ -40,6 +40,7 @@ __all__ = [
     "animation",
     "authored",
     "binding",
+    "bound",
     "build",
     "donor",
     "host",
@@ -205,6 +206,14 @@ def binding(build_spec: Build, donor_source: Donor, host_source: Host, animated:
     return Binding("retarget", rig, dict(match), joint_of, dead)
 
 
+def bound(
+    build_spec: Build, donor_source: Donor, host_source: Host, record_of: Mapping[int, int]
+) -> Binding:
+    """The `binding` with the bones the port animates."""
+    count = animated(build_spec, record_of, len(donor_source.skeleton.bones))
+    return binding(build_spec, donor_source, host_source, count)
+
+
 # 4. the geometry
 
 
@@ -325,12 +334,7 @@ def build(port_manifest: Manifest, data: Data) -> Built:
     """The port's model PAC."""
     donor_source, host_source = donor(port_manifest, data), host(port_manifest, data)
     record_of = record_map(donor_source, port_manifest.build)
-    bind = binding(
-        port_manifest.build,
-        donor_source,
-        host_source,
-        animated(port_manifest.build, record_of, len(donor_source.skeleton.bones)),
-    )
+    bind = bound(port_manifest.build, donor_source, host_source, record_of)
     kept = parts(donor_source, port_manifest.build)
     skinned, skin_used = skin(kept, port_manifest.build, bind, host_source)
     model = mesh.build(skinned, donor_source.model.scale, tip=bind.rig.tip)

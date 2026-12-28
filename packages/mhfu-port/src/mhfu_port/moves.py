@@ -12,8 +12,8 @@ takes it (`mhfu.move_play`): its `slot` in the framework's registry (`slots`), i
 entry and its turn keys (the clip's facing, in every turn mode), both from the build's layout; the
 attack windows, the carrier (`hub` when it names none), the steer and `after`, and `start` and
 `stop`, the clip frames it plays from and to, when it sets them (`length` counts AI frames
-instead), its `blend` and `hand`. An `after` that is a picker of the two halves goes as `after`, its
-left variant, and `after_right`.
+instead), its `blend` and `hand`. An `after` that is a picker by the side and ahead goes as `after`,
+its left variant, `after_right`, `after_ahead` and `ahead`, how far that is.
 The steer carries the move's turns (`extras` those after the first), the clip's `speeds`, its own
 `travel` (`mhfu.steering.hex_of`), `lunge` and `code_turn` (`mhfu.steering.turns_hex`) when the
 manifest has them. `tip` is the tail tip's `{ joint, carrier }` pairs
@@ -193,10 +193,19 @@ def picks(port_manifest: Manifest) -> dict[str, Move]:
 
 
 def follows(port_manifest: Manifest, after: str) -> tuple[str, ...]:
-    """The moves that play as `after`: itself, or the left and the right variant of a picker of the
-    two halves."""
+    """The moves that play as `after`: itself, or what a picker by the side and ahead picks from."""
     move = port_manifest.moves.get(after)
-    return (after,) if move is None else move.sides or (after,)
+    return (after,) if move is None or move.ways is None else move.ways.names
+
+
+def _then(port_manifest: Manifest, after: str) -> tuple[str | int, ...]:
+    """`after` as the runtime takes it: the move, the one to the right, the one ahead and how far
+    that is, as many of them as it takes."""
+    move = port_manifest.moves.get(after)
+    if move is None or (ways := move.ways) is None:
+        return (after,)
+    sides = (ways.left, ways.right)
+    return sides if ways.ahead is None else (*sides, ways.ahead, ways.within)
 
 
 def combos(port_manifest: Manifest) -> list[tuple[str, str]]:
@@ -613,11 +622,11 @@ def _own_move(
     if move.host_attacks:
         out["host_attacks"] = True
     out["steer"] = _steer(port_manifest, name, layout)
-    after = () if move.after is None else follows(port_manifest, move.after)
+    after = () if move.after is None else _then(port_manifest, move.after)
     return {
         "entry": entry(port_manifest, name, layout),
         "slot": slot,
-        **dict(zip(("after", "after_right"), after, strict=False)),
+        **dict(zip(("after", "after_right", "after_ahead", "ahead"), after, strict=False)),
         "body": packed(out, shared),
     }
 
@@ -745,7 +754,7 @@ def lua(
         out.append(f"  shared = {lua_value(list(shared))},")
     if numbered := combo_ids(port_manifest):
         listed = [
-            [number, first, *follows(port_manifest, then)]
+            [number, first, *_then(port_manifest, then)]
             for (first, then), number in numbered.items()
         ]
         out.append(f"  combos = {lua_value(listed)},")

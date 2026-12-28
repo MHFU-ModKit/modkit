@@ -106,7 +106,7 @@ port file never holds it:
 |---|---|
 | `travel` | Cumulative x, z, a sample every 2 clip frames; an AI frame the clip stands blending in counts 2. The AI frame that starts the clip moves by the first |
 | `along` | The frame `travel` is in: `start`, `facing`, `faced` (as it stood before the AI frame's turns), `target` or `target_z` |
-| `code_turn` | The yaw the code adds, cumulative YAW units (65536 a turn) on the same clock; the clip's facing rides on top. With `steer.turn = "aim"` it is scaled to turn exactly the angle to the target at the move's first frame; with a `steer.window` that angle is spread across the window, at most `steer.angle` degrees (360 or -360: always round to that side) |
+| `code_turn` | The yaw the code adds, cumulative YAW units (65536 a turn, past half a turn as the negative rest) on the same clock; the clip's facing rides on top. With `steer.turn = "aim"` it is scaled to turn exactly the angle to the target at the move's first frame; with a `steer.window` that angle is spread across the window, at most `steer.angle` degrees (360 or -360: always round to that side) |
 | `lunge` | Travel toward the target by its distance; `sight` says which bearing it goes along (`start`, `kept` from the move before, `now`), `at` the clip frame the distance is taken at |
 | `blend` | AI frames the clip blends in, 1 a cut, negative where the monster does not move by its clips meanwhile |
 | `lead` | What it moves by while the clip blends in |
@@ -114,7 +114,7 @@ port file never holds it:
 | `hand` | How long the move after it blends in, by the angle to the target still left: 16 hex digits |
 | `steer.settles` | The least `hand` n from which the move turns out that angle while it blends in; `travel` and `code_turn` then begin after the blend. 16: they do, and the angle stays |
 | `steer.slides` | What each AI frame of that moves the monster by, along the world's axes |
-| `near` | Clip frames it ends at early with the target nearer than `distance`, or, `past`, once it went further than the target stood; `once`: near at any time before is enough; `ends`: the moves after it do not play |
+| `near` | Clip frames it ends at early with the target nearer than `distance`, or, `past`, once it went further than the target stood; `once`: near at any time before is enough; `ends`: the moves after it do not play. With `covers` it is a walk: it ends in any frame, from the one in `frames` on, once the monster has gone `distance`, signed, further than the target stood at that frame (none: at the start; `keeps`: what the move before it had left of its way) |
 
 A picker, `pick`, is a move with no clip and no slot of its own:
 
@@ -129,8 +129,9 @@ cover 0 to 255 once. A donor pair that `[brain.pairs]` maps to a picker is enter
 `if_target_in_arc` over its variants. A list that names a picker and an own move,
 `"7,23" = ["own", "p3_7_0"]`, enters one combo per variant: `enter 17 k 0`
 (`mhfu_port.moves.combos`, written as the module's `combos`), which plays the variant, then the move
-in place. An `after` may name a picker of the two half turns: the side the target is on as the move
-ends picks. The build makes a picker where a donor handler plays other plans by the bearing of the
+in place. An `after` may name a picker by the side, with or without a variant for a target ahead (one arc
+either side of 0): where the target is as the move ends picks. Where the donor picks the next move
+that way, the build makes that picker, `<name>_next`. The build makes a picker where a donor handler plays other plans by the bearing of the
 target (`p3_7_23_a0` ... are its variants).
 
 `[behaviour]` decides when a move plays, as a graph. A block is `[behaviour.blocks.<id>]`: its

@@ -34,8 +34,8 @@
 --
 -- More: framework/README.md (Lua mods); a port's clips and moves: ports/README.md.
 
-if (mhfu.api_version or 0) < 12 then
-  error("mhfu_port needs mhfu.api_version >= 12, this framework has "
+if (mhfu.api_version or 0) < 14 then
+  error("mhfu_port needs mhfu.api_version >= 14, this framework has "
         .. tostring(mhfu.api_version or 0))
 end
 
@@ -271,11 +271,12 @@ end
 --           curve, `lunge` toward the target, `extras` more turns, `speeds` the clip's); its `blend`
 --           is the AI frames the clip blends in, `lead` what it moves by meanwhile, `near` where
 --           a near target ends it (mhfu.MoveNear), `after_right` the move that follows in place of
---           `after` with the target to its right, `hand` how that one blends in (mhfu.OwnMove).
+--           `after` with the target to its right, `after_ahead` with it within `ahead` (1/256 of a
+--           turn) of straight ahead, `hand` how that one blends in (mhfu.OwnMove).
 --           Default: the manifest's (port.behaviour)
---   combos  { {k, first, then, then_right}, ... }: the brain splice's `enter 17 k 0` plays own
---           move `first` on the hub, then `then` in place, or `then_right`, if given, with the
---           target to the right (mhfu.em_combo); moves by name, registered after the moves; default: the manifest's
+--   combos  { {k, first, then, then_right, then_ahead, ahead}, ... }: the brain splice's
+--           `enter 17 k 0` plays own move `first` on the hub, then `then` in place, or the one of
+--           the last two the target's place calls for, as above (mhfu.em_combo); moves by name, registered after the moves; default: the manifest's
 --   rules   port:rule{} specs installed with the port; default: the manifest's
 --   vars, signals  name -> index of the board's counters and signals (port:var, port:fire); default:
 --           the manifest's
@@ -682,16 +683,17 @@ function Port:calm()
   return mhfu.em_rage ~= nil and mhfu.em_rage(false) == true
 end
 
---- An own move's em_move table: its `body` unpacked, its `after` and `after_right` as slots, or `after` as the back pair of a pair move.
+--- An own move's em_move table: its `body` unpacked, its `after`, `after_right` and `after_ahead` as slots, or `after` as the back pair of a pair move.
 ---@return mhfu.OwnMove
 function Port:_seam_move(name)
   local move = self.moves[name]
   local seam = move.body and unpacked(move.body, self._shared) or {} --[[@as table]]
   for key, value in pairs(move) do seam[key] = value end
-  seam.after, seam.slot, seam.body = nil, nil, nil
+  seam.after, seam.after_right, seam.after_ahead, seam.slot, seam.body = nil, nil, nil, nil, nil
   local next_move = move.after and self.moves[move.after]
   if is_own(next_move) then
     seam.after, seam.after_right = self._slot[move.after], self._slot[move.after_right]
+    seam.after_ahead = self._slot[move.after_ahead]
   elseif next_move and next_move.main then seam.back = { next_move.main, next_move.sub, 0 } end
   return seam
 end
@@ -796,8 +798,10 @@ function Port:_arm_native()
     local combos = 0
     for _, combo in ipairs(self.combos) do
       local first, after, right = self._slot[combo[2]], self._slot[combo[3]], self._slot[combo[4]]
+      local ahead = self._slot[combo[5]]
       if first ~= nil and after ~= nil and (right ~= nil or combo[4] == nil)
-         and mhfu.em_combo ~= nil and mhfu.em_combo(combo[1], first, after, right) then
+         and (ahead ~= nil or combo[5] == nil) and mhfu.em_combo ~= nil
+         and mhfu.em_combo(combo[1], first, after, right, ahead, combo[6]) then
         combos = combos + 1
       else
         log("[port:%s] combo %s ('%s', '%s') not registered: no such own move, a first off the "

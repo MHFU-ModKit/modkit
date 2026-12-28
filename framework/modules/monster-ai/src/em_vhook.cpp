@@ -357,7 +357,6 @@ static_assert(offsetof(mhfu_em_own_t, turn_at) == MHFU_EM_OWN_TURN_AT, "EM_OWN l
 static_assert(offsetof(mhfu_em_own_t, turn_count) == MHFU_EM_OWN_TURN_COUNT, "EM_OWN layout");
 static_assert(offsetof(mhfu_em_own_t, stuck_main) == MHFU_EM_OWN_STUCK_MAIN, "EM_OWN layout");
 static_assert(offsetof(mhfu_em_own_t, next.after) == MHFU_EM_OWN_AFTER, "EM_OWN layout");
-static_assert(offsetof(mhfu_em_own_t, next.after_right) == MHFU_EM_OWN_AFTER_RIGHT, "EM_OWN layout");
 static_assert(offsetof(mhfu_em_own_t, next.hand) == MHFU_EM_OWN_HAND, "EM_OWN layout");
 static_assert(offsetof(mhfu_em_own_t, settles) == MHFU_EM_OWN_SETTLES, "EM_OWN layout");
 static_assert(offsetof(mhfu_em_own_t, lunge_at) == MHFU_EM_OWN_LUNGE_AT, "EM_OWN layout");
@@ -377,11 +376,13 @@ static_assert(offsetof(mhfu_em_moves_t, lunge_top) == MHFU_EM_MOVES_LUNGE_TOP, "
 static_assert(offsetof(mhfu_em_moves_t, turn_top) == MHFU_EM_MOVES_TURN_TOP, "EM_MOVES layout");
 static_assert(offsetof(mhfu_em_moves_t, extra_top) == MHFU_EM_MOVES_EXTRA_TOP, "EM_MOVES layout");
 static_assert(offsetof(mhfu_em_moves_t, tag_then) == MHFU_EM_MOVES_TAG_THEN, "EM_MOVES layout");
-static_assert(offsetof(mhfu_em_moves_t, tag_right) == MHFU_EM_MOVES_TAG_RIGHT, "EM_MOVES layout");
 static_assert(offsetof(mhfu_em_moves_t, combos) == MHFU_EM_MOVES_COMBOS, "EM_MOVES layout");
 static_assert(sizeof(mhfu_em_combo_t) == MHFU_EM_COMBO_SIZE, "EM_COMBO layout");
 static_assert(offsetof(mhfu_em_combo_t, then) == MHFU_EM_COMBO_THEN, "EM_COMBO layout");
-static_assert(offsetof(mhfu_em_combo_t, then_right) == MHFU_EM_COMBO_THEN_RIGHT, "EM_COMBO layout");
+static_assert(sizeof(mhfu_em_then_t) == MHFU_EM_THEN_SIZE, "EM_THEN layout");
+static_assert(offsetof(mhfu_em_then_t, right) == MHFU_EM_THEN_RIGHT, "EM_THEN layout");
+static_assert(offsetof(mhfu_em_then_t, ahead) == MHFU_EM_THEN_AHEAD, "EM_THEN layout");
+static_assert(offsetof(mhfu_em_then_t, within) == MHFU_EM_THEN_WITHIN, "EM_THEN layout");
 static_assert(MHFU_EM_COMBOS <= 0x100 && MHFU_EM_MOVES <= MHFU_EM_COMBO_ID,
               "an enter's sub is a byte, and combos are the ids past every slot");
 static_assert(offsetof(mhfu_em_moves_t, req_force) == MHFU_EM_MOVES_REQ_FORCE, "EM_MOVES layout");
@@ -437,7 +438,7 @@ static void place_block(uint8_t *base)
 static void no_combos(void)
 {
     for (unsigned combo = 0; combo < MHFU_EM_COMBOS; combo++) g_moves->combos[combo].first = MHFU_EM_NO_MOVE;
-    g_moves->tag_then = g_moves->tag_right = MHFU_EM_NO_MOVE;
+    g_moves->tag_then.slot = MHFU_EM_NO_MOVE;
 }
 
 static void place_moves(void *address)
@@ -606,7 +607,7 @@ static void tag(uint32_t ent, uint32_t slot, const volatile mhfu_move_state_t *m
 {
     g_moves->tag_slot = slot;
     g_moves->tag_started = move_state->started + 1;   /* the step starts it right after us */
-    g_moves->tag_then = g_moves->tag_right = MHFU_EM_NO_MOVE;   /* a combo's first sets them after this */
+    g_moves->tag_then.slot = MHFU_EM_NO_MOVE;   /* a combo's first sets it after this */
     g_moves->plays++;
     fat_own(ent, slot);
     chg_own(ent, slot);
@@ -638,6 +639,19 @@ static void follow(mhfu_move_t *move)
     }
 }
 
+static mhfu_em_then_t get(const volatile mhfu_em_then_t *then)
+{
+    return {then->slot, then->right, then->ahead, then->within};
+}
+
+static void put(volatile mhfu_em_then_t *then, mhfu_em_then_t value)
+{
+    then->slot = value.slot;
+    then->right = value.right;
+    then->ahead = value.ahead;
+    then->within = value.within;
+}
+
 /* Plays slot on ent, forced or not; it is the first move of `combo`, if one is given. */
 static int play_slot(uint32_t ent, uint32_t slot, const volatile mhfu_move_state_t *move_state, int force,
                      const volatile mhfu_em_combo_t *combo = 0)
@@ -649,23 +663,26 @@ static int play_slot(uint32_t ent, uint32_t slot, const volatile mhfu_move_state
     mhfu_move_steer(steer_spec);
     if (!mhfu_move_play(ent, &move)) return 0;
     tag(ent, slot, move_state);
-    if (combo) {
-        g_moves->tag_then = combo->then;
-        g_moves->tag_right = combo->then_right;
-    }
+    if (combo) put(&g_moves->tag_then, get(&combo->then));
     return 1;
 }
 
 /* slot is in the registry and holds a move */
 static bool holds(uint32_t slot) { return slot < MHFU_EM_MOVES && g_moves->moves[slot].valid; }
 
+/* every slot `then` may play holds a move, and it names one */
+static bool plays(mhfu_em_then_t then)
+{
+    return holds(then.slot) && (then.right == MHFU_EM_NO_MOVE || holds(then.right))
+        && (then.ahead == MHFU_EM_NO_MOVE || holds(then.ahead));
+}
+
 /* the combo a request's id names, registered and its moves there, else 0 */
 static const volatile mhfu_em_combo_t *combo_of(uint32_t id)
 {
     if (id < MHFU_EM_COMBO_ID || id >= MHFU_EM_COMBO_ID + MHFU_EM_COMBOS) return 0;
     const volatile mhfu_em_combo_t *combo = &g_moves->combos[id - MHFU_EM_COMBO_ID];
-    const bool right = combo->then_right == MHFU_EM_NO_MOVE || holds(combo->then_right);
-    return holds(combo->first) && holds(combo->then) && right ? combo : 0;
+    return holds(combo->first) && plays(get(&combo->then)) ? combo : 0;
 }
 
 /* what a request names: a slot, or a combo's first move with its THEN to follow */
@@ -678,19 +695,18 @@ static int play_request(uint32_t ent, uint32_t id, const volatile mhfu_move_stat
 /* slot's move names its own successor, and did not end its pair early */
 static bool goes_on(int slot)
 {
-    return g_moves->moves[slot].next.after != MHFU_EM_NO_MOVE && !mhfu_move_state()->over;
+    return g_moves->moves[slot].next.after.slot != MHFU_EM_NO_MOVE && !mhfu_move_state()->over;
 }
 
 /* The slot that plays when slot k's move ends on ent: its AFTER, else the THEN of the combo whose
- * chain it ends, by the target's side; MHFU_EM_NO_MOVE for none. The one place a successor is
+ * chain it ends, by where the target is; MHFU_EM_NO_MOVE for none. The one place a successor is
  * chosen. */
 static uint32_t successor(int slot, uint32_t ent)
 {
-    const volatile mhfu_em_next_t *next = &g_moves->moves[slot].next;
-    const bool own = goes_on(slot);
-    const uint32_t right = own ? next->after_right : g_moves->tag_right;
-    if (right != MHFU_EM_NO_MOVE && mhfu_move_angle(ent) < 0) return right;
-    return own ? next->after : g_moves->tag_then;
+    const mhfu_em_then_t then = get(goes_on(slot) ? &g_moves->moves[slot].next.after : &g_moves->tag_then);
+    const int32_t angle = mhfu_move_angle(ent), within = then.within * (MHFU_STEER_TURN / 256);
+    if (then.ahead != MHFU_EM_NO_MOVE && angle >= -within && angle < within) return then.ahead;
+    return then.right != MHFU_EM_NO_MOVE && angle < 0 ? then.right : then.slot;
 }
 
 /* The successor's blend after slot's move, by the angle to the target (EM_OWN.HAND), and what it
@@ -734,29 +750,40 @@ static int chain_due(uint32_t ent, const volatile mhfu_move_state_t *move_state)
     return slot;
 }
 
+/* slot's move goes on with the walk of the one before it */
+static bool walks_on(uint32_t slot)
+{
+    return (g_moves->moves[slot].move.near_how & MHFU_MOVE_NEAR_WALKS) == MHFU_MOVE_NEAR_WALKS;
+}
+
 /* The move player's step ended and asks for the successor in place, on its carrier: the playing
  * slot's, taken and tagged as a play, or 0 (the old way: the carrier, then chain_due). A successor
  * on another carrier, or a move that enters a back pair of its own, is left to that way. */
-extern "C" int mhfu_em_chain(uint32_t ent, mhfu_move_t *move, const mhfu_steer_spec_t **steer,
-                             mhfu_steer_settle_t *settle)
+extern "C" int mhfu_em_chain(uint32_t ent, int walked, mhfu_move_t *move,
+                             const mhfu_steer_spec_t **steer, mhfu_steer_settle_t *settle)
 {
     const volatile mhfu_move_state_t *move_state = mhfu_move_state();
     const int playing_slot = g_moves && move_state ? ours(move_state) : -1;
     if (playing_slot < 0 || move_state->state != MHFU_MOVE_PLAYING || move_state->entity != ent) return 0;
-    const uint32_t slot = successor(playing_slot, ent);
-    if (!holds(slot)) return 0;
+    int last = playing_slot;
+    uint32_t slot = successor(last, ent);
+    while (walked && holds(slot) && walks_on(slot)) {
+        if (g_moves->moves[slot].move.near_how & MHFU_MOVE_NEAR_OVER) return -1;
+        last = (int)slot;
+        slot = successor(last, ent);
+    }
+    if (!holds(slot)) return last == playing_slot ? 0 : -1;
     const volatile mhfu_move_t *next_move = &g_moves->moves[slot].move, *was = &move_state->move;
     if (next_move->carrier_main != was->carrier_main || next_move->carrier_sub != was->carrier_sub
         || was->back_main != was->carrier_main || was->back_sub != was->carrier_sub)
         return 0;
     if (!fill(slot, was->force, move, steer)) return 0;
-    *settle = hand_over(playing_slot, ent, move, *steer);
-    const uint32_t then = g_moves->tag_then, right = g_moves->tag_right;
-    const bool waits = then != MHFU_EM_NO_MOVE && goes_on(playing_slot);
+    *settle = hand_over(last, ent, move, *steer);
+    const mhfu_em_then_t then = get(&g_moves->tag_then);
+    const bool waits = then.slot != MHFU_EM_NO_MOVE && goes_on(last);
     tag(ent, slot, move_state);
     if (waits) {   /* still the first's chain: THEN waits */
-        g_moves->tag_then = then;
-        g_moves->tag_right = right;
+        put(&g_moves->tag_then, then);
         follow(move);
     }
     g_moves->chained++;
@@ -1806,7 +1833,7 @@ extern "C" int mhfu_em_move(int slot, const mhfu_move_t *move, const mhfu_steer_
     mhfu_move_t own;
     copy_words(&own, move, sizeof(own));
     own.hold_script = 0;
-    if (next->after != MHFU_EM_NO_MOVE) follow(&own);   /* so AFTER plays before the host brain picks */
+    if (next->after.slot != MHFU_EM_NO_MOVE) follow(&own);   /* so AFTER plays before the host brain picks */
     copy_words(&own_move->move, &own, sizeof(own));
     copy_words(&own_move->steer, &spec->steer, sizeof(spec->steer));
     if (key_new) {
@@ -1852,12 +1879,11 @@ extern "C" int mhfu_em_move(int slot, const mhfu_move_t *move, const mhfu_steer_
     return 1;
 }
 
-extern "C" int mhfu_em_combo(int combo, int first, int then, int then_right)
+extern "C" int mhfu_em_combo(int combo, int first, const mhfu_em_then_t *then)
 {
     if (!g_moves || combo < 0 || combo >= MHFU_EM_COMBOS) return 0;
-    if (!holds((uint32_t)first) || !holds((uint32_t)then)
-        || (then_right != (int)MHFU_EM_NO_MOVE && !holds((uint32_t)then_right))) {
-        mhfu_log("[%s] combo %d: slot %d, %d or %d is empty", OWNER, combo, first, then, then_right);
+    if (!holds((uint32_t)first) || !plays(*then)) {
+        mhfu_log("[%s] combo %d: a slot of it is empty (%d, %d)", OWNER, combo, first, (int)then->slot);
         return 0;
     }
     const volatile mhfu_move_t *first_move = &g_moves->moves[first].move;
@@ -1866,8 +1892,7 @@ extern "C" int mhfu_em_combo(int combo, int first, int then, int then_right)
                  (int)first_move->carrier_main, (int)first_move->carrier_sub);
         return 0;
     }
-    g_moves->combos[combo].then = (uint8_t)then;
-    g_moves->combos[combo].then_right = (uint8_t)then_right;
+    put(&g_moves->combos[combo].then, *then);
     g_moves->combos[combo].first = (uint8_t)first;
     return 1;
 }

@@ -298,9 +298,11 @@ int lb_em_moves_clear(lua_State *L)
 
 int lb_em_combo(lua_State *L)
 {
-    lua_pushboolean(L, mhfu_em_combo((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2),
-                                     (int)luaL_checkinteger(L, 3),
-                                     (int)luaL_optinteger(L, 4, MHFU_EM_NO_MOVE)));
+    const mhfu_em_then_t then = {(uint8_t)luaL_checkinteger(L, 3),
+                                 (uint8_t)luaL_optinteger(L, 4, MHFU_EM_NO_MOVE),
+                                 (uint8_t)luaL_optinteger(L, 5, MHFU_EM_NO_MOVE),
+                                 (uint8_t)luaL_optinteger(L, 6, 0)};
+    lua_pushboolean(L, mhfu_em_combo((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2), &then));
     return 1;
 }
 

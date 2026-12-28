@@ -1221,9 +1221,24 @@ def test_what_follows_a_picker_or_goes_by_the_side():
     halves."""
     port_manifest = manifest.loads(MINIMAL + THEN + '[moves.o]\nanim = 9\nafter = "side"\n' + SIDE)
     turn, side = port_manifest.moves["turn"], port_manifest.moves["side"]
-    assert turn.after == "next" and turn.sides == side.sides == ("left", "right")
-    assert port_manifest.moves["next"].sides is None
+    assert turn.after == "next" and turn.ways == side.ways == ("left", "right", None, 0)
+    assert port_manifest.moves["next"].ways is None
     assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
+
+
+@pytest.mark.parametrize(
+    ("arcs", "ways"),
+    [
+        ([(0, 47, "a"), (48, 127, "l"), (128, 207, "r"), (208, 255, "a")], ("l", "r", "a", 48)),
+        ([(0, 47, "a"), (48, 207, "b"), (208, 255, "a")], ("b", "b", "a", 48)),
+        ([(0, 255, "a")], ("a", "a", None, 0)),
+        ([(0, 47, "a"), (48, 127, "l"), (128, 206, "r"), (207, 255, "a")], None),
+        ([(0, 47, "a"), (48, 99, "l"), (100, 207, "r"), (208, 255, "a")], None),
+        ([(0, 126, "l"), (128, 255, "r")], None),
+    ],
+)
+def test_the_ways_a_pick_goes(arcs, ways):
+    assert manifest.ways_of(arcs) == ways
 
 
 SIDE = '[moves.side]\npick = [[128, 255, "right"], [0, 127, "left"]]\n'
@@ -1235,7 +1250,7 @@ SIDE = '[moves.side]\npick = [[128, 255, "right"], [0, 127, "left"]]\n'
         (
             THEN.replace("127", "99").replace("128", "100")
             + "[moves.o]\nanim = 9\nafter = 'turn'\n",
-            "'turn' picks among more than left and right",
+            "'turn' picks among more than left, right and ahead",
         ),
         (THEN + "[moves.o]\nanim = 9\nafter = 'turn'\n", "'turn' is a picker with an after"),
         (SIDE + PICKED + "[moves.p]\nmain = 1\nsub = 2\nanim = 4\nafter = 'side'\n", "for an own"),

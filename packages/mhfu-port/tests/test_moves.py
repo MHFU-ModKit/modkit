@@ -359,14 +359,24 @@ def test_what_a_derived_move_says_reaches_the_module():
         assert word not in plain
 
 
-def test_a_side_is_two_slots():
-    """An own move goes on with the left or the right variant of a picker of the two halves."""
-    side = "[moves.side]\npick = [[0, 127, 'dash'], [128, 255, 'stamp']]\n"
-    text = OWN + side + "[moves.o]\nanim = 9\ncarrier = [0, 2]\nafter = 'side'\n"
-    port_manifest = _manifest_with(text)
-    assert moves.follows(port_manifest, "side") == ("dash", "stamp")
+@pytest.mark.parametrize(
+    ("arcs", "names", "line"),
+    [
+        ([[0, 127, "dash"], [128, 255, "stamp"]], 2, 'after = "dash", after_right = "stamp",'),
+        (
+            [[0, 47, "o"], [48, 127, "dash"], [128, 207, "stamp"], [208, 255, "o"]],
+            3,
+            'after = "dash", after_right = "stamp", after_ahead = "o", ahead = 48,',
+        ),
+    ],
+)
+def test_a_picker_that_follows_is_its_slots(arcs, names, line):
+    """An own move goes on with the variant for the target's side, or for one ahead."""
+    text = f"{OWN}[moves.side]\npick = {arcs}\n[moves.o]\nanim = 9\ncarrier = [0, 2]\n"
+    port_manifest = _manifest_with(text + "[moves.p]\nanim = 9\ncarrier = [0, 2]\nafter = 'side'\n")
+    assert moves.follows(port_manifest, "side") == ("dash", "stamp", "o")[:names]
     assert moves.follows(port_manifest, "dash") == ("dash",)
-    assert 'after = "dash", after_right = "stamp"' in moves.lua(port_manifest, LAYOUT, {6})
+    assert line in moves.lua(port_manifest, LAYOUT, {6})
 
 
 def test_an_aim_across_a_window_reaches_the_module():

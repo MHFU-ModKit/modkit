@@ -198,14 +198,15 @@ class Game(HostEntity):
         settles: int = 0,
         slides: Sequence[tuple[int, int, int]] = (),
         right: int = NO_VALUE,
+        ahead: tuple[int, int] = (NO_VALUE, 0),
         hand: bytes = bytes(8),
         **kwargs: int,
     ) -> int:
         """Own move `slot`; `keys` are its turn keys, `turn` and `window` its steer's (a hunter
         turn at rate 64), `samples` its travel in sample units, `lunge` (lo, hi, near, span,
         base, range), `turns` its code turn, `extras` the rates of more hunter turns, `speeds`
-        its clip's (frame, percent) and `slides` (from, x, z) in sample units; `right` is its
-        AFTER_RIGHT."""
+        its clip's (frame, percent) and `slides` (from, x, z) in sample units; `after`, `right` and
+        `ahead` (AHEAD, WITHIN) are its EM_THEN."""
         move = Move(entry=entry, carrier_main=0, carrier_sub=2, back_main=NO_VALUE)
         for field, value in kwargs.items():
             setattr(move, field, value)
@@ -234,12 +235,18 @@ class Game(HostEntity):
         for index, slide in enumerate(slides):
             offset = int(fields.SLIDES) + index * int(addresses.STEER_SLIDE.size or 0)
             struct.pack_into("<Hhh", spec, offset, *slide)
-        return int(
-            self.lib.mhfu_em_move(slot, ctypes.byref(move), spec, bytes([after, right]) + hand)
-        )
+        follow = bytes([after, right, *ahead]) + hand
+        return int(self.lib.mhfu_em_move(slot, ctypes.byref(move), spec, follow))
 
-    def combo(self, number: int, first: int, then: int, right: int = NO_VALUE) -> int:
-        return int(self.lib.mhfu_em_combo(number, first, then, right))
+    def combo(
+        self,
+        number: int,
+        first: int,
+        then: int,
+        right: int = NO_VALUE,
+        ahead: tuple[int, int] = (NO_VALUE, 0),
+    ) -> int:
+        return int(self.lib.mhfu_em_combo(number, first, bytes([then, right, *ahead])))
 
     def slot(self, slot: int, field: str, fmt: str = "B") -> int:
         """A field of the registry's own move `slot`."""
@@ -412,7 +419,7 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib.host_reset.argtypes = [ctypes.c_float]
     lib.mhfu_em_host_frame.argtypes = [ctypes.c_uint32]
     lib.mhfu_em_play.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_int]
-    lib.mhfu_em_combo.argtypes = [ctypes.c_int] * 4
+    lib.mhfu_em_combo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p]
     lib.mhfu_em_move.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p]
     lib.mhfu_em_rule.argtypes = [ctypes.c_int, ctypes.c_void_p]
     lib.mhfu_steer_init_spec.argtypes = [ctypes.c_void_p]
@@ -583,7 +590,7 @@ def test_a_combo_plays_first_then_then_in_place(game: Game) -> None:
         2 + clip_steps(CLIP_END, SPEED) - 1
     ]  # the frame the first ends
     assert (game.moves("PLAYS"), game.moves("CHAINED"), game.lib.mhfu_em_playing()) == (2, 1, 1)
-    assert game.moves("TAG_THEN") == NO_VALUE  # the second's play is its own: nothing follows it
+    assert game.moves("TAG_THEN") & 0xFF == NO_VALUE  # nothing follows the second's play
     game.frames(clip_steps(CLIP_END, SPEED))
     assert game.move("END", "B") == CLIP and game.moves("PLAYS") == 2
 
@@ -639,6 +646,20 @@ def test_a_near_end_of_the_pair_skips_the_moves_after(
     ]
     assert [entry for entry, _ in clips] == plays
     assert clips[1][1] - clips[0][1] == 10 / SPEED
+
+
+@pytest.mark.parametrize(("ends", "plays"), [(0, [46, 53]), (1, [46])])
+def test_a_walk_that_is_over_skips_what_goes_on_with_it(
+    game: Game, ends: int, plays: list[int]
+) -> None:
+    covers, keeps = 8, 16
+    game.own(0, 46, after=2, near_how=covers)
+    game.own(2, 59, after=1, near_how=covers | keeps | ends)
+    game.own(1, 53)
+    aim_at(game, 0.0, 0.0)
+    assert game.lib.mhfu_em_play(ENT, 0, 1)
+    flat = [call for frame in game.frames_calls(20) for call in frame]
+    assert [call[2] for call in flat if call[0] == "X"] == plays
 
 
 def test_a_combos_then_has_its_own_after_chain(game: Game) -> None:
@@ -768,8 +789,8 @@ def test_a_combo_that_is_not_there_is_refused(game: Game) -> None:
 @pytest.mark.parametrize("side", [600.0, -600.0])
 @pytest.mark.parametrize("paired", [False, True])
 def test_the_targets_side_picks_what_follows(game: Game, side: float, paired: bool) -> None:
-    """AFTER with the target to the left (+x at yaw 0) as the move ends, AFTER_RIGHT to its right;
-    so does a combo's then."""
+    """SLOT with the target to the left (+x at yaw 0) as the move ends, RIGHT to its right; so does
+    a combo's then."""
     game.own(1, 53)
     game.own(2, 59)
     if paired:
@@ -779,6 +800,22 @@ def test_the_targets_side_picks_what_follows(game: Game, side: float, paired: bo
     aim_at(game, side, 1.0)
     assert game.lib.mhfu_em_play(ENT, COMBO if paired else 0, 1)
     assert clips_of(game) == [(46, 0), (53 if side > 0 else 59, 0)]
+
+
+@pytest.mark.parametrize(("degrees", "clip"), [(66, 61), (-66, 61), (69, 53), (-69, 59), (180, 59)])
+@pytest.mark.parametrize("paired", [False, True])
+def test_a_target_ahead_picks_its_own(game: Game, degrees: int, clip: int, paired: bool) -> None:
+    """AHEAD within 48/256 of a turn (67.5 degrees) on either side, else by the side."""
+    for slot, entry in ((1, 53), (2, 59), (3, 61)):
+        game.own(slot, entry)
+    if paired:
+        assert game.own(0, 46) and game.combo(PAIRING, 0, 1, 2, (3, 48))
+        assert not game.combo(PAIRING + 1, 0, 1, 2, (4, 48))  # an empty slot
+    else:
+        assert game.own(0, 46, after=1, right=2, ahead=(3, 48))
+    aim_at(game, 600 * math.sin(math.radians(degrees)), 600 * math.cos(math.radians(degrees)))
+    assert game.lib.mhfu_em_play(ENT, COMBO if paired else 0, 1)
+    assert clips_of(game) == [(46, 0), (clip, 0)]
 
 
 @pytest.mark.parametrize(
@@ -1270,8 +1307,7 @@ def test_the_registry_holds_what_the_check_counts_for_shared_turns_and_combos(ga
     assert moves.combos(port_manifest) == [("a", "b"), ("c", "a"), ("e", "d")]
     for number, (first, then) in enumerate(moves.combos(port_manifest)):
         assert moves.combo_id(port_manifest, first, then) == number
-        slots = slot_by_name[first], slot_by_name[then]
-        assert game.lib.mhfu_em_combo(number, *slots, NO_VALUE) == 1
+        assert game.combo(number, slot_by_name[first], slot_by_name[then]) == 1
     assert game.moves("TURN_TOP") == len(held.turns) == 9  # b inside a; c is not a's run extended
     assert [game.slot(slot_by_name[label], "TURN_AT", "H") for label in "abcde"] == [0, 0, 3, 7, 0]
     number = moves.combo_id(port_manifest, "c", "a")
@@ -1403,7 +1439,7 @@ def test_a_replaced_flinch_drops_the_combos_then(game: Game) -> None:
     game.frames(4)
     game.flinch(0b100)
     game.frame()
-    assert game.lib.mhfu_em_playing() == 2 and game.moves("TAG_THEN") == NO_VALUE
+    assert game.lib.mhfu_em_playing() == 2 and game.moves("TAG_THEN") & 0xFF == NO_VALUE
     flat = [
         call for frame in game.frames_calls(2 + 2 * clip_steps(CLIP_END, SPEED)) for call in frame
     ]

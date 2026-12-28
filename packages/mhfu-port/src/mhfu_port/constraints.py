@@ -21,16 +21,18 @@ from mhp_formats import fu, pmo
 from mhp_formats.anim import CHANNEL_BITS
 from mhp_formats.skeleton import Skeleton
 
+from .rig import roots_of
+
 __all__ = ["ConstraintError", "RULES", "Result", "animated", "check", "runs", "validate"]
 
 Level = Literal["error", "warn"]
 
 RULES: dict[str, tuple[Level, str, str]] = {
     "PARENT_ORDER": ("error", "every parent precedes its child", "renumber the bones"),
-    "ANIMATED_COUNT": (
+    "ROOTS": (
         "error",
-        "the skeleton's animated count fits it",
-        "params[1] is at most the bone count",
+        "the skeleton lists its roots",
+        "params are the joints without a parent: the engine walks each, even past the rig",
     ),
     "STREAM_RUNS": (
         "error",
@@ -138,7 +140,7 @@ def check(
 
 
 def animated(skeleton: Skeleton) -> int:
-    """The joints the animation drives: `params[1]` where the skeleton declares it, else all."""
+    """The joints the animation drives: those before a second root, else all."""
     return skeleton.params[1] if len(skeleton.params) > 1 else len(skeleton.bones)
 
 
@@ -159,9 +161,11 @@ def _skeleton(skeleton: Skeleton) -> list[Result]:
     late = [index for index, parent in enumerate(parents) if parent >= index]
     if late:
         out.append(Result("PARENT_ORDER", f"bones {_few(late)}"))
-    animated_count = animated(skeleton)
-    if not 0 < animated_count <= len(parents):
-        out.append(Result("ANIMATED_COUNT", f"{animated_count} animated of {len(parents)} bones"))
+    roots = roots_of(parents)
+    if skeleton.params and list(skeleton.params) != roots:
+        out.append(
+            Result("ROOTS", f"it lists {_few(skeleton.params)}, its roots are {_few(roots)}")
+        )
         return out
     streams = runs(skeleton)
     if len({stream_id for stream_id, _ in streams}) != len(streams):

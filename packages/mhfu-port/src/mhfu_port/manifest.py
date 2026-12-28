@@ -15,10 +15,11 @@ import dataclasses
 import re
 import tomllib
 import typing
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Generic, Literal, NamedTuple, TypeVar
 
 import tomli_w
 from mhfu import addresses, files, hitzone, inject, steering
@@ -329,6 +330,42 @@ class Steer(Swing):
         return [self, *self.extras]
 
 
+Way = TypeVar("Way")
+
+
+class Ways(NamedTuple, Generic[Way]):
+    """What a pick by the target's side, and by whether it is ahead, picks from."""
+
+    left: Way
+    right: Way
+    ahead: Way | None = None
+    within: int = 0
+    """How far to either side `ahead` goes, in 1/256 of a turn."""
+
+    @property
+    def names(self) -> tuple[Way, ...]:
+        return tuple(dict.fromkeys(way for way in self[:3] if way is not None))
+
+
+def ways_of(pick: Iterable[tuple[int, int, Way]]) -> Ways[Way] | None:
+    """The ways a pick of buckets (first, last, what) goes; None for one by any other arcs."""
+    arcs = list(pick)
+    at = [
+        next((way for low, high, way in arcs if low <= bucket <= high), None)
+        for bucket in range(256)
+    ]
+    if any(way is None for way in at):
+        return None
+    ahead = at[0]
+    within = next((off for off in range(128) if {at[off], at[255 - off]} != {ahead}), 0)
+    left, right = at[127], at[128]
+    by_side = [left] * (128 - within) + [right] * (128 - within)
+    if at[within : 256 - within] != by_side or {*at[:within], *at[256 - within :]} - {ahead}:
+        return None
+    assert left is not None and right is not None
+    return Ways(left, right, ahead, within) if within else Ways(left, right)
+
+
 @dataclass
 class Move:
     """A host behaviour pair `(main, sub)` and the clip painted while it runs, or, without a
@@ -411,13 +448,9 @@ class Move:
     """An own move that ends early with the target near."""
 
     @property
-    def sides(self) -> tuple[str, str] | None:
-        """The variants of a picker of the two halves, left and right; None for any other move."""
-        if self.pick is None:
-            return None
-        arcs = sorted(self.pick)
-        halves = [(low, high) for low, high, _ in arcs] == [(0, 127), (128, 255)]
-        return (arcs[0][2], arcs[1][2]) if halves else None
+    def ways(self) -> Ways[str] | None:
+        """How a picker goes by the side, and by what is ahead; None for any other move."""
+        return None if self.pick is None else ways_of(self.pick)
 
     @property
     def own(self) -> bool:
@@ -562,6 +595,18 @@ _OWN_NAME = re.compile(r"p3_(\d+)_(\d+)(?:_|$)")
 
 
 @dataclass
+class Posture:
+    """How the donor stands, which its script asks with `switch_query`: a port has no such state, so
+    the splice notes it before each own move, by the rest its last clip ends nearest
+    (`brain.posture`)."""
+
+    query: int
+    """The `switch_query` arg that asks."""
+    rests: list[tuple[int, int]]
+    """Each answer and the donor clip it rests in then; the first is how it starts."""
+
+
+@dataclass
 class Brain:
     """The donor's AI script spliced into the host's, translated from both games' files at each
     build (`mhfu_port.brain.splice`): the host keeps its own routines but `splice`, whose body
@@ -603,6 +648,8 @@ class Brain:
     the donor's `switch_query` on the two args the helper answers (`CHARGE_QUERY_CHARGED`,
     `CHARGE_QUERY_COOLDOWN`), and the build writes the donor's charge table into the moves module
     (`brain.charge`); without it every `switch_query` is taken as answer 0 (never charged)."""
+    posture: Posture | None = None
+    """The one `switch_query` that asks how the donor stands."""
 
     def targets(self, pair: Pair) -> list[Target]:
         """What the donor's `pair` plays, in order: host pairs and own moves' names (`OWN`
@@ -818,11 +865,15 @@ def span_problems(move: Move, frames: int | None = None) -> list[tuple[str, str]
             )
     if (near := move.near) is not None:
         ends, holds = move.stop or frames or MAX_FRAME, steering.NEAR_FRAMES
-        if not 1 <= len(near.frames) <= holds:
+        if near.covers:
+            if len(near.frames) > 1 or abs(near.distance) >= 0x8000:
+                text = "one that covers a distance has one frame at most, and under 32768"
+                out.append((".near", text))
+        elif not 1 <= len(near.frames) <= holds:
             out.append((".near", f"{len(near.frames)} frames, a move holds 1 to {holds}"))
         if not all(move.start < frame <= ends for frame in near.frames):
             out.append((".near", f"frames {near.frames} are not all in ({move.start}, {ends}]"))
-        if not (0 < near.distance <= MAX_FRAME and 0 <= near.lets_pass <= 0xF):
+        if not (near.covers or 0 < near.distance <= MAX_FRAME and 0 <= near.lets_pass <= 0xF):
             out.append((".near", f"distance is 1 to {MAX_FRAME}, lets_pass 0 to 15"))
     return out
 
@@ -963,6 +1014,13 @@ def _brain(brain: Brain) -> None:
     _need(
         brain.history in (None, *script_vars.BYTE), "brain.history", "is a script variable, 1 to 4"
     )
+    if brain.posture is not None:
+        answers = [answer for answer, _ in brain.posture.rests]
+        _need(
+            len(answers) > 1 and len(set(answers)) == len(answers),
+            "brain.posture",
+            "needs two rests or more, each with its own answer",
+        )
     for key, plays in brain.pairs.items():
         match = _PAIR.fullmatch(key)
         where = f"brain.pairs.{key}"
@@ -1064,9 +1122,9 @@ def _validate(port_manifest: Manifest) -> None:
         _need(move.after != name, where, "after names the move itself")
         follower = None if move.after is None else port_manifest.moves[move.after]
         _need(
-            follower is None or not follower.picker or (move.own and follower.sides is not None),
+            follower is None or not follower.picker or (move.own and follower.ways is not None),
             where,
-            f"after {move.after!r} picks among more than left and right"
+            f"after {move.after!r} picks among more than left, right and ahead"
             if move.own
             else f"after {move.after!r} is a picker, for an own move",
         )

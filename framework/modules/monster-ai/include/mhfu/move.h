@@ -116,6 +116,11 @@ typedef struct {
 #define MHFU_MOVE_NEAR_ONCE 2  /* it is enough that the target was near once */
 #define MHFU_MOVE_NEAR_PAST 4  /* or that the monster has gone further than the target was */
 #define MHFU_MOVE_NEAR_PASS 4  /* the shift of how many of the frames it lets pass from then on */
+#define MHFU_MOVE_NEAR_COVERS 8  /* at any frame instead, from near_frames[0] on, once the monster has
+                                  * gone `near`, signed, further along its YAW than the target was at
+                                  * that frame, or as the clip started */
+#define MHFU_MOVE_NEAR_WALKS (MHFU_MOVE_NEAR_COVERS | 1 << MHFU_MOVE_NEAR_PASS)
+/* the same, going on with what the move before it had left of that way */
 
 /* MOVE_STATE.STATE */
 enum { MHFU_MOVE_IDLE, MHFU_MOVE_ENTERING, MHFU_MOVE_PLAYING, MHFU_MOVE_AFTER, MHFU_MOVE_DONE };
@@ -163,7 +168,8 @@ typedef struct {
     uint32_t events;                      /* the monster-event block (MONSTER_EVENTS) */
     uint32_t end_counts[MHFU_MOVE_END_COUNT];  /* moves ended, END_COUNTS[reason - 1] */
     float    from[3];                     /* where the clip started, x and z, and the target's
-                                           * distance then */
+                                           * distance then; with NEAR_COVERS where it was an AI
+                                           * frame ago and how far it still goes */
 } mhfu_move_state_t;
 
 /* em75's alert hub, the carrier a move rides unless it names one (moves.HUBS in mhfu-port) */

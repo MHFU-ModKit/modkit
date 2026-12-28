@@ -38,7 +38,7 @@ def skeleton(parents=PARENTS, local=LOCAL, streams=None):
         Bone(parent=parent, position=offset, stream=stream)
         for parent, offset, stream in zip(parents, local, streams, strict=True)
     ]
-    return Skeleton(bones, [0, len(bones)])
+    return Skeleton(bones, [0])
 
 
 def model(joints=JOINT):
@@ -208,7 +208,7 @@ def test_tip_check(data, tmp_path, capsys):
 
 @pytest.mark.parametrize("name", ["brute_tigrex", "zinogre"])
 def test_ports(data, tmp_path, name):
-    """The issue's bar: both ports, as built, pass verify against their donor."""
+    """Every port, as built, passes verify against its donor."""
     port_manifest = manifest.load(PORTS / f"{name}.toml")
     pac = tmp_path / "port.bin"
     pac.write_bytes(build.build(port_manifest, data).pac)
@@ -318,7 +318,7 @@ def rows(found):
 def test_audit_details():
     assert rows(verify.audit(port(rest()))) == [
         ("every parent precedes its child", True, ""),
-        ("the skeleton's animated count fits it", True, ""),
+        ("the skeleton lists its roots", True, ""),
         ("the animated joints' streams form contiguous runs", True, ""),
         ("each stream past the first is one subtree", True, ""),
         ("each animation stream carries its part's joints", True, ""),
