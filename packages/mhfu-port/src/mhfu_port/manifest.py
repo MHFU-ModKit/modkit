@@ -304,7 +304,8 @@ class Projectile:
 
 @dataclass
 class Flame:
-    """The flame at a fire breather's mouth, of `kind` 1 or 2, at `bone` on clip frame `frame`."""
+    """The fire at a breather's mouth, `bone`, on clip frame `frame`: `kind` 1 a flame that hangs
+    there, 2 the flash of a shot."""
 
     frame: int
     bone: int

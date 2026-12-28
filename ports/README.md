@@ -109,7 +109,7 @@ pitch = 40          # degrees down; yaw = degrees to the monster's facing
 [[moves.fire_low.flame]]
 frame = 20
 bone = 36
-kind = 2            # the default, or 1
+kind = 2            # the flash of a shot, the default; 1 = a flame that hangs there
 ```
 
 The other projectile kinds draw the second model of the firing monster's PAC, which a port does not
