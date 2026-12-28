@@ -54,5 +54,10 @@ def run(args: argparse.Namespace) -> int:
     args.out.write_bytes(pac)
     for clip in converted.left_out:
         print(f"left out: {clip}")
+    for host_slots in converted.filled:
+        print(f"the host's clip: {host_slots}")
+    if converted.parks:
+        print("another rig than the host's: its empty slots stay empty, and a move of the host")
+        print("that plays one never ends")
     print(f"wrote {args.out}: {len(pac)} bytes, {converted.clips} clips")
     return 0

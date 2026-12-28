@@ -16,6 +16,7 @@ import functools
 from typing import TYPE_CHECKING
 
 from mhfu import addresses, files, hitbox, hitzone
+from mhfu.em import attacks
 from mhfu.files import Extracted
 from mhfu.hitbox import Attack, AttackTable
 from mhfu.hitzone import COLUMNS, GRID_COLS, GRID_ROWS, HitVolume, HitzoneGrid, Hitzones, VolumeSet
@@ -166,7 +167,7 @@ def _primary(game: Extracted, species: int) -> tuple[int, AttackTable]:
         overlay_species = species if species in files.EM_SPECIES else hitzone.owner(game, species)
     except ValueError as error:
         raise CommandError(str(error)) from error
-    found = hitbox.primary_table(hitbox.tables(game.species_overlay(overlay_species)))
+    found = hitbox.primary_table(attacks.tables(game, overlay_species))
     if found is None:
         raise CommandError(f"em{overlay_species}.ovl passes no attack table")
     return overlay_species, found
@@ -177,9 +178,9 @@ def _attacks(shell: Shell, monster: Monster) -> tuple[int, AttackTable]:
     overlay_species, attack_table = _primary(game, monster.species)
     if attack_table.volume_table is not None:  # set pointers: a relocated overlay changes every one
         size = 4 * len(attack_table.volumes)
-        if shell.mem.read(attack_table.volume_table, size) != game.species_overlay(
-            overlay_species
-        ).read(attack_table.volume_table, size):
+        if shell.mem.read(attack_table.volume_table, size) != attack_table.mem.read(
+            attack_table.volume_table, size
+        ):
             raise CommandError(
                 f"the live em{overlay_species}.ovl is not where the file maps it (relocated?)"
             )

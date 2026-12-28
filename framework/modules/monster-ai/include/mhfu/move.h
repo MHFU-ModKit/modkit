@@ -22,10 +22,10 @@
  * While a move plays, the host's animation events for the entry its clip sits in (attacks and
  * effects at the host clip's frames) are skipped, unless HOST_ATTACKS keeps them.
  *
- * The hub (0,2), which carries most moves, raises ENTITY.SCRIPT_WAKE when entered, and the AI
- * script, run on the next host step, enters its next pair and so ends the carrier. The start
- * clears the wake for a move on the hub or during the notice, and a move with HOLD_SCRIPT clears
- * it where it enters its back pair, so the script resumes only when the carrier hands back.
+ * A hub, which carries most moves, raises ENTITY.SCRIPT_WAKE when entered, as the notice does, and
+ * the AI script, run on the next host step, enters its next pair and so ends the carrier. The start
+ * clears the wake, and a move with HOLD_SCRIPT clears it where it enters its back pair, so the
+ * script resumes only when the carrier hands back.
  *
  * A move that ends with a successor on its carrier (em_vhook's AFTER, mhfu_em_chain) hands over in
  * place: the end's attacks are ended and the successor's entry goes to the executor in the same AI

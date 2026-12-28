@@ -3,7 +3,7 @@
 import dataclasses
 
 import pytest
-from mhfu import checkout, steering
+from mhfu import addresses, checkout, steering
 from mhfu_port import behaviour, build, layout, manifest, moves, travel
 from mhfu_port.manifest import ManifestError, Move, Swing
 from mhfu_port.rig import Tip
@@ -648,11 +648,26 @@ def test_slots_stop_at_the_registry():
 
 
 def test_hub():
-    assert moves.hub(75) == (0, 2) and moves.hub(1) is None
-    port_manifest = manifest.loads(HEAD.replace("host_species = 75", "host_species = 1") + OWN)
+    assert (moves.hub(75), moves.hub(1), moves.hub(2)) == ((0, 2), (0, 17), None)
+    port_manifest = manifest.loads(HEAD.replace("host_species = 75", "host_species = 2") + OWN)
     with pytest.raises(ManifestError, match="moves.stamp: no carrier, and none is known"):
         moves.check(port_manifest, LAYOUT)
     assert moves.carrier(port_manifest, "spin") == (0, 1)
+
+
+def test_a_move_on_the_rathian():
+    """Her hub, her attack spawner, and the action id that plays the clip's entry."""
+    port_manifest = manifest.loads(HEAD.replace("host_species = 75", "host_species = 1") + OWN)
+    lay = layout.Layout({20: 20, 21: 21, 5: 200, 9: 9}, turns={}, frames={5: 228, 20: 82})
+    port_manifest.clips["stamp"].slot = 5
+    text = moves.lua(port_manifest, lay, {6}, spawns=0x44)
+    assert "stamp = { entry = 6, " in text and "carrier={0,17}" in text
+    assert text.count("spawner=68") == 1  # the stamp's, the one with an attack
+
+
+def test_spawner(data):
+    assert moves.spawner(data.mhfu, 75) is None
+    assert moves.spawner(data.mhfu, 1) == addresses.ATTACK_SPAWNERS
 
 
 @pytest.mark.parametrize(

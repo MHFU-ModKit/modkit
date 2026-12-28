@@ -6,7 +6,13 @@ from mhfu.cli import main
 from mhfu.mips import Code, Gpr
 from mhfu.overlay import TEXT
 from mhfu.testing import LOAD
-from modkit_testing.attack_tables import SET_OFFSETS, SETTER_WORDS, TABLE_AT, attack_table_overlay
+from modkit_testing.attack_tables import (
+    HANDLE_AT,
+    SET_OFFSETS,
+    SETTER_WORDS,
+    TABLE_AT,
+    attack_table_overlay,
+)
 
 DATA = LOAD + TEXT + 4 * SETTER_WORDS
 SECOND_RUN = 0x1D8
@@ -14,10 +20,15 @@ SECOND_RUN = 0x1D8
 
 def test_tables_from_the_setter_call():
     ovl = attack_table_overlay()
-    (call,) = hitbox.setter_calls(ovl)
-    assert Code(ovl, ovl.text).constant(call, Gpr.a3) == DATA
+    code = Code(ovl, ovl.text)
+    (call,) = hitbox.setter_calls(code)
+    assert code.constant(call, Gpr.a3) == DATA + HANDLE_AT
     (table,) = hitbox.tables(ovl)
-    assert (table.handle, table.records, table.volume_table) == (DATA, DATA + 0x10, DATA + 0x80)
+    assert (table.handle, table.records, table.volume_table) == (
+        DATA + HANDLE_AT,
+        DATA + 0x10,
+        DATA + TABLE_AT,
+    )
     assert [x.power for x in table.attacks] == [0, 50, 70]
     assert [volume.bones for volume in table.volumes] == [[3, 5], [0x7E]]
     capsule = table.volume_for(2)
@@ -89,7 +100,10 @@ def test_every_overlay(game):
     for species in files.EM_SPECIES:
         tables = hitbox.tables(game.species_overlay(species))
         assert bool(tables) == (species not in (1, 33))
-        assert all(table.volumes and table.attacks for table in tables)
+        assert all(
+            table.volumes and len(table.attacks) * hitbox.RECORD == table.handle - table.records
+            for table in tables
+        )
     primary = hitbox.primary_table(hitbox.tables(game.species_overlay(75)))
     assert primary is not None and len(primary.attacks) == 107
 

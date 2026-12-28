@@ -439,14 +439,11 @@ static void start(uint32_t ent)
 {
     copy_words(&g_state->move, &g_state->next, sizeof(mhfu_move_t));
     g_state->pending = 0;
-    /* the notice has woken the AI script, and so has the hub's entry after a reaction: its next
-     * pair would cut the carrier at once. Quiet it, as the stuck end does; the hub wakes it again
-     * once the carrier ends */
-    const int quiet = noticing(ent)
-                   || (g_state->next.carrier_main == MHFU_MOVE_HUB_MAIN
-                       && g_state->next.carrier_sub == MHFU_MOVE_HUB_SUB);
+    /* the notice has woken the AI script, and so has a hub's entry after a reaction: its next
+     * pair would cut the carrier at once. Quiet it, as the stuck end does; the carrier's hand-back
+     * wakes it again */
     enter(ent, g_state->next.carrier_main, g_state->next.carrier_sub, 0);
-    if (quiet) mhfu_mem_write_u8(ent + MHFU_ENTITY_SCRIPT_WAKE, 0);
+    mhfu_mem_write_u8(ent + MHFU_ENTITY_SCRIPT_WAKE, 0);
     begin(ent);
 }
 

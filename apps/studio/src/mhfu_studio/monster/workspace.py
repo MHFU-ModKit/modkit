@@ -2881,9 +2881,13 @@ class MonsterWorkspace(Workspace):
         self.follow_action()
         viewport.sync_focus("hitboxes")
 
-    def host_a1(self) -> list[int]:
+    def host_entries(self) -> list[int]:
+        """The entries the pair's actions play."""
         alignment = self.alignment
-        return [] if alignment is None or alignment.pair is None else list(alignment.pair.a1)
+        if alignment is None or alignment.pair is None or self.manifest is None:
+            return []
+        host = self.manifest.port.host_species
+        return [layout.action(host, action) for action in alignment.pair.a1]
 
     def follow_action(self) -> None:
         """The reference plays the first a1 of the pair that its pack populates."""
@@ -2891,7 +2895,7 @@ class MonsterWorkspace(Workspace):
         if viewport is None or viewport.reference is None:
             return
         table = self.host_clip_table()
-        a1 = next((candidate for candidate in self.host_a1() if candidate in table), None)
+        a1 = next((candidate for candidate in self.host_entries() if candidate in table), None)
         if a1 is not None:
             self.play_host_clip(a1)
 

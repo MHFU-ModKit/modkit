@@ -79,7 +79,8 @@ curve for `mhfu move play --curve`; moves carry their own, so the game never loa
 
 A move with `main` and `sub` paints a host pair: the pair keeps its hitbox, damage and timing,
 the clip is the port's. A move without them is the port's own, played by the framework's move
-player on its carrier (none given: the host's hub, `mhfu_port.moves.HUBS`, em75's `(0,2)`):
+player on its carrier (none given: the host's hub, `mhfu_port.moves.HUBS`: em75's `(0,2)`, em01's
+`(0,17)`):
 
 ```toml
 [moves.stamp]

@@ -341,18 +341,17 @@ def _table(table: hitbox.AttackTable, primary: bool) -> Doc:
     }
 
 
-def attacks(ovl: Overlay, code: Code, species: int, credit: Credit) -> Doc:
-    """The species' attack tables and the spawner its handlers call. The em75 join was walked
+def attacks(tables: list[hitbox.AttackTable], code: Code, species: int, credit: Credit) -> Doc:
+    """The species' attack `tables` and the spawner its handlers call. The em75 join was walked
     live; the others are the spawner's ids fitting the biggest table (`attacks.fit`)."""
-    tables = hitbox.tables(ovl)
     primary = hitbox.primary_table(tables)
     spawn_info = atk.spawner(code)
     join = atk.fit(spawn_info, primary)
     if not tables:
         return {
             "present": False,
-            "reason": f"this overlay never calls the table setter "
-            f"0x{addresses.ATTACK_TABLE_SETTER:08X} — no attack table (em1/em33)",
+            "reason": "neither the overlay nor its spawner's node class passes a table to the "
+            f"setter 0x{addresses.ATTACK_TABLE_SETTER:08X}",
             "spawner": None if spawn_info is None else hex32(spawn_info.function),
         }
     return {
@@ -576,7 +575,7 @@ def _hits(game: Game, ovl: Overlay, code: Code, species: int, credit: Credit) ->
         "schema": SCHEMA,
         "host_species": species,
         "parts": parts(game.task, ovl, species, task_file),
-        "attacks": attacks(ovl, code, species, credit),
+        "attacks": attacks(atk.tables(game.game, species), code, species, credit),
     }
 
 

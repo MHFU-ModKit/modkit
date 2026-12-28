@@ -491,7 +491,7 @@ def test_build_summary(species_doc):
     assert lines[5].startswith(
         "  parts: 0 hurtbox set(s), 0 sphere(s); grid ABSENT (species 75 has no"
     )
-    assert lines[6].startswith("  attacks: ABSENT (this overlay never calls the table setter")
+    assert lines[6].startswith("  attacks: ABSENT (neither the overlay nor")
     assert lines[7] == "  census: ABSENT (no census supplied)"
 
 

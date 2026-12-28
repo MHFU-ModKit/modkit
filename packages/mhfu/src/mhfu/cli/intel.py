@@ -141,8 +141,9 @@ def run_effects(args: argparse.Namespace) -> int:
 
 
 def run_attacks(args: argparse.Namespace) -> int:
-    for species_id, ovl, code in _overlays(args):
-        table = hitbox.primary_table(hitbox.tables(ovl))
+    game = Extracted.find(args.data)
+    for species_id, _, code in _overlays(args):
+        table = hitbox.primary_table(attacks.tables(game, species_id))
         spawner_info = attacks.spawner(code)
         records = "-" if table is None else str(len(table.attacks))
         if args.census:

@@ -46,11 +46,13 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, TypeVar
 
 from mhfu import addresses, hitbox, inject, steering
-from mhfu.files import Extracted, em_overlay
+from mhfu.em import attacks
+from mhfu.files import Extracted
+from mhfu.mips import Code
 
 from . import behaviour
 from .behaviour import Rule
-from .layout import Layout
+from .layout import Layout, action
 from .manifest import (
     MOST_BLEND,
     OWN_MOVES,
@@ -97,15 +99,16 @@ __all__ = [
     "records",
     "sever_below",
     "slots",
+    "spawner",
 ]
 
 Pair = tuple[int, int]
 T = TypeVar("T")
 FLOAT_MAX = 3.4e38
 
-HUBS: dict[int, Pair] = {75: (0, 2)}
-"""Host species -> the pair an own move rides when it names no carrier: em75's alert hub, which
-takes one clip and hands back to the brain once it ends."""
+HUBS: dict[int, Pair] = {1: (0, 17), 75: (0, 2)}
+"""Host species -> the pair an own move rides when it names no carrier: the alert hub, which takes
+one clip and hands back to the brain once it ends (em01's and em75's are the same code)."""
 KEYS: int = addresses.STEER_SPEC.KEYS.count or 0
 """Turn keys the move player holds for one move."""
 POOL: int = addresses.EM_MOVES.KEYS.count or 0
@@ -309,11 +312,20 @@ def curve(port_manifest: Manifest, name: str, layout: Layout) -> str | None:
 
 def records(game: Extracted, species: int) -> frozenset[int]:
     """The attack ids `species` has a record for: its overlay's moveset table, blanks left out."""
-    table = hitbox.primary_table(hitbox.tables(game.overlay(em_overlay(species))))
+    table = hitbox.primary_table(attacks.tables(game, species))
     off = hitbox.id_offset(species, species) or 0
     return frozenset(
         record.index - off for record in ([] if table is None else table.attacks) if any(record.raw)
     )
+
+
+def spawner(game: Extracted, species: int) -> int | None:
+    """The attack spawner an own move on `species` names: None for em75's, the framework's own."""
+    ovl = game.species_overlay(species)
+    found = attacks.spawner(Code(ovl, ovl.text))
+    if found is None or found.function == addresses.TIGREX_ATTACK_SPAWN:
+        return None
+    return found.function
 
 
 def keys_of(text: str | None) -> list[int]:
@@ -594,7 +606,12 @@ def _steer(port_manifest: Manifest, name: str, layout: Layout) -> dict[str, Any]
 
 
 def _own_move(
-    port_manifest: Manifest, name: str, layout: Layout, slot: int, shared: dict[str, int]
+    port_manifest: Manifest,
+    name: str,
+    layout: Layout,
+    slot: int,
+    shared: dict[str, int],
+    spawns: int | None,
 ) -> dict[str, Any]:
     move = port_manifest.moves[name]
     out: dict[str, Any] = {}
@@ -603,6 +620,8 @@ def _own_move(
             [attack.frame, attack.id, *([attack.end] if attack.end is not None else [])]
             for attack in move.attacks
         ]
+        if spawns is not None:
+            out["spawner"] = spawns
     out["carrier"] = list(carrier(port_manifest, name))
     if move.length is not None:
         out["length"] = move.length
@@ -624,7 +643,7 @@ def _own_move(
     out["steer"] = _steer(port_manifest, name, layout)
     after = () if move.after is None else _then(port_manifest, move.after)
     return {
-        "entry": entry(port_manifest, name, layout),
+        "entry": action(port_manifest.port.host_species, entry(port_manifest, name, layout)),
         "slot": slot,
         **dict(zip(("after", "after_right", "after_ahead", "ahead"), after, strict=False)),
         "body": packed(out, shared),
@@ -721,8 +740,9 @@ def lua(
     fatigue: Mapping[str, Any] | None = None,
     charge: Mapping[str, Any] | None = None,
     look: Mapping[str, Any] | None = None,
+    spawns: int | None = None,
 ) -> str:
-    """The module; `check`s first."""
+    """The module; `check`s first. `spawns` is the host's attack spawner (`spawner`)."""
     check(port_manifest, layout, known)
     src = (
         f"ports/{port_manifest.path.name}"
@@ -744,7 +764,7 @@ def lua(
         if move.picker:
             continue
         fields = (
-            _own_move(port_manifest, name, layout, slot_of[name], shared)
+            _own_move(port_manifest, name, layout, slot_of[name], shared, spawns)
             if move.own
             else pair_move(move)
         )

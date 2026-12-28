@@ -6,7 +6,8 @@ An action handler spawns an attack by id; the species overlay then calls
 ATTACK_TABLE_SETTER(node, entity, id, handle), which copies ATTACK_RECORD[id] from the table
 `handle` points at into the ATTACK_NODE, and right after the call stores
 volume_table[record.VOLUME_SET] at ATTACK_NODE.VOLUME_SET. Each frame the engine walks that
-HIT_VOLUME set against the hunter. Both tables are found from that call, per overlay.
+HIT_VOLUME set against the hunter. Both tables are found from that call, per overlay; em01 and
+em33 leave it to game_task (`mhfu.em.attacks.tables`).
 
 The volume records are hitzone's HIT_VOLUME; the bone doubles as a coordinate space: 0x7D is a
 joiner, 0x7E a capsule between the node's own two points, 0x7F a sphere at the node's own
@@ -15,7 +16,7 @@ position, which is how a projectile carries a hitbox.
 
 from __future__ import annotations
 
-from collections.abc import Container, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from rabbitizer import InstrId
@@ -128,6 +129,8 @@ class Attack(View):
 class AttackTable:
     """The attack records one setter call passes, and the volume sets they index."""
 
+    mem: Memory
+    """The module both tables lie in."""
     handle: int
     records: int
     volume_table: int | None
@@ -221,9 +224,8 @@ def find_volume_table(ovl: Overlay) -> int | None:
     return best[0] if best and best[1] >= MIN_TABLE else None
 
 
-def setter_calls(ovl: Overlay, code: Code | None = None) -> list[int]:
-    """The overlay's calls to ATTACK_TABLE_SETTER."""
-    code = code or Code(ovl, ovl.text)
+def setter_calls(code: Code) -> list[int]:
+    """The calls to ATTACK_TABLE_SETTER in `code`, an overlay's or one class's of game_task."""
     return [
         call.site
         for call in code.calls
@@ -244,54 +246,32 @@ def _volume_table_va(ovl: Overlay, code: Code, call: int) -> int | None:
     return None
 
 
-def _plausible_attack(ovl: Overlay, address: int, volume_count: int) -> bool:
-    try:
-        rec = Attack(ovl, address, 0)
-        raw = rec.raw
-    except Unmapped:
-        return False
-    return not any(raw) or (rec.volume_set < max(volume_count, 1) and rec.lead == 0)
-
-
-def read_attacks(
-    ovl: Overlay, records: int, volume_count: int, stop: int | None = None
-) -> list[Attack]:
-    """The records from `records`, up to the first that is not one, or `stop`."""
-    out = []
+def tables(
+    ovl: Overlay, code: Code | None = None, calls: Iterable[int] | None = None
+) -> list[AttackTable]:
+    """Every attack table the overlay passes to ATTACK_TABLE_SETTER, or passes at `calls`, in call
+    order. The records end where their handle lies, in every table of the game."""
     data = ovl.initialised
-    for record_index in range(len(data)):
-        address = records + record_index * RECORD
-        if (stop is not None and address >= stop) or address not in data:
-            break
-        if not _plausible_attack(ovl, address, volume_count):
-            break
-        out.append(Attack(ovl, address, record_index))
-    return out
-
-
-def tables(ovl: Overlay) -> list[AttackTable]:
-    """Every attack table the overlay passes to ATTACK_TABLE_SETTER, in call order; em1 and
-    em33 never call it."""
-    data = ovl.initialised
-    code = Code(ovl, ovl.text)
+    code = code or Code(ovl, ovl.text)
     handles: dict[int, int | None] = {}
-    for call in setter_calls(ovl, code):
+    for call in setter_calls(code) if calls is None else calls:
         handle = code.constant(call, Gpr.a3)
         if handle is not None and handle in data and handle not in handles:
             handles[handle] = _volume_table_va(ovl, code, call)
-    starts = sorted({ovl.u32(handle) for handle in handles if ovl.u32(handle) in data})
     fallback: list[int | None] = []
     out = []
     for handle, table_address in handles.items():
         records = ovl.u32(handle)
-        if records not in data:
+        if records not in data or (handle - records) % RECORD:
             continue
         if table_address is None:
             if not fallback:
                 fallback.append(find_volume_table(ovl))
             table_address = fallback[0]
         volumes = volume_table(ovl, table_address) if table_address else []
-        stop = next((start for start in starts if start > records), None)
-        attacks = read_attacks(ovl, records, len(volumes), stop)
-        out.append(AttackTable(handle, records, table_address, attacks, volumes))
+        attacks = [
+            Attack(ovl, address, index)
+            for index, address in enumerate(range(records, handle, RECORD))
+        ]
+        out.append(AttackTable(ovl, handle, records, table_address, attacks, volumes))
     return out

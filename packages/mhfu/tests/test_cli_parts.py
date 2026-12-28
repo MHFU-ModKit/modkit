@@ -16,7 +16,7 @@ from mhfu.testing import (
     run_command,
     write_game,
 )
-from modkit_testing.attack_tables import SETTER_WORDS, TABLE_AT, attack_table_overlay
+from modkit_testing.attack_tables import HANDLE_AT, SETTER_WORDS, TABLE_AT, attack_table_overlay
 
 TEXT_SIZE = 0x28
 DATA = LOAD + TEXT + TEXT_SIZE
@@ -192,7 +192,7 @@ def test_hitboxes_one_species(capsys, boxes):
     lines = out.splitlines()
     assert code == 0
     assert lines[0] == (
-        f"handle 0x{DATA:08X}  records 0x{DATA + 0x10:08X} x3"
+        f"handle 0x{DATA + HANDLE_AT:08X}  records 0x{DATA + 0x10:08X} x3"
         f"  volumes 0x{DATA + TABLE_AT:08X} x2  (primary)"
     )
     assert lines[1:] == [
@@ -204,7 +204,7 @@ def test_hitboxes_one_species(capsys, boxes):
 def test_hitboxes_without_a_setter_call(capsys, tmp_path):
     game = game_dir(tmp_path, None, attack_table_overlay(setter=False, kind=3))
     code, out, _ = run_command(capsys, "hitboxes", "75", "--data", game)
-    assert code == 0 and out == "em75.ovl: no attack table, the overlay never calls the setter\n"
+    assert code == 0 and out == "em75: no attack table\n"
 
 
 def test_hitboxes_verify_passes(capsys, boxes):
@@ -213,10 +213,10 @@ def test_hitboxes_verify_passes(capsys, boxes):
     assert "  em75  1 table(s)    3 attacks   2 sets  ok" in out
 
 
-def test_hitboxes_verify_reports_a_missing_setter(capsys, tmp_path):
+def test_hitboxes_verify_reports_a_missing_table(capsys, tmp_path):
     game = game_dir(tmp_path, None, attack_table_overlay(setter=False, kind=3))
     code, out, _ = run_command(capsys, "hitboxes", "--verify", "--data", game)
-    assert code == 0 and "  em75  0 table(s)    0 attacks   0 sets  no setter call" in out
+    assert code == 1 and "  em75  0 table(s)    0 attacks   0 sets  FAILED" in out
 
 
 # --- inject ---

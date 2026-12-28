@@ -57,6 +57,10 @@ class Converted:
     clips: int
     left_out: list[str] = field(default_factory=list)
     """The clips MHFU cannot play, and why."""
+    filled: list[str] = field(default_factory=list)
+    """The slots per stream that play the host's clip."""
+    parks: bool = False
+    """The host's own clips do not fit the rig, so its moves wait forever on an empty slot."""
 
 
 def read(folder: Path) -> Monster:
@@ -83,8 +87,9 @@ def _unpacked(path: Path) -> Path:
 
 
 def convert(monster: Monster, frame: Pac, glow: Collection[int] = ()) -> Converted:
-    """`frame`, a host's model PAC, with the monster's model in it. `glow` lists the meshes drawn
-    additively; raises where the engine's rules (`constraints`) do not hold."""
+    """`frame`, a host's model PAC, with the monster's model in it, and the host's clip in a slot
+    the monster leaves empty where both share a rig. `glow` lists the meshes drawn additively;
+    raises where the engine's rules (`constraints`) do not hold."""
     drawn = parts(monster, glow)
     farthest = np.abs(np.concatenate([part.positions for part in drawn])).max(axis=0) * _HEADROOM
     scale = (float(farthest[0]), float(farthest[1]), float(farthest[2]))
@@ -92,11 +97,37 @@ def convert(monster: Monster, frame: Pac, glow: Collection[int] = ()) -> Convert
         [Skinned(part, part.influences) for part in drawn], scale, tip=tip_of(monster.skeleton)
     )
     anim, left_out = animation(monster)
+    clip_count = len({id(clip) for stream in anim.streams for clip in stream if clip is not None})
+    fits = _same_rig(Skeleton.from_bytes(frame.entries[0]), monster.skeleton)
+    filled = _fill(anim, fu.Anim.from_bytes(frame.entries[3])) if fits else []
     constraints.check(model, monster.skeleton, anim)
     bank = Tmh([texture(image) for image in monster.textures])
     encoded = [monster.skeleton.to_bytes(), model.to_bytes(), bank.to_bytes(), anim.to_bytes()]
-    clip_count = len({id(clip) for stream in anim.streams for clip in stream if clip is not None})
-    return Converted(Pac([*encoded, *frame.entries[len(encoded) :]]), clip_count, left_out)
+    pac = Pac([*encoded, *frame.entries[len(encoded) :]])
+    return Converted(pac, clip_count, left_out, filled, parks=not fits)
+
+
+def _same_rig(first: Skeleton, second: Skeleton) -> bool:
+    """Whether a clip of one plays on the other: the same tree in the same body parts."""
+    return [bone.parent for bone in first.bones] == [
+        bone.parent for bone in second.bones
+    ] and constraints.runs(first) == constraints.runs(second)
+
+
+def _fill(anim: fu.Anim, host: fu.Anim) -> list[str]:
+    """Puts the host's clip in each slot only the host fills: the engine leaves the old clip
+    running on an empty slot, and a move that waits for its own clip's end never ends."""
+    out = []
+    for stream_index, (slots, theirs) in enumerate(zip(anim.streams, host.streams, strict=False)):
+        slots.extend([None] * (len(theirs) - len(slots)))
+        taken = [
+            slot for slot, clip in enumerate(theirs) if clip is not None and slots[slot] is None
+        ]
+        for slot in taken:
+            slots[slot] = theirs[slot]
+        if taken:
+            out.append(f"stream {stream_index}: slots {', '.join(map(str, taken))}")
+    return out
 
 
 def parts(monster: Monster, glow: Collection[int] = ()) -> list[Part]:

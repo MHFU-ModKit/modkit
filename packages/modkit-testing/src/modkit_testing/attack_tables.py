@@ -15,6 +15,8 @@ from . import mips as asm
 
 SETTER_WORDS = 10
 """Words of the setter block: the call, the volume-table store and the return."""
+HANDLE_AT = 0x58
+"""Data offset of the table handle, where the three records end."""
 TABLE_AT = 0x80
 """Data offset of the volume-set pointer table."""
 SET_OFFSETS = (0x100, 0x180)
@@ -31,16 +33,16 @@ def attack_table_overlay(
 ) -> Overlay:
     """An em75 overlay whose attack records 1 and 2 (power 50 and 70) use volume sets 0 and 1.
 
-    `setter` calls the table setter with the handle at the data start; `store` also stores the
+    `setter` calls the table setter with the handle; `store` also stores the
     table entry at the node's VOLUME_SET; `pointers` are the data offsets in the pointer table;
     `kind` is each record's kind; `extra_code` follows the setter block.
     """
     data_at = LOAD + TEXT + 4 * (SETTER_WORDS + len(extra_code))
-    table = data_at + TABLE_AT
+    table, handle = data_at + TABLE_AT, data_at + HANDLE_AT
     code = [
-        asm.lui("a3", asm.hi(data_at)),
+        asm.lui("a3", asm.hi(handle)),
         asm.jal(addresses.ATTACK_TABLE_SETTER) if setter else asm.NOP,
-        asm.addiu("a3", "a3", asm.lo(data_at)),
+        asm.addiu("a3", "a3", asm.lo(handle)),
         *(
             [
                 asm.lui("t0", asm.hi(table)),
@@ -57,13 +59,12 @@ def attack_table_overlay(
         *extra_code,
     ]
     data = bytearray(0x200)
-    struct.pack_into("<I", data, 0, data_at + 0x10)
+    struct.pack_into("<I", data, HANDLE_AT, data_at + 0x10)
     attack = addresses.ATTACK_RECORD
     for offset, power, volume in ((0x28, 50, 0), (0x40, 70, 1)):
         data[offset + attack.POWER] = power
         data[offset + attack.VOLUME_SET] = volume
         data[offset + attack.KIND] = kind
-    data[0x58] = 1  # a nonzero lead ends the table
     struct.pack_into(f"<{len(pointers)}I", data, TABLE_AT, *(data_at + at for at in pointers))
     for offset, bone, shape in ((0x100, 3, 0), (0x128, 5, 0), (0x180, 0x7E, 1)):
         data[offset : offset + hitzone.STRIDE] = struct.pack(

@@ -548,21 +548,14 @@ def test_a_forced_move_does_not_wait(game: Game) -> None:
     )  # the notice's pair would cut the carrier
 
 
-def test_the_script_keeps_its_wake_in_combat(game: Game) -> None:
+@pytest.mark.parametrize("carrier_sub", [2, 17])  # em75's hub, em01's
+def test_the_script_is_quieted_in_combat(game: Game, carrier_sub: int) -> None:
+    """A hub's entry after a reaction wakes the script, which would cut the carrier at once."""
     notice(game, 1)
     game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 1)
-    game.play(46)
+    game.play(46, carrier_sub=carrier_sub)
     game.frame()
-    assert game.peek(addresses.ENTITY.SCRIPT_WAKE, "B") == (1,)
-
-
-def test_the_script_is_quieted_on_the_hub_in_combat(game: Game) -> None:
-    """The hub's entry after a reaction wakes the script, which would cut the carrier at once."""
-    notice(game, 1)
-    game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 1)
-    game.play(46, carrier_sub=2)  # (0, 2)
-    game.frame()
-    assert game.calls()[0] == ("E", ENT, 0, 2, 0)
+    assert game.calls()[0] == ("E", ENT, 0, carrier_sub, 0)
     assert game.peek(addresses.ENTITY.SCRIPT_WAKE, "B") == (0,)
 
 

@@ -50,7 +50,8 @@ port.pac, port.summary.text()
 ## From Monster Hunter Frontier
 
 `mhfu-port frontier FOLDER --host SPECIES -o OUT.bin` puts a Frontier monster's model, textures and
-clips into that species' model PAC (`mhfu_port.frontier`); no attacks and no AI yet. FOLDER is one
+clips into that species' model PAC (`mhfu_port.frontier`), with the host's own clip in a slot the
+monster leaves empty where both share a rig; no attacks and no AI yet. FOLDER is one
 `emNNN.pac` as [ReFrontier](https://github.com/Houmgaor/ReFrontier) unpacks it. Without `-o` it
 lists the meshes, and `--glow MESH` draws one additively, for glowing veins on black. What it reads
 and refuses: [docs/formats/frontier.md](../../docs/formats/frontier.md).

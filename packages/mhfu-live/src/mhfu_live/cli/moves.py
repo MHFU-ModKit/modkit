@@ -19,14 +19,15 @@ framework's move player (`mhfu_live.moves`), and what came of it.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu import checkout, inject
 from ppsspp_debug import DebuggerError, Lane
 
-from mhfu_live import clips, moves
-from mhfu_live.cli.live import RIG_ERRORS, fail, launcher, launcher_args, timed_log
+from mhfu_live import clips, hits, moves
+from mhfu_live.cli.live import RIG_ERRORS, fail, game_if_any, launcher, launcher_args, timed_log
 from mhfu_live.rig import Rig
 
 if TYPE_CHECKING:
@@ -72,7 +73,18 @@ def register(sub: Subparsers) -> None:
     command_parser.add_argument(
         "--attack", action="append", default=[], metavar="ID@FRAME[-END]", type=_attack
     )
-    command_parser.add_argument("--carrier", type=_ints, default=(0, 2), metavar="MAIN,SUB")
+    command_parser.add_argument(
+        "--carrier",
+        type=_ints,
+        default=(0, 2),
+        metavar="MAIN,SUB",
+        help="the pair it rides: a hub of the species (default em75's; em01's is 0,17)",
+    )
+    command_parser.add_argument(
+        "--data",
+        type=Path,
+        help="extracted game (default: $MHFU_DATA); an --attack of any species but em75 needs it",
+    )
     command_parser.add_argument(
         "--back", type=_ints, metavar="MAIN,SUB[,MODE]", help="entered at the end"
     )
@@ -250,6 +262,10 @@ def _start(
     args: argparse.Namespace, session: Session, move: moves.Move, steer: moves.Steer
 ) -> moves.Played:
     if not args.own:
+        if move.attacks:
+            _, monster = clips.monster(session, args.slot)
+            aim = hits.target(monster.vtable, game_if_any(args.data))
+            move = replace(move, spawner=aim.spawner)
         return moves.play(session, move, slot=args.slot, after=args.after, steer=steer)
 
     def ask() -> None:

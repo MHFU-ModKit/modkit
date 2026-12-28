@@ -465,7 +465,8 @@ def _hub(
         known = intel.pair(*pair)
     pinned = {clip.slot for clip in manifest.clips.values()}
     out = []
-    for entry in known.a1 if known is not None else ():
+    for action in known.a1 if known is not None else ():
+        entry = layout.action(host, action)
         users = sorted(
             name
             for name, move_def in manifest.moves.items()

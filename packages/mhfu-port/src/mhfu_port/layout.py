@@ -34,6 +34,7 @@ from .motion import cut, filled
 from .travel import KEY_STEP, Turn
 
 __all__ = [
+    "ACTIONS",
     "ENTRIES",
     "LIB",
     "Layout",
@@ -61,9 +62,12 @@ __all__ = [
     "where",
 ]
 
-ENTRIES = {75: 123}
-"""Executor entries per host species: the rows of its overlay's descriptor table (em75: dumped
-live). An unknown host gets one bank, or up to the last entry its own pack fills."""
+ENTRIES = {1: 101, 75: 123}
+"""Executor entries per host species: the rows of its overlay's descriptor table, found live. An
+unknown host gets one bank, or up to the last entry its own pack fills."""
+ACTIONS = {1: {5: 6, 6: 5}}
+"""Host species -> the entries another action id plays: em01's descriptor rows 5 and 6 name each
+other's clip, so action 5 plays entry 6."""
 LIB = inject.LIB
 
 
@@ -106,6 +110,12 @@ def capacity(host: AnimPack, species: int) -> int:
     """The executor entries the host plays: `ENTRIES`, within the slots its pack has."""
     rows = ENTRIES.get(species, max(ENTRY_BANK, max(filled(host), default=-1) + 1))
     return min(rows, _addressable(host))
+
+
+def action(species: int, entry: int) -> int:
+    """The action id the executor takes to play `entry` on the host, and the entry it plays: the
+    rows that differ are swapped in pairs."""
+    return ACTIONS.get(species, {}).get(entry, entry)
 
 
 def _addressable(host: AnimPack) -> int:
@@ -433,7 +443,8 @@ def lua(port_manifest: manifest.Manifest, layout: Layout) -> str:
         if name is None:
             continue
         key = name if _IDENT.fullmatch(name) else f'["{name}"]'
-        out.append(f"  {key} = {entry},  -- MHP3rd {cid}{_frames(layout.cuts.get(entry))}")
+        played_by = action(port_manifest.port.host_species, entry)
+        out.append(f"  {key} = {played_by},  -- MHP3rd {cid}{_frames(layout.cuts.get(entry))}")
     return "\n".join([*out, "}", ""])
 
 
@@ -451,7 +462,10 @@ def turns_lua(port_manifest: manifest.Manifest, layout: Layout) -> str:
             f"-- 4 hex digits (0x10000 a turn) every {KEY_STEP} clip frames, the last at its end."
             " Do not edit: rebuild.",
             "return {",
-            *(f'  [{entry}] = "{turn.lua()}",' for entry, turn in sorted(layout.turns.items())),
+            *(
+                f'  [{action(port_manifest.port.host_species, entry)}] = "{turn.lua()}",'
+                for entry, turn in sorted(layout.turns.items())
+            ),
             "}",
             "",
         ]

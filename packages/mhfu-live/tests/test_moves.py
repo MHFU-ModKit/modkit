@@ -4,11 +4,12 @@
 
 import struct
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from mhfu import addresses, steering
 from mhfu.cli import main
-from mhfu_live import moves
+from mhfu_live import clips, hits, moves
 from mhfu_live.cli import moves as cli
 
 
@@ -242,3 +243,15 @@ def test_play_wants_an_entry_or_own(capsys) -> None:
     assert main(["move", "play", "46", "--own", "stamp"]) == 1
     assert main(["move", "play"]) == 1
     assert "an entry or --own" in capsys.readouterr().err
+
+
+def test_an_attack_names_the_species_spawner(monkeypatch) -> None:
+    """A native host's `--attack` spawns through its own constructor, not the framework's em75's."""
+    played = []
+    monkeypatch.setattr(clips, "monster", lambda *_: (0, SimpleNamespace(vtable=7)))
+    monkeypatch.setattr(hits, "target", lambda vtable, game: hits.Target(0x40 + vtable))
+    monkeypatch.setattr(moves, "play", lambda session, move, **_: played.append(move))
+    args = SimpleNamespace(own=None, slot=None, after=0.0, data=None)
+    for attacks in ((moves.Attack(6, 56),), ()):
+        cli._start(args, None, moves.Move(46, attacks), moves.NO_STEER)
+    assert [move.spawner for move in played] == [0x47, 0]
