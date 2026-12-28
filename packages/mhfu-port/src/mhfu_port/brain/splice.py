@@ -267,6 +267,7 @@ class Graft(ABC):
         """Where the donor's routine `name` is, for a note; None when it has none."""
 
     def add(self, where: Where | str, level: Level, code: str, text: str) -> None:
+        """A finding, on the routine `where` lands in."""
         item = where if isinstance(where, str) else where.item
         self.findings.append(finding_at(level, code, text, None, item))
 
@@ -441,6 +442,7 @@ class Translator(Graft):
     # ---- entry
 
     def origin(self, name: str) -> str | None:
+        """`Graft.origin`: the monster and its overlay's address."""
         routine = self.donor.routines.get(name)
         return f"MHP3rd {self.donor.id} {name} 0x{routine.address:08X}" if routine else None
 

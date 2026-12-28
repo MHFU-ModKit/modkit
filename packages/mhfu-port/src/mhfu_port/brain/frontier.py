@@ -161,12 +161,14 @@ class Translator(Graft):
         self.script = script
 
     def origin(self, name: str) -> str | None:
+        """`Graft.origin`: the monster and the client's address."""
         routine = self.script.routines.get(name)
         if routine is None:
             return None
         return f"Frontier em{self.script.species:03d} {name} 0x{routine.address:08X}"
 
     def paste(self, name: str, item: str) -> list[ir.Node]:
+        """`Graft.paste`: the whole script's enters count as `entered`."""
         self.entered |= {
             pair_in(node)
             for routine in self.script.routines.values()

@@ -153,6 +153,12 @@ def test_left_all_breaks(tmp_path: Path) -> None:
     assert (found[0].path, found[0].line) == ("pkg/src/p/__init__.py", 7)
 
 
+def test_moved_to_a_base_class(tmp_path: Path) -> None:
+    base = '"""P."""\n\n\nclass B:\n    """D."""\n\n    def m(self):\n        """D."""\n'
+    head = base + '\n\nclass C(B):\n    """D."""\n'
+    assert run(tmp_path, pkg(base + base[8:].replace("B", "C")), pkg(head)) == []
+
+
 def test_reexport_left_all(tmp_path: Path) -> None:
     sub = {"p/m.py": '"""M."""\n\ndef f():\n    """D."""\n'}
     base = {**pkg('"""P."""\n\n__all__ = ["f"]\n\nfrom p.m import f\n'), **sub}
