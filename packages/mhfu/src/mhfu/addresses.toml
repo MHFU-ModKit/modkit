@@ -54,6 +54,7 @@ QUEST_CARD_TEXT = { eu = 0x09B22D78, type = "bytes", doc = "browsed quest card t
 PLAYER_STAMINA = { eu = 0x08A8CB52, type = "u16", doc = "player stamina (static stats block); the cap is save-dependent" }
 PLAYER_STAMINA_MIRROR = { eu = 0x08ACCB52, type = "u16", doc = "mirror of PLAYER_STAMINA (+0x40000)" }
 PLAYER_ENTITY = { eu = 0x090B3440, type = "bytes", doc = "player combat entity (struct ENTITY) in village and quest: HP, position and rotation live here" }
+COMPANION_ENTITY = { eu = 0x090BDC40, type = "bytes", doc = "the Felyne companion's combat entity (struct ENTITY), PLAYER_ENTITY's next slot; a big monster may take it as its target" }
 PLAYER_STAMINA_HEAP = { eu = 0x090B399A, type = "u16", doc = "heap copy of PLAYER_STAMINA" }
 PLAYER_BAG = { eu = 0x090B39A8, type = "u32[24]", doc = "in-quest item pouch: slots of {u16 item, u8 count, u8 flags}, 0 = empty" }
 SHARPNESS_TIER = { eu = 0x090B3A32, type = "u8", doc = "weapon sharpness tier: 0 red, 1 orange, 2 yellow, 3 green, 4 blue, 5 white, 6 purple" }
@@ -175,6 +176,8 @@ STAGE_VARIANT_FILE = { eu = 0x088C6AF8, type = "fn", doc = "engine file id of th
 GATHER_SPOT_CURRENT = { eu = 0x090BEE60, type = "ptr", doc = "the GATHER_SPOT the hunter stands by, set by proximity; a union, so trust it only inside the spot table" }
 MAP_MANAGER_PTR = { eu = 0x09A4F060, type = "ptr", doc = "pointer to the map manager (struct MAP_MANAGER): the session's map row and the stage on screen" }
 ATTACK_TABLE_SETTER = { eu = 0x09B674C0, type = "fn", doc = "(node, entity, attack id, table handle): copies ATTACK_RECORD[id] into the ATTACK_NODE; every species overlay calls it" }
+ATTACK_TIMERS = { eu = 0x09B62E00, type = "fn", doc = "(*COLLISION_WORLD_PTR) each frame before the monsters' OBJ_TICK: counts every ATTACK_NODE's wait or active frames down" }
+ATTACK_UPDATE = { eu = 0x09B62C90, type = "fn", doc = "(*COLLISION_WORLD_PTR) each frame after the monsters' OBJ_TICK: runs every ATTACK_NODE's STATE_FN and deletes the ended ones" }
 MAP_TABLE = { eu = 0x09CE4708, type = "bytes", doc = "32 MAP_ROW rows in game_sub.ovl, one per map; the stage loader resolves areas through it" }
 STAGE_SCRATCH = { eu = 0x09E00000, type = "bytes[65536]", doc = "free RAM the collision push writes added triangles and cell lists to; the framework reserves it on the emulator, ahead of its Lua slab" }
 USER_RAM_END = { eu = 0x0A000000, type = "bytes", doc = "first address past the user partition, and the start of the emulator's extra-RAM window" }
@@ -516,6 +519,7 @@ doc = "one entry of an entity's live joint array (ENTITY.JOINTS)"
 size = 0x250
 [struct.JOINT.fields]
 POSE = { offset = 0x090, type = "f32[16]", doc = "model-space pose; the draw skins it into +0x50 with the inverse bind at +0x10, and ATTACH copies it" }
+WORLD = { offset = 0x0D0, type = "f32[16]", doc = "world matrix, a row an axis times the entity's size, then POSITION; a hit volume's offset goes through it" }
 POSITION = { offset = 0x100, type = "vec3", doc = "world position of this bone" }
 
 [struct.PMO]
@@ -539,7 +543,7 @@ FLAGS = { offset = 0x3C, type = "u16", doc = "bit 0 playing, cleared when the cl
 doc = "collision world COLLISION_WORLD_PTR points at"
 [struct.COLLISION_WORLD.fields]
 LIST_HEAD = { offset = 0x502C, type = "ptr", doc = "head of the per-frame hit-test node list, linked through COLLISION_NODE.NEXT" }
-NODE_COUNT = { offset = 0x5034, type = "u32", doc = "a count the clone driver logs as the node count; not verified" }
+NODE_COUNT = { offset = 0x5034, type = "u32", doc = "nodes in the list" }
 
 [struct.COLLISION_NODE]
 doc = "node in the per-frame hit-test list; the engine rebuilds and reuses nodes every frame"

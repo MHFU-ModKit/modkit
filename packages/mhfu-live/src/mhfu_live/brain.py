@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The framework's brain rules, read from game memory: how often each rule has fired.
 
-`locate` finds em_vhook's config block by its `EM_CFG.CANARY` word (`blocks`: the block moves with
-the PRX build), `read` takes the rules in one request. Slot k is
+`locate` finds em_vhook's config block by its `EM_CFG.CANARY` word (`mhfu.blocks`: the block moves
+with the PRX build), `read` takes the rules in one request. Slot k is
 `mhfu_port.behaviour.compile(manifest)[k]`; counters restart with each quest. Read about once a
 second: a request stops the emulator for ms.
 """
@@ -14,10 +14,8 @@ import struct
 from dataclasses import dataclass
 from typing import Protocol
 
-from mhfu import addresses
+from mhfu import addresses, blocks
 from mhfu.memory import Memory
-
-from mhfu_live import blocks
 
 __all__ = [
     "Brain",

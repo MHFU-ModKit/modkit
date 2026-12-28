@@ -26,6 +26,7 @@ from .stage import NO_SLOT, Exit
 __all__ = [
     "CENSUS_LOG",
     "CountedStops",
+    "Counting",
     "LOAD",
     "RAM_BASE",
     "RAM_SIZE",
@@ -59,6 +60,24 @@ CENSUS_LOG = """\
 [state] main=0 sub=1 (a1=5) t=201 d=5
 """
 """A framework log of state transitions and brute samples, for the census parser."""
+
+
+class Counting(Space):
+    """A memory that records every read it is asked for, as (address, size)."""
+
+    def __init__(self, images: list[Image]) -> None:
+        super().__init__(images)
+        self.reads: list[tuple[int, int]] = []
+
+    def read(self, address: int, size: int) -> bytes:
+        """Noted, then read."""
+        self.reads.append((address, size))
+        return super().read(address, size)
+
+    def unpack(self, fmt: struct.Struct, address: int) -> tuple[Any, ...]:
+        """Noted as one read; a Space unpacks without `read`, Live does not."""
+        self.reads.append((address, fmt.size))
+        return super().unpack(fmt, address)
 
 
 class CountedStops(Space):

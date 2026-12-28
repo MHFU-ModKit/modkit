@@ -5,13 +5,12 @@ reads, served from its own loop thread, and a clock that jumps on sleep."""
 
 import struct
 from collections.abc import Callable
-from typing import Any
 
 import pytest
 from mhfu import addresses
+from mhfu.fixtures import counting_space as counting_space
 from mhfu.fixtures import game as game
 from mhfu.fixtures import ram as ram
-from mhfu.memory import Image, Space
 from mhfu.testing import RAM_BASE, RAM_SIZE
 from mhfu_live import Session, session
 from mhfu_live import navigation as nav
@@ -52,22 +51,6 @@ class Scripted(FakePPSSPP):
         await super()._read(websocket, msg)
 
 
-class Counting(Space):
-    """A memory that records every read it is asked for, as (address, size)."""
-
-    def __init__(self, images: list[Image]) -> None:
-        super().__init__(images)
-        self.reads: list[tuple[int, int]] = []
-
-    def read(self, address: int, size: int) -> bytes:
-        self.reads.append((address, size))
-        return super().read(address, size)
-
-    def unpack(self, fmt: struct.Struct, address: int) -> tuple[Any, ...]:
-        self.reads.append((address, fmt.size))  # a Space reads without `read`; Live does not
-        return super().unpack(fmt, address)
-
-
 class Clock:
     """monotonic() and sleep() for the session module: sleeping only moves the time on."""
 
@@ -94,12 +77,6 @@ def no_launcher_env(monkeypatch) -> None:
     """The environment `Launcher.from_env` reads, cleared."""
     for name in LAUNCHER_ENV:
         monkeypatch.delenv(name, raising=False)
-
-
-@pytest.fixture
-def counting_space() -> type[Counting]:
-    """`Counting`, for tests that build their own fake memory."""
-    return Counting
 
 
 class Walks(list[tuple[float, float]]):

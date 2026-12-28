@@ -9,28 +9,20 @@ two apart tell a live framework from a dead one (`stalled`), after a savestate l
 
 from __future__ import annotations
 
-from mhfu import addresses
+from mhfu import addresses, blocks
 from mhfu.memory import Image, Memory
 from mhfu.structs import FrameworkStatus
 
-from mhfu_live import blocks
-
-__all__ = ["WINDOW", "locate", "read", "stalled", "status"]
-
-WINDOW = 0x100000
-"""Bytes from `FRAMEWORK_PRX` the scan covers: the PRX image, which its build budget keeps under
-576 KB."""
+__all__ = ["locate", "read", "stalled", "status"]
 
 
 def locate(mem: Memory) -> int | None:
     """The block's address, or None when no framework is loaded. The address table in the PRX
     holds FW_CANARY too, followed by a 0 where a block has its LAYOUT: that one is refused."""
-    low = int(addresses.FRAMEWORK_PRX)
-    return blocks.locate(
+    return blocks.in_framework(
         mem,
         addresses.FW_CANARY,
         addresses.FW_STATUS.CANARY,
-        [(low, low + WINDOW)],
         lambda address: mem.u32(address + addresses.FW_STATUS.LAYOUT) != 0,
     )
 

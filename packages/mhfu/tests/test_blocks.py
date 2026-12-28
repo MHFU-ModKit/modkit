@@ -4,8 +4,9 @@
 
 import struct
 
+import pytest
+from mhfu import addresses, blocks
 from mhfu.memory import Image
-from mhfu_live import blocks
 
 CANARY, OFFSET = 0x4B4E4C42, 8
 LOW = 0x2000_0000
@@ -56,3 +57,24 @@ def test_locate_searches_on_through_empty_windows(counting_space) -> None:
     assert (
         blocks.locate(mem, CANARY, 0, windows, lambda address: True) == LOW + blocks.CHUNK + 0x100
     )
+
+
+REGISTRY, PLAYER = addresses.EM_MOVES, addresses.MOVE_STATE
+
+
+@pytest.mark.parametrize(
+    ("find", "canary", "field"),
+    [
+        (blocks.own_registry, addresses.EM_MOVES_CANARY, REGISTRY.TAG_SLOT),
+        (blocks.move_player, addresses.MOVE_STATE_CANARY, PLAYER.STATE),
+    ],
+)
+def test_a_framework_block_is_told_from_the_canary_among_the_constants(find, canary, field):
+    low = int(addresses.FRAMEWORK_PRX)
+    image = Image(bytes(blocks.WINDOW), low)
+    image.write_u32(low + 0x100, canary)
+    image.write_u32(low + 0x100 + field, 0x1234)  # no slot, no state
+    assert find(image) is None
+    image.write_u32(low + 0x4_0000, canary)
+    found = find(image)
+    assert found is not None and found.base == low + 0x4_0000 and found.magic == canary
