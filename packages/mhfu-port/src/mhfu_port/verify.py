@@ -32,11 +32,13 @@ from .rig import OFFSET_TOL, Tip, tip_of
 __all__ = [
     "Port",
     "Stretch",
+    "SWELL_LIMIT",
     "TEAR_LIMIT",
     "audit",
     "branches",
     "correspondence",
     "faces",
+    "swell",
     "tear",
     "tip_check",
     "worst",
@@ -44,6 +46,9 @@ __all__ = [
 
 TEAR_LIMIT = 120.0
 """Units an edge across the body fork may grow before the port counts as torn."""
+SWELL_LIMIT = 100.0
+"""How many times its size a clip may give a joint that carries vertices. MHFU's own monsters
+reach 21, Frontier's 78; a size of 1 read as an angle is 163."""
 FRACTIONS = (0.25, 0.5, 0.75)
 """Where in each clip the stretch is sampled."""
 MIN_FRAMES = 4
@@ -181,6 +186,19 @@ class Stretch:
             f"{self.growth:.0f} units (slot {self.slot} frame {self.frame}, group {self.group}, "
             f"joints {first}-{second})"
         )
+
+
+@dataclass(frozen=True)
+class Swell:
+    """One joint's size, its parents' included, at one frame of one clip."""
+
+    size: float
+    slot: int
+    frame: int
+    joint: int
+
+    def __str__(self) -> str:
+        return f"{self.size:.1f} times (slot {self.slot} frame {self.frame}, joint {self.joint})"
 
 
 def samples(clip: Clip) -> list[int]:
@@ -445,11 +463,45 @@ def audit(
             "no edge crosses the fork" if worst_tear is None else str(worst_tear),
         )
     )
+    worst_swell = swell(port)
+    out.append(
+        Check(
+            "clips do not blow a joint up",
+            worst_swell is None or worst_swell.size <= SWELL_LIMIT,
+            "no size channels" if worst_swell is None else str(worst_swell),
+        )
+    )
     if host is not None:
         out.append(tip_check(port, host))
     if donor is not None:
         out += _against(port, donor, parts)
     return out
+
+
+def swell(port: Port) -> Swell | None:
+    """The biggest a clip makes a joint that carries vertices, over the keys of its size channels;
+    None where no clip has any."""
+    skin = port.surface.skin
+    drawn = np.unique(skin.joints[skin.weights > 0])
+    worst_swell = None
+    for slot, clip in port.distinct():
+        keyed = sorted(
+            {
+                key.frame
+                for track in clip.tracks
+                for channel in track.channels
+                if (channel_kind(channel.bit) or ("", 0))[0] == "size"
+                for key in channel.keyframes
+            }
+        )
+        if not keyed or not len(drawn):
+            continue
+        sizes = np.abs(port.rig.grown(fk.Curves(clip, port.rig).size(keyed)))[:, drawn].max(axis=-1)
+        frame, joint = np.unravel_index(sizes.argmax(), sizes.shape)
+        size = float(sizes[frame, joint])
+        if worst_swell is None or size > worst_swell.size:
+            worst_swell = Swell(size, slot, keyed[frame], int(drawn[joint]))
+    return worst_swell
 
 
 def tip_check(port: Port, host: Port) -> Check:

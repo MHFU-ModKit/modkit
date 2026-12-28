@@ -186,3 +186,23 @@ def test_tigrex_parts(game):
         assert clips and {len(clip.tracks) for clip in clips} == {part_width}
     odd = [clip for stream in pack.streams[1::PART_STREAMS] for clip in stream if clip is not None]
     assert not odd
+
+
+def test_size_multiplies_down_the_chain():
+    """A size scales the joint along its own axes and its children's offsets, and never shears."""
+    chain = rig([-1, 0, 1], [(0.0, 0.0, 0.0), (0.0, 10.0, 0.0), (0.0, 10.0, 0.0)])
+    sizes = [(1.0, 2.0, 1.0), (1.0, 3.0, 1.0), (1.0, 1.0, 1.0)]
+    turned = [(0.0, 0.0, 0.0), (0.0, 0.0, math.pi / 2), (0.0, 0.0, 0.0)]
+    world = chain.world(turned, size=sizes)
+    assert np.allclose(world[:, :3, 3], [(0, 0, 0), (0, 20, 0), (-60, 20, 0)])
+    assert np.allclose(np.linalg.norm(world[:, :3, :3], axis=1), [(1, 2, 1), (1, 6, 1), (1, 6, 1)])
+    assert np.allclose(world[2, :3, 0] @ world[2, :3, 1], 0)
+    assert np.array_equal(chain.world(turned), chain.world(turned, size=np.ones((3, 3))))
+
+
+def test_size_channel():
+    grown = clip({0x002: [(0, 16), (10, 48)]}, {})
+    curves = fk.Curves(grown, rig([-1, 0]))
+    assert np.allclose(curves.size([0, 5, 10])[:, 0, 1], [1, 2, 3])
+    assert np.allclose(curves.size(10)[1], 1) and curves.size(10)[0, 0] == 1
+    assert np.allclose(fk.world_matrices(rig([-1, 0]), grown, 10)[1, 1, 1], 3)

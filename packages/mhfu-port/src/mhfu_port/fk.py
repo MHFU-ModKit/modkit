@@ -5,8 +5,10 @@ vertices it carries.
 
 A joint's local transform is its channels' rotation, Euler XYZ composed as Rz·Ry·Rx, absolute
 (bind rotations are zero on both games' monsters), and its channels' location, each axis the
-clip does not drive falling back to the bind offset. `world = parent_world @ local`; scale
-channels are ignored (MHFU crashes on them). Channels interpolate as the engine's cubic `spline`
+clip does not drive falling back to the bind offset. `world = parent_world @ local`, but for the
+size channels: a joint's size multiplies its parents', and scales the joint along its own axes and
+its children's offsets, so an uneven size does not shear what hangs below it. `scl` channels are
+ignored (MHFU crashes on them). Channels interpolate as the engine's cubic `spline`
 between keys, the left key's `ease_out` and the right key's `ease_in` the slopes in raw units per
 frame, and hold outside their own first and last key. The bind pose is pure translation, so its
 inverse is too. Arrays take any leading batch shape: `(..., joints, 3)` in, `(..., joints, 4, 4)`
@@ -51,7 +53,7 @@ WEIGHT_EPS = 1e-4
 slots with weight 0, and a 0-weight slot still names a bone."""
 
 
-_KINDS = ("rot", "loc")
+_KINDS = ("rot", "loc", "size")
 
 
 def bind_world(parents: Sequence[int], local: Sequence[Vec3]) -> list[Vec3]:
@@ -152,13 +154,24 @@ class Rig:
         """`(joints, 3)` bind positions in model space."""
         return self.bind_world[:, :3, 3]
 
-    def world(self, rot: ArrayLike | None = None, loc: ArrayLike | None = None) -> Floats:
-        """World matrices; a missing rotation is zero, a missing location the bind offset."""
+    def world(
+        self,
+        rot: ArrayLike | None = None,
+        loc: ArrayLike | None = None,
+        size: ArrayLike | None = None,
+    ) -> Floats:
+        """World matrices; a missing rotation is zero, a missing location the bind offset, a
+        missing size 1."""
         rotation = (
             np.zeros((self.joint_count, 3)) if rot is None else np.asarray(rot, dtype=np.float64)
         )
         location = self.bind_local if loc is None else np.asarray(loc, dtype=np.float64)
         rotation, location = np.broadcast_arrays(rotation, location)
+        if size is not None:
+            grown = self.grown(np.broadcast_to(size, rotation.shape))
+            location = location.copy()
+            for level in self.levels[1:]:
+                location[..., level, :] *= grown[..., self.parents[level], :]
         local = np.zeros((*rotation.shape[:-1], 4, 4))
         local[..., :3, :3] = euler_xyz(rotation)
         local[..., :3, 3] = location
@@ -169,7 +182,16 @@ class Rig:
             world[..., level, :, :] = (
                 world[..., self.parents[level], :, :] @ local[..., level, :, :]
             )
+        if size is not None:
+            world[..., :3, :3] *= grown[..., None, :]
         return world
+
+    def grown(self, size: ArrayLike) -> Floats:
+        """Each joint's size times all its parents', `(..., joints, 3)`."""
+        out = np.array(size, dtype=np.float64)
+        for level in self.levels[1:]:
+            out[..., level, :] *= out[..., self.parents[level], :]
+        return out
 
     def deform(self, world: ArrayLike) -> Floats:
         """`world @ bind⁻¹`: what a vertex's influences blend."""
@@ -204,7 +226,7 @@ def spline(
 
 
 class Curves:
-    """A clip's rotation and location channels, per joint, ready to sample at any frame.
+    """A clip's rotation, location and size channels, per joint, ready to sample at any frame.
 
     `tracks` maps joint to track; without it track i drives joint i (MHFU's clips; an MHP3rd
     moveset needs the map). A channel whose track maps to no joint of the rig is dropped.
@@ -252,8 +274,10 @@ class Curves:
             self._values[row_index, : len(keys)] = value
             self._ease_in[row_index, : len(keys)] = ease_in
             self._ease_out[row_index, : len(keys)] = ease_out
-        self.driven: tuple[int, ...] = tuple(sorted({joint for _, joint, _ in rows}))
-        """Joints with at least one channel."""
+        self.driven: tuple[int, ...] = tuple(
+            sorted({joint for kind, joint, _ in rows if _KINDS[kind] != "size"})
+        )
+        """Joints with at least one rotation or location channel."""
         finite = self._frames[np.isfinite(self._frames)]
         self.last_frame = int(finite.max()) if finite.size else 0
 
@@ -263,30 +287,39 @@ class Curves:
 
     def pose(self, frame: ArrayLike) -> tuple[Floats, Floats]:
         """`(rot, loc)`, each `(*frame.shape, joints, 3)`; frames may be fractional."""
+        return (
+            self._sample("rot", frame, np.zeros(3)),
+            self._sample("loc", frame, self.bind_local),
+        )
+
+    def size(self, frame: ArrayLike) -> Floats:
+        """Each joint's own size along its axes, shaped as `pose`'s."""
+        return self._sample("size", frame, np.ones(3))
+
+    def _sample(self, kind: str, frame: ArrayLike, rest: Floats) -> Floats:
+        """The channels of one kind at `frame`, over `rest`."""
         frames = np.asarray(frame, dtype=np.float64)
         flat = frames.reshape(-1, 1, 1)
-        joint_count = len(self.bind_local)
-        rot = np.zeros((len(flat), joint_count, 3))
-        loc = np.broadcast_to(self.bind_local, (len(flat), joint_count, 3)).copy()
-        if len(self._lens):
-            upper = (self._frames < flat).sum(axis=-1)
+        shape = (len(flat), len(self.bind_local), 3)
+        out: Floats = np.broadcast_to(rest, shape).copy()
+        rows = np.flatnonzero(self._rows[:, 0] == _KINDS.index(kind))
+        if len(rows):
+            keys = self._frames[rows]
+            upper = (keys < flat).sum(axis=-1)
             lower = np.maximum(upper - 1, 0)
-            upper = np.minimum(upper, self._lens - 1)
-            row = np.arange(len(self._lens))
-            value = spline(
+            upper = np.minimum(upper, self._lens[rows] - 1)
+            row = np.arange(len(rows))
+            _, joint, axis = self._rows[rows].T
+            out[:, joint, axis] = spline(
                 flat[..., 0],
-                self._frames[row, lower],
-                self._values[row, lower],
-                self._ease_out[row, lower],
-                self._frames[row, upper],
-                self._values[row, upper],
-                self._ease_in[row, upper],
+                keys[row, lower],
+                self._values[rows, lower],
+                self._ease_out[rows, lower],
+                keys[row, upper],
+                self._values[rows, upper],
+                self._ease_in[rows, upper],
             )
-            kind, joint, axis = self._rows.T
-            rot[:, joint[kind == 0], axis[kind == 0]] = value[:, kind == 0]
-            loc[:, joint[kind == 1], axis[kind == 1]] = value[:, kind == 1]
-        shape = (*frames.shape, joint_count, 3)
-        return rot.reshape(shape), loc.reshape(shape)
+        return out.reshape(*frames.shape, *shape[1:])
 
 
 def attach(world: ArrayLike, pairs: Iterable[tuple[int, int]]) -> Floats:
@@ -309,7 +342,8 @@ def world_matrices(
     """World matrices at `frame`; the bind pose without a clip."""
     if clip is None:
         return rig.bind_world.copy()
-    return rig.world(*Curves(clip, rig, tracks).pose(frame))
+    curves = Curves(clip, rig, tracks)
+    return rig.world(*curves.pose(frame), curves.size(frame))
 
 
 def deform_matrices(

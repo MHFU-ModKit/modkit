@@ -47,12 +47,20 @@ port.pac, port.summary.text()
 | `fk` | The engine's forward kinematics: joint matrices and skinned positions for any clip and frame |
 | `model` | A model PAC of either game read into skinned groups, textures and clips; imports nothing of `mhfu` |
 
+## From Monster Hunter Frontier
+
+`mhfu-port frontier FOLDER --host SPECIES -o OUT.bin` puts a Frontier monster's model, textures and
+clips into that species' model PAC (`mhfu_port.frontier`); no attacks and no AI yet. FOLDER is one
+`emNNN.pac` as [ReFrontier](https://github.com/Houmgaor/ReFrontier) unpacks it. Without `-o` it
+lists the meshes, and `--glow MESH` draws one additively, for glowing veins on black. What it reads
+and refuses: [docs/formats/frontier.md](../../docs/formats/frontier.md).
+
 ## Checking a build
 
 | Command | What it prints |
 |---|---|
 | `mhfu-port diff OLD NEW` | Two builds compared group by group and clip by clip |
-| `mhfu-port verify PAC --manifest M` | A structural audit against the donor: stream partition, driven palette joints, tears across the body's fork, every vertex's weights |
+| `mhfu-port verify PAC --manifest M` | A structural audit against the donor: stream partition, driven palette joints, tears across the body's fork, joints a clip blows up, every vertex's weights |
 | `mhfu-port validate PAC` | The engine's rules (`constraints`) on any monster PAC; `build` refuses a port that breaks one |
 | `mhfu-port pose PAC --manifest M` | The port's clips against the donor's, joint by joint |
 | `mhfu-port stretch PAC [--fork]` | How far each clip pulls the mesh apart, and the tear across the fork |

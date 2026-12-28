@@ -1345,6 +1345,7 @@ dependencies = [
     { name = "mhp-formats" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pillow" },
     { name = "ppsspp-debug" },
     { name = "tomli-w" },
 ]
@@ -1361,6 +1362,7 @@ requires-dist = [
     { name = "mhfu-ai-script", editable = "packages/mhfu-ai-script" },
     { name = "mhp-formats", editable = "packages/mhp-formats" },
     { name = "numpy", specifier = ">=1.24" },
+    { name = "pillow", specifier = ">=11" },
     { name = "ppsspp-debug", editable = "packages/ppsspp-debug" },
     { name = "tomli-w", specifier = ">=1.2" },
 ]
