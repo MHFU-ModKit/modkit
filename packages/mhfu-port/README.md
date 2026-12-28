@@ -51,10 +51,12 @@ port.pac, port.summary.text()
 
 `mhfu-port frontier FOLDER --host SPECIES -o OUT.bin` puts a Frontier monster's model, textures and
 clips into that species' model PAC (`mhfu_port.frontier`), with the host's own clip in a slot the
-monster leaves empty where both share a rig; no attacks. FOLDER is one
+monster leaves empty where both share a rig. FOLDER is one
 `emNNN.pac` as [ReFrontier](https://github.com/Houmgaor/ReFrontier) unpacks it. Without `-o` it
-lists the meshes, and `--glow MESH` draws one additively, for glowing veins on black. What it reads
-and refuses: [docs/formats/frontier.md](../../docs/formats/frontier.md).
+lists the meshes, and `--glow MESH` draws one additively, for glowing veins on black. With
+`--port FILE.toml --enemies mhfemd.bin` in place of `--host` it also writes the port's clips, moves
+and hit modules beside the PAC: his own attacks, hurt volumes and damage grids
+([ports/README.md](../../ports/README.md)). What it reads and refuses: [docs/formats/frontier.md](../../docs/formats/frontier.md).
 
 ## Checking a build
 

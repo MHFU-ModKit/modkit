@@ -10,6 +10,10 @@ replace = [6]
 model = 80
 game = "frontier"
 
+[build]
+glow = [4]
+glow_enraged = true
+
 [brain]
 donor = 80
 splice = "base_3"
@@ -26,21 +30,208 @@ entry = "base_3"
 "1,1" = [1, 3]
 "1,11" = [[1, 3], [1, 2]]
 "2,1" = [2, 1]
-"3,0" = [3, 0]
-"3,1" = [3, 18]
-"3,2" = [3, 18]
-"3,4" = [[3, 6], [3, 0]]
+"3,0" = "stomp"
+"3,1" = "charge_rammed"
+"3,2" = "charge_poisoned"
+"3,4" = "poison_lunge"
 "3,5" = [3, 4]
 "3,6" = [3, 23]
 "3,7" = [[2, 12], [3, 4]]
-"3,8" = [3, 26]
-"3,9" = [3, 0]
-"3,10" = [[3, 0], [3, 26]]
-"3,11" = [3, 6]
-"3,12" = [3, 0]
-"3,13" = [3, 6]
-"3,15" = [3, 6]
-"3,16" = [3, 0]
+"3,8" = "wing_press"
+"3,9" = "horn_sweep"
+"3,10" = "wing_press_sweep"
+"3,11" = "spin"
+"3,12" = "tail_sweep"
+"3,13" = "tail_turn"
+"3,15" = "tail_combo"
+"3,16" = "bite"
 "3,17" = [2, 12]
-"3,18" = [3, 18]
-"3,19" = [3, 18]
+"3,18" = "charge_rammed"
+"3,19" = "charge_poisoned"
+
+[moves.bite]
+anim = 36
+attack = [
+    { id = 41, frame = 46 },
+    { id = 1, frame = 50 },
+]
+
+[moves.bite.steer]
+walls = false
+
+[moves.charge_rammed]
+anim = 107
+length = 120
+after = "ram"
+attack = [
+    { id = 74, frame = 26 },
+]
+
+[moves.charge_rammed.steer]
+turn = "hunter"
+rate = 128
+
+[moves.charge_rammed.near]
+covers = true
+
+[moves.ram]
+anim = 108
+attack = [
+    { id = 75, frame = 14 },
+    { id = 188, frame = 26 },
+]
+
+[moves.ram.steer]
+walls = false
+
+[moves.charge_poisoned]
+anim = 107
+length = 120
+after = "poison_ram"
+attack = [
+    { id = 74, frame = 26 },
+]
+
+[moves.charge_poisoned.steer]
+turn = "hunter"
+rate = 128
+
+[moves.charge_poisoned.near]
+covers = true
+
+[moves.poison_ram]
+anim = 118
+attack = [
+    { id = 82, frame = 2 },
+    { id = 101, frame = 16 },
+    { id = 78, frame = 20 },
+]
+
+[moves.poison_ram.steer]
+walls = false
+
+[moves.horn_sweep]
+anim = 104
+attack = [
+    { id = 69, frame = 10 },
+]
+
+[moves.horn_sweep.steer]
+walls = false
+
+[moves.poison_lunge]
+anim = 125
+after = "stomp"
+attack = [
+    { id = 88, frame = 66 },
+    { id = 89, frame = 122 },
+    { id = 102, frame = 200 },
+    { id = 91, frame = 210 },
+]
+
+[moves.poison_lunge.steer]
+walls = false
+
+[moves.spin]
+anim = 105
+attack = [
+    { id = 98, frame = 38 },
+    { id = 99, frame = 40 },
+    { id = 70, frame = 46 },
+    { id = 100, frame = 54 },
+]
+
+[moves.spin.steer]
+walls = false
+
+[moves.stomp]
+anim = 111
+attack = [
+    { id = 67, frame = 20 },
+    { id = 66, frame = 100 },
+    { id = 68, frame = 120 },
+]
+
+[moves.stomp.steer]
+walls = false
+
+[moves.tail_combo]
+anim = 117
+stop = 72
+after = "tail_combo_2"
+attack = [
+    { id = 81, frame = 36 },
+    { id = 80, frame = 66 },
+    { id = 79, frame = 70 },
+]
+
+[moves.tail_combo.steer]
+walls = false
+
+[moves.tail_combo_2]
+anim = 117
+start = 72
+blend = 0
+attack = [
+    { id = 83, frame = 78 },
+    { id = 81, frame = 92 },
+]
+
+[moves.tail_combo_2.steer]
+walls = false
+
+[moves.tail_sweep]
+anim = 106
+attack = [
+    { id = 71, frame = 87 },
+    { id = 71, frame = 116 },
+]
+
+[moves.tail_sweep.steer]
+walls = false
+
+[moves.tail_turn]
+anim = 43
+after = "tail_turn_2"
+attack = [
+    { id = 104, frame = 30 },
+]
+
+[moves.tail_turn.steer]
+walls = false
+turn = "fixed"
+angle = -90.0
+window = [0, 108]
+
+[moves.tail_turn_2]
+anim = 43
+attack = [
+    { id = 104, frame = 30 },
+]
+
+[moves.tail_turn_2.steer]
+walls = false
+turn = "fixed"
+angle = -90.0
+window = [0, 108]
+
+[moves.wing_press]
+anim = 103
+attack = [
+    { id = 53, frame = 53 },
+    { id = 54, frame = 70 },
+]
+
+[moves.wing_press.steer]
+walls = false
+
+[moves.wing_press_sweep]
+anim = 103
+after = "horn_sweep"
+attack = [
+    { id = 53, frame = 53 },
+    { id = 54, frame = 70 },
+]
+
+[moves.wing_press_sweep.steer]
+walls = false

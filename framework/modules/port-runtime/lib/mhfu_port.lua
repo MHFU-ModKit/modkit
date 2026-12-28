@@ -34,8 +34,8 @@
 --
 -- More: framework/README.md (Lua mods); a port's clips and moves: ports/README.md.
 
-if (mhfu.api_version or 0) < 14 then
-  error("mhfu_port needs mhfu.api_version >= 14, this framework has "
+if (mhfu.api_version or 0) < 15 then
+  error("mhfu_port needs mhfu.api_version >= 15, this framework has "
         .. tostring(mhfu.api_version or 0))
 end
 
@@ -58,7 +58,9 @@ local OFF_SECTION   = ENTITY_OFFSETS.SECTION
 local OFF_HP        = ENTITY_OFFSETS.HP             -- current HP; MAX_HP is only the clamp
 local OFF_MAX_HP    = ENTITY_OFFSETS.MAX_HP
 local OFF_HZ_STATE  = ENTITY_OFFSETS.HITZONE_STATE
-local OFF_FLAGS     = ENTITY_OFFSETS.FLAGS          -- 0x8000 visible; bit 0x20 tracks HITZONE_STATE
+local OFF_ACTIONS   = ENTITY_OFFSETS.ACTION_LIST
+local OFF_FLAGS     = ENTITY_OFFSETS.FLAGS          -- 0x8000 visible, 0x20 enraged
+local OFF_MESH_MASK = ENTITY_OFFSETS.MESH_MASK      -- a byte per mesh, 0 leaves it undrawn
 local OFF_FREEZE    = ENTITY_OFFSETS.FREEZE_GATE
 -- who the monster has committed to, not whether it has noticed anyone (see port_state)
 local OFF_TARGET    = ENTITY_OFFSETS.TARGET
@@ -286,6 +288,8 @@ end
 --           the manifest's, true
 --   tip     { {joint, carrier}, ... }: the tail tip's joints follow the carriers until the tail
 --           drops (mhfu.em_tip); default: the manifest's
+--   enraged { hitzones, meshes }: while enraged he is hit by his second damage grid and these
+--           meshes are drawn, else by the first and they are not; default: the module's, none
 --   look    { joints, clips }: the neck turns toward the target in those clips (mhfu.em_look);
 --           default: the manifest's, none
 --   fatigue a stamina for the monster, charged per pair it enters and own move it starts, shown to
@@ -309,6 +313,7 @@ function port.define(spec)
     _shared = made.shared or {},   -- the strings the moves' `body` names
     tip     = spec.tip or made.tip,
     look    = spec.look or made.look,
+    enraged = spec.enraged or made.enraged,
     fatigue = spec.fatigue or made.fatigue,
     charge  = spec.charge or made.charge,
     _vars   = spec.vars or made.vars or {},          -- board counter name -> index
@@ -994,16 +999,54 @@ function port.hit(name)
 end
 
 --- `plan`'s writes as bytes in place of their hex: the VM's memory need not hold both.
+local function guards_of(listed)
+  local guards = {}
+  for _, guard in ipairs(listed or {}) do
+    guards[#guards + 1] = { at = guard[1], bin = unhex(guard[2]) }
+  end
+  return guards
+end
+
+-- A module's `block`: tables the host has no room for, in memory of the port's own. Its words at
+-- `base` are offsets into it until they get its address; `links` are the game's words that then
+-- lead there, the first ones first. Its writes go in front of the module's; nil without room.
+local function own_block(name, block)
+  local base = mhfu.reserve("hit_" .. name, block.size)
+  if base == nil then return nil end
+  local words = {}
+  local bin = unhex(table.concat(block.data))
+  for index = 1, #bin, 4 do words[#words + 1] = bin:sub(index, index + 3) end
+  for _, offset in ipairs(block.base) do
+    local index = offset // 4 + 1
+    words[index] = string.pack("<I4", (word(words[index], 1) + base) & 0xFFFFFFFF)
+  end
+  local writes = { { what = "own block", at = base, bin = table.concat(words),
+                     guards = guards_of(block.guard) } }
+  for _, link in ipairs(block.links) do
+    writes[#writes + 1] = { what = link.what, at = link.at, guards = {},
+                            bin = string.pack("<I4", (base + link.to) & 0xFFFFFFFF) }
+  end
+  local actions = block.actions
+  return writes, actions and { from = actions[1], to = (base + actions[2]) & 0xFFFFFFFF }
+end
+
 local function prepare(name, plan)
   local writes, size = {}, 0
-  for index, write in ipairs(plan.writes) do
-    local guards = {}
-    for _, guard in ipairs(write.guard or {}) do
-      guards[#guards + 1] = { at = guard[1], bin = unhex(guard[2]) }
+  if plan.block then
+    local own, actions = own_block(name, plan.block)
+    if own == nil then
+      plan._w, plan.writes, plan.block = {}, nil, nil
+      log("[port:%s] hit tables FAILED, the host's stay: no memory for a block of its own", name)
+      return
     end
-    writes[index] = { what = write.what, at = write.at, bin = unhex(table.concat(write.data)),
-                      guards = guards }
-    size = size + #writes[index].bin
+    writes, plan._actions, plan.block = own, actions, nil
+    for _, write in ipairs(writes) do size = size + #write.bin end
+  end
+  for _, write in ipairs(plan.writes) do
+    local bin = unhex(table.concat(write.data))
+    writes[#writes + 1] = { what = write.what, at = write.at, bin = bin,
+                            guards = guards_of(write.guard) }
+    size = size + #bin
   end
   plan._w, plan.writes = writes, nil
   log("[port:%s] hit tables registered: %d write(s), %d byte(s), id %s", name, #writes, size,
@@ -1013,7 +1056,8 @@ end
 
 --- A port's hit tables from mods/lib/<name>_hit.lua, which `mhfu-port inject` and the studio
 --- generate from the manifest: { species, id, notes, writes = {{ what, at, guard = {{at, hex}, ...},
---- data = {hex, ...} }, ...} }. The tick reads the module where `require` keeps it, so a changed
+--- data = {hex, ...} }, ...}, block = { size, guard, data, base = {offset, ...}, links = {{ what,
+--- at, to }, ...}, actions = { the host's list, offset of the port's } } }. The tick reads the module where `require` keeps it, so a changed
 --- file applies once lua_host re-ran it. Without it the host's own hitboxes and damage stay and
 --- nothing on screen says so: logged once.
 function port.hit_tables(name)
@@ -1035,6 +1079,35 @@ local function failing(writes)
         return string.format("%s: 0x%08X reads %s, the build expected %s", write.what, guard.at,
                              live(guard.at, #guard.bin), hex(guard.bin))
       end
+    end
+  end
+end
+
+--- What rage changes on every monster of the port's species, which the host's own leaves alone. The
+--- second damage grid is asked for only once the hit tables that bring it are in.
+local function rage_tick(handle)
+  local enraged = handle.enraged
+  if enraged == nil then return end
+  for _, ent in ipairs(mhfu.entities_of_type(handle.species)) do
+    local on = mhfu.read_u32(ent + OFF_FLAGS) & 0x20 ~= 0 and 1 or 0
+    local cells = {}
+    if enraged.hitzones and handle._hit_id then cells[1] = OFF_HZ_STATE end
+    for _, mesh in ipairs(enraged.meshes or {}) do cells[#cells + 1] = OFF_MESH_MASK + mesh end
+    for _, cell in ipairs(cells) do
+      if mhfu.read_u8(ent + cell) ~= on then mhfu.write_u8(ent + cell, on) end
+    end
+  end
+end
+
+--- A monster takes its species' list of action rows when it is made: one made before the port's
+--- longer list was in still has the host's.
+local function actions_tick(handle)
+  local plan = package.loaded[handle.name .. "_hit"]
+  local actions = handle._hit_id and type(plan) == "table" and plan._actions
+  if not actions then return end
+  for _, ent in ipairs(mhfu.entities_of_type(handle.species)) do
+    if mhfu.read_u32(ent + OFF_ACTIONS) == actions.from then
+      mhfu.write_u32(ent + OFF_ACTIONS, actions.to)
     end
   end
 end
@@ -1399,6 +1472,8 @@ function mhfu_tick()
       if mhfu.get_screen_state() == 17 then
         local ok, message = pcall(hit_tick, handle)
         if not ok then log("[port:%s] hit error: %s", handle.name, tostring(message)) end
+        rage_tick(handle)
+        actions_tick(handle)
       end
       if handle._brain then
         local ok, message = pcall(handle._brain, port_state(handle))

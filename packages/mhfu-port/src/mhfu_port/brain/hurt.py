@@ -33,7 +33,7 @@ from ..p3hits import DESCRIPTOR_HITS, END_OF_SET, SHAPES
 from ..p3species import Species
 from ..volumes import Floats, Point, Ridden, ride
 
-__all__ = ["Grid", "Hurt", "expand", "read"]
+__all__ = ["HOST_HEAD", "Grid", "Hurt", "expand", "heads_of", "read"]
 
 Grid = tuple[tuple[int, ...], ...]
 
@@ -146,7 +146,7 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
     if lost := sorted({hurt.part for hurt in hurts} - part_of.keys()):
         say("error", "P3_HURT_PART", f"donor part {', '.join(map(str, lost))}: no part's source")
         return port_manifest, found
-    heads = {volume.part for volume in host.volumes if volume.flags & HOST_HEAD}
+    heads = heads_of(host)
     laid = lay(hurts, binding.joint_of, bind, len(host.volumes))
     if off_rig := [str(hurt.bone) for hurt, rows in zip(hurts, laid, strict=True) if not rows]:
         said = ", ".join(off_rig)
@@ -169,6 +169,11 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
         say("info", "P3_HURT_ROW", f"donor grid row {said}: the host has {len(ROWS)}")
     zones = port_manifest.hitzones or states(space, species, grids)
     return replace(port_manifest, hurtboxes=hurtboxes, hitzones=zones), found
+
+
+def heads_of(host: hitzone.VolumeSet) -> set[int]:
+    """The parts whose volumes the host's hurt volumes mark as the head's."""
+    return {volume.part for volume in host.volumes if volume.flags & HOST_HEAD}
 
 
 def row_used(hurts: Sequence[Hurt], row: int) -> bool:

@@ -264,11 +264,20 @@ reason = "why this cannot be as in the original"
 `ports/frontier/` holds what is known of a Frontier monster: `[source] game = "frontier"` with its
 `emNNN` number as `model`, and a `[brain]` whose `donor` is that number. `mhfu-port splice` reads the
 script from the PC client (`--frontier-data`, or `MHFZ_DATA`: the directory of `mhfo-hd.dll`) and
-puts it into the host's; every pair it enters needs a host pair, none can be `"own"`. The model comes
-from `mhfu-port frontier`; `build` and `inject` refuse such a file, so it sits apart from the ports
-the scenario suite builds.
+puts it into the host's; every pair it enters needs a host pair or an own move of `[moves]`, none can
+be `"own"`. `mhfu-port frontier` makes the model and the modules; `build` and `inject` refuse such a
+file, so it sits apart from the ports the scenario suite builds.
+
+- `[build] glow` lists the meshes drawn additively; with `glow_enraged` only while he is enraged.
+- A move's `anim` is the monster's own clip number, an attack's `id` his own attack id. The build
+  reads that attack's record and volumes, his hurt volumes and his damage grids from the client and
+  its `mhfemd.bin` (unpacked by ReFrontier), so none of them is in the file. A second grid is the
+  enraged one.
+- A clip number past the host's list of actions works too: the build brings his rows for it.
 
 ```bash
+uv run mhfu-port frontier em080.pac.unpacked --port ports/frontier/espinas.toml \
+    --enemies mhfemd.bin -o out/espinas.bin    # and out/espinas_{clips,moves,hit}.lua
 uv run mhfu-port splice ports/frontier/espinas.toml -o em01.toml    # then mhfu brain deploy --doc
 ```
 

@@ -27,7 +27,7 @@ from PIL import Image
 
 from . import constraints, mesh
 from .mesh import Part, Skinned
-from .rig import tip_of
+from .rig import Tip, tip_of
 
 __all__ = ["Converted", "Monster", "animation", "convert", "parts", "read", "texture"]
 
@@ -61,6 +61,10 @@ class Converted:
     """The slots per stream that play the host's clip."""
     parks: bool = False
     """The host's own clips do not fit the rig, so its moves wait forever on an empty slot."""
+    glow_mesh: int | None = None
+    """The model's mesh that is drawn additively."""
+    tip: Tip | None = None
+    """How the tail's tip rides the tail."""
 
 
 def read(folder: Path) -> Monster:
@@ -93,9 +97,8 @@ def convert(monster: Monster, frame: Pac, glow: Collection[int] = ()) -> Convert
     drawn = parts(monster, glow)
     farthest = np.abs(np.concatenate([part.positions for part in drawn])).max(axis=0) * _HEADROOM
     scale = (float(farthest[0]), float(farthest[1]), float(farthest[2]))
-    model = mesh.build(
-        [Skinned(part, part.influences) for part in drawn], scale, tip=tip_of(monster.skeleton)
-    )
+    tip = tip_of(monster.skeleton)
+    model = mesh.build([Skinned(part, part.influences) for part in drawn], scale, tip=tip)
     anim, left_out = animation(monster)
     clip_count = len({id(clip) for stream in anim.streams for clip in stream if clip is not None})
     fits = _same_rig(Skeleton.from_bytes(frame.entries[0]), monster.skeleton)
@@ -104,7 +107,8 @@ def convert(monster: Monster, frame: Pac, glow: Collection[int] = ()) -> Convert
     bank = Tmh([texture(image) for image in monster.textures])
     encoded = [monster.skeleton.to_bytes(), model.to_bytes(), bank.to_bytes(), anim.to_bytes()]
     pac = Pac([*encoded, *frame.entries[len(encoded) :]])
-    return Converted(pac, clip_count, left_out, filled, parks=not fits)
+    glow_mesh = len(model.meshes) - 1 if any(part.glow for part in drawn) else None
+    return Converted(pac, clip_count, left_out, filled, not fits, glow_mesh, tip)
 
 
 def _same_rig(first: Skeleton, second: Skeleton) -> bool:

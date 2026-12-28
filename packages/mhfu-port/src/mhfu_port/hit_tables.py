@@ -14,6 +14,9 @@ another or a relocated overlay fails them, and then nothing is written.
 
 A port with a `[brain]` is planned as `brain.own.expanded` leaves it, with the spare attack records
 its own moves play.
+
+What the host's tables have no room for (`Brought`) goes in a `Block` of the port's own memory,
+which the host's pointers then lead to; only the module can carry one.
 """
 
 from __future__ import annotations
@@ -22,20 +25,22 @@ import hashlib
 import struct
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from mhfu import addresses, hitzone, inject
 from mhfu.em import intel
 from mhfu.em.intel import SpeciesIntel
-from mhfu.files import Extracted, em_label
+from mhfu.files import GAME_TASK, Extracted, em_label
 from mhfu.hitbox import covered, room, spare_sets
 from mhfu.writes import Plan, Write
 
-from .layout import source_of
+from .layout import ENTRIES, source_of
 from .manifest import Hitbox, Hurtbox, Manifest, ManifestError
 
 __all__ = [
     "AttackTables",
+    "Block",
+    "Brought",
     "Host",
     "attack_volume",
     "check",
@@ -136,6 +141,8 @@ class Host:
     grid_table: int | None = None
     grids: tuple[int, ...] = ()
     attacks: AttackTables | None = None
+    actions: tuple[int, tuple[bytes, ...]] | None = None
+    """Its action rows (ACTION_ROW) and where they lie."""
 
     @property
     def row(self) -> int:
@@ -144,6 +151,95 @@ class Host:
     @property
     def label(self) -> str:
         return f"host {em_label(self.species)}"
+
+
+@dataclass(frozen=True)
+class Brought:
+    """Hit data of the donor's in the game's own records, behind or in place of the host's."""
+
+    records: tuple[bytes, ...] = ()
+    """Attack records, the first with the id after the host's last."""
+    sets: tuple[tuple[bytes, ...], ...] = ()
+    """The volumes of each set, the first the one after the host's last."""
+    grids: tuple[bytes, ...] = ()
+    """A damage grid per hitzone state, in place of the host's."""
+    actions: tuple[bytes, ...] = ()
+    """Action rows, the first for the entry after the host's last."""
+
+
+@dataclass(frozen=True)
+class Link:
+    """A word of the game's that leads to `offset` of a block."""
+
+    what: str
+    address: int
+    offset: int
+
+
+@dataclass(frozen=True)
+class Block:
+    """`data`, whose words at `base` are offsets into it until the block has an address; the `links`
+    are made in order, and only while the game holds `guards`."""
+
+    data: bytes
+    base: tuple[int, ...]
+    links: tuple[Link, ...]
+    guards: tuple[tuple[int, bytes], ...]
+    actions: tuple[int, int] | None = None
+    """The list a monster made before the links has at ENTITY.ACTION_LIST, and the offset of the
+    one that replaces it."""
+
+
+def block(brought: Brought, host: Host) -> Block:
+    """`brought` as a block. The host's attack records are copied in front of the new ones, which
+    leaves their old place for the pointers of the new sets: the table of sets ends where the
+    records begin and is found by address, not by pointer. `ManifestError` where that is not so."""
+    data = bytearray()
+    base: list[int] = []
+    links: list[Link] = []
+    guards: list[tuple[int, bytes]] = []
+
+    def put(chunk: bytes) -> int:
+        data.extend(chunk)
+        return len(data) - len(chunk)
+
+    if brought.records or brought.sets:
+        attacks = host.attacks
+        if attacks is None:
+            raise ManifestError(f"{host.label}: its attack tables are unknown")
+        records = [*attacks.records, *brought.records]
+        if len(records) > 1 << 8:
+            raise ManifestError(f"{len(records)} attack records, an attack id is a byte")
+        links.append(Link("attack records", attacks.handle_va, put(b"".join(records))))
+        first = attacks.volumes_va + WORD * attacks.set_count
+        kept = attacks.records_va + addresses.ATTACK_RECORD.step * (attacks.record_count - 1)
+        if first != attacks.records_va or first + WORD * len(brought.sets) > kept:
+            raise ManifestError(f"{host.label}: no room behind its table of volume sets")
+        for index, volumes in enumerate(brought.sets):
+            offset = put(b"".join((*volumes, hitzone.SENTINEL)))
+            number = attacks.set_count + index
+            links.append(Link(f"attack set {number}", first + WORD * index, offset))
+        guards.append((kept, attacks.records[-1]))
+        guards.append((attacks.volumes_va, _u32(attacks.sets[0][0])))
+    if brought.grids:
+        if host.grid_table is None or not host.grids:
+            raise ManifestError(f"{host.label}: its damage grids are unknown")
+        grids = [put(grid.ljust(-(-len(grid) // WORD) * WORD, b"\0")) for grid in brought.grids]
+        table = put(b"".join(map(_u32, grids)))
+        base += range(table, table + WORD * len(grids), WORD)
+        pointer = host.row + addresses.SPECIES.HITZONE_STATES
+        links.append(Link("grid states", pointer, table))
+        guards.append((host.grid_table, _u32(host.grids[0])))
+    actions = None
+    if brought.actions:
+        if host.actions is None:
+            raise ManifestError(f"{host.label}: its action rows are unknown")
+        address, rows = host.actions
+        actions = address, put(b"".join((*rows, *brought.actions)))
+        pointer = addresses.ACTION_LISTS + WORD * host.species
+        links.append(Link("action rows", pointer, actions[1]))
+        guards.append((address + addresses.ACTION_ROW.step * (len(rows) - 1), rows[-1]))
+    return Block(bytes(data), tuple(base), tuple(links), tuple(guards), actions)
 
 
 def host(species_intel: SpeciesIntel | None) -> Host | None:
@@ -176,8 +272,15 @@ def host(species_intel: SpeciesIntel | None) -> Host | None:
 
 
 def host_in(game: Extracted, species: int) -> Host | None:
-    """`host` of `species` in the extracted game."""
-    return host(SpeciesIntel(intel.hits(intel.Game(game), species)))
+    """`host` of `species` in the extracted game, with its action rows where their number is known
+    (`layout.ENTRIES`)."""
+    found = host(SpeciesIntel(intel.hits(intel.Game(game), species)))
+    if found is None or species not in ENTRIES:
+        return found
+    address = game.overlay(GAME_TASK).u32(addresses.ACTION_LISTS + WORD * species)
+    step, overlay = addresses.ACTION_ROW.step, game.species_overlay(species)
+    rows = tuple(overlay.read(address + step * row, step) for row in range(ENTRIES[species]))
+    return replace(found, actions=(address, rows))
 
 
 def sets_of(port_manifest: Manifest) -> dict[int, list[Hitbox]]:
@@ -188,9 +291,9 @@ def sets_of(port_manifest: Manifest) -> dict[int, list[Hitbox]]:
     return dict(sorted(out.items()))
 
 
-def content_id(port_manifest: Manifest) -> str:
+def content_id(port_manifest: Manifest, own: Block | None = None) -> str:
     """Eight hex digits over the tables."""
-    digest = hashlib.sha1()
+    digest = hashlib.sha1(b"" if own is None else own.data)
     for hurtbox in port_manifest.hurtboxes:
         digest.update(volume(hurtbox))
     for zone in port_manifest.hitzones:
@@ -365,12 +468,44 @@ def _note(label: str) -> str:
     return f"  -- {' '.join(label.split())}" if label.strip() else ""
 
 
-def lua(port_manifest: Manifest, host: Host | None, source: str = "") -> str:
+def _block_lines(own: Block) -> list[str]:
+    """`own` in the module's table."""
+    links = [
+        f"      {{ what = {_lua_str(link.what)}, at = 0x{link.address:08X}, to = {link.offset} }},"
+        for link in own.links
+    ]
+    guards = ", ".join(f'{{ 0x{address:08X}, "{_hex(data)}" }}' for address, data in own.guards)
+    width = addresses.HIT_VOLUME.step
+    actions = own.actions
+    rows = [own.data[start : start + width] for start in range(0, len(own.data), width)]
+    return [
+        "  block = {",
+        f"    size = {len(own.data)}, base = {{ {', '.join(map(str, own.base))} }},",
+        f"    guard = {{ {guards} }},",
+        *([] if actions is None else [f"    actions = {{ 0x{actions[0]:08X}, {actions[1]} }},"]),
+        "    links = {",
+        *links,
+        "    },",
+        "    data = {",
+        *(f'      "{_hex(row)}",' for row in rows),
+        "    } },",
+    ]
+
+
+def lua(
+    port_manifest: Manifest, host: Host | None, source: str = "", brought: Brought | None = None
+) -> str:
     """The module's text: `plan` as the table `mhfu_port.lua` applies, with no write for a port
-    that authors no table. A guard is named once, on the first write behind it: the game writes
-    all or nothing, and its Lua memory is small."""
+    that authors no table, and the `block` of what the donor `brought`. A guard is named once, on
+    the first write behind it: the game writes all or nothing, and its Lua memory is small."""
     source = source or source_of(port_manifest)
     planned = plan(port_manifest, host, source) if has_tables(port_manifest) else Plan(())
+    own = None
+    if brought is not None:
+        own_tables = port_manifest.hitzones or port_manifest.hitboxes or port_manifest.attacks
+        if host is None or own_tables:
+            raise ManifestError(f"{source}: the donor's attacks and damage grids replace its own")
+        own = block(brought, host)
     out = [
         f"-- {module_name(port_manifest)}, GENERATED by mhfu-port from {source}",
         f"-- ({len(port_manifest.hurtboxes)} volume(s), {len(port_manifest.hitzones)} grid "
@@ -383,10 +518,12 @@ def lua(port_manifest: Manifest, host: Host | None, source: str = "") -> str:
         *(f"-- {note}" for note in planned.notes),
         "return {",
         f"  species = {port_manifest.port.host_species},",
-        f'  id = "{content_id(port_manifest)}",',
+        f'  id = "{content_id(port_manifest, own)}",',
     ]
     if planned.notes:
         out.append(f"  notes = {{ {', '.join(_lua_str(note) for note in planned.notes)} }},")
+    if own is not None:
+        out += _block_lines(own)
     out.append("  writes = {")
     named: set[tuple[int, bytes]] = set()
     for write in planned.writes:

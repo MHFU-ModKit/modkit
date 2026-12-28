@@ -148,6 +148,7 @@ OVERLAY_LOAD_CALL = { eu = 0x0884E9F8, type = "code", doc = "jal into OVERLAY_SE
 OVERLAY_SEGMENT_LOAD = { eu = 0x0884EA1C, type = "fn", doc = "in-place DATA.BIN chunk decrypt (a1 buffer, a2 bytes): a chunk of overlay code or data is readable once it returns" }
 BASE_SPECIES = { eu = 0x089AA1C8, type = "bytes", doc = "s8 per species id: its base species (subspecies collapse onto the parent), used by effect spawns" }
 SPECIES_TABLE = { eu = 0x09BB87C0, type = "SPECIES[90]", doc = "per-species data rows (struct SPECIES) indexed by ENTITY.SPECIES, 0 to 0x59: the ids above are no monsters; the parallel tables (SCRIPT_HEADERS) have as many rows" }
+ACTION_LISTS = { eu = 0x09BD3780, type = "ptr[90]", doc = "the ACTION_ROW list of each species, which a big monster's init copies to ENTITY.ACTION_LIST; the executor does not check an action id against its length" }
 ACTION_LIST_REMAP = { eu = 0x09BD38F0, type = "bytes", doc = "alternate action-descriptor list (type 0x3A) used while ENTITY.FLAGS bit 0 is set" }
 EM75_ENTER_ACTION = { eu = 0x09D3D608, type = "fn", doc = "em75 overlay's MONSTER_VTABLE.ENTER_ACTION implementation" }
 EM75_SPAWN_EFFECT = { eu = 0x09D36B58, type = "fn", doc = "em75 overlay's spawn_effect(entity, id, bone): bone position, EFFECT_OWNER and BASE_SPECIES, then EFFECT_SPAWN" }
@@ -212,7 +213,7 @@ EM_FACTORY = { eu = 0x09AB15D8, type = "fn", doc = "big-monster entity factory f
 ATTACK_SPAWNERS = { eu = 0x09B62F08, type = "code", doc = "start of game_task's attack-node constructors, one per species (TIGREX_ATTACK_SPAWN among them), (?, entity, attack id)" }
 ATTACK_SPAWNERS_END = { eu = 0x09B66B00, type = "code", doc = "end of the ATTACK_SPAWNERS run" }
 REACTION_CHECK = { eu = 0x09AC7908, type = "fn", doc = "(entity, out): applies PENDING_DAMAGE while HIT_PENDING and returns the reaction a species AI step enters: 0 none, 2 dead, 12 flinch, 14 hit only, 15/16 damage types 26..30; when the cut counter (FLINCH_PARTS[8]) reaches 0 it asks OBJ_VTABLE.CUT_GATE, and a refusal puts the counter back to 1" }
-RAGE_START = { eu = 0x09AD23D0, type = "fn", doc = "(entity) the rage start: FLAGS |= 0x20, RAGE_TIMER from the species rage row, anim speed, the attack scalar +0x380 and HITZONE_STATE 1; MONSTER_STEP calls it while FLAGS has 0x400 and the monster is not in main 4, +0x523 or +0x4C1 & 8 (else it stays pending), and the AI script roars (3,27)" }
+RAGE_START = { eu = 0x09AD23D0, type = "fn", doc = "(entity) the rage start: FLAGS |= 0x20, RAGE_TIMER from the species rage row, anim speed, the attack scalar +0x380; HITZONE_STATE stays; MONSTER_STEP calls it while FLAGS has 0x400 and the monster is not in main 4, +0x523 or +0x4C1 & 8 (else it stays pending), and the AI script roars (3,27)" }
 RAGE_END = { eu = 0x09AD87E8, type = "fn", doc = "(entity) the rage end: MONSTER_STEP calls it when RAGE_TIMER reaches 0; restores the scalars and zeroes ANGER; plays nothing" }
 ANGER_ADD = { eu = 0x09AD37F8, type = "fn", doc = "(entity, hp taken) from the damage resolver on every hit, skipped while enraged: ANGER += the hit times the species rate for the HP bracket; at ANGER_THRESHOLD it sets FLAGS 0x400" }
 EM75_REACTIONS = { eu = 0x09D62B00, type = "ptr[19]", doc = "em75 AI step's jump table over REACTION_CHECK codes; each case enters vt+0x88(entity, 4, 5 or 6, sub, mode 2); code 11, the tail cut, enters (4,4)" }
@@ -679,6 +680,18 @@ FLAGS = { offset = 0x08, type = "u32", doc = "record flags the walkers gate on" 
 RADIUS = { offset = 0x0C, type = "f32", doc = "radius" }
 OFFSET_A = { offset = 0x10, type = "vec3", doc = "bone-relative offset" }
 OFFSET_B = { offset = 0x1C, type = "vec3", doc = "capsule far end" }
+
+[struct.ACTION_ROW]
+doc = "one row of ENTITY.ACTION_LIST, at the action id's place; what the executor needs to play it"
+size = 0x8
+[struct.ACTION_ROW.fields]
+ENTRY = { offset = 0x0, type = "u8", doc = "the entry the action plays, mostly its own id" }
+PART = { offset = 0x1, type = "s8", doc = "0 to 2: that body part only, else all" }
+CHAIN = { offset = 0x2, type = "u8", doc = "chain index, 0 none" }
+ALTERNATE = { offset = 0x3, type = "u8", doc = "the row of ACTION_LIST_REMAP played while ENTITY.FLAGS bit 0 is set, 0 none" }
+START = { offset = 0x4, type = "s16", doc = "the clip frame it starts at when the caller gives none" }
+BLEND = { offset = 0x6, type = "s8", doc = "frames it blends in over when the caller gives none" }
+FALLBACK = { offset = 0x7, type = "u8", doc = "copied to ENTITY +0x63C: the blend into the next action when its row has none" }
 
 [struct.ATTACK_RECORD]
 doc = "one attack record in a species overlay's attack table"

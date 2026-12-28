@@ -193,3 +193,55 @@ def test_content_id(make):
     second_manifest = hit_tables.content_id(port_manifest)
     port_manifest.attacks[0] = Attack(6, power=41, active=9)
     assert len({ids[2], second_manifest, hit_tables.content_id(port_manifest)}) == 3
+
+
+def behind(sets: int = 1, records: int = 6) -> hit_tables.Host:
+    """`HOST` with its records right behind its table of sets, as em01's lie."""
+    held = RECORDS[:records]
+    return replace(
+        HOST, attacks=hit_tables.AttackTables(0x5000, 0x6000 + 4 * sets, held, 0x6000, {0: (7, 1)})
+    )
+
+
+def test_block():
+    volume, grid = b"v" * REC, bytes(range(70))
+    own = hit_tables.block(hit_tables.Brought((b"r" * 24,), ((volume,),), (grid, grid)), behind())
+    at = [(link.what, link.address, link.offset) for link in own.links]
+    assert at == [
+        ("attack records", 0x5000, 0),
+        ("attack set 1", 0x6004, 7 * 24),
+        ("grid states", HOST.row + addresses.SPECIES.HITZONE_STATES, 7 * 24 + 2 * REC + 144),
+    ]
+    assert own.data[: 7 * 24] == b"".join(RECORDS[:6]) + b"r" * 24
+    assert own.data[7 * 24 :][: 2 * REC] == volume + hitzone.SENTINEL
+    first, second = (int.from_bytes(own.data[offset:][:4], "little") for offset in own.base)
+    assert own.data[first : first + 70] == own.data[second : second + 70] == grid
+    held = {address for address, _ in own.guards}
+    assert held == {0x6004 + 5 * 24, 0x6000, HOST.grid_table}
+    assert all(address >= 0x6008 for address in held if address > 0x6000), "no link lands on one"
+
+
+def test_block_with_action_rows():
+    held = tuple(bytes([entry]) * 8 for entry in range(3))
+    host = replace(HOST, actions=(0x7000, held))
+    own = hit_tables.block(hit_tables.Brought(actions=(b"\3" * 8,)), host)
+    assert own.data == b"".join(held) + b"\3" * 8 and own.actions == (0x7000, 0)
+    assert own.links == (hit_tables.Link("action rows", addresses.ACTION_LISTS + 4 * 75, 0),)
+    assert own.guards == ((0x7010, held[-1]),)
+    with pytest.raises(ManifestError, match="action rows are unknown"):
+        hit_tables.block(hit_tables.Brought(actions=(b"\3" * 8,)), HOST)
+
+
+def test_block_needs_room():
+    sets = ((b"v" * REC,),) * 31
+    with pytest.raises(ManifestError, match="no room"):
+        hit_tables.block(hit_tables.Brought(sets=sets), behind())
+    with pytest.raises(ManifestError, match="no room"):
+        hit_tables.block(hit_tables.Brought(sets=sets[:1]), HOST)
+    with pytest.raises(ManifestError, match="an attack id is a byte"):
+        hit_tables.block(hit_tables.Brought((b"r" * 24,) * 251), behind())
+
+
+def test_block_or_tables(make):
+    with pytest.raises(ManifestError, match="replace its own"):
+        hit_tables.lua(with_attacks(make()), HOST, brought=hit_tables.Brought())

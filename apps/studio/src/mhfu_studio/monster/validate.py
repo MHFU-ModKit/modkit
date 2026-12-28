@@ -566,7 +566,8 @@ def _layout(
 ) -> Layout:
     """What the studio knows of the build: `sources` (else the pins), less the entries the PAC
     lacks, with the PAC's clip lengths (else the manifest's)."""
-    src = dict(sources) or layout.pinned(manifest).entries
+    pinned = layout.pinned(manifest)
+    src = dict(sources) or pinned.entries
     entries = {slot: cid for slot, cid in src.items() if not table or slot in table}
     given = {
         clip.slot: clip.frames
@@ -574,7 +575,7 @@ def _layout(
         if clip.slot is not None and clip.frames
     }
     frames = {slot: frame_count for slot, (frame_count, _) in table.items()} or given
-    return Layout(entries, frames=frames)
+    return Layout(entries, capacity=pinned.capacity, frames=frames)
 
 
 def _refused(manifest: Manifest, lay: Layout, known: set[int] | None) -> list[Finding]:

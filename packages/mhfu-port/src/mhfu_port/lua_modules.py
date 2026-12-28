@@ -5,13 +5,14 @@ the studio write them."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from . import data, hit_tables, layout, manifest, moves
 from .brain import charge, fatigue, look, own
 from .build import Built
 
-__all__ = ["texts", "write"]
+__all__ = ["place", "texts", "write"]
 
 
 def texts(
@@ -60,7 +61,11 @@ def write(
 ) -> list[Path]:
     """Write `texts` into `where`, each whole and only when it changed, since the game re-runs a
     module that changed on disk; those written. None is where one cannot be made."""
-    made = texts(port_manifest, built, games, report)
+    return place(texts(port_manifest, built, games, report), where)
+
+
+def place(made: Mapping[str, str], where: Path) -> list[Path]:
+    """`write` for modules already made."""
     where.mkdir(parents=True, exist_ok=True)
     out = []
     for name, text in made.items():

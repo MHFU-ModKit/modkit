@@ -132,6 +132,7 @@ def test_name_clip():
         and layout.where(port_manifest.clips["walk"], {}) is None
     )
     assert layout.pinned(port_manifest).entries == {3: 205}
+    assert layout.pinned(port_manifest).capacity == layout.ENTRIES[75]
     with pytest.raises(manifest.ManifestError, match="needs a source or a slot"):
         manifest.loads(HEAD + "[clips.a]\nlabel = 'x'\n")
     with pytest.raises(layout.LayoutError, match="clips.a: the donor has no clip 7"):

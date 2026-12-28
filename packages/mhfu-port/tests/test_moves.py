@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import dataclasses
+from dataclasses import replace
 
 import pytest
 from mhfu import addresses, checkout, steering
@@ -706,6 +707,7 @@ def test_spawner(data):
             r"attack\[0\]: frame 56 is before",
         ),
         (SPAN.replace("stop = 86", "stop = 70"), LAYOUT, None, "lasts to 80, past stop 70"),
+        (OWN, replace(LAYOUT, capacity=46), None, "entry 46 is past the host's 46"),
         (
             OWN,
             layout.Layout(LAYOUT.entries, turns={46: travel.Turn(600, (0,) * 301, 0, None)}),
@@ -729,7 +731,9 @@ def test_check(extra, lay, known, why):
 def test_pool():
     count = moves.POOL // 251 + 1
     lay = layout.Layout(
-        {}, turns={100 + index: travel.Turn(500, (index,) * 251, 0, None) for index in range(count)}
+        {},
+        capacity=100 + count,
+        turns={100 + index: travel.Turn(500, (index,) * 251, 0, None) for index in range(count)},
     )
     many = "".join(
         f"[moves.s{index}]\nanim = {100 + index}\ncarrier = [0, 1]\n" for index in range(count)

@@ -2,12 +2,15 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """mhfu_port as a library, on the simulator."""
 
+import struct
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from lupa.lua54 import LuaError, lua_type
 from mhfu import addresses
-from mhfu_port import layout, manifest, moves, travel
+from mhfu_port import hit_tables, layout, manifest, moves, travel
+from mhfu_port.testing import manifest_head
 from mhfu_sim.world import World
 
 ENT = int(addresses.NPC_HEAP)
@@ -136,7 +139,7 @@ def test_hit_tables_come_with_the_port(world: World, tmp_path: Path) -> None:
 
 def test_api_version(world: World) -> None:
     world.lua.execute("mhfu.api_version = 0")
-    with pytest.raises(LuaError, match=r"api_version >= 14"):
+    with pytest.raises(LuaError, match=r"api_version >= 15"):
         world.lua.execute('require("mhfu_port")')
 
 
@@ -1183,3 +1186,117 @@ ticks(1)
 def test_rage_and_the_cut_gate(world: World) -> None:
     prepare(world)
     world.lua.execute(RAGE)
+
+
+BLOCK = """
+local port = require("mhfu_port")
+local E = mhfu.addr.ENTITY
+local enraged = { hitzones = true, meshes = { 2 } }
+local zin = port.define{ name = "zinogre", species = 1, enraged = enraged }
+zin.ent = ENT
+function mhfu.entities_of_type(species) return species == 1 and { ENT } or {} end
+local glow, state = ENT + E.MESH_MASK + 2, ENT + E.HITZONE_STATE
+"""
+
+
+def host_tables(world: World) -> hit_tables.Host:
+    """A host in the world's memory, its attack records right behind its table of sets."""
+    sets, records, handle, grids, row = (ENT + 0x4000 + 0x400 * index for index in range(5))
+    held = tuple(bytes([index + 1] * 0x18) for index in range(4))
+    records = sets + 4
+    tables = hit_tables.AttackTables(handle, records, held, sets, {0: (ENT, 1)})
+    memory = world.memory
+    memory.write(sets, struct.pack("<I", ENT) + b"".join(held))
+    memory.write_u32(handle, records)
+    memory.write_u32(grids, ENT + 0x1000)
+    memory.write_u32(row + addresses.SPECIES.HITZONE_STATES, grids)
+    return hit_tables.Host(1, row, 1, grids, (ENT + 0x1000,), tables)
+
+
+def test_a_block_of_its_own(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    host, memory = host_tables(world), world.memory
+    assert host.attacks is not None
+    brought = hit_tables.Brought(
+        (b"\xaa" * 0x18,), ((b"\xbb" * 0x28,), (b"\xcc" * 0x28,)), (b"\1" * 70, b"\2" * 70)
+    )
+    port_manifest = manifest.loads(manifest_head(name="zinogre", species=1))
+    text = hit_tables.lua(port_manifest, host, brought=brought)
+    (mods_lib(world, tmp_path) / "zinogre_hit.lua").write_text(text)
+    world.lua.execute(BLOCK + "ticks(1)")
+    assert world.lua.eval('count("HIT TABLES APPLIED")') == 1, world.log
+    records = memory.u32(host.attacks.handle_va)
+    assert memory.read(records, 0x18 * 5) == b"".join(host.attacks.records) + b"\xaa" * 0x18
+    first = host.attacks.records_va
+    assert [memory.read(memory.u32(first + 4 * index), 0x29) for index in range(2)] == [
+        b"\xbb" * 0x28 + b"\xff",
+        b"\xcc" * 0x28 + b"\xff",
+    ]
+    states = memory.u32(host.row + addresses.SPECIES.HITZONE_STATES)
+    assert [memory.read(memory.u32(states + 4 * state), 70) for state in range(2)] == [
+        b"\1" * 70,
+        b"\2" * 70,
+    ]
+    before = memory.read(ENT + 0x4000, 0x1400)
+    world.lua.execute("ticks(3)")
+    assert world.lua.eval('count("HIT TABLES APPLIED")') == 1
+    assert memory.read(ENT + 0x4000, 0x1400) == before
+
+
+def test_longer_action_rows(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    old, held = ENT + 0x1800, (b"\0" * 8, b"\1" + b"\0" * 7)
+    host, memory = replace(host_tables(world), actions=(old, held)), world.memory
+    memory.write(old, b"".join(held))
+    cell = ENT + int(addresses.ENTITY.ACTION_LIST)
+    brought = hit_tables.Brought(actions=(b"\2" + b"\0" * 7,))
+    port_manifest = manifest.loads(manifest_head(name="zinogre", species=1))
+    text = hit_tables.lua(port_manifest, host, brought=brought)
+    (mods_lib(world, tmp_path) / "zinogre_hit.lua").write_text(text)
+    memory.write_u32(cell, old)
+    world.lua.execute(BLOCK + "ticks(1)")
+    rows = memory.u32(addresses.ACTION_LISTS + 4)
+    assert memory.read(rows, 24) == b"".join(held) + brought.actions[0], world.log
+    assert memory.u32(cell) == rows
+    memory.write_u32(cell, addresses.ACTION_LIST_REMAP)
+    world.lua.execute("ticks(1)")
+    assert memory.u32(cell) == addresses.ACTION_LIST_REMAP, "the game's other list stays"
+
+
+def test_no_room_for_a_block(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    host = host_tables(world)
+    text = hit_tables.lua(
+        manifest.loads(manifest_head(name="zinogre", species=1)),
+        host,
+        brought=hit_tables.Brought(grids=(b"\1" * 70, b"\2" * 70)),
+    )
+    (mods_lib(world, tmp_path) / "zinogre_hit.lua").write_text(text)
+    world.stub("reserve", lambda name, size: None)
+    states = memory_word(world, host.row + addresses.SPECIES.HITZONE_STATES)
+    world.lua.execute(BLOCK + "ticks(2)")
+    assert world.lua.eval('count("no memory for a block")') == 1
+    assert memory_word(world, host.row + addresses.SPECIES.HITZONE_STATES) == states
+    world.lua.execute("mhfu.write_u32(ENT + mhfu.addr.ENTITY.FLAGS, 0x20); ticks(1)")
+    assert world.memory.u8(ENT + int(addresses.ENTITY.HITZONE_STATE)) == 0, "no second grid"
+
+
+def memory_word(world: World, address: int) -> int:
+    return int(world.memory.u32(address))
+
+
+def test_rage_shows_and_hardens(world: World) -> None:
+    prepare(world)
+    world.lua.execute(
+        BLOCK
+        + """
+        zin._hit_id = "x"
+        local function look() return mhfu.read_u8(glow), mhfu.read_u8(state) end
+        mhfu.write_u8(glow, 1); ticks(1)
+        local seen, grid = look(); assert(seen == 0 and grid == 0)
+        mhfu.write_u32(ENT + E.FLAGS, 0x8020); ticks(1)
+        seen, grid = look(); assert(seen == 1 and grid == 1)
+        mhfu.write_u32(ENT + E.FLAGS, 0x8000); ticks(1)
+        seen, grid = look(); assert(seen == 0 and grid == 0)
+        """
+    )
