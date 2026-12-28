@@ -14,7 +14,7 @@ from mhfu.structs import Game
 from ppsspp_debug.snapshot import Commands, Snapshot
 
 from ..layout import Layout
-from ..volumes import ALONG, AROUND, Bound
+from ..volumes import ALONG, AROUND, Bound, Floats
 from .side import RETURN, Job, Rows, Side, floats
 from .track import Track
 
@@ -22,6 +22,7 @@ __all__ = ["Port"]
 
 ENTITY = addresses.ENTITY
 NODE_FIELDS = addresses.ATTACK_NODE
+MOVE_STATE = addresses.MOVE_STATE
 NODES = 8
 NODE_NEXT = 0x04
 NODE = np.dtype(
@@ -42,6 +43,13 @@ MARKERS = {OWN: AROUND, SPAN: ALONG}
 PLAYING = 2
 """MOVE_STATE.STATE while the move player plays a move and its chain."""
 STALE = "inject it, start the game anew and take a new snapshot"
+
+
+def _drawn(rows: Rows) -> Floats:
+    """The clip frame each AI frame poses: where a move starts its clip, else the cursor the AI
+    frame before left, as the engine poses first and then steps it."""
+    before = np.roll(rows["phase"].astype(float), 1)
+    return np.where(rows["frames"] == 0, rows["start"], before)
 
 
 def flat_floor(height: float) -> bytes:
@@ -84,6 +92,8 @@ class Port(Side):
                 ("phase", "<f4"),
                 ("slot", "<u4"),
                 ("state", "u1"),
+                ("frames", "<u4"),
+                ("start", "<u2"),
                 ("joints", "<f4", (rig, 4, 4)),
                 ("nodes", NODE, NODES),
             ]
@@ -100,7 +110,7 @@ class Port(Side):
             raise ValueError(f"{self.snapshot.folder}: the framework is not loaded")
         self.world = self.memory.u32(addresses.COLLISION_WORLD_PTR)
         self.tag = registry.base + addresses.EM_MOVES.TAG_SLOT
-        self.state = player.base + addresses.MOVE_STATE.STATE
+        self.player = player.base
         return found[0], self.world + addresses.COLLISION_WORLD.LIST_HEAD
 
     def check(self, stamp: int, animation: bytes) -> None:
@@ -125,9 +135,7 @@ class Port(Side):
         commands.write(self.entity + ENTITY.RENDER_SCALE, floats(*[self.size] * 3))
         for one in (ENTITY.SIZE_RADIUS, ENTITY.SIZE_SCALE):
             commands.write(self.entity + one, floats(self.size))
-        commands.call(
-            addresses.ENTER_ACTION, self.entity, int(addresses.OWN_MOVE_MAIN), job.enter, 1
-        )
+        commands.call(addresses.ENTER_ACTION, self.entity, *job.enter, 1)
 
     def _step(self, commands: Commands) -> None:
         commands.call(addresses.ATTACK_TIMERS, self.world)
@@ -135,7 +143,9 @@ class Port(Side):
         commands.call(addresses.ATTACK_UPDATE, self.world)
         commands.read(self.entity + ENTITY.ANIM_INPUT, 2)
         commands.read(self.entity + ENTITY.CLIP_BLOCKS + addresses.CLIP_BLOCK.PHASE, 4)
-        commands.read(self.tag, 4).read(self.state, 1)
+        commands.read(self.tag, 4).read(self.player + MOVE_STATE.STATE, 1)
+        commands.read(self.player + MOVE_STATE.FRAMES, 4)
+        commands.read(self.player + MOVE_STATE.MOVE + addresses.MOVE.START, 2)
         self._joints(commands)
         commands.chain(self.head, NODE_NEXT, NODES, NODE.itemsize)
 
@@ -148,9 +158,10 @@ class Port(Side):
         rows = rows[start:]
         entries = [input_action(int(value), 0) for value in rows["input"]]
         cuts = [self.placed.cuts.get(entry, (0, 0))[0] for entry in entries]
+        ends = [self.placed.frames.get(entry, np.inf) for entry in entries]
         return Track(
             clip=np.array([self.placed.entries.get(entry, -1) for entry in entries]),
-            phase=rows["phase"].astype(float) + cuts,
+            phase=np.minimum(_drawn(rows), ends) + cuts,
             joints=self._moved(rows, self.compared),
             hits=self._hits(rows, self.size),
             end=int(stops[0]) if len(stops) else len(rows),

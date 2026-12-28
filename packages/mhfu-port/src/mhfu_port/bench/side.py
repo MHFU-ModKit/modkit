@@ -46,12 +46,10 @@ class Job:
 
     pair: Pair
     situation: Situation
-    enter: int
-    """What the port enters `OWN_MOVE_MAIN` with."""
+    enter: Pair
+    """The own move or combo the port enters."""
     slots: frozenset[int]
     """The own moves it plays by then."""
-    follows: frozenset[Pair]
-    """The donor's pairs that are still the move."""
 
 
 def floats(*values: float) -> bytes:

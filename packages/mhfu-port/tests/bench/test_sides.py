@@ -10,12 +10,14 @@ from mhfu import addresses as A
 from mhfu.hitzone import MARKER_BONES, SENTINEL_BONE
 from mhfu.memory import Image
 from mhfu.structs import NO_OWN_MOVE
+from mhfu_port import p3hits
 from mhfu_port.bench import original, port
 from mhfu_port.bench.original import Original
 from mhfu_port.bench.port import NODES, PLAYING, Port, flat_floor
 from mhfu_port.bench.rules import Situation
-from mhfu_port.bench.side import ACTIVE, Job
+from mhfu_port.bench.side import ACTIVE, RETURN, Job
 from mhfu_port.layout import Layout
+from mhfu_port.p3species import GLOBAL_540
 from modkit_testing import mips as asm
 from ppsspp_debug.snapshot import Commands, Snapshot
 
@@ -24,7 +26,7 @@ MONSTER, OTHER, BLOCK, WORLD, VOLUMES, PACK = (FREE + 0x1_0000 * step for step i
 REGISTRY, PLAYER = (int(A.FRAMEWORK_PRX) + offset for offset in (0x100, 0x8_0000))
 PLACE = (1000.0, 50.0, -300.0)
 STAMP, ANIMATION = 0x1234_5679, b"clips"
-JOB = Job((7, 1), Situation(90.0, 700.0), 3, frozenset({3, 4}), frozenset({(7, 1), (7, 2)}))
+JOB = Job((7, 1), Situation(90.0, 700.0), (16, 3), frozenset({3, 4}))
 DONOR, HOST = 23, 75
 
 
@@ -40,7 +42,7 @@ class Memory(Image):
 @pytest.fixture
 def donor():
     memory = Memory()
-    memory.write_u32(original.MONSTERS, BLOCK)
+    memory.write_u32(p3hits.GLOBALS, BLOCK)
     memory.write_u32(BLOCK + original.MONSTERS_ENTITIES, OTHER)
     memory.write_u32(BLOCK + original.MONSTERS_ENTITIES + 8, MONSTER)
     memory.write_u8(MONSTER + original.SPECIES, DONOR)
@@ -89,7 +91,7 @@ def test_the_monster_is_found(donor, host, tmp_path):
     side = port_side(host, tmp_path)
     assert (side.entity, side.place) == (MONSTER, PLACE)
     assert side.tag == REGISTRY + A.EM_MOVES.TAG_SLOT
-    assert side.state == PLAYER + A.MOVE_STATE.STATE
+    assert side.player == PLAYER
 
 
 def test_a_snapshot_without_them_is_refused(donor, host, tmp_path):
@@ -136,29 +138,41 @@ def test_the_target_stands_at_its_bearing(donor, tmp_path):
     )
 
 
+def test_the_donor_plays_what_its_brain_begins(donor, tmp_path):
+    """Its own script picks nothing on top, and it reads the answers the port was made with."""
+    commands = Commands()
+    original_side(donor, tmp_path)._ready(commands)
+    written = dict(line.split()[1:] for line in commands.lines)
+    assert written[f"{original.BRAIN:x}"] == RETURN.hex()
+    assert written[f"{BLOCK + p3hits.GLOBAL_WORD:x}"] == struct.pack("<H", GLOBAL_540).hex()
+
+
 def test_the_donor_s_track(donor, tmp_path):
+    """Up to where it rests, through every pair it goes on with."""
     side = original_side(donor, tmp_path)
     rows = posed(np.zeros(6, side.row))
-    rows["pair"] = [(0, 1), (7, 1), (7, 1), (7, 2), (1, 0), (1, 0)]
+    rows["pair"] = [(0, 1), (7, 1), (7, 1), (7, 2), (0, 1), (0, 1)]
     rows["clip"] = [8, 8, 8, 9, 9, 9]
     rows["cursor"] = [0, 0, 2.4, 0, 2, 4]
     got = side._track(rows, JOB)
     assert got.end == 4 and got.clip.tolist() == [8, 8, 8, 9, 9, 9]
-    # it poses at the cursor plus the step it takes next; a halt or a clip's end takes the nearest
-    assert got.phase == pytest.approx([2.4, 2.4, 4.8, 2, 4, 6])
+    assert got.phase == pytest.approx([0, 0, 2.4, 0, 2, 4])
     assert got.joints[0].tolist() == [[0, 200, 0], [0, 0, 0]]
 
 
 def test_the_port_s_track(host, tmp_path):
+    """It poses where the cursor stood before the frame, or where a move just begun starts."""
     side = port_side(host, tmp_path)
     rows = posed(np.zeros(6, side.row))
     rows["slot"] = [NO_OWN_MOVE, 3, 3, 4, 5, 5]
     rows["state"] = [0, *[PLAYING] * 5]
     rows["input"] = [1000, 1010, 1010, 1011, 1010, 1010]
-    rows["phase"] = [50, 0, 2, 0, 2, 4]
+    rows["phase"] = [50, 0, 2, 2, 8, 10]
+    rows["frames"] = [9, 0, 1, 0, 0, 1]
+    rows["start"] = [0, 0, 0, 0, 6, 6]
     got = side._track(rows, JOB)
     assert got.end == 3 and got.clip.tolist() == [200, 200, 201, 200, 200]
-    assert got.phase[:3].tolist() == [0, 2, 30]  # clip 201 is held from its frame 30 on
+    assert got.phase.tolist() == [0, 0, 30, 6, 8]  # clip 201 is held from its frame 30 on
     rows["slot"] = 5
     with pytest.raises(ValueError, match=r"does not play \(7, 1\)"):
         side._track(rows, JOB)
