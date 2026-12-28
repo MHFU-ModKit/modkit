@@ -428,8 +428,9 @@ def machine(driver: Driver, profile: Profile) -> type[GuiMachine]:
 
 
 def ci_settings(examples: int = 3, steps: int = 20, shrink: bool = True) -> settings:
-    """The `ci` profile: few short examples, the same ones every run, no clock; `shrink` cuts a
-    failing sequence down (each try replays it, so it takes a while)."""
+    """The `ci` profile: few short examples, no clock, the same ones while the same modules are
+    loaded (hypothesis draws their constants), so a test that must find something asks for far
+    more than it needs; `shrink` cuts a failing sequence down (slow: each try replays it)."""
     phases = [phase for phase in Phase if shrink or phase is not Phase.shrink]
     return settings(
         phases=phases,

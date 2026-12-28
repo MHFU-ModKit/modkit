@@ -196,8 +196,8 @@ def test_the_hunt_finds_a_slot_that_raises(qtbot: Any, tmp_path: Path) -> None:
     that click."""
     app = Plain()
     app.window.show()
-    profile = Profile(main="plain", named=False, skip=(r"^plain/(?!panel/(fail|apply)$)",))
-    settings = ci_settings(10, 6, shrink=False)
+    profile = Profile(main="plain", named=False, skip=(r"^plain/(?!panel/fail$)",))
+    settings = ci_settings(300, 6, shrink=False)
     with served(app, tmp_path) as client, pytest.raises(Bug) as caught:
         off_thread(
             lambda: run_state_machine_as_test(machine(client, profile), settings=settings),
