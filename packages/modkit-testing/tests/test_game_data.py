@@ -29,3 +29,9 @@ def test_resolves_when_set(run, fixture, tmp_path):
 @pytest.mark.parametrize("fixture", ["mhfu_data", "mhp3rd_data"])
 def test_errors_when_not_a_directory(run, fixture, tmp_path):
     run(fixture, tmp_path / "missing").assert_outcomes(errors=1)
+
+
+def test_a_test_on_game_data_may_take_longer(pytester, monkeypatch, tmp_path):
+    monkeypatch.setenv("MHFU_DATA", str(tmp_path))
+    pytester.makepyfile("import time\n\ndef test_it(mhfu_data):\n    time.sleep(1)\n")
+    pytester.runpytest_subprocess("--timeout=0.5").assert_outcomes(passed=1)
