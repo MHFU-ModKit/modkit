@@ -5,9 +5,11 @@
 import struct
 
 import numpy as np
-from mhfu import hitzone
+import pytest
+from mhfu import checkout, hitzone
 from mhfu.testing import overlay_image
-from mhfu_port.brain import hurt
+from mhfu_port import hit_tables, manifest
+from mhfu_port.brain import hurt, own
 from mhfu_port.brain.hurt import HOST_HEAD, HOST_LEGS, HOST_REACH, SEVERED, Hurt
 from mhfu_port.manifest import JOINER
 from mhfu_port.p3hits import DESCRIPTOR_HITS
@@ -99,3 +101,24 @@ def test_both_games_grids_hold_the_same_columns(data):
     pairs = zip(ours, host.states[0].rows, strict=True)
     same = [own[elements] == list(row[elements]) for own, row in pairs]
     assert sum(same) >= 5
+
+
+def test_the_lagombi_is_hit_on_his_own_rig(data):
+    port_manifest = manifest.load(checkout.ports() / "lagombi.toml")
+    port = own.expanded(port_manifest, data)
+    joints = {box.bone for box in port.hurtboxes}
+    assert max(joints) < 31 and {box.part for box in port.hurtboxes} == {0, 1, 2, 4, 5}
+    host = hit_tables.host_in(data.mhfu, port_manifest.port.host_species)
+    assert host is not None and len(port.hurtboxes) <= host.capacity
+    assert not port_manifest.hurtboxes and not hit_tables.plan(port, host).notes
+
+
+@pytest.mark.parametrize(
+    ("sources", "code"), [({}, "P3_HURT_HOST"), ({"head": [0]}, "P3_HURT_PART")]
+)
+def test_a_part_without_a_source_is_said(data, sources, code):
+    port_manifest = manifest.load(checkout.ports() / "lagombi.toml")
+    for name, part in port_manifest.parts.items():
+        part.source = sources.get(name, [])
+    out, found = hurt.expand(port_manifest, data)
+    assert [finding.code for finding in found] == [code] and out is port_manifest

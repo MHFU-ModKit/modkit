@@ -1,0 +1,337 @@
+schema = 2
+
+[port]
+name = "lagombi"
+host_species = 75
+pac = "lagombi.bin"
+replace = [
+    77,
+]
+
+[source]
+model = 5354
+
+[build]
+source_skeleton = true
+skin = "source"
+
+[clips.flinch]
+source = 101
+
+[moves.flinch]
+clip = "flinch"
+label = "his own flinch, in place of the host's (4,x)"
+
+[moves.flinch.steer]
+walls = false
+
+[parts.head]
+index = 0
+source = [
+    0,
+]
+
+[parts.chest]
+index = 1
+source = [
+    1,
+]
+
+[parts.rump]
+index = 2
+source = [
+    3,
+]
+
+[parts.forepaws]
+index = 4
+source = [
+    2,
+]
+
+[parts.hind_legs]
+index = 5
+source = [
+    4,
+]
+
+[behaviour.blocks.b1]
+kind = "on_flinch"
+at = [
+    0.0,
+    0.0,
+]
+play = [
+    "flinch",
+]
+
+[brain]
+donor = 43
+splice = "base_3"
+entry = "base_2"
+fatigue = true
+
+[brain.pairs]
+"1,0" = "own"
+"1,1" = "own"
+"1,2" = "own"
+"1,3" = "own"
+"1,5" = "own"
+"1,10" = "own"
+"1,13" = "own"
+"1,14" = "own"
+"1,15" = "own"
+"1,21" = "own"
+"1,22" = "own"
+"1,23" = "own"
+"1,24" = "own"
+"1,25" = "own"
+"2,0" = "own"
+"2,1" = "own"
+"2,3" = "own"
+"2,4" = "own"
+"2,5" = "own"
+"2,6" = "own"
+"2,7" = "own"
+"2,8" = "own"
+"2,9" = "own"
+"2,10" = "own"
+"2,21" = "own"
+"2,23" = "own"
+"2,24" = "own"
+"2,25" = "own"
+"2,26" = "own"
+"2,27" = "own"
+"2,28" = "own"
+"2,33" = "own"
+"2,35" = "own"
+"2,36" = "own"
+"2,39" = "own"
+"2,42" = "own"
+"2,57" = "own"
+"2,58" = "own"
+"2,59" = "own"
+"2,60" = "own"
+"2,61" = "own"
+"2,62" = "own"
+"2,63" = "own"
+"2,64" = "own"
+"2,65" = "own"
+"2,66" = "own"
+"2,80" = "own"
+"2,81" = "own"
+"2,82" = "own"
+"2,85" = "own"
+"2,87" = "own"
+"2,89" = "own"
+"2,92" = "own"
+"2,93" = "own"
+"7,2" = "own"
+"7,3" = "own"
+"7,4" = "own"
+"7,8" = "own"
+"7,9" = "own"
+"7,10" = "own"
+"7,11" = "own"
+"7,12" = "own"
+"7,17" = "own"
+"7,18" = "own"
+"7,55" = "own"
+"7,58" = "own"
+"7,70" = "own"
+"7,73" = "own"
+"7,77" = "own"
+"7,78" = "own"
+"7,79" = "own"
+"7,150" = "own"
+"7,153" = "own"
+"7,155" = "own"
+"7,158" = "own"
+
+[brain.when]
+if_target_state = true
+
+[brain.posture]
+query = 0
+rests = [
+    [
+        1,
+        1,
+    ],
+    [
+        0,
+        12,
+    ],
+]
+
+[[deviation]]
+pair = [
+    2,
+    23,
+]
+measures = [
+    "path",
+]
+reason = "it never sets a speed of its own: in the original it slides on with what an earlier slide left, which no move of a port keeps"
+
+[[deviation]]
+pair = [
+    2,
+    24,
+]
+measures = [
+    "path",
+]
+reason = "it never sets a speed of its own: in the original it slides on with what an earlier slide left, which no move of a port keeps"
+
+[[deviation]]
+pair = [
+    2,
+    28,
+]
+measures = [
+    "missing_clip",
+    "path",
+    "turn",
+]
+reason = "it runs right over the target, less than a unit off its line, so a rounding picks the side it turns to"
+
+[[deviation]]
+pair = [
+    2,
+    42,
+]
+measures = [
+    "missing_clip",
+]
+reason = "it runs right over the target, less than a unit off its line, so a rounding picks the side it turns to"
+
+[[deviation]]
+pair = [
+    2,
+    57,
+]
+measures = [
+    "path",
+]
+reason = "it never sets a speed of its own: in the original it slides on with what an earlier slide left, which no move of a port keeps"
+
+[[deviation]]
+pair = [
+    2,
+    58,
+]
+measures = [
+    "path",
+]
+reason = "it never sets a speed of its own: in the original it slides on with what an earlier slide left, which no move of a port keeps"
+
+[[deviation]]
+pair = [
+    2,
+    80,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    2,
+    81,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    70,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    73,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    77,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    78,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    79,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    150,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    153,
+]
+measures = [
+    "missing_clip",
+]
+reason = "it is entered crouched, where the original skips the clip it crouches in; the bench enters it standing"
+
+[[deviation]]
+pair = [
+    7,
+    155,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    158,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
