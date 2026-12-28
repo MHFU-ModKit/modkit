@@ -30,8 +30,8 @@ def test_every_bearing_is_played():
     ("old", "new", "why"),
     [
         ("[limits.turn]", "[limits.turns]", "needs exactly"),
-        ("frames = 300", "frames = 'long'", "frames"),
-        ("frames = 300", "frame = 300", "frame"),
+        ("frames = 450", "frames = 'long'", "frames"),
+        ("frames = 450", "frame = 300", "frame"),
     ],
 )
 def test_wrong_rules_are_refused(old, new, why):

@@ -18,8 +18,8 @@ from mhp_formats.skeleton import Bone, Skeleton
 
 PORTS = checkout.ports()
 BUILT = {
-    "brute_tigrex": "0978d335f7efd104ab3202be5255ec6dc91ff3db6109dbb85a0453cb6e63f0c9",
-    "zinogre": "df97c0235c10d94edfedaa0b1c25e23c441735f7e090e610815a4c90cfbb5272",
+    "brute_tigrex": "5e7e83f9955cabe50e28f7173061ea215c5a525ffed750d220678a99d29e29ba",
+    "zinogre": "2c1be4023ceea38755abc5d28fc37b4ba31a000352de7b06e12162d9dba4493c",
 }
 """sha256 of each manifest's build: changes only with an intended change to the port."""
 HEAD = '[port]\nname = "t"\nhost_species = 75\npac = "t.bin"\n[source]\nmodel = 5248\n'
@@ -81,6 +81,13 @@ def rig(streams: list[int], declared: int) -> Rig:
 def host() -> build.Host:
     entries = [b"skel", b"pmo", b"tmh", b"anim", b"rest"]
     return build.Host(Pac(entries, 16, b"tail"), Skeleton(), None, anim(2, 1))
+
+
+def test_a_layout_knows_how_long_its_clips_are():
+    donor_info = donor(1, 1, 1)
+    donor_info.clips[2].tracks[0].channels.append(Channel(0x008, [Keyframe(0, 0), Keyframe(9, 9)]))
+    got = build.layout(manifest.loads(HEAD), donor_info, host())
+    assert got.frames == {entry: {1: 0, 2: 9}[clip_id] for entry, clip_id in got.entries.items()}
 
 
 def test_pac():

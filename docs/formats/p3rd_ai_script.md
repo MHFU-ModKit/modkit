@@ -144,8 +144,8 @@ of its own handler, and twin pairs (same clips, attacks and steer) share one mov
 slots and turn keys. The name must be `own_name` of a pair mapped to `"own"` (`Brain.derived`), and
 that pair is not reported unused while another pair plays its move (`Brain.shared`). A wrapper's
 own move plays other turns by the bearing of the target, so it is a picker (below): the script
-enters one combo of a variant and the move after it for each arc, `enter 16 id 0` with an id from
-the framework's `OWN_MOVES` up.
+enters one combo of a variant and the move after it for each arc, `enter 17 k 0`
+(`OWN_COMBO_MAIN`), numbered from 0.
 
 The slots are `mhfu_port.moves.slots`: the own moves by sorted name, numbered from 0, at most
 `EM_MOVES.MOVES.count`. The moves module `mhfu-port` writes carries each one as `slot = k` and
@@ -215,12 +215,17 @@ clip that hands to the next by `after`:
   and the wrappers four (arcs 0-85, 86-127, 128-170, 171-255, the curve as it is). A variant hands
   over as any chain does, except that where the pair's list names the move that follows, the list
   does: the variant stops where the donor hands over (clip frame 52 for a turn under 120 degrees,
-  62 for more), with `aim_out` the blend the donor hands over with (6 and 10 AI frames). Pairs of
+  62 for more), with `hand` the blend the donor hands over with, by the angle still left. Pairs of
   one handler that differ only in what they hand over to share one set of variants. A pair another
-  chain hands over to is one move, not a picker: `after` cannot pick.
-- **Blend.** The test that a clip is blending in is answered true for the AI frames the donor
-  played the clip with, not all clip long: a clip played with a blend of 4 turns at the blend-in
-  rate for its first 4 AI frames.
+  chain hands over to is one move, or a picker of the two half turns; with more arms it is not
+  followed.
+- **Blend.** A clip played with n stands at its start for the (2n + 2) / step - 1/2 AI frames, rounded
+  down, less one, that its weight 3t^2 - 2t^3 takes to 1; the monster moves by the clip's step up to
+  that start (its first step, at frame 0) times that weight (`Length.lead`). A pair handed over to
+  turns out the angle left, 1/n in each of these AI frames, if n is at least 4.
+- **A near target.** Where a handler ends its clip early by the target's distance, it is walked with
+  a target that comes near at one AI frame or another, which tells the clip frames it looks at that
+  and the distance (`Move.near`).
 - **Motion by code.** The walk keeps the cells a handler moves the monster by (position, velocity,
   acceleration, the floor: `mhfu_port.p3motion`), which the handler's float loads and stores and
   its helpers (`VEL_APPLY`, `VEL_ACC`, `VEL_WORLD`, `CURVE_DELTA`, `curve_move`, `LIFT`, ...) act
@@ -272,7 +277,9 @@ own move's attack plays the spare's id.
   that holds the donor's volumes; records on one donor set share one host set. A set holds as many
   volumes as the host's does: a donor set that no free set holds gets no spare.
 - **Volumes** are the donor's on the port's joints (`binding.joint_of`, the match's rig); a capsule
-  across two bones becomes a capsule on the first with its far end in bind pose. Markers, bones off
+  across two bones becomes two that meet at its middle in bind pose. One on the donor's bone 0, its
+  place on the ground, is moved back by what the port's joint 0 is off that in the record's frames.
+  Markers, bones off
   the rig and empty volumes are left out.
 
 The tables reach the game through one write plan (`mhfu_port.hit_tables`), not the moves module:

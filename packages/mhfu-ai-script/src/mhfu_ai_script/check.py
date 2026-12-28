@@ -31,15 +31,16 @@ from mhfu_ai_script.disasm import SENTINEL, Reader
 from mhfu_ai_script.lift import LiftError, routine
 from mhfu_ai_script.opcodes import END_KINDS, OPCODES, Flow, Shape, slot
 
-__all__ = ["check", "decoded", "finding_at", "is_terminal", "node_of"]
+__all__ = ["OWN_MAINS", "check", "decoded", "finding_at", "is_terminal", "node_of"]
 
 _TOTAL = 32
 """What a random's weights add up to."""
 _RANDOM = 0x80
 """The marker a random and a random_shifted share."""
 _MAINS = range(8)
-"""The `main` of a pair the game has an action table for; `addresses.OWN_MOVE_MAIN` is em_vhook's
-own move, which the game never sees."""
+"""The `main` of a pair the game has an action table for."""
+OWN_MAINS = (addresses.OWN_MOVE_MAIN, addresses.OWN_COMBO_MAIN)
+"""em_vhook's own moves and combos of them, which the game never sees."""
 Token = tuple[object, ...]
 
 
@@ -233,7 +234,7 @@ class _Checks:
             if isinstance(gate, int) and gate != 0:
                 text = f"enter: gate {gate} lands in the freeze gate; natively it is 0"
                 self.add("error", "GATE_NONZERO", text, insn.id, script_routine.name)
-            if isinstance(main, int) and main not in _MAINS and main != addresses.OWN_MOVE_MAIN:
+            if isinstance(main, int) and main not in (*_MAINS, *OWN_MAINS):
                 text = f"enter: main {main} is outside 0..{_MAINS[-1]}"
                 self.add("error", "PAIR_RANGE", text, insn.id, script_routine.name)
         elif insn.opcode.name == "end" and isinstance(kind := insn.args.get("kind"), int):

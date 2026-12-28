@@ -95,21 +95,27 @@ turn = "clip"       # or still, hunter, away, fixed (angle over frames)
 walls = true        # a wall ahead ends it
 ```
 
-`start` and `stop` are clip frames, so they hold at any blend and cursor rate; `length` is AI
-frames from the dispatch, which the blend and the rate change. An attack must lie inside
-`[start, stop]`. A move derived from a donor pair gets its `start` and `stop` from the donor's own
+`start` and `stop` are clip frames, so they hold at any blend and cursor rate; a `stop` past the end
+of a clip that does not loop holds its last pose until then. `length` is AI frames from the dispatch,
+which the blend and the rate change. An attack must lie inside `[start, stop]`. A move derived from a donor pair gets its `start` and `stop` from the donor's own
 clip frames (`mhfu-port own` lists them).
 
-What the donor's code does besides its clip is the move's too: `travel` (cumulative x, z every 2
-clip frames from `start`), `lunge` (toward the target), and `code_turn`, the yaw its code adds:
-cumulative YAW units (65536 a turn), a value every 2 clip frames from `start`. Each AI frame the
-move's own yaw moves by the curve's change since the cursor's last frame, the clip's facing riding
-on top. With `steer.turn = "aim"` (derived moves only) the curve is scaled to turn exactly the angle
-to the target at the move's first frame; with a `steer.window` that angle is spread across the
-window instead, at most `steer.angle` degrees (360 or -360: always round to that side).
-`aim_out = N` says that when the move hands over in place (to its `after`, or as the first of a
-combo) the angle still to turn at the switch is slid into the next move's first N AI frames, as the
-donor's turn wrappers blend it.
+What the donor's code does besides its clip is a derived move's too; the build works it out, a
+port file never holds it:
+
+| Field | What it says |
+|---|---|
+| `travel` | Cumulative x, z, a sample every 2 clip frames; an AI frame the clip stands blending in counts 2. The AI frame that starts the clip moves by the first |
+| `along` | The frame `travel` is in: `start`, `facing`, `faced` (as it stood before the AI frame's turns), `target` or `target_z` |
+| `code_turn` | The yaw the code adds, cumulative YAW units (65536 a turn) on the same clock; the clip's facing rides on top. With `steer.turn = "aim"` it is scaled to turn exactly the angle to the target at the move's first frame; with a `steer.window` that angle is spread across the window, at most `steer.angle` degrees (360 or -360: always round to that side) |
+| `lunge` | Travel toward the target by its distance; `sight` says which bearing it goes along (`start`, `kept` from the move before, `now`), `at` the clip frame the distance is taken at |
+| `blend` | AI frames the clip blends in, 1 a cut, negative where the monster does not move by its clips meanwhile |
+| `lead` | What it moves by while the clip blends in |
+| `speeds` | (clip frame, percent) from which the clip plays at that speed |
+| `hand` | How long the move after it blends in, by the angle to the target still left: 16 hex digits |
+| `steer.settles` | The least `hand` n from which the move turns out that angle while it blends in; `travel` and `code_turn` then begin after the blend. 16: they do, and the angle stays |
+| `steer.slides` | What each AI frame of that moves the monster by, along the world's axes |
+| `near` | Clip frames it ends at early with the target nearer than `distance`, or, `past`, once it went further than the target stood; `once`: near at any time before is enough; `ends`: the moves after it do not play |
 
 A picker, `pick`, is a move with no clip and no slot of its own:
 
@@ -122,9 +128,10 @@ Each entry is an arc of the target's bearing to the left of the move's facing, i
 (0 to 127 the left half, as `if_target_in_arc`), and the own move, a variant, played in it; the arcs
 cover 0 to 255 once. A donor pair that `[brain.pairs]` maps to a picker is entered as nested
 `if_target_in_arc` over its variants. A list that names a picker and an own move,
-`"7,23" = ["own", "p3_7_0"]`, enters one combo per variant: `enter 16 id 0` with an id from 160 up
+`"7,23" = ["own", "p3_7_0"]`, enters one combo per variant: `enter 17 k 0`
 (`mhfu_port.moves.combos`, written as the module's `combos`), which plays the variant, then the move
-in place. The build makes a picker where a donor handler plays other plans by the bearing of the
+in place. An `after` may name a picker of the two half turns: the side the target is on as the move
+ends picks. The build makes a picker where a donor handler plays other plans by the bearing of the
 target (`p3_7_23_a0` ... are its variants).
 
 `[behaviour]` decides when a move plays, as a graph. A block is `[behaviour.blocks.<id>]`: its

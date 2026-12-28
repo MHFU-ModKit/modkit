@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import copy
+
 import pytest
+from mhfu.hitzone import STRIDE
 from mhfu_port import manifest, moves
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import SEAM_RULES, ManifestError
@@ -229,6 +232,15 @@ def test_parts(make, species):
     assert not any(
         finding.code.startswith(("PARTS_", "HURTBOX_")) for finding in validate.validate(named)
     )
+
+
+@pytest.mark.parametrize(("behind", "fits"), [(0x4 + 2 * STRIDE, True), (0x400, False)])
+def test_a_set_may_run_on_over_an_unused_one(make, species, behind, fits):
+    port_manifest = make("\n[[hitbox]]\nbone = 1\nradius = 1.0\nset = 0\n" * 2)
+    host = copy.deepcopy(ATTACKS)
+    host["tables"][0]["sets"][1]["va"] = hex(behind)
+    out = found(validate.validate(port_manifest, intel=species([], attacks=host)))
+    assert ("HITBOX_OVER_CAPACITY" not in out) == fits
 
 
 def test_attacks(make, species):

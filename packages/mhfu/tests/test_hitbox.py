@@ -78,6 +78,24 @@ def test_id_offset():
     assert hitbox.id_offset(2, 3) is None
 
 
+def test_the_records_and_sets_of_a_shared_table():
+    assert hitbox.own_ids(75, 107) == range(33) and hitbox.own_ids(2, 40) == range(40)
+    asked = [0, 1, 2] * 11 + [3, 4, 1]
+    assert hitbox.spare_sets(75, asked, 6) == {3, 4, 5}
+    assert hitbox.spare_sets(2, asked, 6) == {5}
+
+
+def test_records_run_on_over_free_neighbours():
+    near = 3 * hitbox.STRIDE
+    places = {0: (0, 2), 1: (near, 2), 2: (2 * near, 2), 3: (9 * near, 9)}
+    free = {1, 2, 3}
+    assert hitbox.covered(places, free, 0, 2) == (0,)
+    assert hitbox.covered(places, free, 0, 5) == (0, 1) and hitbox.room(places, (0, 1)) == 5
+    assert hitbox.covered(places, free, 0, 8) == (0, 1, 2)
+    assert hitbox.covered(places, free, 0, 9) == (), "3 lies apart"
+    assert hitbox.covered(places, {2}, 0, 3) == (), "1 is in use"
+
+
 def test_every_overlay(game):
     for species in files.EM_SPECIES:
         tables = hitbox.tables(game.species_overlay(species))

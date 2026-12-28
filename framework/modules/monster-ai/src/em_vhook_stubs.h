@@ -42,14 +42,14 @@
 #define CFG_A1_SPILL    0x34
 #define CFG_A2_SPILL    0x38
 #define CFG_A3_SPILL    0x3C
+#define CFG_OWN_LAST    0x40   /* u32  slot or combo id + 1 of the last own enter that filed a play; 0 none */
 #define CFG_BRAIN_FIRES 0x48   /* u32  rule fires, total                        */
-#define CFG_OWN_ENTERS  0x4C   /* u32  slot-32 enters of main MHFU_OWN_MOVE_MAIN */
+#define CFG_OWN_ENTERS  0x4C   /* u32  slot-32 enters of main MHFU_OWN_MOVE_MAIN or _COMBO_MAIN */
 /* request slot: the C brain's (mhfu_em_request) */
 #define CFG_REQ_PENDING 0x50   /* u32  1 = issue on the next frame              */
 #define CFG_REQ_MAIN    0x54   /* u8 */
 #define CFG_REQ_SUB     0x55   /* u8 */
 #define CFG_REQ_MODE    0x56   /* u8 */
-#define CFG_OWN_LAST    0x57   /* u8   slot + 1 of the last own enter that filed a play; 0 none */
 #define CFG_REQ_DONE    0x58   /* u32  requests issued                          */
 #define CFG_REQ_RESULT  0x5C   /* u32  (main<<8)|sub read back after the call   */
 /* substitution table: MHFU_EM_SUBS entries of 8 bytes */
@@ -339,19 +339,23 @@ static inline void emv_mul_const(emv_asm_t *assembler, int rd, int rs, int tmp, 
 }
 
 /* An own-move enter, after the substitution table and the reaction replacement, with t0/t1 the
- * main and id as passed, t7 the config block and `moves` the registry's address (0: none). The id is
- * a registry slot, or from MHFU_EM_MOVES up a combo's. The game never sees main
- * MHFU_OWN_MOVE_MAIN: a1/a2 become the slot's carrier when the slot holds a move, else em75's hub (a
+ * main and sub as passed, t7 the config block and `moves` the registry's address (0: none). The id
+ * is the sub, a registry slot, under main MHFU_OWN_MOVE_MAIN and MHFU_EM_COMBO_ID + the sub under
+ * MHFU_OWN_COMBO_MAIN. The game never sees either main: a1/a2 become the slot's carrier when the slot holds a move, else em75's hub (a
  * combo's first move rides it); with a move or a combo, the play is filed as mhfu_em_play files it
  * (EM_MOVES REQ_SLOT the id, REQ_FORCE 1, REQ_ENT the entity: the brain starts it at the next AI
  * step, the AI script's wake quieted as for any move on the hub, and refuses an id with no combo),
  * and every store of a miss lands in the sink. The slot is clamped before its address is formed, so
  * an id past the slots reads slot 0 and the registry is never read past.
  * Clobbers t0, t1, t5, t6, t9, v0, v1; keeps a0, a3, t3, t4, t7, t8. */
+static_assert(MHFU_OWN_COMBO_MAIN == MHFU_OWN_MOVE_MAIN + 1 && MHFU_EM_COMBO_ID == 1 << 8,
+              "the combo id a stub makes of a main and a sub");
 static inline void emv_own_move(emv_asm_t *assembler, uint32_t moves)
 {
-    E(mips_xori(R_T5, R_T0, MHFU_OWN_MOVE_MAIN));
-    E(mips_sltiu(R_T5, R_T5, 1));                      /* t5 = an own enter */
+    E(mips_addiu(R_T5, R_T0, -MHFU_OWN_MOVE_MAIN));    /* t5 = 0 a slot's enter, 1 a combo's */
+    E(mips_sll(R_T0, R_T5, 8));
+    E(mips_sltiu(R_T5, R_T5, 2));                      /* t5 = an own enter */
+    E(mips_addu(R_T1, R_T1, R_T0));                    /* t1 = the id, of an own enter */
     E(mips_addu(R_T0, R_ZERO, R_ZERO));                /* t0 = the slot holds a move: no */
     if (moves) {
         E(mips_sltiu(R_T6, R_T1, MHFU_EM_MOVES_MOVES_COUNT));   /* the id is a slot */
@@ -384,10 +388,10 @@ static inline void emv_own_move(emv_asm_t *assembler, uint32_t moves)
     E(mips_xori(R_T6, R_T6, 1));                       /* t6 = the id is past the slots ... */
     E(mips_and(R_T6, R_T6, R_T5));                     /* ... of an own enter: a combo's */
     E(mips_or(R_T0, R_T0, R_T6));                      /* t0 = a play is filed */
-    E(mips_lbu(R_V1, CFG_OWN_LAST, R_T7));
+    E(mips_lw(R_V1, CFG_OWN_LAST, R_T7));
     E(mips_addiu(R_T6, R_T1, 1));
     E(mips_movn(R_V1, R_T6, R_T0));
-    E(mips_sb(R_V1, CFG_OWN_LAST, R_T7));
+    E(mips_sw(R_V1, CFG_OWN_LAST, R_T7));
     E(mips_addiu(R_T6, R_T7, CFG_SINK));               /* t6 = the sink */
     E(mips_addiu(R_T5, R_ZERO, 1));                    /* REQ_FORCE */
     const struct { int off; int reg; } requests[] = {

@@ -7,12 +7,12 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
-from mhfu import checkout, hitbox, steering
+from mhfu import addresses, checkout, hitbox, steering
 from mhfu.files import em_overlay
 from mhfu_port import manifest, moves, p3hits, p3motion, sequence
 from mhfu_port.behaviour import Block, MoveNode
 from mhfu_port.brain import own, spare
-from mhfu_port.manifest import AttackWindow, Effect, Steer
+from mhfu_port.manifest import AttackWindow, Effect, Steer, Swing
 from mhfu_port.p3hits import Hit, Length, Note, Plan, Step, Turn
 from mhfu_port.testing import brain_text, manifest_head, table_text
 
@@ -54,6 +54,7 @@ class Fake:
         hosts=HOSTS,
         active=10,
         arms: dict[Pair, tuple[p3hits.Arm, ...]] | None = None,
+        hand: Sequence[int] = (),
     ) -> None:
         plans = [plan] if isinstance(plan, Plan) else list(plan)
         self.armed = arms or {}
@@ -65,16 +66,24 @@ class Fake:
         self.table = None  # no spare records to hand out
         self.binding = SimpleNamespace(joint_of={})
         self.bind = np.zeros((0, 3))
+        self.handed = tuple(hand)
 
-    def plan(self, pair: Pair) -> Plan:
-        return self.plans[pair]
+    def plan(self, pair: Pair, bearing: int | None = None, carried: int = 0) -> Plan:
+        return dataclasses.replace(self.plans[pair], carried=carried)
+
+    def hand(self, plan: Plan) -> tuple[int, ...]:
+        return self.handed if plan.carries else ()
+
+    def dispatched(self, pair: Pair) -> Pair:
+        """The donor's own pair for one of its hand-overs, 200 and up."""
+        return (pair[0], pair[1] % 200)
 
     def arms(self, pair: Pair, base: Plan) -> tuple[p3hits.Arm, ...]:
         return self.armed.get(pair) or (p3hits.Arm(((0, 255),), base),)
 
     def match(self, record: int) -> own.Match:
         host = self.hosts.get(record)
-        return own.Match(record, host, 0.5 if host is not None else 0.1, False, 4)
+        return own.Match(record, host, 1.0 if host is not None else 0.1, False, 4)
 
     def attack(self, host: int) -> object:
         return SimpleNamespace(unknown_01=self.active, power=50)
@@ -87,13 +96,14 @@ def derive(plan: Plan, spare: Sequence[int] = (), **kwargs):
     derivation = own.Derivation(
         port_manifest, fake, lambda: fake, found.append, spare=lambda: list(spare)
     )  # type: ignore[arg-type]
-    derivation.run(plan.pair)
+    derivation.run(own.Entry(plan.pair))
     derivation.finish()
     return port_manifest, found
 
 
 def step(clip: int, hits=(), turns=(), ended="clip", ticks=10, start=0.0, stop=None) -> Step:
-    return Step(clip, 4, start, ended, ticks, tuple(hits), tuple(turns), stop)
+    reached = start + ticks * p3hits.STEP_FRAMES
+    return Step(clip, 4, start, ended, ticks, tuple(hits), tuple(turns), stop, reached=reached)
 
 
 def plan(*steps: Step, **kwargs) -> Plan:
@@ -136,7 +146,7 @@ def test_a_chain_hands_on_and_a_loop_is_cut():
     port_manifest, found = derive(own_plan)
     first, second = port_manifest.moves["p3_7_13"], port_manifest.moves["p3_7_13_2"]
     assert (first.clip, first.length, first.after) == ("p3_59", 72, "p3_7_13_2")
-    assert first.attacks == [AttackWindow(15, 85, 144, label="donor 19")]
+    assert first.attacks == [AttackWindow(15, 85, 145, label="donor 19")]  # past 144: loops on
     assert (second.clip, second.length, second.after) == ("p3_60", None, None)
     assert [(attack.id, attack.frame, attack.end) for attack in second.attacks] == [
         (15, 0, 14),
@@ -278,7 +288,7 @@ def test_a_copy_counts_its_frames_from_where_the_step_starts():
         start=100.0,
         lift=JUMP,
         hits=hits,
-        lunge=p3motion.Lunge((104.0, 132.0), 400.0, 1800.0, -700.0, 1800.0),
+        lunge=steering.LungePath((104.0, 132.0), 400.0, 1800.0, -700.0, 1800.0, at=106.0),
         spreads=(p3motion.Spread(-0x4000, (110.0, 120.0)),),
         stop=None,
     )
@@ -286,7 +296,7 @@ def test_a_copy_counts_its_frames_from_where_the_step_starts():
     move = port_manifest.moves["p3_7_13"]
     assert (port_manifest.clips["p3_61_air"].start, move.start) == (100, 0)
     assert [(attack.frame, attack.end) for attack in move.attacks] == [(10, 30)]
-    assert move.lunge == steering.Lunge((4, 32), 400.0, 1800.0, -700.0, 1800.0)
+    assert move.lunge == steering.Lunge((4, 32), 400.0, 1800.0, -700.0, 1800.0, at=6)
     assert move.steer == Steer(turn="fixed", angle=-90.0, walls=False, window=(10, 20))
     manifest.check(port_manifest)
 
@@ -300,8 +310,8 @@ def test_steps_with_the_same_height_share_one_copy():
     derivation = own.Derivation(
         port_manifest, fake, lambda: fake, found.append, spare=lambda: [90, 91, 92]
     )  # type: ignore[arg-type]
-    derivation.run((7, 13))
-    derivation.run((7, 14))
+    derivation.run(own.Entry((7, 13)))
+    derivation.run(own.Entry((7, 14)))
     assert [name for name, clip in port_manifest.clips.items() if clip.lift is not None] == [
         "p3_61_air"
     ]
@@ -326,7 +336,7 @@ def test_a_jump_that_outruns_its_clip_keeps_no_height():
 
 def test_travel_and_a_lunge_are_the_steps_and_a_held_tail_is_left_off():
     travel = ((0.0, 0.0), (1.0, 2.0), (3.0, 4.0), (3.0, 4.0), (3.0, 4.0))
-    lunge = p3motion.Lunge((0.0, 32.0), 400.0, 1800.0, -700.0, 1800.0)
+    lunge = steering.LungePath((0.0, 32.0), 400.0, 1800.0, -700.0, 1800.0)
     port_manifest, _ = derive(plan(moving(travel=travel, lunge=lunge)))
     move = port_manifest.moves["p3_7_13"]
     assert move.travel == [(0.0, 0.0), (1.0, 2.0), (3.0, 4.0)]
@@ -340,16 +350,16 @@ def test_travel_and_a_lunge_are_the_steps_and_a_held_tail_is_left_off():
 
 
 def test_travel_past_the_clips_end_is_cut_there():
-    long = tuple((float(index), 0.0) for index in range(60))  # clip 62 is 100 frames: 51 samples
+    long = tuple((float(index), 0.0) for index in range(60))  # clip 62 is 100 frames: 52 samples
     port_manifest, found = derive(plan(moving(clip=62, travel=long)))
-    assert len(port_manifest.moves["p3_7_13"].travel) == 51
+    assert len(port_manifest.moves["p3_7_13"].travel) == 52
     assert any(
         finding.code == "P3_OWN_MOTION" and "outruns" in finding.message for finding in found
     )
 
 
 def test_a_window_is_cut_to_the_frames_the_move_plays_and_its_total_by_the_share_left():
-    lunge = p3motion.Lunge((0.0, 30.0), 400.0, 1800.0, -800.0, 1000.0)
+    lunge = steering.LungePath((0.0, 30.0), 400.0, 1800.0, -800.0, 1000.0)
     spread = p3motion.Spread(0x4000, (0.0, 60.0))
     port_manifest, found = derive(
         plan(moving(start=6.0, ticks=100, lunge=lunge, spreads=(spread,)))
@@ -364,7 +374,7 @@ def test_a_window_is_cut_to_the_frames_the_move_plays_and_its_total_by_the_share
 
 
 def test_a_window_the_move_never_plays_is_left_out():
-    past = p3motion.Lunge((150.0, 160.0), 400.0, 1800.0, -800.0, 1000.0)
+    past = steering.LungePath((150.0, 160.0), 400.0, 1800.0, -800.0, 1000.0)
     port_manifest, found = derive(
         plan(moving(clip=62, lunge=past, spreads=(p3motion.Spread(100, (150.0, 160.0)),)))
     )
@@ -373,14 +383,14 @@ def test_a_window_the_move_never_plays_is_left_out():
     assert sum("falls outside the frames it plays" in finding.message for finding in found) == 2
 
 
-def test_a_fixed_turn_is_the_steps_and_beats_a_turn_toward_the_hunter():
+def test_a_fixed_turn_goes_with_a_turn_toward_the_hunter():
     spread = p3motion.Spread(0x2666, (60.0, 98.0))
     port_manifest, found = derive(
         plan(moving(ticks=60, spreads=(spread,), turns=(Turn(546, (10.0, 40.0)),)))
     )
     steer = port_manifest.moves["p3_7_13"].steer
     assert (steer.turn, steer.window, round(steer.angle or 0)) == ("fixed", (60, 98), 54)
-    assert any("kept the fixed" in finding.message for finding in found)
+    assert steer.extras == [Swing("hunter", 546, window=(10, 40))] and not motion_findings(found)
     manifest.check(port_manifest)
     whole = p3motion.Spread(0x10000, (0.0, 10.0))  # a whole turn is no turn the player can make
     port_manifest, found = derive(plan(moving(ticks=60, spreads=(whole,))))
@@ -427,13 +437,22 @@ def test_a_spread_that_aims_keeps_its_window():
     assert cut.turn == "clip" and "left out" in found[-1][2]
 
 
-def test_longest_turn_rate():
-    steer, found = steered(turning(Turn(100, (0.0, 5.0)), Turn(200, (10.0, 40.0))), walls=False)
-    assert steer == Steer(turn="hunter", rate=200, walls=False, window=(10, 40))
-    assert found == [("info", "P3_OWN_MOTION", "2 turn rates on one clip: kept the longest")]
-    steer, found = steered(turning(Turn(200, (10.0, 40.0)), Turn(100, (0.0, 5.0))))
-    assert steer.rate == 200 and len(found) == 1
-    assert steered(turning(Turn(100, (0.0, 5.0))))[1] == []
+def test_every_turn_of_a_clip_is_one_of_the_moves():
+    first, second = Turn(100, (0.0, 5.0)), Turn(200, (10.0, 40.0), away=True, hold="stands")
+    steer, found = steered(turning(first, second), walls=False)
+    then = Swing("away", 200, window=(10, 40), hold="stands")
+    assert steer == Steer(turn="hunter", rate=100, walls=False, window=(0, 5), extras=[then])
+    aimed, _ = steered(dataclasses.replace(turning(second, aim=True), settles=4), walls=False)
+    assert aimed == Steer(turn="aim", walls=False, extras=[then], settles=4) and not found
+    while_it_blends = Turn(300, (0.0, 5.0), hold="only")
+    assert steered(turning(while_it_blends))[0].window is None
+
+
+def test_a_move_holds_so_many_turns():
+    turns = [Turn(rate, (0.0, 5.0)) for rate in range(1, steering.MOST_EXTRAS + 3)]
+    steer, found = steered(turning(*turns))
+    assert len(steer.swings) == 1 + steering.MOST_EXTRAS
+    assert [(level, code) for level, code, _ in found] == [("warning", "P3_OWN_MOTION")]
 
 
 @pytest.mark.parametrize(
@@ -514,6 +533,28 @@ def test_loop_length_and_stop():
     assert move_of(step(61, ticks=72)).length is None
 
 
+def test_a_step_that_waits_stops_past_its_clip():
+    """At most what a move can hold its last pose for."""
+    end = LENGTHS[61].frames
+    waits = [dataclasses.replace(step(61, ended="pair"), waits=count) for count in (7, 90)]
+    assert [move_of(one).stop for one in waits] == [end + 15, end + addresses.MOVE_HOLDS]
+
+
+def test_a_run_a_near_target_ends_has_no_length():
+    """Where the way it went ends it too; the loop goes on until then."""
+    near = steering.Near((114, 126), 800, once=True, past=True)
+    run = step(59, ticks=72, ended="pair")
+    for one, length in ((near, None), (dataclasses.replace(near, past=False), 72)):
+        move = move_of(dataclasses.replace(run, near=one))
+        assert (move.near, move.length) == (one, length)
+
+
+def test_a_clip_that_blends_in_is_led_by_its_own_step():
+    assert move_of(step(61)).lead is None
+    led = move_of(dataclasses.replace(step(61), held=3))
+    assert (led.blend, led.lead) == (3, LENGTHS[61].lead(0.0))
+
+
 def test_aim_needs_a_code_turn():
     aiming = dataclasses.replace(step(61), aim=True)
     assert move_of(aiming).steer.turn == "clip" and move_of(aiming).code_turn is None
@@ -526,19 +567,15 @@ def motion_findings(found) -> list[tuple[str, str]]:
     return [(item.level, item.message) for item in found if item.code == "P3_OWN_MOTION"]
 
 
-def test_longest_fixed_turn():
+def test_every_fixed_turn_is_kept():
     short, long = p3motion.Spread(0x2666, (60.0, 70.0)), p3motion.Spread(0x4000, (60.0, 98.0))
     port_manifest, found = derive(plan(moving(ticks=60, spreads=(short, long))))
-    steer = port_manifest.moves["p3_7_13"].steer
-    assert (steer.turn, steer.window, steer.angle) == ("fixed", (60, 98), 90.0)
-    assert motion_findings(found) == [("info", "2 fixed turns: kept the longest")]
-    port_manifest, found = derive(plan(moving(ticks=60, spreads=(long, short))))
-    assert port_manifest.moves["p3_7_13"].steer.window == (60, 98)
-    hunter = (Turn(546, (10.0, 40.0)),)
-    _, found = derive(plan(moving(ticks=60, spreads=(long,), turns=hunter)))
-    assert motion_findings(found) == [
-        ("info", "a fixed turn and a turn toward the hunter: kept the fixed")
+    swings = port_manifest.moves["p3_7_13"].steer.swings
+    assert [(swing.turn, swing.window, swing.angle) for swing in swings] == [
+        ("fixed", (60, 70), pytest.approx(54, abs=0.1)),
+        ("fixed", (60, 98), 90.0),
     ]
+    assert not motion_findings(found)
 
 
 @pytest.mark.parametrize(
@@ -705,7 +742,7 @@ def chained(plans: Sequence[Plan], pairs: str = "", heads=((7, 13),), tables: st
     fake = Fake(plans, arms=arms)
     derivation = own.Derivation(port_manifest, fake, lambda: fake, found.append, heads)  # type: ignore[arg-type]
     for head in heads:
-        derivation.run(head)
+        derivation.run(own.Entry(head))
     derivation.finish()
     return port_manifest, found, derivation
 
@@ -870,7 +907,7 @@ def test_each_pair_is_derived_once():
         assert port_manifest.moves["p3_7_13"].after == "p3_7_14"
 
 
-# --- arms ---
+# --- arms and what a hand-over carries ---
 
 
 def arm(low: int, high: int, *steps: Step, pair: Pair = (7, 13), to: Pair = (0, 0)) -> p3hits.Arm:
@@ -909,22 +946,16 @@ def test_an_arm_that_turns_by_the_bearing_is_an_aim_move_and_one_that_does_not_i
     manifest.check(port_manifest)
 
 
-def test_a_variant_a_list_follows_ends_where_the_donor_hands_over_and_slides_the_blend():
-    last = dataclasses.replace(step(61, ended="pair", ticks=26), hand=6)
-    arms = {
-        (7, 14): (
-            arm(0, 127, last, pair=(7, 14), to=(7, 20)),
-            arm(128, 255, step(62), pair=(7, 14)),
-        )
-    }
+def test_a_variant_a_list_follows_ends_where_the_donor_hands_over():
+    last = step(61, ended="pair", ticks=26)
+    arms = two_arms(last, pair=(7, 14), then=[step(62)], left=(7, 20))
     plans = [hand((7, 14), last, to=(7, 20)), hand((7, 20), step(59))]
     port_manifest, found, _ = chained(
         plans, '"7,14" = ["own", "stamp"]\n', [(7, 14)], "[moves.stamp]\nanim = 9\n", arms
     )
-    first, second = port_manifest.moves["p3_7_14_a0"], port_manifest.moves["p3_7_14_a1"]
-    assert first.after is None and first.aim_out == 6 and second.aim_out == 0
+    first = port_manifest.moves["p3_7_14_a0"]
+    assert first.after is None and first.stop == 52  # not a wall or a count of frames
     assert "p3_7_20" not in port_manifest.moves and not next_findings(found)
-    assert first.stop == 52  # where the donor handed over, not a wall or a count of frames
     assert moves.combos(port_manifest) == [("p3_7_14_a0", "stamp"), ("p3_7_14_a1", "stamp")]
     manifest.check(port_manifest)
 
@@ -941,22 +972,120 @@ def test_the_variants_of_a_picker_nothing_lists_hand_over_as_a_chain_does():
         port_manifest.moves["p3_7_14"].clip == "p3_59"
         and port_manifest.moves["p3_7_15"].clip == "p3_60"
     )
-    assert port_manifest.moves["p3_7_13_a0"].aim_out == 0 and not next_findings(found)
+    assert port_manifest.moves["p3_7_13"].after is None and not next_findings(found)
 
 
-def test_a_pair_a_chain_hands_over_to_is_one_move_and_no_picker():
-    plans = [hand((7, 13), step(61), to=(7, 14)), hand((7, 14), step(59))]
-    port_manifest, _, derivation = chained(
-        plans, '"7,14" = "own"\n', [(7, 13), (7, 14)], arms=two_arms(step(59), pair=(7, 14))
-    )
-    assert (
-        not port_manifest.moves["p3_7_14"].picker
-        and port_manifest.moves["p3_7_13"].after == "p3_7_14"
-    )
-    assert "p3_7_14_a0" not in port_manifest.moves and sorted(derivation.made) == [
-        "p3_7_13",
-        "p3_7_14",
+def carrying(pair: Pair, *steps: Step, to: Pair, carries: int) -> Plan:
+    return dataclasses.replace(hand(pair, *steps, to=to), carries=carries)
+
+
+def test_variants_that_go_on_alike_are_followed_once():
+    """What follows is the picker's own `after`, the one brain step plays a combo of each."""
+    left = carrying((7, 13), step(61), to=(7, 214), carries=0x93)
+    right = carrying((7, 13), step(62), to=(7, 214), carries=0xD7)
+    arms = {(7, 13): (p3hits.Arm(((0, 127),), left), p3hits.Arm(((128, 255),), right))}
+    port_manifest, found, _ = chained([left, hand((7, 14), step(59))], arms=arms)
+    turn = port_manifest.moves["p3_7_13"]
+    assert turn.picker and turn.after == "p3_7_14_c1" and not next_findings(found)
+    assert all(port_manifest.moves[name].after is None for _, _, name in turn.pick)
+    manifest.check(port_manifest)
+
+
+@pytest.mark.parametrize(
+    ("carries", "name"), [(0, "p3_7_14"), (0x93, "p3_7_14_c1"), (0xA5, "p3_7_14_c2")]
+)
+def test_a_follow_up_is_named_by_the_kind_of_hand_over(carries, name):
+    """The angle left and the side are the turn's; the pair itself may still be the brain's."""
+    plans = [
+        carrying((7, 13), step(61), to=(7, 214), carries=carries),
+        hand((7, 14), step(59)),
     ]
+    heads = [(7, 13), (7, 14)]
+    port_manifest, _, derivation = chained(plans, '"7,14" = "own"\n', heads)
+    assert port_manifest.moves["p3_7_13"].after == name
+    assert set(derivation.made) == {"p3_7_13", "p3_7_14", name}
+
+
+class ByClip(Fake):
+    """Pair 7,14 goes by the clip it comes out of: 61 and 62 blend in alike, 59 and unknown not."""
+
+    def plan(self, pair: Pair, bearing: int | None = None, carried: int = 0) -> Plan:
+        plan = super().plan(pair, bearing, carried)
+        if pair != (7, 14):
+            return plan
+        held = {61: 7, 62: 7}.get(p3hits.clip_before(carried), 3)
+        steps = (dataclasses.replace(plan.steps[0], held=held),)
+        return dataclasses.replace(plan, steps=steps, follows=True)
+
+
+def test_followers_out_of_clips_that_come_to_the_same_are_one_move():
+    heads = {(7, 13): 61, (7, 15): 62, (7, 16): 59}
+    plans = [
+        carrying(pair, step(clip), to=(7, 14), carries=p3hits.came_from(0xA5, clip))
+        for pair, clip in heads.items()
+    ]
+    port_manifest = manifest.loads(TEXT)
+    fake = ByClip([*plans, hand((7, 14), step(60))])
+    derivation = own.Derivation(port_manifest, fake, lambda: fake, lambda _: None, [*heads])  # type: ignore[arg-type]
+    for head in heads:
+        derivation.run(own.Entry(head))
+    moves = port_manifest.moves
+    after = [moves[own.own_name(head)].after for head in heads]
+    assert after == ["p3_7_14_c2_61", "p3_7_14_c2_61", "p3_7_14_c2"]
+    assert [moves[name].blend for name in after if name] == [7, 7, 3]
+
+
+def test_a_clip_that_blends_in_without_moving_the_monster_has_a_negative_blend():
+    still = dataclasses.replace(step(61), held=7, still=True)
+    assert move_of(still).blend == -7
+
+
+def test_a_pair_a_chain_hands_over_to_may_go_by_the_side():
+    plans = [hand((7, 13), step(61), to=(7, 14)), hand((7, 14), step(59))]
+    port_manifest, found, _ = chained(plans, arms=two_arms(step(59), pair=(7, 14)))
+    assert port_manifest.moves["p3_7_13"].after == "p3_7_14"
+    assert port_manifest.moves["p3_7_14"].sides == ("p3_7_14_a0", "p3_7_14_a1")
+    assert not next_findings(found)
+    manifest.check(port_manifest)
+
+
+def test_a_pair_that_picks_among_more_is_not_followed():
+    plans = [hand((7, 13), step(61), to=(7, 14)), hand((7, 14), step(59))]
+    arcs = ((0, 63), (64, 127), (128, 255))
+    arms = {(7, 14): tuple(arm(low, high, step(59), pair=(7, 14)) for low, high in arcs)}
+    port_manifest, found, _ = chained(plans, arms=arms)
+    assert port_manifest.moves["p3_7_13"].after is None and "p3_7_14" not in port_manifest.moves
+    assert "picks among 3 plans" in next_findings(found)[0].message
+
+
+def test_the_last_step_says_how_long_the_next_blends():
+    """One n per 16th of the angle left; the steps before the last hand over within the pair."""
+    blends = (3, 3, 3, 3, 3, 6, 6, 7, 9, 9, 10, 9, 9, 9, 9, 9)
+    turn = carrying((7, 13), step(61), step(62), to=(7, 14), carries=0x93)
+    port_manifest = manifest.loads(TEXT)
+    fake = Fake([turn, hand((7, 14), step(59))], hand=blends)
+    own.Derivation(port_manifest, fake, lambda: fake, lambda _: None).run(own.Entry((7, 13)))  # type: ignore[arg-type]
+    said = {name: move.hand for name, move in port_manifest.moves.items()}
+    assert said == {"p3_7_13": None, "p3_7_13_2": "3333366799a99999", "p3_7_14_c1": None}
+    manifest.check(port_manifest)
+
+
+def test_blend_speeds_and_the_frame_of_travel_are_the_steps():
+    own_step = dataclasses.replace(
+        step(61, start=10.0),
+        held=3,
+        speeds=((10.0, 0.9), (59.9, 0.804)),
+        travel=((0.0, 0.0), (0.0, 5.0)),
+        along="target",
+        settles=4,
+        slides=((16385, 6.0, -14.0),),
+    )
+    move = move_of(own_step)
+    assert (move.blend, move.along, move.steer.settles) == (3, "target", 4)
+    assert move.steer.slides == [(16385, 6.0, -14.0)] and move_of(step(61)).steer.slides is None
+    assert move.speeds == [(10, 90), (59, 80)]
+    still = move_of(step(61))
+    assert (still.blend, still.speeds, still.along) == (0, None, "start")
 
 
 # --- sharing ---
@@ -1107,42 +1236,27 @@ def test_brute_derives_its_seven_pairs(derived):
     port_manifest, found = derived
     assert not [finding for finding in found if finding.level == "error"]
     manifest.check(port_manifest)
-    own_moves = sorted(
-        name for name, move in port_manifest.moves.items() if move.played and name.startswith("p3_")
-    )
-    assert own_moves == [
-        "p3_1_15",
-        "p3_2_19_a0",
-        "p3_2_19_a0_2",
-        "p3_2_19_a0_3",
-        "p3_2_19_a1",
-        "p3_2_19_a1_2",
-        "p3_2_19_a1_3",
-        "p3_2_20",
-        "p3_2_23",
-        "p3_7_13",
-        "p3_7_14_a0",
-        "p3_7_14_a0_2",
-        "p3_7_14_a1",
-        "p3_7_14_a1_2",
-        "p3_7_14_a2",
-        "p3_7_15",
-    ]
-    assert sequence.chain(port_manifest, "p3_7_14_a0") == ["p3_7_14_a0", "p3_7_14_a0_2"]
-    assert sequence.chain(port_manifest, "p3_7_14_a2") == [
-        "p3_7_14_a2",
-        "p3_7_14_a1_2",
-        "p3_7_14_a0_2",
-    ]
+    assert set(own.pairs(port_manifest.brain)) == {
+        *[(1, 15), (2, 19), (2, 20), (2, 23), (7, 13), (7, 14), (7, 15)]
+    }
+    rush = ["p3_7_14_a0", "p3_7_14_a0_2"]
+    assert sequence.chain(port_manifest, "p3_7_14_a0") == rush
+    for turned in ("p3_7_14_a1", "p3_7_14_a2"):  # turns to the target, then rushes on
+        assert sequence.chain(port_manifest, turned) == [turned, f"{turned}_2", rush[1]]
     assert not [finding for finding in found if finding.code == "P3_OWN_NEXT"], (
         "every handler ends at rest"
     )
 
 
 def test_brute_picks_by_the_bearing_where_its_handlers_do(derived):
-    """(2,19) by side, (7,14) by how far round the target is: the arcs the walk found."""
+    """(2,19) by side, at least a quarter round; (7,14) by how far round the target is."""
     port_manifest, _ = derived
-    assert port_manifest.moves["p3_2_19"].pick == [(0, 63, "p3_2_19_a0"), (64, 255, "p3_2_19_a1")]
+    picks = port_manifest.moves["p3_2_19"].pick
+    assert [arc[:2] for arc in picks] == [(0, 63), (64, 127), (128, 191), (192, 255)]
+    turns = [port_manifest.moves[name] for _, _, name in picks]
+    assert [port_manifest.clips[move.clip].source for move in turns] == [32, 32, 31, 31]
+    assert [move.steer.turn for move in turns] == ["clip", "aim", "aim", "clip"]
+    assert (turns[0].code_turn[-1], turns[3].code_turn[-1]) == (16068, -16068)
     assert port_manifest.moves["p3_7_14"].pick == [
         (0, 63, "p3_7_14_a0"),
         (64, 127, "p3_7_14_a1"),
@@ -1164,14 +1278,16 @@ def test_brute_windows_lie_inside_their_spans(derived, data):
         if move.start or move.stop
     } == {
         "p3_2_19_a0_3": (6, 0, None),
-        "p3_2_19_a1_3": (6, 0, None),
-        "p3_7_14_a1_2": (76, 0, 34),
+        "p3_2_19_a2_3": (6, 0, None),
+        "p3_7_14_a1_2": (112, 0, 34),
+        "p3_7_14_a2_2": (76, 0, 35),
     }
     assert {name: move.length for name, move in made.items() if move.length is not None} == {
-        "p3_2_19_a0_2": 39,
-        "p3_2_19_a1_2": 39,
-        "p3_7_14_a0": 72,
+        "p3_2_19_a0_2": 80,
+        "p3_2_19_a2_2": 80,
+        "p3_7_14_a0": 76,
         "p3_7_14_a1_2": 34,
+        "p3_7_14_a2_2": 35,
     }
     for name, move in made.items():
         for attack in move.attacks:
@@ -1209,7 +1325,7 @@ def spare_of(port_manifest: manifest.Manifest, record: int) -> int:
 def test_every_attack_hits_with_the_donors_volumes(derived, data):
     port_manifest, _ = derived
     shares = own.volume_shares(port_manifest, data)
-    assert len(shares) == 13 and min(share.overlap for share in shares) == pytest.approx(1.0)
+    assert len(shares) == 15 and min(share.overlap for share in shares) == pytest.approx(1.0)
     hosts = dataclasses.replace(port_manifest, attacks=[], hitboxes=[])
     assert max(share.overlap for share in own.volume_shares(hosts, data)) < 0.5
 
@@ -1219,28 +1335,32 @@ def test_brute_charge(derived):
     charge = port_manifest.moves["p3_7_13"]
     assert charge.clip == "charge" and windows(port_manifest, "p3_7_13") == [
         (spare_of(port_manifest, 21), 135, 165),
-        (8, 138, 148),
+        (spare_of(port_manifest, 28), 138, 148),
     ]
-    assert charge.steer == Steer(turn="hunter", rate=546, walls=False, window=(10, 40))
+    assert charge.steer == Steer(
+        turn="hunter", rate=546, walls=False, window=(8, 40), hold="stands"
+    )
 
 
 def test_brute_rush_and_leap(derived):
     port_manifest, found = derived
-    claw, feet, slam, stamp = (spare_of(port_manifest, record) for record in (19, 26, 20, 22))
+    claw, feet, slam, shock, stamp = (
+        spare_of(port_manifest, record) for record in (19, 26, 20, 27, 22)
+    )
     assert [port_manifest.moves[name].clip for name in ("p3_7_14_a0", "p3_7_14_a0_2")] == [
         "p3_59",
         "p3_60",
     ]
-    assert windows(port_manifest, "p3_7_14_a0") == [(claw, 85, 144), (feet, 85, 144)]
+    assert windows(port_manifest, "p3_7_14_a0") == [(claw, 85, 145), (feet, 85, 145)]
     assert windows(port_manifest, "p3_7_14_a0_2") == [
         (claw, 0, 14),
         (feet, 0, 14),
         (slam, 94, 124),
-        (8, 96, 106),
+        (shock, 96, 106),
     ]
     assert (
         port_manifest.moves["p3_7_14_a0"].steer.rate == 364
-        and port_manifest.moves["p3_7_14_a0"].length == 72
+        and port_manifest.moves["p3_7_14_a0"].length == 76
     )
     assert (
         port_manifest.moves["p3_7_14_a0"].steer.walls
@@ -1248,7 +1368,7 @@ def test_brute_rush_and_leap(derived):
     )
     assert windows(port_manifest, "p3_7_15") == [(stamp, 75, 100)]
     assert port_manifest.moves["p3_7_15"].steer == Steer(
-        turn="hunter", rate=273, walls=False, window=(0, 20)
+        turn="hunter", rate=273, walls=False, window=(0, 20), hold="stands"
     )
     assert not [finding for finding in found if finding.code == "P3_OWN_ATTACK"]
 
@@ -1272,11 +1392,11 @@ def test_brute_hind_feet_get_a_spare_record(derived, data):
     )
     assert {(box.radius, box.shape) for box in feet} == {(130.0, "sphere")}
     # power 25 scaled by the median of 1.0, 0.8, 0.67 and 0.42, the matched records' ratios
-    assert attack.power == 18 and attack.active == 68, (
+    assert attack.power == 18 and attack.active == 70, (
         "its node is held from frame 76 to the clip's end"
     )
     notes = [finding.message for finding in found if finding.code == "P3_OWN_SPARE"]
-    assert len(notes) == len(port_manifest.attacks) == 5, "every record that hurts"
+    assert len(notes) == len(port_manifest.attacks) == 7, "every record that hurts"
     assert any("donor record 26" in note and f"record {attack.id} on" in note for note in notes)
     table = host_table(data)
     assert len(table.volumes[attack.volume].volumes) >= len(feet) and any(
@@ -1287,22 +1407,16 @@ def test_brute_hind_feet_get_a_spare_record(derived, data):
 
 def test_brute_pairs_without_attacks(derived):
     port_manifest, _ = derived
-    for name in ("p3_1_15", "p3_2_20", "p3_2_23", "p3_2_19_a0", "p3_2_19_a1_2", "p3_2_19_a1_3"):
-        assert port_manifest.moves[name].attacks == []
-    assert [
-        port_manifest.moves[name].clip for name in ("p3_2_19_a1", "p3_2_19_a1_2", "p3_2_19_a1_3")
-    ] == [
-        "p3_32",
-        "p3_107",
-        "p3_108",
+    chains = {
+        name: sequence.chain(port_manifest, name)
+        for name in ("p3_1_15", "p3_2_20", "p3_2_23", "p3_2_19_a0", "p3_2_19_a2")
+    }
+    assert not any(port_manifest.moves[step].attacks for steps in chains.values() for step in steps)
+    clips = [
+        [port_manifest.clips[port_manifest.moves[step].clip].source for step in chains[name]]
+        for name in ("p3_2_19_a0", "p3_2_19_a2")
     ]
-    assert [
-        port_manifest.moves[name].clip for name in ("p3_2_19_a0", "p3_2_19_a0_2", "p3_2_19_a0_3")
-    ] == [
-        "p3_31",
-        "p3_110",
-        "p3_111",
-    ]
+    assert clips == [[32, 107, 108], [31, 110, 111]]
 
 
 def test_a_port_derived_again_walks_nothing(data):
@@ -1335,6 +1449,7 @@ def zinogre(pairs: list[tuple[int, int]]) -> manifest.Manifest:
     port_manifest.brain = manifest.Brain(
         40, "base_3", "base_12", pairs={f"{main},{sub}": "own" for main, sub in pairs}
     )
+    port_manifest.deviations.clear()
     return port_manifest
 
 
@@ -1349,8 +1464,9 @@ def test_zinogre_derives_without_an_error(data):
 
 
 HURTING = [(7, 2), (7, 3), (7, 8), (7, 9), (7, 15), (7, 40), (7, 162), (7, 163)]
-"""Zinogre's pairs that play the nine donor records no Tigrex record matches at all (4, 7, 18, 34,
-35, 36, 37, 43, 44) and one that is a third of one (17)."""
+"""Zinogre's pairs that play `RECORDS`."""
+RECORDS = [4, 7, 17, 18, 22, 23, 35, 36, 37]
+"""Donor records no Tigrex record matches, or a third of one at most."""
 
 
 def test_zinogre_records_get_spares(data):
@@ -1359,22 +1475,11 @@ def test_zinogre_records_get_spares(data):
         finding for finding in found if finding.level == "error" or finding.code == "P3_OWN_ATTACK"
     ]
     made = [attack for attack in port_manifest.attacks if attack.label.startswith("donor ")]
-    assert sorted(int(attack.label.split()[1]) for attack in made) == [
-        4,
-        7,
-        17,
-        18,
-        34,
-        35,
-        36,
-        37,
-        43,
-        44,
-    ]
-    assert len([finding for finding in found if finding.code == "P3_OWN_SPARE"]) == 10
+    assert sorted(int(attack.label.split()[1]) for attack in made) == RECORDS
+    assert len([finding for finding in found if finding.code == "P3_OWN_SPARE"]) == len(RECORDS)
     ids = [attack.id for attack in made]
     authored = {6, 31}  # its own [[attack]] levers
-    assert len(set(ids)) == 10 and not set(ids) & {*spare.RULED[75], 70, *authored}
+    assert len(set(ids)) == len(RECORDS) and not set(ids) & {*spare.RULED[75], 70, *authored}
     table = host_table(data)
     tigrex = {attack.volume_set for attack in table.attacks[:34]}
     for attack in made:

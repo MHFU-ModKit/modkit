@@ -89,7 +89,7 @@ class Layout:
     turns: dict[int, Turn] = field(default_factory=dict)
     """Entry -> what YAW turns while it plays; the build sets it."""
     frames: dict[int, int] = field(default_factory=dict)
-    """Entry -> its clip's frames; the build sets it."""
+    """Entry -> its clip's frames; `build.layout` sets it."""
     cuts: dict[int, tuple[int, int]] = field(default_factory=dict)
     """Entry -> `(start, frames)` of the source it holds; an entry not here holds all of it."""
     lifts: dict[int, tuple[float, ...]] = field(default_factory=dict)

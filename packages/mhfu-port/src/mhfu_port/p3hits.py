@@ -16,21 +16,20 @@ cursor it keeps, answering those tests itself and reading what `Walker` records;
 branches on something it cannot know (a bearing, a counter, a wait) the plan is the path, of those
 tried, that spawns the most attacks and plays the fewest clips.
 
-A walk can also carry entity cells from one AI frame to the next (`track`, read off the stores it
-meets, a counter or a gauge a handler keeps), start them at known values (`facts`), and answer the
-float tests of the monster's HP ratio against a constant (`health`); `Walk.settle` runs a pair so
-and returns the cells where it ends.
+A walk carries every entity cell the handler stores from one AI frame to the next (its phase, its
+flags, a counter, the yaw), starts them at known values (`facts`), and answers the float tests of
+the monster's HP ratio against a constant (`health`); `Walk.settle` runs a pair so and returns the
+cells where it ends. The monster is calm.
 
 It keeps a `p3motion.Motion` too, the cells a handler moves the monster by (position, velocity,
-acceleration, the floor), which the float loads, stores and helpers of the code act on, so the
-tests of the clip cursor and of the height come out as they do in the game. Each step carries what
-that motion came to in its own frame: `travel`, `lift`, `lunge` and `spreads`.
+acceleration, the floor, the yaw) and the clip's speed, which the loads, stores and helpers of the
+code act on, so the tests of the clip cursor and of the height come out as they do in the game.
+Each step carries what that motion came to: `travel`, `lift`, `lunge`, `code`, `spreads`, `turns`
+and `speeds`. A clip that blends in stands still for it, as in the game.
 
 A handler that reads the bearing of its target (`ANGLE`, the side rule `SIDE`) has the walk answer
 it for a bearing `D` (a `plan` with `bearing`): the target stands D YAW units to the left of the
-monster's facing. The walk then also carries every entity cell the handler stores from one AI
-frame to the next, so its phases, flags and yaw come out as they do in the game, and records the
-yaw the handler's code adds (`Step.code`). `arms` walks such a handler at 45 degree steps of D,
+monster's facing. `arms` walks such a handler at 45 degree steps of D,
 finds each change of plan to 1/256 of a turn (the script's arc resolution) and gives the arcs
 that play one plan alike: `Arm`.
 """
@@ -44,18 +43,20 @@ import struct
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import Any, Literal, NamedTuple
+from itertools import zip_longest
+from typing import Any, Literal, NamedTuple, cast
 
 import rabbitizer
-from mhfu.em.moveset import Cell, Decide, Site, Walker, known
+from mhfu.em.moveset import Cell, Decide, Place, Site, Walker, known, seed_of
 from mhfu.files import Extracted
 from mhfu.memory import Memory, Unmapped
 from mhfu.mips import Code, Register, float_of
 from mhfu.overlay import Overlay
+from mhfu.steering import NEAR_FRAMES, Along, Hold, LungePath, Near, Sight
 from rabbitizer import InstrId, Instruction
 
-from . import motion, p3motion, p3moveset
-from .p3motion import Lunge, Motion, Pose, Spread
+from . import motion, p3motion, p3moveset, p3travel
+from .p3motion import STEP_FRAMES, YAW, Motion, Pose, Spread, Toward, signed16, turned
 from .p3moveset import Moveset, Pair, Pairs
 from .p3species import GLOBAL_540, Species
 from .travel import KEY_STEP
@@ -64,7 +65,7 @@ __all__ = [
     "ANGLE",
     "Arm",
     "BLEND_IN",
-    "CARRY",
+    "CARRIED",
     "CLIP_ENDED",
     "CURSOR_GATES",
     "DESCRIPTOR_HITS",
@@ -90,6 +91,7 @@ __all__ = [
     "VOLUME_SIZE",
     "Volume",
     "Walk",
+    "held_frames",
     "volume_set",
     "window",
 ]
@@ -117,7 +119,7 @@ STORES: dict[rabbitizer.Enum, int] = {
     InstrId.cpu_sh: 2,
     InstrId.cpu_sw: 4,
 }
-"""The stores a tracked cell is probed at, and their widths."""
+"""The integer stores, and their widths."""
 COMPARES = {
     InstrId.cpu_c_lt_s: lambda left, right: left < right,
     InstrId.cpu_c_le_s: lambda left, right: left <= right,
@@ -128,23 +130,53 @@ SCAN = 16
 """Instructions back from a float compare the constant it tests is searched for."""
 HOOK = 0x90
 """The species vtable slot called every frame: the attacks a clip spawns on its own."""
+ENTERED = 0x8C
+"""The slot called with a pair as it is entered: what the one before it carried over is unpacked."""
+CARRIED = (0x38F, 1)
+"""The cell a handler packs what it carries over in (a side, a blend), for the pair it enters."""
+UNCARRIED: dict[Cell, int] = {(0xFBC, 4): 0, (0xFEC, 2): 0, (0xFEE, 1): 0}
+"""The side, the start frame and the blend a hand-over sets, as a pair that ends leaves them."""
+LAST_BLEND = (0xF6C, 1)
+"""The cell a turn that hands over leaves its blend in as well: what the angle left goes by."""
+ANGLE_SHARE = 0xFD8
+"""The float cell of what a follower turns of that angle in each AI frame it blends in. One that
+is left none does not set it, and adds what an earlier pair left there: nothing, for the walk."""
+LEFT = 0x100
+"""The bit of `carried` for a blend that is in `LAST_BLEND` too."""
+FROM = 16
+"""The bits of `carried` below the clip that was playing."""
+STILL = 2
+"""The bit of a clip start's mode (t0 of the core one) that keeps the clips from moving the monster
+while it blends in."""
 KILL = 0x09C94AFC  # noaddr: (entity, slot) ends the attack node in that slot
 CURSOR_GATES = (0x09C9DF94, 0x09C9E000)  # noaddr: (entity, mode, $f12, $f13) tests the clip cursor
 CLIP_ENDED = 0x09CA6730  # noaddr: (entity) 1 once the playing clip has run out
 CLIP_ID = 0x09CA699C  # noaddr: (entity) the clip playing now
-CURSOR_STEP = 0x09C9DF10  # noaddr: () $f0 the clip cursor's step this frame
-TURN = 0x09CA12F4  # noaddr: (entity, rate) turns toward the target by at most rate YAW units
-MOTION = (*sorted(p3motion.TARGETS), 0x0889F098)  # noaddr: a curve table read at the cursor
+TURN = p3motion.TOWARD
+MOTION = (
+    *sorted(p3motion.TARGETS - {p3motion.TOWARD, p3motion.AWAY, p3motion.SET_SPEED}),
+    0x0889F098,  # noaddr: a curve table read at the cursor
+)
 """Calls that move the monster by code rather than by the clip."""
+ENRAGED = 0x09C97AC4  # noaddr: (entity) 1 while the monster is enraged
+HOLDS = 0x09C9AD10  # noaddr: (entity, group) the hunter the monster's bite holds, or `NOBODY`
+NOBODY = 0xFF
 GLOBALS = 0x09DA9600  # noaddr: a pointer to the global object a handler tests a word of
 GLOBAL_WORD = 0x540
 """That word's offset: the handlers compare it with `GLOBAL_540` as the script does."""
 ANGLE = 0x08876E84  # noaddr: (from, to) the bearing of a point from another, in YAW units
+DISTANCE = 0x08876484  # noaddr: (from, to) $f0 how far a point is from another over the ground
+USUAL = 700.0
+"""How far off the target is where nothing says so: the reach of most attacks."""
+TARGET = 0x4C0
+"""Where the entity keeps its target's position."""
 SIDE = 0x09DB41B8  # noaddr: (entity) 1 when the target's bearing minus the yaw is 0 to a half turn
-CARRY = 0x09DB426C  # noaddr: (entity, main, sub, blend) hands over to a pair, the blend carried
+RUN_HERE = (
+    0x09C94940  # noaddr: (entity) 1 where this console runs the monster: a quest played alone
+)
+CLIP_FRAMES = 0x08880678  # noaddr: (clip) $f0 the frames it is long
 BLEND_IN = 0x09CA67D8  # noaddr: (entity) 1 while the playing clip is blending in
-YAW = (0x74, 4)
-"""The entity's yaw, as a cell."""
+QUARTER = 0x4000
 HALF = 0x8000
 """YAW units in half a turn; bit 15 of a bearing minus the yaw is the side."""
 BUCKETS = 256
@@ -153,10 +185,16 @@ SAMPLE = 32
 """Buckets between the bearings a handler is first walked at: 45 degrees."""
 SAMPLES = (*range(0, BUCKETS, SAMPLE), BUCKETS - 1)
 """The buckets a handler is first walked at."""
+NEAR = 16
+"""Buckets off the facing a handler with one arm is walked at, and twice that beside it."""
+FAR = 3000.0
+"""World units off a target is that a handler takes for far."""
+CLOSE = (0.0, 150.0, 250.0)
+"""And how near it is walked at, for what a step's travel makes of that."""
+HANDS = 16
+"""The steps of the angle left at a hand-over that `Walk.hand` tells apart."""
 MIN_CODE = 16
 """YAW units a code turn comes to under which it is left out."""
-STEP_FRAMES = 2.0
-"""Clip frames the cursor advances in an AI frame at normal speed."""
 MIN_TRAVEL, MIN_LIFT = 0.5, 1.0
 """World units under which a step's travel, or its height over rest, is not kept."""
 MAX_TICKS = 3000
@@ -179,7 +217,9 @@ MODE, F12, F13 = p3motion.A1, p3motion.F12, p3motion.F13
 """Where a cursor gate's mode and its two frames sit in `ARGS`."""
 WINDOWS = frozenset([3, 4, 5, 7])
 """The cursor gate modes that test a window of frames; the others test one frame."""
-NEUTRAL = frozenset(["turn", "motion"])
+HELD = frozenset([2, 6, 7])
+"""The cursor gate modes that are answered while the clip blends in; the others say no."""
+NEUTRAL = frozenset(["motion"])
 """What a tick can do without changing what the next does."""
 
 FLAG_OUTLIVES, FLAG_REFRESH, FLAG_OPENS, FLAG_JOINS = 1, 2, 8, 16
@@ -195,14 +235,17 @@ WATCH = {
     p3moveset.ATTACK: "spawn",
     p3moveset.ATTACK0: "spawn0",
     KILL: "kill",
-    TURN: "turn",
     SIDE: "side",
-    CARRY: "carry",
     **dict.fromkeys(MOTION, "motion"),
 }
 """What the walk records, by call target; a kind that needs its target carries it after a colon."""
 SPAWNERS = {p3moveset.ATTACK: "spawn", p3moveset.ATTACK0: "spawn0", KILL: "kill"}
-HANDLED = frozenset([*p3motion.TARGETS, p3motion.CURSOR, p3motion.CLIP_END, p3motion.SCALE])
+HANDLED = p3motion.TARGETS | {
+    p3motion.CURSOR,
+    p3motion.CURSOR_STEP,
+    p3motion.CLIP_END,
+    p3motion.SCALE,
+}
 """The calls whose effect or answer the walk's motion supplies."""
 STARTERS = frozenset(["play", "record", "react"])
 """The kinds of call that start a clip."""
@@ -278,6 +321,53 @@ class Hits:
         return self.sets[set_index] if set_index < len(self.sets) else ()
 
 
+def held_frames(blend: int, step: float) -> int:
+    """The AI frames a clip blending in stands still for; `step` is what its cursor advances."""
+    return int((blend + 2) / step + 0.5) - 1 if step > 0 else 0
+
+
+ANY_SHARE = 5
+"""A blend, in AI frames, long enough that any follower that turns out the angle does."""
+NEVER = 16
+"""`Step.settles` of a follower that leaves the angle: more than any n `CARRIED` packs."""
+
+
+def hand_blend(carried: int) -> int:
+    """The blend, in clip frames, packed in what a handler carries over (`CARRIED`)."""
+    return (carried & 0xF) << 1
+
+
+def carried_by(run: _Run) -> int:
+    """What a run that handed over carries: `CARRIED` with `LEFT` and the clip it ended in; 0:
+    nothing."""
+    packed = run.cells.get(CARRIED, 0) if run.left else 0
+    if not packed:
+        return 0
+    return packed | LEFT * bool(run.cells.get(LAST_BLEND)) | (run.clip or 0) << FROM
+
+
+def came_from(carried: int, clip: int) -> int:
+    """`carried` out of clip `clip`; 0: whichever."""
+    return carried & (1 << FROM) - 1 | clip << FROM
+
+
+def clip_before(carried: int) -> int:
+    """The clip the pair that handed `carried` over ended in; 0: whichever."""
+    return carried >> FROM
+
+
+def carry_kind(carried: int) -> int:
+    """What a hand-over is, packed in `carried` (`CARRIED`): 1 for a follower that turns out what
+    is left of the turn from its first frame, above it for one that starts at a later frame."""
+    return carried >> 4 & 3
+
+
+def any_carry(carried: int) -> int:
+    """One `carried` for every one of its kind: the blend and the side it packs are told in play
+    (`Walk.hand`)."""
+    return carried & ~0x4F | ANY_SHARE if carried else 0
+
+
 def volume_set(mem: Memory, address: int) -> tuple[Volume, ...]:
     """The volumes at `address`, up to the end of their set."""
     out = []
@@ -319,6 +409,55 @@ class Length(NamedTuple):
 
     frames: float
     loop: bool = False
+    heights: tuple[float, ...] = ()
+    """Joint 0's height at each whole frame, which the donor moves the monster by off the floor
+    and MHFU draws; empty where it has none."""
+    loop_start: float = 0.0
+    ways: tuple[tuple[float, ...], tuple[float, ...]] = ((), ())
+    """Joint 0's x and z at each whole frame, which both games move the monster by."""
+    root: tuple[tuple[float, ...], ...] = ((), (), ())
+    """The next joint's x, y and z at each whole frame, which the port's joint 0 is drawn at."""
+
+    def wraps(self, cursor: float, step: float) -> bool:
+        """Whether a loop starts over within `step` frames from `cursor`."""
+        return self.loop and cursor + step > self.frames
+
+    def after(self, cursor: float, step: float) -> float:
+        """The cursor `step` frames on: past the end a loop starts over, another clip stands."""
+        if cursor + step <= self.frames:
+            return cursor + step
+        return self.loop_start if self.loop else self.frames
+
+    def height(self, frame: float) -> float:
+        """`heights` at clip frame `frame`, straight between two."""
+        return _between(self.heights, frame)
+
+    def way(self, start: float, end: float) -> tuple[float, float]:
+        """What the clip moves the monster by from clip frame `start` to `end`."""
+        across, along = (_between(way, end) - _between(way, start) for way in self.ways)
+        return across, along
+
+    def stands(self, start: int, end: int) -> tuple[float, ...]:
+        """Where the port's joint 0 is off the monster's place between clip frames `start` and
+        `end`, on average; the donor's is at that place."""
+        held = (axis[start : max(start + 1, end)] for axis in self.root)
+        return tuple(sum(places) / len(places) if places else 0.0 for places in held)
+
+    def lead(self, start: float, speed: float = 1.0) -> tuple[float, float]:
+        """What the donor moves the monster by while the clip blends in at `start` (`Move.lead`):
+        the step up to it at `speed`, for full speed; the clip's first where there is none."""
+        step = STEP_FRAMES * speed
+        across, along = self.way(max(0.0, start - step), max(step, start))
+        return across / speed, along / speed
+
+
+def _between(values: Sequence[float], frame: float) -> float:
+    """`values`, one a whole frame, at `frame`, straight between two; 0 for none."""
+    if not values:
+        return 0.0
+    low = min(max(int(frame), 0), len(values) - 1)
+    high = min(low + 1, len(values) - 1)
+    return values[low] + (frame - low) * (values[high] - values[low])
 
 
 How = Literal["clip", "cursor", "pair"]
@@ -346,10 +485,14 @@ class Turn:
     """A stretch of AI frames the handler turned the monster toward its target."""
 
     rate: int | None
-    """YAW units an AI frame; None where the walk could not work it out."""
+    """YAW units an AI frame at clip speed 1; None where the walk could not work it out."""
     window: tuple[float, float]
-    """The cursor frames it turned in: the window of the gate that let it through, else the
-    cursor at the first of those AI frames and at the end of the last."""
+    """The cursor frames it turned in: the cursor at the first of those AI frames and at the end of
+    the last."""
+    away: bool = False
+    """It turned it away from the target."""
+    hold: Hold = "turns"
+    """What it does while the clip stands still blending in."""
 
 
 @dataclass(frozen=True)
@@ -369,23 +512,51 @@ class Step:
     """The clip frame the cursor test that ended it was crossed at; None when its clip or the
     pair ended it, or no test of the cursor changed its answer on the tick."""
     travel: tuple[tuple[float, float], ...] = ()
-    """The monster's travel by code, cumulative (x, z) at the clip frames `start`, `start + 2`,
-    ... in its frame at the first playing frame; the first is (0, 0). Empty: none."""
+    """The monster's travel by code, cumulative (x, z) every KEY_STEP frames of the step's clock:
+    an AI frame counts KEY_STEP while the clip blends in and what the cursor advances after that.
+    Each is where it stands as the clip frame there is drawn, the first what the AI frame that
+    started the clip moved it. In the frame `along` says. Empty: none."""
     lift: tuple[float, ...] = ()
-    """Its height over rest at each whole clip frame from `start` to the step's last, one more
-    than the frames it covers; empty where it stays within `MIN_LIFT` of rest."""
-    lunge: Lunge | None = None
+    """How much higher than the clip itself draws it, its height over rest is at each whole clip
+    frame from `start` to the step's last, one more than the frames it covers; empty where it
+    stands on the floor."""
+    lunge: LungePath | None = None
     spreads: tuple[Spread, ...] = ()
     """The turns of a fixed total it makes."""
     code: tuple[int, ...] = ()
-    """The yaw its code adds, cumulative YAW units at the clip frames `start`, `start + 2`, ...
-    (the first is 0): walked at a bearing only. Empty: none."""
+    """The yaw its code adds, but for `turns` and `spreads`: cumulative YAW units on the clock of
+    `travel`. Empty: none."""
     aim: bool = False
     """`code` is the curve for an `aim` turn: its total is the angle its arm ends at, and the
     handler turns exactly the bearing."""
-    hand: int | None = None
-    """The blend, in AI frames, the pair hands over with, when this is its last step and the
-    handler says it."""
+    held: int = 0
+    """The AI frames the clip stood still blending in, of `ticks`."""
+    speeds: tuple[tuple[float, float], ...] = ()
+    """The clip's speed against normal from a clip frame on, where the handler sets one."""
+    along: Along = "start"
+    """The frame `travel` is in: the monster's own as the clip starts, its own as it turns
+    (`facing`), turns toward the target included, or one with z toward where the target stands as
+    the clip starts."""
+    reached: float = 0.0
+    """The clip frame its cursor had come to when it ended."""
+    settles: int = 0
+    """While it blends in it turns out the angle the pair before left, for as long as that says
+    (`Walk.hand`), if that is at least this n; 0: it does not. `held` stands for one such blend, and
+    `travel` and `code` begin after it."""
+    still: bool = False
+    """No clip moves the monster while it blends in."""
+    slides: tuple[tuple[int, float, float], ...] = ()
+    """With `settles`: (the least size of that angle, x, z), by the angle: what each AI frame of the
+    blend moves the monster by at clip speed 1, along the world's axes, whatever n."""
+    near: Near | None = None
+    """How it ends earlier with the target near: the rest of it is for one far off."""
+    waits: int = 0
+    """AI frames it stays at its clip's end."""
+
+    @property
+    def speed(self) -> float:
+        """The clip's speed against normal as the step starts."""
+        return next((speed for frame, speed in reversed(self.speeds) if frame <= self.start), 1.0)
 
 
 @dataclass(frozen=True)
@@ -413,6 +584,12 @@ class Plan:
     """A run asked for the bearing of the target (`ANGLE`, `SIDE`)."""
     bearing: int | None = None
     """The bearing it was walked at; None: not at one."""
+    carried: int = 0
+    """What it was entered with: a `carries` of the plan before it."""
+    carries: int = 0
+    """What it hands over to the pair it goes on to (`carried_by`); 0: nothing."""
+    follows: bool = False
+    """It goes by the clip the pair before it left playing."""
 
 
 class Arm(NamedTuple):
@@ -429,13 +606,18 @@ class Settled:
     """Where a handler run for `Walk.settle` ended."""
 
     cells: Mapping[Cell, int]
-    """The tracked cells."""
+    """The entity cells the handler stored."""
     left: bool
     """The handler handed over: it ended, rather than the walk giving up."""
     ticks: int
     """AI frames it ran."""
     undecided: tuple[int, ...]
     """The branches it met and could not decide, which fell through."""
+
+
+def _numbers(args: tuple[int | None, ...]) -> tuple[int | None, ...]:
+    """`args` without the addresses in the entity."""
+    return tuple(None if isinstance(arg, Place) else arg for arg in args)
 
 
 class _Asked(NamedTuple):
@@ -464,6 +646,15 @@ class _Node:
     """None while refreshed until killed."""
 
 
+class _Mark(NamedTuple):
+    """Where a run's monster is and how it stands."""
+
+    pose: Pose = Pose(0.0, 0.0, 0.0)
+    yaw: int = 0
+    steered: int = 0
+    """`Motion.steered`."""
+
+
 @dataclass
 class _Step:
     clip: int
@@ -471,23 +662,68 @@ class _Step:
     start: float
     ticks: int = 0
     hits: list[Hit] = field(default_factory=list)
-    turns: list[tuple[int | None, float, float, tuple[float, float] | None]] = field(
-        default_factory=list
-    )
-    origin: Pose = Pose(0.0, 0.0, 0.0)
+    turns: list[tuple[Toward, float, float, bool]] = field(default_factory=list)
+    """The turns toward the target, with the cursor before and after their AI frame, and whether
+    the clip stood still in it, blending in."""
+    origin: _Mark = field(default_factory=lambda: _Mark())
     """Where the monster was when it began."""
     elapsed: float = 0.0
-    """Clip frames it has played, a loop's wraps counted."""
+    """The step's clock (`Step.travel`) at the handler's cursor, a loop's wraps counted."""
+    held: int = 0
     trace: dict[float, Pose] = field(default_factory=dict)
-    """The position after each AI frame by `elapsed`, x and z from `origin`, y over rest."""
-    lunge: Lunge | None = None
+    """The position after each AI frame by the clock of the clip frame it draws, x and z from
+    `origin` in the frame of its yaw, y over rest."""
+    rises: dict[float, tuple[float]] = field(default_factory=dict)
+    """Its height over rest by the `elapsed` of the clip frame it is drawn at."""
+    aloft: bool = False
+    """The engine did not put it on the floor."""
+    last: _Mark = field(default_factory=lambda: _Mark())
+    """Where the last AI frame left it."""
+    way: tuple[float, float] = (0.0, 0.0)
+    """Its x and z travel so far, each AI frame's along the yaw it had by then."""
+    ways: dict[float, tuple[float, float]] = field(default_factory=dict)
+    """`way` after each AI frame, as `trace`."""
+    kept: bool = False
+    """It travelled along a yaw the handler kept."""
+    leads: bool = False
+    """It travelled along the yaw it had before the same AI frame turned it."""
+    still: bool = False
+    """No clip moves the monster while it blends in."""
+    lunge: LungePath | None = None
+    sight: int | None = None
+    """The bearing of the target its lunge goes by."""
+    later: int | None = None
+    """The one it goes by in the last AI frame of its window."""
+    reach: float | None = None
+    """The distance of the target its lunge goes by."""
     spreads: list[Spread] = field(default_factory=list)
-    yaw: int | None = None
-    """The yaw cell as the last AI frame left it; None: not followed."""
+    looped: bool = False
+    """Its clip has started over."""
+    stood: int = 0
+    """AI frames that began with its clip over."""
     turned: int = 0
-    """The YAW units the code added since the step began."""
+    """The YAW units the code added since the step began, but for the turning helpers'."""
     yaws: dict[float, int] = field(default_factory=dict)
-    """`turned` after each AI frame by `elapsed`."""
+    """`turned` after each AI frame, as `trace`."""
+    speeds: list[tuple[float, float]] = field(default_factory=list)
+
+    @property
+    def moves(self) -> Along:
+        """The frame `ways` are in."""
+        return "faced" if self.leads else "facing"
+
+    @property
+    def path(self) -> p3travel.Path:
+        """Its travel in the monster's frame as it began."""
+        return _path({at: (pose.x, pose.z) for at, pose in self.trace.items()})
+
+
+class Visit(NamedTuple):
+    """The target comes near for some AI frames of a run: from `since`, before `until`."""
+
+    since: int
+    until: int = MAX_TICKS
+    distance: float = USUAL
 
 
 @dataclass
@@ -502,10 +738,13 @@ class _Run:
     """Those branches, in the order the run met them."""
     steps: list[_Step] = field(default_factory=list)
     done: list[Step] = field(default_factory=list)
+    ran: list[_Step] = field(default_factory=list)
+    """What each of `done` was made from."""
     nodes: dict[int, _Node] = field(default_factory=dict)
-    phase: int = 0
     clip: int | None = None
     cursor: float = 0.0
+    before: float = 0.0
+    """`cursor` an AI frame ago."""
     ticks: int = 0
     leaves: tuple[Pairs, ...] = ()
     finished: bool = False
@@ -519,37 +758,62 @@ class _Run:
     """The clip-ended test answered yes this tick."""
     crossed: list[float] = field(default_factory=list)
     """The frames of the one-frame cursor gates that answered yes this tick."""
-    windows: list[tuple[float, float]] = field(default_factory=list)
-    """The windows of the cursor gates that answered yes this tick."""
     played: bool = False
     """A clip started this tick."""
-    cells: dict[Cell, int] = field(default_factory=dict)
-    """The tracked entity cells, as the handler's stores left them."""
     health: float | None = None
     """The HP ratio the float tests of it are answered for."""
     moved: bool = False
+    """A helper acted on, or a read of, the motion this tick: it cannot be skipped."""
     moving: int = 0
     """The AI frames so far that were."""
-    """A helper acted on, or a read of, the motion this tick: it cannot be skipped."""
     plays: int = 0
     """The clip starts this tick's code has made so far."""
-    marks: dict[int, Pose] = field(default_factory=dict)
+    marks: dict[int, _Mark] = field(default_factory=dict)
     """Where the monster was at each clip start of this tick, by call site."""
-    events: list[tuple[int, Lunge | Spread]] = field(default_factory=list)
+    events: list[tuple[int, p3motion.Event]] = field(default_factory=list)
     """What the helpers asked for this tick, with the clip starts that came before it."""
     bearing: int | None = None
     """Where the target is, YAW units to the left of the facing the run began with; None: not
     known."""
+    distance: float = USUAL
+    """How far off the target is, wherever the monster goes."""
+    visit: Visit | None = None
+    off: int | None = None
+    """How far off the facing it stood when the run began; at every AI frame where it `circles`."""
+    circles: bool = False
+    drifts: bool = False
+    """It stands a YAW unit further to the left each AI frame, and a unit further off."""
+    earlier: int = 0
+    """The clip the pair before it left playing; 0: not known."""
+    follows: bool = False
+    """The handler asked for that."""
+    still: bool = False
+    """The clip this AI frame started keeps the monster where it is while it blends in."""
+    looked: dict[int, float] = field(default_factory=dict)
+    """The clip's cursor by each AI frame that asked for the distance."""
+    started: int | None = None
+    """The clip this AI frame started by its id."""
     read: bool = False
     """The handler asked for the bearing."""
-    blend_in: int = 0
-    """AI frames of the playing clip's blend that are left."""
-    hand: int | None = None
-    """The blend the pair handed over with."""
+    ranged: bool = False
+    """The handler asked for the distance."""
+    blend: int = 0
+    """The playing clip's blend."""
+    held: int = 0
+    """The AI frames the playing clip still stands still, blending in."""
 
     @property
     def current(self) -> _Step | None:
         return self.steps[-1] if self.steps else None
+
+    @property
+    def cells(self) -> dict[Cell, int]:
+        """The entity cells the handler stored."""
+        return self.kin.words
+
+    def mark(self) -> _Mark:
+        """Where the monster is, without the height this frame's `LIFT` added."""
+        return _Mark(self.kin.before_hand_over(), self.kin.yaw, self.kin.steered)
 
 
 class Walk:
@@ -562,39 +826,18 @@ class Walk:
         lengths: Mapping[int, Length],
         step: float = STEP_FRAMES,
         *,
-        track: Sequence[Cell] = (),
         facts: Mapping[Cell, int] | None = None,
-        rest: float = p3motion.REST,
     ) -> None:
-        """`track` are entity cells (offset, width) whose value the walk carries from one AI frame
-        to the next, read off the stores it meets; `facts` the values cells hold when a run starts,
-        a tracked one's start or a constant; `rest` the height over the floor the monster stands
-        at, which the landing tests of a jump are answered from."""
+        """`facts` are the values entity cells (offset, width) hold when a run starts."""
         self.moveset, self.hits, self.lengths, self.step = moveset, hits, lengths, step
-        self.facts, self.rest = dict(facts or {}), rest
-        stores = {
-            instruction.vram: instruction.rt
-            for instruction in moveset.code
-            if instruction.uniqueId == InstrId.cpu_sb
-            and instruction.getProcessedImmediate() == PHASE
-        }
-        self._cells: dict[int, Cell] = {}
-        for instruction in moveset.code:
-            width = STORES.get(instruction.uniqueId)
-            if width is not None and (instruction.getProcessedImmediate(), width) in track:
-                self._cells[instruction.vram], stores[instruction.vram] = (
-                    (instruction.getProcessedImmediate(), width),
-                    instruction.rt,
-                )
+        self.facts = dict(facts or {})
         self._walker = Walker(
             moveset.code,
             WATCH,
-            depth=3,
+            depth=4,
             guards=False,
             args=ARGS,
             pointers={GLOBALS: {GLOBAL_WORD: GLOBAL_540}},
-            probes=stores,
-            returns={CURSOR_STEP: step},
             asks=ANSWERS,
             max_paths=512,
         )
@@ -604,9 +847,20 @@ class Walk:
         """The calls that are no tail call."""
         self._held: Pair | None = None
         """The pair whose AI frames the walker holds: the runs of one pair share most of them."""
-        self._plans: dict[tuple[Pair, int | None], Plan] = {}
-        self._probes: dict[tuple[Pair, int], _Run] = {}
-        """The runs of `_probe` by bucket."""
+        self._plans: dict[tuple[Pair, int | None, int], Plan] = {}
+        self._idle: dict[Pair, set[tuple[int, int]]] = {}
+        """The branches, and how they went, that changed nothing in a pair's first plan: its plans
+        by bearing and by what it is handed do not try them again."""
+        self._probes: dict[tuple[object, ...], _Run] = {}
+        """The runs of `_probe` by its arguments."""
+        self._entries: dict[tuple[Pair, int], dict[Cell, int]] = {}
+        self._hands: dict[tuple[object, ...], tuple[int, ...]] = {}
+        self._ranges: dict[Pair, tuple[tuple[int, Near | None], ...]] = {}
+        """What `_nears` found."""
+        self._reaches: set[int] = set()
+        """The distances a target found so far is near at."""
+        self._edges: set[int] = set()
+        """The angles left at which a slide found so far changes."""
         self._armed: dict[int | None, list[tuple[tuple[object, ...], tuple[Arm, ...]]]] = {}
         self._hook = self._hook_function()
         self._hook_walker = Walker(
@@ -626,14 +880,22 @@ class Walk:
     ) -> Walk:
         """The walk of MHP3rd monster `monster`'s overlay in `slot`, with the clips of its
         animation file `anim` (the lengths its handlers' tests are answered from); `options` are
-        `__init__`'s `track` and `facts`."""
+        `__init__`'s `facts`."""
         found = Species.read(extracted).slots.get(monster, ())
         if slot >= len(found):
             raise ValueError(f"monster {monster} has {len(found)} slots, not {slot + 1}")
         moveset = _moveset(extracted, found[slot].file)
         clips = motion.moveset(anim)
         lengths = {
-            clip_id: Length(motion.frames(clip), bool(clip.loop)) for clip_id, clip in clips.items()
+            clip_id: Length(
+                motion.frames(clip),
+                bool(clip.loop),
+                motion.places(clip, 0, 1),
+                clip.loop_start,
+                (motion.places(clip, 0, 0), motion.places(clip, 0, 2)),
+                tuple(motion.places(clip, 1, axis) for axis in range(3)),
+            )
+            for clip_id, clip in clips.items()
         }
         return cls(moveset, Hits.read(moveset.ovl, found[slot].addr), lengths, **options)
 
@@ -653,29 +915,42 @@ class Walk:
 
     # --- the plan ---
 
-    def plan(self, pair: Pair, bearing: int | None = None) -> Plan:
+    def plan(self, pair: Pair, bearing: int | None = None, carried: int = 0) -> Plan:
         """The default path through `pair`'s handler. Every branch the walk cannot decide falls
         through; then each is tried alone another way (`BRANCHES`). The outcome that spawns the
         most attacks wins, then the one that plays the fewest clips, then the first tried.
 
         With a `bearing` (YAW units, the target to the left of the facing) the handler's reads of
-        the target's bearing are answered, and what it stores carried from frame to frame."""
-        if (pair, bearing) not in self._plans:
-            self._plans[pair, bearing] = self._plan(pair, bearing)
-        return self._plans[pair, bearing]
+        the target's bearing are answered. `carried` is what the pair before it hands over
+        (`Plan.carries`)."""
+        key = pair, bearing, carried
+        if key not in self._plans:
+            plan, nears = self._plan(pair, bearing, carried), self._nears(pair)
+            steps = [
+                replace(step, near=near[1]) if near and near[0] == step.clip else step
+                for step, near in zip_longest(plan.steps, nears[: len(plan.steps)])
+            ]
+            self._plans[key] = replace(plan, steps=tuple(steps))
+        return self._plans[key]
 
-    def _plan(self, pair: Pair, bearing: int | None) -> Plan:
+    def _plan(self, pair: Pair, bearing: int | None, carried: int) -> Plan:
         entry_pair = (pair.main, pair.sub)
         if pair.handler is None or self.moveset.tick_entry is None:
             return Plan(
                 entry_pair, (), (), False, (Note("unresolved", "it has no handler of its own"),)
             )
-        first = self._run(pair, {}, bearing=bearing)
+        first = self._run(pair, {}, bearing=bearing, carried=carried)
         runs = [first]
-        for how in BRANCHES:
-            for pc in first.trail:
-                if len(runs) < MAX_RUNS:
-                    runs.append(self._run(pair, {**first.vector, pc: how}, bearing=bearing))
+        tries = [(pc, how) for how in BRANCHES for pc in first.trail][: MAX_RUNS - 1]
+        found, idle = self._idle.get(pair), set[tuple[int, int]]()
+        for pc, how in tries:
+            if found is not None and (pc, how) in found:
+                continue
+            vector = {**first.vector, pc: how}
+            runs.append(self._run(pair, vector, bearing=bearing, carried=carried))
+            if _outcome(runs[-1]) == _outcome(first):
+                idle.add((pc, how))
+        self._idle.setdefault(pair, idle)
         best = min(runs, key=lambda run: (not run.left, -_spawns(run), len(run.done)))
         chain = tuple(step.clip for step in best.done)
         others: list[tuple[int, ...]] = []
@@ -690,7 +965,7 @@ class Walk:
             if how != FALL
         ]
         if len(first.trail) * len(BRANCHES) >= MAX_RUNS:
-            notes.append(Note("limit", f"only {len(runs) - 1} runs of its branches were tried"))
+            notes.append(Note("limit", f"only {len(tries)} runs of its branches were tried"))
         reads = any(run.read for run in runs)
         plan = Plan(
             entry_pair,
@@ -701,52 +976,165 @@ class Walk:
             tuple(others),
             reads,
             bearing,
+            carried,
+            carried_by(best),
+            any(run.follows for run in runs),
         )
         if bearing is not None or not any(step.spreads for step in plan.steps):
             return plan
-        return _spread_by(plan, [self._probe(pair, bucket) for bucket in SAMPLES] if reads else [])
+        probes = [self._probe(pair, bucket, carried, True) for bucket in SAMPLES] if reads else []
+        return _spread_by(plan, probes)
 
-    def _probe(self, pair: Pair, bucket: int) -> _Run:
-        """The default run with the target at `bucket`."""
-        if (pair, bucket) not in self._probes:
-            self._probes[pair, bucket] = self._run(pair, {}, bearing=_bearing_of(bucket))
-        return self._probes[pair, bucket]
+    def _probe(
+        self,
+        pair: Pair,
+        bucket: int,
+        carried: int = 0,
+        circles: bool = False,
+        distance: float | None = None,
+        yaw: int = 0,
+        drifts: bool = False,
+    ) -> _Run:
+        """The default run with the target at `bucket`. One that `circles` stays there as the
+        monster turns, which tells what a later clip makes of the angle: a hunter that stands
+        still is in front once a turn has come to him. One that `drifts` tells the AI frame a
+        bearing was read in."""
+        key = pair, bucket, carried, circles, distance, yaw, drifts
+        if key not in self._probes:
+            self._probes[key] = self._run(
+                pair,
+                {},
+                bearing=_bearing_of(bucket),
+                carried=carried,
+                circles=circles,
+                distance=distance,
+                yaw=yaw,
+                drifts=drifts,
+            )
+        return self._probes[key]
+
+    # --- the target's distance ---
+
+    def _usual(self, pair: Pair) -> float:
+        """How far off the target is in the runs of `pair` that do not say."""
+        return FAR if any(near for _, near in self._nears(pair)) else USUAL
+
+    def _nears(self, pair: Pair) -> tuple[tuple[int, Near | None], ...]:
+        """Each clip `pair` plays for a far target, and how a near one ends it earlier; empty where
+        a near target makes any other difference, or none."""
+        if pair not in self._ranges:
+            self._ranges[pair] = ()
+
+            def run(distance: float, visit: Visit | None = None) -> _Run:
+                return self._run(pair, {}, bearing=256 * NEAR, distance=distance, visit=visit)
+
+            close = run(USUAL)
+            far = run(FAR) if close.ranged else close
+            if _cut(close, far) is not None:
+                found = [self._near(run, far, index) for index in range(len(far.done))]
+                if any(found):
+                    clips = (step.clip for step in far.done)
+                    self._ranges[pair] = tuple(zip(clips, found, strict=True))
+        return self._ranges[pair]
+
+    def _near(self, run: Callable[..., _Run], far: _Run, index: int) -> Near | None:
+        """How step `index` of `far` ends earlier with the target near: walked with one that comes
+        near at one AI frame or another, which tells the frames the handler looks at that and how
+        many of them it lets pass, and at one distance or another."""
+        begin = sum(step.ticks for step in far.done[:index])
+        step = far.done[index]
+
+        def ending(since: int, until: int = MAX_TICKS, off: float = USUAL) -> int | None:
+            """The AI frame it ends in with the target near in these; None as for a far one."""
+            ran = run(FAR, Visit(since, until, float(off)))
+            if _cut(ran, far) != index:
+                return None
+            return begin + ran.done[index].ticks
+
+        # from after the play, whose AI frame may keep the distance to go by
+        after = begin + 1
+        first = ending(after)
+        if first is None:
+            return None
+        gates: list[int] = []
+        since, now = after, first
+        frames: list[int] = []
+        while len(frames) <= NEAR_FRAMES:
+            low, high = since, now + 1
+            while high - low > 1:
+                middle = (low + high) // 2
+                low, high = (middle, high) if ending(middle) == now else (low, middle)
+            if low not in far.looked:
+                return None
+            frame = round(min(far.looked[low] + self.step, self.lengths[step.clip].frames))
+            if frame in frames:
+                break
+            gates.append(low)
+            frames.append(frame)
+            later = ending(high)
+            if later is None:
+                break
+            since, now = high, later
+        if first not in gates or len(frames) > NEAR_FRAMES:
+            return None
+        outside = [known for known in self._reaches if ending(after, off=known) is None]
+        reach = next((known for known in outside if ending(after, off=known - 1) == first), 0)
+        if not reach:
+            low, reach = round(USUAL), round(FAR)
+            while reach - low > 1:
+                middle = (low + reach) // 2
+                low, reach = (low, middle) if ending(after, off=middle) is None else (middle, reach)
+            self._reaches.add(reach)
+        rest = run(FAR, Visit(after)).done[index + 1 :]
+        return Near(
+            tuple(frames),
+            reach,
+            ends=not rest and index + 1 < len(far.done),
+            once=ending(after, gates[0]) == first,
+            past=run(2 * FAR).done[index].ticks != step.ticks,
+            lets_pass=gates.index(first),
+        )
 
     def settle(self, pair: Pair, health: float | None = None) -> Settled:
         """`pair`'s handler run to its end on the default path, with the float tests of the HP
         ratio against a constant answered for `health` (the branches it cannot decide fall through):
-        the tracked cells where it stopped."""
+        the cells where it stopped."""
         run = self._run(pair, {}, health)
         return Settled(dict(run.cells), run.left, run.ticks, tuple(run.trail))
 
     # --- the arms ---
 
     def arms(self, pair: Pair, base: Plan | None = None) -> tuple[Arm, ...]:
-        """The plans `pair`'s handler plays by the target's bearing: where it asks for it, the
-        handler is walked with the target at every 45 degrees, each change of plan found to a
-        bucket (1/256 of a turn, `BUCKETS`) by bisection, and the runs of buckets that play one
-        plan are an arm. Plans are compared by their clips, where they start and stop, and where
-        they hand over to. A handler that plays one plan everywhere has one arm, its plan walked
-        with no bearing (`base`, if the caller has it). An arm's plan is walked at the middle of
-        its widest run; where it turns by code, a second bearing in the run tells a turn that goes
+        """The plans `pair`'s handler plays by the target's bearing, entered as `base` was: where it
+        asks for it, the handler is walked with the target at every 45 degrees, each change of plan
+        found to a bucket (1/256 of a turn, `BUCKETS`) by bisection, and the runs of buckets that
+        play one plan are an arm. Plans are compared by their clips, where they start and stop,
+        where they hand over to, and whether the first clip's turn by code goes by the bearing. A
+        handler that never asks has one arm, its plan walked with no bearing (`base`, if the caller
+        has it). An arm's plan is walked at the middle of its widest run, or near the facing where
+        there is one arm; where it turns by code, a second bearing in the run tells a turn that goes
         by the bearing (the curve scaled to it) from one that does not.
 
         Pairs of one handler that differ in what they hand over to alone (the wrappers of a turn,
         each leading to another pair) walk alike at every bearing sampled: they share the arms."""
         base = base if base is not None else self.plan(pair)
+        carried = base.carried
         whole = ((0, BUCKETS - 1),)
         if not base.reads or pair.handler is None or self.moveset.tick_entry is None:
-            return (Arm(whole, base),)
+            return (Arm(whole, _paced(base)),)
 
         def probe(bucket: int) -> _Run:
-            return self._probe(pair, bucket)
+            return self._probe(pair, bucket, carried)
+
+        turns = any(_turned(probe(bucket)) for bucket in SAMPLES)
 
         def signature_at(bucket: int) -> tuple[object, ...]:
-            return _signature(probe(bucket))
+            plays = _signature(probe(bucket))
+            return *plays, turns and self._follows(pair, carried, bucket)
 
         seen = tuple((tuple(probe(bucket).done), probe(bucket).left) for bucket in SAMPLES)
         if len({signature_at(bucket) for bucket in SAMPLES}) == 1:
-            return (Arm(whole, base),)
+            return (Arm(whole, self._told(pair, carried, *whole, whole)),)
         for earlier, held in self._armed.get(pair.handler, []):
             if earlier == seen:
                 return tuple(_rehanded(arm, pair, probe, SAMPLES) for arm in held)
@@ -765,25 +1153,212 @@ class Walk:
             groups.setdefault(signature_at(span[0]), []).append(span)
         planned: dict[tuple[object, ...], Arm] = {}
         for arcs in groups.values():
-            low, high = max(arcs, key=lambda arc: arc[1] - arc[0])
-            middle = (low + high) // 2
-            alt = low if middle - low >= high - middle else high
-            plan = self.plan(pair, _bearing_of(middle))
-            aimed = _aimed(plan, (low, high), middle, alt, probe(alt))
-            inside = {alt, middle}.union(
-                bucket for bucket in SAMPLES if any(first <= bucket <= last for first, last in arcs)
-            )
-            aimed = _spread_by(aimed, [probe(bucket) for bucket in sorted(inside)])
-            same = planned.get(_plan_signature(aimed))
+            told = self._told(pair, carried, max(arcs, key=lambda arc: arc[1] - arc[0]), arcs)
+            same = planned.get(_plan_signature(told))
             joined = (*(same.arcs if same else ()), *arcs)
-            planned[_plan_signature(aimed)] = Arm(
-                tuple(sorted(joined)), same.plan if same else aimed
-            )
+            planned[_plan_signature(told)] = Arm(tuple(sorted(joined)), same.plan if same else told)
         out = tuple(planned.values())
         if len(out) == 1:
-            out = (Arm(whole, base),)
+            out = (Arm(whole, self._told(pair, carried, *whole, whole)),)
         self._armed.setdefault(pair.handler, []).append((seen, out))
         return out
+
+    def _follows(self, pair: Pair, carried: int, bucket: int) -> bool:
+        """Whether what the first clip turns by code at `bucket` goes by the bearing: it is another
+        a bucket or a few beside it, on the same side."""
+        run = self._probe(pair, bucket, carried)
+        for apart in (1, 2, 4):
+            beside = self._probe(pair, bucket ^ apart, carried)
+            if _signature(beside) == _signature(run):
+                return abs(_turned(beside) - _turned(run)) > 128 * apart
+        return False
+
+    def _told(
+        self, pair: Pair, carried: int, span: tuple[int, int], arcs: Sequence[tuple[int, int]]
+    ) -> Plan:
+        """The plan `pair` plays in the buckets `arcs`, walked in `span`, one of them, and told by
+        the bearing."""
+        low, high = span
+        if span == (0, BUCKETS - 1):
+            walked, alt = NEAR, 2 * NEAR
+        else:
+            walked = (low + high) // 2
+            alt = low if walked - low >= high - walked else high
+        plan = self._settling(pair, carried, span) or self.plan(pair, _bearing_of(walked), carried)
+        told = [
+            [self._probe(pair, bucket, carried, circles) for bucket in (walked, alt)]
+            for circles in (False, True)
+        ]
+        plan = _aimed(plan, span, told[0], told[1])
+        inside = {alt, walked}.union(
+            bucket for bucket in SAMPLES if any(first <= bucket <= last for first, last in arcs)
+        )
+        buckets = sorted(inside)
+        plan = _spread_by(plan, [self._probe(pair, bucket, carried, True) for bucket in buckets])
+        return _paced(self._travelled(self._sighted(plan, pair, walked), pair, buckets, walked))
+
+    def _sighted(self, plan: Plan, pair: Pair, walked: int) -> Plan:
+        """`plan` with each lunge told where it takes the target from: the bearing
+        (`LungePath.sight`), the distance at a clip frame of its own (`LungePath.at`)."""
+        steps, notes, starts = list(plan.steps), list(plan.notes), [0]
+        for index, step in enumerate(plan.steps):
+            starts.append(starts[-1] + step.ticks)
+            if step.lunge is None:
+                continue
+            run = self._probe(pair, walked, plan.carried, distance=FAR, drifts=True)
+            ran = run.ran[index] if _plays(run, index, step.clip) else None
+            if ran is None or ran.sight is None or ran.reach is None:
+                continue
+            read, seen = signed16(ran.sight - _bearing_of(walked)), round(ran.reach - FAR)
+            kept = read < starts[index]
+            if kept and (not index or read < starts[index - 1]):
+                text = f"clip {step.clip}: its lunge goes along a bearing it cannot say"
+                notes.append(Note("motion", text))
+            at = run.looked.get(seen, 0.0) + self.step if seen > starts[index] else 0.0
+            sight: Sight = "kept" if kept else "start" if ran.later == ran.sight else "now"
+            steps[index] = replace(step, lunge=replace(step.lunge, sight=sight, at=at))
+        return replace(plan, steps=tuple(steps), notes=tuple(notes))
+
+    def _settling(self, pair: Pair, carried: int, span: tuple[int, int]) -> Plan | None:
+        """The plan of a pair that turns out what the pair before left; None where it does not, or
+        where `span` has no target ahead."""
+        ahead = 0 if span[0] == 0 else BUCKETS - 1 if span[1] == BUCKETS - 1 else None
+        if not carried or ahead is None:
+            return None
+        beside = self._probe(pair, ahead + NEAR if ahead == 0 else ahead - NEAR, carried)
+        handed = _handed(self.plan(pair, _bearing_of(ahead), carried), beside)
+        if handed is None:
+            return None
+        first = replace(
+            handed.steps[0],
+            settles=self._least_share(pair, beside, carried),
+            slides=self._slides(pair, carried),
+        )
+        return replace(handed, steps=(first, *handed.steps[1:]))
+
+    def _travelled(self, plan: Plan, pair: Pair, buckets: Sequence[int], walked: int) -> Plan:
+        """`plan` with each step's travel in the frame it is one path in for a target at any of
+        `buckets`, and what it makes of a near one, told at `walked`, as a lunge."""
+
+        def run(bucket: int, distance: float | None, yaw: int = 0) -> _Run:
+            return self._probe(pair, bucket, plan.carried, True, distance, yaw)
+
+        ranged = any(run(bucket, None).ranged for bucket in buckets)
+        far = FAR if ranged else None
+        steps, notes = [], list(plan.notes)
+        for index, step in enumerate(plan.steps):
+            twins = [run(bucket, far) for bucket in buckets]
+            twins = [twin for twin in twins if _plays(twin, index, step.clip)]
+            if step.settles or step.along != "start" or not twins:
+                steps.append(step)
+                continue
+            found = _frame(twins, index)
+            if found is not None and found[0] == "target_z":
+                beside = run(walked, far, QUARTER)
+                shown = p3travel.placed(found[1], "target_z", beside.off or 0, QUARTER)
+                if not _plays(beside, index, step.clip) or not p3travel.same(
+                    shown, beside.ran[index].path
+                ):
+                    found = None
+            if found is None:
+                text = (
+                    f"clip {step.clip}: its travel by code goes by the bearing as none it can say"
+                )
+                notes.append(Note("motion", text))
+                steps.append(step)
+                continue
+            step = replace(step, along=found[0], travel=found[1])
+            if ranged and _plays(run(walked, far), index, step.clip):
+                close = {
+                    distance: run(walked, distance).ran[index].path
+                    for distance in CLOSE
+                    if _plays(run(walked, distance), index, step.clip)
+                }
+                extra = p3travel.nearer(close, run(walked, far).ran[index].path)
+                if extra:
+                    lunge = p3travel.lunge_of(
+                        {
+                            distance: p3travel.toward(path, found[0], _bearing_of(walked))
+                            for distance, path in extra.items()
+                        },
+                        step.start - KEY_STEP * step.held,
+                    )
+                    if lunge is None or step.lunge is not None:
+                        text = (
+                            f"clip {step.clip}: what its travel makes of the distance is left out"
+                        )
+                        notes.append(Note("motion", text))
+                    else:
+                        step = replace(step, lunge=lunge)
+            steps.append(step)
+        return replace(plan, steps=tuple(steps), notes=tuple(notes))
+
+    def _least_share(self, pair: Pair, beside: _Run, carried: int) -> int:
+        """The least n a follower turns out the angle at, given that it does at `carried`'s: below
+        it the donor blends the clip in and leaves the angle."""
+        least = hand_blend(carried) // 2
+        for share in range(least - 1, 0, -1):
+            run = self._run(pair, {}, bearing=beside.bearing, carried=carried & ~0xF | share)
+            if not run.done or not any(run.done[0].code[: run.done[0].held + 1]):
+                break
+            least = share
+        return least
+
+    def _slides(self, pair: Pair, carried: int) -> tuple[tuple[int, float, float], ...]:
+        """What a follower slides by while it blends in, by the size of the angle left
+        (`Step.slides`): walked at the middle of every 30 degrees of it, each change found by
+        bisection, one of an earlier pair's edges first."""
+
+        def slide(angle: int) -> tuple[float, float]:
+            run = self._run(pair, {}, bearing=angle, carried=carried)
+            held, path = (run.done[0].held, run.ran[0].path) if run.done else (0, ())
+            if not 0 < held < len(path):
+                return 0.0, 0.0
+            (x, z), (start_x, start_z) = path[held], path[0]
+            frames = held * run.done[0].speed
+            return round((x - start_x) / frames, 2), round((z - start_z) / frames, 2)
+
+        middles = [(2 * index + 1) * HALF // 12 for index in range(6)]
+        low, held = 0, slide(middles[0])
+        found = []
+        for high in middles:
+            now = slide(high)
+            if now != held:
+                edges = (edge for edge in self._edges if low < edge <= high)
+                edge = next((at for at in edges if slide(at - 1) == held and slide(at) == now), 0)
+                if not edge:
+                    edge = high
+                    while edge - low > 1:
+                        middle = (low + edge) // 2
+                        low, edge = (middle, edge) if slide(middle) == held else (low, middle)
+                    self._edges.add(edge)
+                found.append((edge, *now))
+                held = now
+            low = high
+        return tuple(found)
+
+    def hand(self, plan: Plan) -> tuple[int, ...]:
+        """How long the pair `plan` hands over to blends in, by the angle to the target `plan`
+        leaves: `hand_blend` halved, for each of `HANDS` equal steps of it up to half a turn.
+        Empty where it hands nothing over.
+
+        The handler is walked with the target moved, once it has begun, to where it leaves each
+        angle."""
+        pair = self.moveset.pairs.get(plan.pair)
+        if pair is None or not plan.carries:
+            return ()
+        if plan.bearing is None:
+            return (hand_blend(plan.carries) // 2,) * HANDS
+        key = pair.handler, plan.bearing, plan.carries, plan.steps
+        if key not in self._hands:
+            ended = self._run(pair, {}, bearing=plan.bearing).kin.yaw
+            blends = []
+            for step in range(HANDS):
+                left = (2 * step + 1) * HALF // (2 * HANDS)
+                run = self._run(pair, {}, bearing=plan.bearing, later=signed16(ended + left))
+                blends.append(hand_blend(run.cells.get(CARRIED, 0)) // 2)
+            self._hands[key] = tuple(blends)
+        return self._hands[key]
 
     def _run(
         self,
@@ -791,44 +1366,62 @@ class Walk:
         vector: dict[int, int],
         health: float | None = None,
         bearing: int | None = None,
+        carried: int = 0,
+        later: int | None = None,
+        circles: bool = False,
+        distance: float | None = None,
+        yaw: int = 0,
+        drifts: bool = False,
+        visit: Visit | None = None,
     ) -> _Run:
+        """One simulation of a monster that faces `yaw`; `later` is where the target has moved to
+        from the second AI frame on."""
         tick = self.moveset.tick_entry
         assert tick is not None
         if pair != self._held:
             self._walker.forget()
             self._held = pair
+        kin = Motion(self.moveset.ovl, rate=self.step)
+        kin.words.update({(PHASE, 1): 0, **self._entry(pair, carried), **self.facts})
+        kin.words[YAW] = yaw or kin.yaw
+        if carried:
+            kin.cells[ANGLE_SHARE] = 0.0
+        if bearing is not None:
+            kin.target = bearing
         run = _Run(
             dict(vector),
-            Motion(self.moveset.ovl, self.rest),
-            cells=dict(self.facts),
+            kin,
             health=health,
             bearing=bearing,
+            distance=self._usual(pair) if distance is None else distance,
+            visit=visit,
+            off=bearing,
+            circles=circles,
+            drifts=drifts,
+            earlier=clip_before(carried),
         )
-        if bearing is not None:
-            run.cells[YAW] = 0
         decide = self._decider(run)
-        dispatched = self._dispatched(pair)
+        main, sub = self.dispatched((pair.main, pair.sub))
+        dispatched = known({p3moveset.MAIN: main, p3moveset.SUB: sub})
         while run.ticks < MAX_TICKS:
             run.ended = run.played = run.moved = False
-            run.crossed, run.windows, run.asked = [], [], []
+            run.crossed, run.asked = [], []
             run.plays, run.marks, run.events = 0, {}, []
             self._begin(run)
-            facts = {
-                **known(
-                    {PHASE: run.phase, p3moveset.MAIN: dispatched[0], p3moveset.SUB: dispatched[1]}
-                ),
-                **run.cells,
-            }
+            before = dict(run.cells)
             sites = self._walker.run(
-                tick, None, facts, decide, run.kin.cells, persist=bearing is not None
+                tick, None, {**run.cells, **dispatched}, decide, run.kin.cells, run.cells
             )
+            for cell in (YAW, (PHASE, 1)):  # a store of a value it does not know changes neither
+                run.cells.setdefault(cell, before[cell])
             if self._hook is not None and run.clip is not None:
                 sites += self._hook_walker.run(self._hook, None, None, decide)
-            phase = run.phase
-            self._apply(run, pair, sites)
+            self._apply(run, sites)
             self._sample(run)
             if run.finished:
                 break
+            if later is not None:
+                run.bearing = run.kin.target = later
             run.moving += run.moved
             if run.moving > MAX_MOVED:
                 run.notes.append(Note("limit", f"the handler moved the monster {MAX_MOVED} frames"))
@@ -836,18 +1429,33 @@ class Walk:
             if run.current is None and not sites:
                 run.notes.append(Note("unresolved", "the handler plays no clip"))
                 break
+            still = run.cells == before and not run.played and not run.moved and not run.held
             self._advance(run, 1)
-            if run.phase == phase and not run.played and not run.moved and _neutral(sites):
-                self._skip(run, sites)
+            if still and _neutral(sites):
+                self._skip(run)
         else:
             run.notes.append(Note("limit", f"the handler ran {MAX_TICKS} frames without ending"))
         self._close(run)
         return run
 
-    def _dispatched(self, pair: Pair) -> Pairs:
+    def _entry(self, pair: Pair, carried: int) -> dict[Cell, int]:
+        """The cells the species stores as `pair` is entered with `carried`."""
+        if (pair, carried) not in self._entries:
+            vtable = self.moveset.vtable
+            left = hand_blend(carried) if carried & LEFT else 0
+            cells = {**UNCARRIED, CARRIED: carried & 0xFF, LAST_BLEND: left}
+            function = None if vtable is None else self.moveset.ovl.u32(vtable + ENTERED)
+            if function is not None and function in self.moveset.code.text:
+                main, sub = self.dispatched((pair.main, pair.sub))
+                seed = seed_of({"a1": main, "a2": sub})
+                self._walker.run(function, seed, cells.copy(), _entering, {}, cells)
+            self._entries[pair, carried] = cells
+        return self._entries[pair, carried]
+
+    def dispatched(self, pair: Pairs) -> Pairs:
         """The pair the tick dispatches `pair` as: the one the species translator rewrites it to."""
-        destinations = self.moveset.translator.get((pair.main, pair.sub), frozenset())
-        return next(iter(destinations)) if len(destinations) == 1 else (pair.main, pair.sub)
+        destinations = self.moveset.translator.get(pair, frozenset())
+        return next(iter(destinations)) if len(destinations) == 1 else pair
 
     # --- the world the walk answers from ---
 
@@ -857,26 +1465,46 @@ class Walk:
                 return self._branch(run, pc)
             if target not in HANDLED and pc not in self._linking:
                 return None  # a tail call: only the motion is told of those
-            return ANSWERS[target](self, run, _Asked(pc, target, args))
+            places = args if target == DISTANCE else _numbers(args)
+            return ANSWERS[target](self, run, _Asked(pc, target, places))
 
         return decide
 
     def _blending(self, run: _Run, asked: _Asked) -> int:
-        run.moved = run.moved or run.blend_in > 0  # the answer changes: no skipping
-        return int(run.blend_in > 0)
+        return int(run.held > 0)
+
+    def _calm(self, run: _Run, asked: _Asked) -> int:
+        return 0
+
+    def _nobody(self, run: _Run, asked: _Asked) -> int:
+        """MHFU has no bite that holds a hunter."""
+        return NOBODY
+
+    def _here(self, run: _Run, asked: _Asked) -> int:
+        return 1
+
+    def _long(self, run: _Run, asked: _Asked) -> float:
+        """The frames of the clip a pair starts at a frame carried over: more than that frame."""
+        return math.inf
 
     def _clip_ended(self, run: _Run, asked: _Asked) -> int | None:
         return self._ask(run, _Query(None))
 
     def _clip(self, run: _Run, asked: _Asked) -> int:
-        return run.clip if run.clip is not None else 0
+        """The clip playing now: one the same AI frame has just started, if any; before its first
+        the one the pair before it left."""
+        run.follows = run.follows or (run.clip is None and run.started is None)
+        return next((clip for clip in (run.started, run.clip) if clip is not None), run.earlier)
 
     def _starts(self, run: _Run, asked: _Asked) -> None:
         """A clip starts: nothing to answer, but the motion turns over with a played one."""
-        run.marks[asked.pc] = run.kin.before_hand_over()
+        run.marks[asked.pc] = run.mark()
         run.plays += 1
         if WATCH[asked.target].startswith("play"):
-            run.kin.turn_over()
+            run.started = asked.args[p3motion.A1]
+            mode = asked.args[p3motion.T0] if asked.target == p3moveset.CLIP_CORE else 0
+            run.still = bool((mode or 0) & STILL)
+            run.kin.turn_over(float(asked.args[p3motion.A3] or 0))
 
     def _bearing(self, run: _Run, asked: _Asked) -> int | None:
         """The bearing of the target (`ANGLE`: the world's, as it stood when the run began) or its
@@ -886,7 +1514,23 @@ class Walk:
             return None
         if asked.target == ANGLE:
             return run.bearing & 0xFFFF
-        return int(not (run.bearing - run.cells.get(YAW, 0)) & HALF)
+        return int(not (run.bearing - run.kin.yaw) & HALF)
+
+    def _distance(self, run: _Run, asked: _Asked) -> float | None:
+        """How far the monster is from the target, or from a place it saved."""
+        place = asked.args[p3motion.A1]
+        if isinstance(place, Place) and place != TARGET:
+            run.moved = True
+            now = [run.kin.cells.get(cell) for cell in (p3motion.X, p3motion.Z)]
+            saved = [run.cells.get((place + cell, 4)) for cell in (0, p3motion.Z - p3motion.X)]
+            if None in now or None in saved:
+                return None
+            return math.dist(cast("list[float]", now), map(float_of, cast("list[int]", saved)))
+        run.ranged = True
+        run.looked[run.ticks] = run.cursor
+        if run.visit is not None and run.visit.since <= run.ticks < run.visit.until:
+            return run.visit.distance
+        return run.distance + run.ticks * run.drifts
 
     def _act(self, run: _Run, asked: _Asked) -> float | None:
         """A helper the motion acts for, or a read of the clip it answers."""
@@ -900,18 +1544,45 @@ class Walk:
         """The motion's view of the clip for the AI frame about to run."""
         length = self.lengths.get(run.clip) if run.clip is not None else None
         cursor = run.cursor if length is not None else None
-        run.kin.begin(cursor, None if length is None else float(length.frames), self.step)
+        run.started = None
+        run.kin.begin(cursor, None if length is None else float(length.frames))
+        if run.circles and run.off is not None:
+            run.bearing = run.kin.target = signed16(run.kin.yaw + run.off)
+        elif run.drifts and run.off is not None:
+            run.bearing = run.kin.target = signed16(run.off + run.ticks)
 
     def _sample(self, run: _Run) -> None:
         """Where the AI frame left the monster, for the step it ended in."""
         step = run.current
-        if step is not None:
-            step.trace[step.elapsed] = _relative(step, run.kin.now(), self.rest)
-            if (yaw := run.cells.get(YAW)) is not None:
-                if step.yaw is not None:
-                    step.turned += _signed16(yaw - step.yaw)
-                step.yaw = yaw
-                step.yaws[step.elapsed] = step.turned
+        if step is None:
+            return
+        self._trace(run, step, _Mark(run.kin.now(), run.kin.yaw, run.kin.steered))
+        if run.kin.speed != (step.speeds[-1][1] if step.speeds else 1.0):
+            step.speeds.append((run.cursor, run.kin.speed))
+
+    def _trace(self, run: _Run, step: _Step, now: _Mark) -> None:
+        """The monster is at `now` as this AI frame draws."""
+        drawn, stands = self._drawn(run, step), step.elapsed
+        if step.trace and stands not in step.trace:  # AI frames `_skip` left out
+            step.trace[stands] = step.trace[max(step.trace)]
+            step.ways[stands], step.yaws[stands] = step.way, step.turned
+        last, first = step.last, step.origin
+        moved = now.pose.x - last.pose.x, now.pose.z - last.pose.z
+        faced = now.yaw if run.kin.faced is None else run.kin.faced
+        along = turned(*moved, -faced)
+        step.leads = step.leads or (faced != now.yaw and math.hypot(*moved) >= MIN_TRAVEL)
+        step.way = step.way[0] + along[0], step.way[1] + along[1]
+        step.kept = step.kept or (run.kin.kept and math.hypot(*moved) >= MIN_TRAVEL)
+        step.turned += signed16(now.yaw - last.yaw - (now.steered - last.steered))
+        x, z = turned(now.pose.x - first.pose.x, now.pose.z - first.pose.z, -first.yaw)
+        step.trace[drawn] = Pose(x, now.pose.y, z)
+        step.ways[drawn], step.yaws[drawn] = step.way, step.turned
+        step.last = now
+
+    def _drawn(self, run: _Run, step: _Step) -> float:
+        """The step's clock at the clip frame this AI frame draws: 0 where it plays the clip. The
+        last one draws the next clip, and counts as if this one went on."""
+        return step.elapsed + (0 if run.played else KEY_STEP if run.held else run.kin.step)
 
     def _branch(self, run: _Run, pc: int) -> int:
         if run.health is not None and (said := self._test_hp(pc, run.health)) is not None:
@@ -982,30 +1653,40 @@ class Walk:
         return None
 
     def _ask(self, run: _Run, question: _Query) -> int | None:
-        yes = self._answer(question, run.clip, run.cursor)
+        yes = self._answer(question, run.clip, run.cursor, run.kin.step, run.held > 0)
         if yes is None:
             return None
         run.asked.append((question, yes))
         if question.mode is None:
             run.ended = run.ended or yes
-        elif yes and question.mode in WINDOWS:
-            run.windows.append((question.low, question.high))
-        elif yes:
+        elif yes and question.mode not in WINDOWS:
             run.crossed.append(question.low)
         return int(yes)
 
-    def _answer(self, question: _Query, clip: int | None, cursor: float) -> bool | None:
-        """The test's answer with `clip` at `cursor`; None where the clip is unknown."""
+    def _answer(
+        self,
+        question: _Query,
+        clip: int | None,
+        cursor: float,
+        step: float = STEP_FRAMES,
+        blending: bool = False,
+    ) -> bool | None:
+        """The test's answer with `clip` at `cursor`, `step` frames on by the AI frame's end, or
+        standing still while `blending` in; None where the clip is unknown."""
         length = self.lengths.get(clip) if clip is not None else None
         if length is None:
             return None
-        end, nxt = length.frames, cursor + self.step
+        if blending:
+            if question.mode not in HELD:
+                return False
+            step = 0.0
+        over = cursor + step > length.frames
         if question.mode is None:
-            return nxt >= end
-        nxt = min(nxt, end)
+            return over
+        nxt = length.after(cursor, step)
         low, high = question.low, question.high
         return (
-            cursor < low <= nxt,
+            cursor < low or low == nxt if over and length.loop else cursor < low <= nxt,
             nxt >= low,
             nxt < low,
             low <= nxt <= high,
@@ -1015,25 +1696,19 @@ class Walk:
             low <= cursor <= high,
         )[question.mode]
 
-    def _skip(self, run: _Run, sites: Sequence[Site]) -> None:
+    def _skip(self, run: _Run) -> None:
         """Past the AI frames that would ask the same and so do the same as the one just run."""
         length = self.lengths.get(run.clip) if run.clip is not None else None
         if length is None or run.current is None:
             return
         skipped, cursor = 0, run.cursor
         while run.ticks + skipped < MAX_TICKS and all(
-            self._answer(question, run.clip, cursor) == yes for question, yes in run.asked
+            self._answer(question, run.clip, cursor, run.kin.step) == yes
+            for question, yes in run.asked
         ):
             skipped += 1
-            cursor += self.step
-            if length.loop and cursor >= length.frames:
-                cursor -= length.frames
+            cursor = length.after(cursor, run.kin.step)
         if skipped:
-            for site in sites:
-                if site.kind == "turn":
-                    one = run.windows[0] if len(set(run.windows)) == 1 else None
-                    last = run.cursor + (skipped - 1) * self.step
-                    run.current.turns.append((site.args[0], last, last + self.step, one))
             self._advance(run, skipped)
 
     # --- what the handler did in a tick ---
@@ -1044,23 +1719,31 @@ class Walk:
         for plays, event in run.events:
             if step is None or (plays > 0) != after:
                 continue
-            if isinstance(event, Lunge):
-                step.lunge = step.lunge or event
+            if isinstance(event, Toward):
+                moved = 0.0 if run.held or after else run.kin.step
+                step.turns.append((event, run.cursor, run.cursor + moved, run.held > 0))
+            elif isinstance(event, LungePath):
+                if step.lunge is None or run.cursor <= event.window[0]:
+                    step.lunge, step.sight, step.reach = event, run.kin.sight, run.kin.reach
+                if run.cursor <= event.window[1]:
+                    step.later = run.kin.sight
             elif event not in step.spreads:
                 step.spreads.append(event)
 
-    def _apply(self, run: _Run, pair: Pair, sites: Sequence[Site]) -> None:
+    def _apply(self, run: _Run, sites: Sequence[Site]) -> None:
         self._take(run, False)
-        self._apply_sites(run, pair, sites)
+        self._apply_sites(run, sites)
         self._take(run, True)
+        if run.played:
+            run.held = held_frames(run.blend, run.kin.step)
 
-    def _apply_sites(self, run: _Run, pair: Pair, sites: Sequence[Site]) -> None:
+    def _apply_sites(self, run: _Run, sites: Sequence[Site]) -> None:
         for site in sites:
             if run.finished:
                 return
             kind, _, target = site.kind.partition(":")
             if kind == "play":
-                self._play(run, pair, site)
+                self._play(run, site)
             elif kind == "record":
                 helper = p3moveset.RECORDS[int(target, 16)]
                 self._play_first(
@@ -1074,47 +1757,17 @@ class Walk:
                 self._spawn(run, site, kind == "spawn")
             elif kind == "kill":
                 self._kill(run, site.args[0])
-            elif kind == "store":
-                off, width, value = site.args
-                assert off is not None and width is not None
-                for cell in [
-                    cell for cell in run.cells if cell[0] < off + width and off < cell[0] + cell[1]
-                ]:
-                    del run.cells[cell]
-                if value is not None:
-                    run.cells[off, width] = value
-            elif kind == "probe" and site.site in self._cells:
-                cell = self._cells[site.site]
-                if site.args[0] is not None:
-                    run.cells[cell] = site.args[0] & ((1 << 8 * cell[1]) - 1)
-            elif kind == "probe":
-                run.phase = site.args[0] if site.args[0] is not None else run.phase
-            elif kind == "turn" and run.current is not None:
-                one = run.windows[0] if len(set(run.windows)) == 1 else None
-                run.current.turns.append((site.args[0], run.cursor, run.cursor + self.step, one))
             elif kind == "motion":
                 if not any(note.code == "motion" for note in run.notes):
                     run.notes.append(Note("motion", "the handler moves the monster by code"))
             elif kind == "end":
                 self._leave(run, p3moveset.END[int(target, 16)])
-            elif kind in ("enter", "carry"):
-                args = site.args
-                self._leave(
-                    run,
-                    ((args[0], args[1]),) if args[0] is not None and args[1] is not None else (),
-                )
-                if kind == "carry":
-                    run.hand = args[2]
+            elif kind == "enter":
+                main, sub = site.args[:2]
+                self._leave(run, ((main, sub),) if main is not None and sub is not None else ())
 
-    def _play(self, run: _Run, pair: Pair, site: Site) -> None:
+    def _play(self, run: _Run, site: Site) -> None:
         clip = site.args[0]
-        if clip is None:  # a byte of the constant table the handler copies: one per phase
-            ids = [
-                clip_id
-                for clip_id in self.moveset.table_ids(site.site, pair.entry) or []
-                if clip_id
-            ]
-            clip = ids[min(run.phase, len(ids) - 1)] if ids else None
         if clip is None:
             run.notes.append(
                 Note("unresolved", f"the clip played at 0x{site.site:08X} is computed")
@@ -1122,6 +1775,8 @@ class Walk:
             run.finished = True
             return
         self._start(run, clip, site.args[1], site.args[2] or 0, site.site)
+        if run.steps:
+            run.steps[-1].still = run.still
 
     def _play_first(self, run: _Run, ids: Sequence[int] | None, site: Site) -> None:
         """A helper that plays one of several clips it is given a record of: the first."""
@@ -1146,9 +1801,9 @@ class Walk:
             run.notes.append(Note("limit", f"the handler played {MAX_STEPS} clips without ending"))
             run.finished = True
             return
-        where = run.marks.get(site, run.kin.before_hand_over())
+        where = run.marks.get(site) or run.mark()
         if run.current is not None:
-            run.current.trace[run.current.elapsed] = _relative(run.current, where, self.rest)
+            self._trace(run, run.current, where)
         self._close_step(run, "clip" if run.ended else "cursor", self._crossed(run))
         carried = {}
         for slot, node in run.nodes.items():
@@ -1158,11 +1813,11 @@ class Walk:
             hit = Hit(slot, node.hit.record, node.hit.flags, float(start), end, True)
             carried[slot] = _Node(hit, node.left)
         run.nodes = carried
-        step = _Step(clip, blend, float(start), origin=where, yaw=run.cells.get(YAW))
+        step = _Step(clip, blend, float(start), origin=where, last=where)
         step.hits.extend(carry.hit for carry in carried.values())
         run.steps.append(step)
         run.clip, run.cursor, run.played = clip, float(start), True
-        run.blend_in = blend or 0
+        run.blend = blend or 0
 
     def _event_frame(self, run: _Run) -> float:
         """The clip frame an event of this tick happens at: the frame of the crossing that let it
@@ -1205,42 +1860,70 @@ class Walk:
         run.finished = run.left = True
 
     def _advance(self, run: _Run, count: int) -> None:
-        """`count` AI frames on: the cursor, the nodes' lives and the step's count."""
+        """`count` AI frames further: the cursor, the nodes' lives and the step's count."""
         run.ticks += count
         step = run.current
-        if step is None or run.played:
+        if step is None:
+            return
+        height = (run.kin.now().y,)
+        step.aloft = step.aloft or run.kin.mode != 0
+        step.rises.setdefault(step.elapsed, height)
+        if run.played:
             return
         step.ticks += count
-        step.elapsed += count * self.step
-        run.blend_in = max(0, run.blend_in - count)
-        length = self.lengths.get(step.clip)
-        run.cursor += count * self.step
+        speed = run.kin.step
+        length = self.lengths.get(step.clip, Length(math.inf))
+        if run.held > 0:
+            if not run.still:
+                blended = (step.held + 1) / (step.held + run.held + 1)
+                share = blended * blended * (3 - 2 * blended) * run.kin.speed
+                across, along = length.lead(run.cursor, run.kin.speed)
+                run.kin.carry(across * share, along * share)
+            run.held -= 1
+            step.held += 1
+            step.elapsed += KEY_STEP
+            step.rises[step.elapsed] = height
+            return
+        step.elapsed += count * speed
+        step.rises[step.elapsed] = height
+        for _ in range(count):
+            loops = length.wraps(run.cursor, speed)
+            step.stood += not loops and run.cursor >= length.frames
+            step.looped = step.looped or loops
+            run.before, run.cursor = run.cursor, length.after(run.cursor, speed)
+            run.kin.carry(*length.way(run.before, length.frames if loops else run.cursor))
         for node in run.nodes.values():
             if node.left is not None:
-                node.left -= count * self.step
-        if length is not None and length.loop and run.cursor >= length.frames:
-            run.cursor %= length.frames
+                node.left -= count * speed
 
     def _crossed(self, run: _Run) -> float | None:
         """The clip frame the step ends at: of the last cursor test this tick whose answer changed
         since the tick before, its `low`, or its `high` for a window the cursor left. None on a
-        step's first tick, which has no tick before."""
+        step's first tick, which has no tick before, and once its clip loops: the cursor was at
+        that frame before."""
         step, clip = run.current, run.clip
         length = self.lengths.get(clip) if clip is not None else None
         if step is None or step.ticks < 1 or run.ended or clip is None or length is None:
             return None
-        before = run.cursor - self.step
-        if length.loop:
-            before %= length.frames
+        if step.looped or length.wraps(run.cursor, run.kin.step):
+            return None
         for question, yes in reversed(run.asked):
-            was = None if question.mode is None else self._answer(question, clip, before)
+            was = (
+                None
+                if question.mode is None
+                else self._answer(question, clip, run.before, run.kin.step)
+            )
             if was is not None and was != yes:
                 return question.high if was and question.mode in WINDOWS else question.low
         return None
 
-    def _close_step(
-        self, run: _Run, how: How, stop: float | None = None, hand: int | None = None
-    ) -> None:
+    def _next_cursor(self, run: _Run) -> float:
+        """The playing clip's cursor once this AI frame is over, were it to play on."""
+        moved = 0.0 if run.held else run.kin.step
+        length = self.lengths.get(run.clip) if run.clip is not None else None
+        return run.cursor + moved if length is None else min(run.cursor + moved, length.frames)
+
+    def _close_step(self, run: _Run, how: How, stop: float | None = None) -> None:
         step = run.current
         if step is None:
             return
@@ -1251,6 +1934,9 @@ class Walk:
             for hit in step.hits
         ]
         ticks = step.ticks + 1
+        aims = any(spread.aims or spread.total is None for spread in step.spreads)
+        facing = bool((step.turns or aims) and not step.kept)
+        run.ran.append(step)
         run.done.append(
             Step(
                 step.clip,
@@ -1261,20 +1947,25 @@ class Walk:
                 tuple(hits),
                 _turns(step),
                 stop,
-                _path(step.trace),
-                _height(step.trace, round(ticks * self.step)),
+                _path(step.ways) if facing else step.path,
+                _height(step, length, run.kin.step),
                 step.lunge,
                 tuple(step.spreads),
                 _code(step.yaws),
                 False,
-                hand,
+                step.held,
+                tuple(step.speeds),
+                step.moves if facing else "start",
+                self._next_cursor(run),
+                still=step.still and step.held > 0,
+                waits=step.stood,
             )
         )
         run.steps.pop()
 
     def _close(self, run: _Run) -> None:
         how: How = "clip" if run.ended else "pair" if run.left else "cursor"
-        self._close_step(run, how, hand=run.hand if run.left else None)
+        self._close_step(run, how)
         if run.kin.lost:
             run.notes.append(Note("motion", f"its motion could not be followed: {run.kin.lost}"))
 
@@ -1297,10 +1988,20 @@ ANSWERS: dict[int, Callable[[Walk, _Run, _Asked], float | None]] = {
     CLIP_ID: Walk._clip,
     CLIP_ENDED: Walk._clip_ended,
     BLEND_IN: Walk._blending,
+    ENRAGED: Walk._calm,
+    HOLDS: Walk._nobody,
+    CLIP_FRAMES: Walk._long,
+    RUN_HERE: Walk._here,
     **dict.fromkeys((ANGLE, SIDE), Walk._bearing),
+    DISTANCE: Walk._distance,
     **dict.fromkeys(CURSOR_GATES, Walk._gate),
 }
 """What a call does to a run or answers, by target; the walkers ask about no other."""
+
+
+def _entering(pc: int, target: int | None, args: tuple[int | None, ...]) -> int:
+    """What the code run as a pair is entered is told: calm, and every branch falls through."""
+    return int(target == RUN_HERE)
 
 
 def _neutral(sites: Sequence[Site]) -> bool:
@@ -1312,26 +2013,37 @@ def _ended(hit: Hit, end: float) -> Hit:
 
 
 def _turns(step: _Step) -> tuple[Turn, ...]:
-    """The turns by rate: the window of the one cursor gate that let every tick through, else
-    the span of the ticks."""
-    by_rate: dict[int | None, list[tuple[float, float, tuple[float, float] | None]]] = {}
-    for rate, arc_start, arc_end, gate in step.turns:
-        by_rate.setdefault(rate, []).append((arc_start, arc_end, gate))
-    out = []
-    for rate, found in by_rate.items():
-        gates = {gate for _, _, gate in found}
-        one = gates.pop() if len(gates) == 1 else None
-        out.append(
-            Turn(
-                rate,
-                one
-                or (
-                    min(arc_start for arc_start, _, _ in found),
-                    max(arc_end for _, arc_end, _ in found),
-                ),
-            )
-        )
-    return tuple(out)
+    """The turns toward the target: of one rate and in one AI frame after the other, one turn; the
+    passes of a loop that turn over the same frames, one as well."""
+    spans: dict[Toward, list[_Span]] = {}
+    for turn, start, end, stood in step.turns:
+        held = spans.setdefault(turn, [])
+        span = next((span for span in held if span.low <= start <= span.high), None)
+        if span is None:
+            held.append(span := _Span(start, end))
+        span.high = max(span.high, end)
+        span.stood |= stood
+    return tuple(
+        Turn(turn.rate, (span.low, max(span.high, span.low + 1)), turn.away, span.hold(step.held))
+        for turn, held in spans.items()
+        for span in held
+    )
+
+
+@dataclass
+class _Span:
+    """The clip frames a turn goes on over."""
+
+    low: float
+    high: float
+    stood: bool = False
+    """It turned in AI frames the clip stood still in."""
+
+    def hold(self, held: int) -> Hold:
+        """What it does in the `held` AI frames its clip blends in."""
+        if self.stood:
+            return "turns" if self.high > self.low else "only"
+        return "stands" if held else "turns"
 
 
 def _bearing_of(bucket: int) -> int:
@@ -1341,15 +2053,42 @@ def _bearing_of(bucket: int) -> int:
     return bearing - 0x10000 if bearing >= HALF else bearing
 
 
+def _cut(close: _Run, far: _Run) -> int | None:
+    """The step of `far` that ends earlier in `close`, which plays the same up to it and after it
+    the same clips or none; None where it differs in another way, or not at all."""
+    for index, (one, other) in enumerate(zip(close.done, far.done, strict=False)):
+        if (one.clip, one.start) != (other.clip, other.start):
+            return None
+        if one.ticks != other.ticks:
+            rests = [
+                [(step.clip, step.start) for step in run.done[index + 1 :]] for run in (close, far)
+            ]
+            goes_on = not rests[0] or rests[0] == rests[1]
+            same = goes_on and one.ticks < other.ticks and close.leaves == far.leaves
+            return index if same else None
+    return None
+
+
+def _outcome(run: _Run) -> tuple[object, ...]:
+    """All a plan is made of."""
+    return tuple(run.done), run.left, run.leaves, run.read, run.follows, carried_by(run)
+
+
+def _turned(run: _Run) -> int:
+    """What its first clip turns by code in all."""
+    return run.done[0].code[-1] if run.done and run.done[0].code else 0
+
+
 def _signature(run: _Run) -> tuple[object, ...]:
     """What makes two runs one plan: the clips, from where to where, and what they hand over to."""
     return tuple((step.clip, step.start, step.stop) for step in run.done), run.leaves, run.left
 
 
 def _plan_signature(plan: Plan) -> tuple[object, ...]:
-    """What makes two plans one arm: their clips, from where to where, and where they lead."""
+    """What makes two plans one arm: their clips, from where to where, how they turn, and where they
+    lead."""
     return (
-        tuple((step.clip, step.start, step.stop) for step in plan.steps),
+        tuple((step.clip, step.start, step.stop, step.aim) for step in plan.steps),
         plan.leaves,
         plan.complete,
     )
@@ -1360,7 +2099,8 @@ def _rehanded(arm: Arm, pair: Pair, probe: Callable[[int], _Run], samples: Seque
     bucket = next(
         bucket for bucket in samples if any(low <= bucket <= high for low, high in arm.arcs)
     )
-    plan = replace(arm.plan, pair=(pair.main, pair.sub), leaves=probe(bucket).leaves)
+    run = probe(bucket)
+    plan = replace(arm.plan, pair=(pair.main, pair.sub), leaves=run.leaves, carries=carried_by(run))
     return Arm(arm.arcs, plan)
 
 
@@ -1382,12 +2122,10 @@ def _spread_by(plan: Plan, runs: Sequence[_Run]) -> Plan:
         spreads = []
         for spread in step.spreads:
             turned = {
-                run.bearing: other.total
+                run.off: other.total
                 for run in twins
                 for other in run.done[index].spreads
-                if other.window == spread.window
-                and run.bearing is not None
-                and other.total is not None
+                if other.window == spread.window and run.off is not None and other.total is not None
             }
             told, aims = None if twins else spread.total, False
             if twins and len(turned) == len(twins):
@@ -1402,20 +2140,52 @@ def _spread_by(plan: Plan, runs: Sequence[_Run]) -> Plan:
     return replace(plan, steps=tuple(steps), notes=tuple(notes))
 
 
+def _frame(twins: Sequence[_Run], index: int) -> tuple[Along, p3travel.Path] | None:
+    """The frame step `index` travels one path in, whatever the bearing of each of `twins`, and
+    that path."""
+    found = p3travel.frame_of({twin.off or 0: twin.ran[index].path for twin in twins})
+    if found is None:
+        rans = [twin.ran[index] for twin in twins]
+        ways = [_path(ran.ways) for ran in rans]
+        if all(p3travel.same(ways[0], way) for way in ways):
+            return next((ran.moves for ran in rans if ran.leads), "facing"), ways[0]
+    return found
+
+
 def _plays(run: _Run, index: int, clip: int) -> bool:
     return index < len(run.done) and run.done[index].clip == clip
 
 
-def _aimed(plan: Plan, span: tuple[int, int], bucket: int, alt: int, other: _Run) -> Plan:
-    """`plan`, walked at bucket `bucket`, with each step's turn by code told by the bearing, from a
-    run (`other`) at bucket `alt` of the same arm: one that comes to the bearing itself at both is
-    one that goes by the bearing: `Step.code` is the curve scaled to the angle `span` ends at, and
-    `aim` is set; one that comes to the same at both is a curve that stands as it is; any other is
-    dropped, with a note."""
-    near_bearing, alt_bearing = _bearing_of(bucket), _bearing_of(alt)
+def _aimed(
+    plan: Plan, span: tuple[int, int], still: Sequence[_Run], circling: Sequence[_Run]
+) -> Plan:
+    """`plan` with each step's turn by code told by the bearing, from two runs of the same arm, the
+    first at the plan's own, that come to the first clip by a target that stands `still` and to the
+    later ones by one that is `circling`: one that comes to the bearing itself at both is one that
+    goes by the bearing: `Step.code` is the curve scaled to the angle `span` ends at, and `aim` is
+    set; one that comes to the same at both is a curve that stands as it is; any other is dropped,
+    with a note. One after a clip that settles goes on doing so while it blends in itself."""
+    near_bearing, alt_bearing = still[0].off or 0, still[1].off or 0
     steps, notes = [], list(plan.notes)
     for step_index, step in enumerate(plan.steps):
+        if step.settles:
+            steps.append(step)
+            continue
+        run, other = circling if step_index else still
+        if (
+            step_index
+            and steps[-1].settles
+            and all(_plays(at, step_index, step.clip) for at in circling)
+        ):
+            own, twin = (at.done[step_index] for at in circling)
+            share = hand_blend(plan.carried) // 2
+            if settled := _settled(own, twin, alt_bearing - near_bearing, share):
+                before = steps[-1]
+                steps.append(replace(settled, settles=before.settles, slides=before.slides))
+                continue
         told = _plays(other, step_index, step.clip) and abs(near_bearing - alt_bearing) >= 512
+        if told and step_index and _plays(run, step_index, step.clip):
+            step = replace(step, code=run.done[step_index].code)
         if told and step.code:
             twin = other.done[step_index]
             step_end, twin_end = step.code[-1], twin.code[-1] if twin.code else 0
@@ -1436,10 +2206,60 @@ def _aimed(plan: Plan, span: tuple[int, int], bucket: int, alt: int, other: _Run
     return replace(plan, steps=tuple(steps), notes=tuple(notes))
 
 
-def _signed16(x: int) -> int:
-    """The low 16 bits of `x` as a signed YAW difference."""
-    x &= 0xFFFF
-    return x - 0x10000 if x >= HALF else x
+def _handed(ahead: Plan, beside: _Run) -> Plan | None:
+    """`ahead`, walked with the target in front, as a pair whose first clip turns out the angle the
+    pair before left while it blends in; None where the run with the target `beside` it says it does
+    not."""
+    if not ahead.steps or not beside.done:
+        return None
+    apart = (beside.bearing or 0) - (ahead.bearing or 0)
+    first = _settled(ahead.steps[0], beside.done[0], apart, hand_blend(ahead.carried) // 2)
+    return None if first is None else replace(ahead, steps=(first, *ahead.steps[1:]))
+
+
+def _settled(step: Step, twin: Step, apart: int, share: int) -> Step | None:
+    """`step` as one that turns out the `share`th part of the angle the pair before left in each AI
+    frame it blends in (`Step.settles`); None where `twin`, walked with that angle `apart` YAW units
+    larger, says it does not."""
+    held = step.held
+    if not share or not held or twin.held != held or len(twin.code) <= held:
+        return None
+    still = step.code[held] if step.code else 0
+    if not p3motion.near(twin.code[held] - still, round(apart * held / share)):
+        return None
+    return _from_blend(step, share)
+
+
+def _paced(plan: Plan) -> Plan:
+    """`plan` with what its first clip moves and turns by code told from the end of its blend on:
+    after a hand-over that is as long as the angle left says. As it is where the code moves the
+    monster in the blend."""
+    step = plan.steps[0] if plan.steps else None
+    if step is None or not plan.carried or not step.held or step.settles:
+        return plan
+    series: tuple[Sequence[object], ...] = (step.code, step.travel)
+    if any(len({*told[: step.held + 1]}) > 1 or 0 < len(told) <= step.held for told in series):
+        return plan
+    return replace(plan, steps=(_from_blend(step, NEVER), *plan.steps[1:]))
+
+
+def _from_blend(step: Step, settles: int) -> Step:
+    """`step` as one that `settles`: what the AI frame that started its clip did by code stays,
+    what the held ones did goes."""
+    held = step.held
+    still = step.code[held] - step.code[0] if step.code else 0
+    code = tuple(value - still for value in step.code[held:])
+    travel = step.travel
+    if travel:
+        x_held, z_held = travel[held][0] - travel[0][0], travel[held][1] - travel[0][1]
+        travel = tuple((round(x - x_held, 2), round(z - z_held, 2)) for x, z in travel[held:])
+    moves = any(max(abs(x), abs(z)) >= MIN_TRAVEL for x, z in travel)
+    return replace(
+        step,
+        settles=settles,
+        code=code if any(abs(value) >= MIN_CODE for value in code) else (),
+        travel=travel if moves else (),
+    )
 
 
 def _interp(keys: Sequence[float], series: Mapping[float, int], frame: float) -> float:
@@ -1455,23 +2275,20 @@ def _interp(keys: Sequence[float], series: Mapping[float, int], frame: float) ->
 
 
 def _code(turns: Mapping[float, int]) -> tuple[int, ...]:
-    """The code turn: the cumulative yaw every KEY_STEP clip frames from the step's start, the
-    first 0, each held within a signed 16 bits; empty where it comes to nothing."""
+    """The code turn: the cumulative yaw every KEY_STEP of the step's clock, each held within a
+    signed 16 bits; empty where it comes to nothing."""
     if not turns:
         return ()
     keys = sorted(turns)
     count = math.ceil(keys[-1] / KEY_STEP - 1e-9)
-    out = [0] + [round(_interp(keys, turns, KEY_STEP * index)) for index in range(1, count + 1)]
+    out = [round(_interp(keys, turns, KEY_STEP * index)) for index in range(count + 1)]
     out = [max(-0x7FFF, min(0x7FFF, value)) for value in out]
     return tuple(out) if max(abs(value) for value in out) >= MIN_CODE else ()
 
 
-def _relative(step: _Step, pose: Pose, rest: float) -> Pose:
-    """`pose` as a step's trace holds it: x and z from where the step began, y over `rest`."""
-    return Pose(pose.x - step.origin.x, pose.y - rest, pose.z - step.origin.z)
-
-
-def _along(keys: Sequence[float], trace: Mapping[float, Pose], frame: float, axis: int) -> float:
+def _along(
+    keys: Sequence[float], trace: Mapping[float, tuple[float, ...]], frame: float, axis: int
+) -> float:
     """The trace's `axis` at clip frame `frame`: straight lines between its points (`keys`, in
     order), held past them."""
     if frame <= keys[0]:
@@ -1485,34 +2302,43 @@ def _along(keys: Sequence[float], trace: Mapping[float, Pose], frame: float, axi
     )
 
 
-def _path(trace: Mapping[float, Pose]) -> tuple[tuple[float, float], ...]:
-    """The trace's (x, z) every KEY_STEP clip frames from the step's start. The first is the
-    origin, as the move player's first frame moves nothing: what the frames at the start did
-    shows from the second."""
+def _path(trace: Mapping[float, tuple[float, float]]) -> tuple[tuple[float, float], ...]:
+    """The trace's (x, z) every KEY_STEP of the step's clock."""
     if not trace:
         return ()
     keys = sorted(trace)
     count = math.ceil(keys[-1] / KEY_STEP - 1e-9)
-    out = [(0.0, 0.0)] + [
+    out = [
         (
             round(_along(keys, trace, KEY_STEP * index, 0), 2),
-            round(_along(keys, trace, KEY_STEP * index, 2), 2),
+            round(_along(keys, trace, KEY_STEP * index, 1), 2),
         )
-        for index in range(1, count + 1)
+        for index in range(count + 1)
     ]
     return tuple(out) if max(max(abs(x), abs(z)) for x, z in out) >= MIN_TRAVEL else ()
 
 
-def _height(trace: Mapping[float, Pose], frames: int) -> tuple[float, ...]:
-    """The trace's height over rest at each whole clip frame from 0 to `frames`; empty where it
-    stays put (a monster that landed low and lies there has the engine's floor to stand on)."""
-    if not trace:
+def _height(step: _Step, length: Length | None, more: float) -> tuple[float, ...]:
+    """`Step.lift` of `step`, whose last AI frame would have taken its clip `more` further, the
+    clip's own `Length.heights` left out: off the floor the donor adds each AI frame what they
+    change by, the first change twice where the clip did not blend in."""
+    rises, held = step.rises, step.held * KEY_STEP
+    keys = sorted(rises)
+    if not keys or length is None:
         return ()
-    heights = [pose.y for pose in trace.values()]
-    if max(heights) - min(heights) < MIN_LIFT:
-        return ()
-    keys = sorted(trace)
-    return tuple(round(_along(keys, trace, frame, 1), 2) for frame in range(frames + 1))
+    tops = [height for (height,) in rises.values()]
+    stands = max(tops) - min(tops) < MIN_LIFT
+    if stands and not (step.aloft and max(map(abs, tops)) >= MIN_LIFT):
+        return ()  # one that landed low and lies there has the engine's floor to stand on
+    last = keys[-1] + more - held
+    last = last if length.loop else min(last, length.frames - step.start)
+    extra = 0.0
+    if length.heights and step.aloft:
+        first = 0.0 if held or len(keys) < 2 else keys[1]
+        extra = length.height(step.start + first) - 2 * length.height(step.start)
+    return tuple(
+        round(_along(keys, rises, held + frame, 0) + extra, 2) for frame in range(round(last) + 1)
+    )
 
 
 def _wrappers(code: Code) -> frozenset[int]:

@@ -83,6 +83,10 @@ def brain_file(report: SpliceReport, port_manifest: manifest.Manifest) -> brainf
     made.pairs |= {
         (addresses.OWN_MOVE_MAIN, sub): name for name, sub in report.spliced.slots.items()
     }
+    made.pairs |= {
+        (addresses.OWN_COMBO_MAIN, number): " + ".join(combo)
+        for combo, number in moves.combo_ids(port_manifest).items()
+    }
     made.put(report.spliced.edits)
     return made
 

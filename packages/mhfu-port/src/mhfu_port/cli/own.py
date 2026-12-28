@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -55,26 +56,51 @@ def run(args: argparse.Namespace) -> int:
         if head in port_manifest.moves:
             print(f"  {head}: the manifest's own move")
             continue
-        picker = out.moves[head].pick if head in out.moves else None
-        if picker is not None:
-            arcs = ", ".join(f"{low}-{high} {name}" for low, high, name in picker)
-            print(f"  {head}: picks by the target's bearing, in 256ths of a turn: {arcs}")
-            heads = list(dict.fromkeys(value for _, _, value in picker))
-        else:
-            steps = sequence.chain(out, head)
-            print(f"  {head}" + (f" + {len(steps) - 1} more" if len(steps) > 1 else ""))
-            heads = [head]
-        for first in heads:
-            joined = False
-            for name in sequence.chain(out, first):
-                earlier = None if joined else listed.get(name)
-                joined = joined or earlier is not None
-                print(describe(out, name, slots.get(name), earlier))
-                listed.setdefault(name, head)
+        played = len(sequence.reach(out, head) & slots.keys())
+        print(f"  {head}" + (f" + {played - 1} more" if played > 1 else ""))
+        for line in listing(out, slots, head, listed):
+            print(line)
     errors = [finding for finding in findings if finding.level == "error"]
     for finding in findings:
         print(finding)
     return 1 if errors else 0
+
+
+def listing(
+    out: manifest.Manifest, slots: Mapping[str, int], head: str, listed: dict[str, str]
+) -> Iterator[str]:
+    """`head` and what can play after it, each described once: a move that `listed` holds is named
+    with the head that listed it, and nothing after it."""
+    todo = [head]
+    while todo:
+        name = todo.pop(0)
+        if name not in out.moves:
+            continue
+        move, earlier = out.moves[name], listed.get(name)
+        if move.pick is None:
+            yield describe(out, name, slots.get(name), earlier)
+        else:
+            arcs = ", ".join(f"{low}-{high} {variant}" for low, high, variant in move.pick)
+            then = "" if move.after is None else f", then {move.after}"
+            yield f"  {name}: picks by the target's bearing, in 256ths of a turn: {arcs}{then}"
+        if earlier is None:
+            listed[name] = head
+            variants = dict.fromkeys(variant for _, _, variant in move.pick or ())
+            todo = [*variants, *([] if move.after is None else [move.after]), *todo]
+
+
+def turning(swing: manifest.Swing) -> str:
+    """A turn in words; empty for the clip's own or none."""
+    where = "" if swing.window is None else f" in frames {swing.window[0]}-{swing.window[1]}"
+    if swing.turn in ("hunter", "away"):
+        side = "to" if swing.turn == "hunter" else "away from"
+        where += {"turns": "", "stands": " once it plays", "only": " while it blends in"}[
+            swing.hold
+        ]
+        return f"turns {side} the target at {swing.rate or 'the host charge'}{where}"
+    if swing.turn == "fixed":
+        return f"turns {swing.angle:g} degrees{where}"
+    return f"turns to the target {swing.path}" if swing.turn == "aim" else ""
 
 
 def describe(
@@ -89,20 +115,17 @@ def describe(
         head += f"  frames {move.start}-{move.stop or 'end'}"
     if move.length is not None:
         head += f"  {move.length} AI frames"
-    steer = move.steer
-    if steer.turn == "hunter":
-        window = "" if steer.window is None else f" in frames {steer.window[0]}-{steer.window[1]}"
-        head += f"  turns to the target at {steer.rate or 'the host charge'}{window}"
-    if steer.turn == "fixed":
-        head += f"  turns {steer.angle:g} degrees" + (
-            f" in frames {steer.window}" if steer.window else ""
-        )
-    if steer.turn == "aim":
-        head += f"  turns to the target {steer.path}"
+    if move.blend:
+        head += f"  blends in over {move.blend} AI frames"
+    if move.steer.settles:
+        head += "  turns out what the move before it left"
+    if move.steer.slides:
+        head += " and slides"
+    head += "".join(f"  {text}" for swing in move.steer.swings if (text := turning(swing)))
+    for frame, percent in move.speeds or ():
+        head += f"  {percent}% speed from frame {frame}"
     if move.code_turn:
         head += f"  code turn {move.code_turn[-1] * 360 / 65536:+.0f} degrees"
-    if move.aim_out:
-        head += f"  slides the rest of the angle over {move.aim_out} AI frames after"
     if move.travel:
         x, z = move.travel[-1]
         head += f"  travels {x:g}, {z:g} over {len(move.travel)} samples"
@@ -110,6 +133,9 @@ def describe(
         head += f"  lunges {move.lunge.base:g} to {move.lunge.base + move.lunge.range:g}"
     if clip is not None and clip.lift is not None:
         head += f"  rises {max(clip.lift, key=abs):+g}"
+    if move.near is not None:
+        frames = "/".join(map(str, move.near.frames))
+        head += f"  ends at frame {frames} with the target nearer than {move.near.distance}"
     if move.label:
         head += f"  ({move.label})"
     if shared is not None:
