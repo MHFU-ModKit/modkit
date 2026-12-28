@@ -234,6 +234,18 @@ studio's play in game; each writes only a module that changed) is the port's fro
 its `build` lets `mhfu_live.moves.play_own(..., build=)` wait for that. `mhfu move ride NAME --brain` boots a
 port with them; `mhfu move play --own NAME [--force]` plays one of its own moves.
 
+## Exceptions
+
+`mhfu-port bench` holds a port's moves against the original's. A pair it finds wrong and that stays
+so is named, with what is wrong about it and why; the bench fails on anything else:
+
+```toml
+[[deviation]]
+pair = [7, 98]
+measures = ["missing_hit"]       # see bench.toml
+reason = "why this cannot be as in the original"
+```
+
 ## Example
 
 `framework/lua/examples/ported_brute.lua` loads the Brute Tigrex in place of a Giadrome;
