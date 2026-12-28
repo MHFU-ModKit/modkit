@@ -287,7 +287,9 @@ def pinned(port_manifest: manifest.Manifest) -> Layout:
     pins = {clip.slot: clip for clip in port_manifest.clips.values() if clip.slot is not None}
     cuts = {entry: clip.cut for entry, clip in pins.items() if clip.cut is not None}
     lifts = {entry: tuple(clip.lift) for entry, clip in pins.items() if clip.lift is not None}
-    return Layout({entry: clip.id for entry, clip in pins.items()}, cuts=cuts, lifts=lifts)
+    most = ENTRIES.get(port_manifest.port.host_species, PART_STREAMS * ENTRY_BANK)
+    entries = {entry: clip.id for entry, clip in pins.items()}
+    return Layout(entries, capacity=most, cuts=cuts, lifts=lifts)
 
 
 def ids_of(
