@@ -139,7 +139,7 @@ mhfu.EM_UNLIMITED = -1 -- MHFU_EM_UNLIMITED
 ---@field cut_waits integer AI frames the tail cut held requests, plays and rules for its drop
 ---@field vars integer[] the board's counters, by index + 1
 ---@field broken integer the board's broken parts, bit k: part k
----@field sever_pct integer `mhfu.em_sever_gate`'s percent, 0 off
+---@field sever_pct integer `mhfu.em_sever_gate`'s percent, 0 off, -1 no cut
 ---@field gate_refused integer tail cuts the gate refused
 ---@field natural_rage boolean `mhfu.em_natural_rage`
 ---@field req_pending integer 1 while a request waits for its AI frame
@@ -250,12 +250,14 @@ function mhfu.move_block() end
 
 ---What `mhfu.move_status()` returns.
 ---@class mhfu.MoveNear
----@field frames integer[] 1 to 3 clip frames: the move ends as `part`'s cursor comes to one of them, in a loop each time round, if the target is near
----@field distance integer nearer than this, times the monster's size, is near
+---@field frames? integer[] 1 to 3 clip frames: the move ends as `part`'s cursor comes to one of them, in a loop each time round, if the target is near
+---@field distance? integer nearer than this, times the monster's size, is near
 ---@field ends? boolean that ends the move's pair: its `after` does not play
 ---@field once? boolean it is enough that the target was near once while the move played
 ---@field past? boolean or that the monster has gone further than the target was as the clip started
 ---@field lets_pass? integer how many of `frames` it goes on past once the target is near, default 0
+---@field covers? boolean it ends at any frame instead, from `frames[1]` on, once the monster has gone `distance`, which may be negative, further than the target was at that frame, without one as the clip started
+---@field keeps? boolean with `covers`: than the target was for the move before it, which went a part of that way
 
 ---@class mhfu.MoveStatus
 ---@field started integer moves started since boot
@@ -312,8 +314,8 @@ function mhfu.em_moves_clear() end
 
 ---Combo `combo` (0..mhfu.addr.EM_COMBOS-1): an AI script's `enter 17 combo 0` plays own move slot
 ---`first` on em75's hub, then slot `next_slot` in place when `first` ends (as an `after` on the same
----carrier does), or `next_right`, if given, when the target is to the monster's right by then. Only
----that play follows: any other play of `first`, a reaction, a stop or a replacement drops the
+---carrier does), or `next_right`, if given, when the target is to the monster's right by then, or
+---`next_ahead` when it is within `ahead` (1/256 of a turn) of straight ahead. Only that play follows: any other play of `first`, a reaction, a stop or a replacement drops the
 ---second. False for a number outside 0..EM_COMBOS-1, an empty slot, or a `first` that does not ride the hub; register after the moves, which
 ---`mhfu.em_moves_clear` empties along with the combos.
 ---
@@ -324,8 +326,10 @@ function mhfu.em_moves_clear() end
 ---@param first integer
 ---@param next_slot integer
 ---@param next_right? integer
+---@param next_ahead? integer
+---@param ahead? integer
 ---@return boolean
-function mhfu.em_combo(combo, first, next_slot, next_right) end
+function mhfu.em_combo(combo, first, next_slot, next_right, next_ahead, ahead) end
 
 ---Plays own move `slot` (or combo k: `mhfu.addr.EM_COMBO_ID + k`) on ent at its next AI step; false while
 ---nothing is wrapped or the slot is empty or the combo none. `force` starts it while the monster's
@@ -352,6 +356,8 @@ function mhfu.em_moves_status() end
 ---@class mhfu.OwnMove: mhfu.Move
 ---@field after? integer own move slot played when this one ends on its clip, its length, its stop or a wall
 ---@field after_right? integer the slot played instead when the target is to the monster's right then
+---@field after_ahead? integer the slot played instead of either when the target is ahead then, within `ahead`
+---@field ahead? integer how far to either side is ahead, in 1/256 of a turn
 ---@field hand? string how long the move after it blends in, by the size of the angle to the target when this one ends: 16 hex digits, one for each 1/32 of a turn. n is (n + 1) / clip speed - 1/2 AI frames, and a move that `settles` turns 1/n of the angle in each; default that move's own `blend`
 
 ---What `mhfu.em_moves_status()` returns.
@@ -636,7 +642,8 @@ function mhfu.em_rage(enabled) end
 ---@return true
 function mhfu.em_natural_rage(enabled) end
 
----The wrapped species' tail cut only below `percent`% of the monster's HP (1..100), 0 for any;
+---The wrapped species' tail cut only below `percent`% of the monster's HP (1..100), 0 for any,
+----1 for none, as a model without a tail tip needs: the cut would crash the game;
 ---the species' own gate still runs on the cuts it allows. False while nothing is wrapped or for a
 ---bad percent. The quest's end sets it to 0.
 ---

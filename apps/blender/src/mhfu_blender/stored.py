@@ -26,8 +26,6 @@ GEOMETRY = "mhfu_geometry"
 """A donor's geometry companion; absent on an MHFU PAC."""
 MOVESET = "mhfu_moveset"
 """A donor's emNNN file; absent where none was read."""
-EM_ID = "mhfu_em_id"
-"""A donor's em id as the model was read with it; absent for none."""
 CLIPS = "mhfu_clips"
 """`{str(slot): Action}`: which Action plays in each slot. The only record of a slot."""
 JOINT = "mhfu_joint"
@@ -52,8 +50,6 @@ def props(model: Model) -> dict[str, Any]:
     for key, value in ((GEOMETRY, model.geometry), (MOVESET, model.moveset)):
         if value is not None:
             out[key] = value
-    if model.em_id is not None:
-        out[EM_ID] = model.em_id
     return out
 
 
@@ -65,7 +61,6 @@ def model(owner: Mapping[str, Any]) -> Model:
         str(owner[NAME]),
         _bytes(owner.get(GEOMETRY)),
         _bytes(owner.get(MOVESET)),
-        owner.get(EM_ID),
         path=None if path is None else Path(path),
     )
 

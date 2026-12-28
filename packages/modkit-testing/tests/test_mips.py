@@ -140,6 +140,22 @@ def test_shift_cop1_nop():
     decode(asm.NOP, Id.cpu_nop)
 
 
+@pytest.mark.parametrize(
+    ("word", "opcode", "text"),
+    [
+        (asm.lv_q(0x24, -16, "sp"), Id.r4000allegrex_lv_q, "R100, -0x10($sp)"),
+        (asm.sv_q(0x04, 32, "a0"), Id.r4000allegrex_sv_q, "C100, 0x20($a0)"),
+        (asm.vector("vdot.q", 1, 0, 4), Id.r4000allegrex_vdot_q, "S010, C000, C100"),
+        (asm.vector("vscl.t", 0, 4, 1), Id.r4000allegrex_vscl_t, "C000, C100, S010"),
+        (asm.vector("vrsq.s", 1, 0x21), Id.r4000allegrex_vrsq_s, "S010, S011"),
+        (asm.vector("vcmp.s", 8, 1), Id.r4000allegrex_vcmp_s, "ez, S010"),
+        (asm.VPFXD_WITHIN_1, Id.r4000allegrex_vpfxd, "1, 1, 1, 1"),
+    ],
+)
+def test_vector_unit(word, opcode, text):
+    assert text.replace(" ", "") in decode(word, opcode).disassemble().replace(" ", "")
+
+
 @pytest.mark.parametrize("value", [0x0012_0040, 0x0010_8010, 0x0011_FFF0])
 def test_hi_lo(value):
     upper = decode(asm.lui("a0", asm.hi(value)), Id.cpu_lui).getProcessedImmediate()

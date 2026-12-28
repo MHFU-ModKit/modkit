@@ -43,7 +43,6 @@ def register(groups: Groups) -> None:
     parser.add_argument("target", type=Path, help="a model PAC, or a port manifest")
     parser.add_argument("--pac", type=Path, help="the built PAC (default: build it in memory)")
     parser.add_argument("--side", choices=("port", "source"), default="port")
-    parser.add_argument("--em-id", type=int, help="the donor's em id, for a bare MHP3rd PAC")
     parser.add_argument("--clips", action="store_true", help="list every clip")
     parser.add_argument("--groups", action="store_true", help="list every mesh group")
     parser.add_argument("--slot", type=int, help="pose this clip and report what moved")
@@ -147,7 +146,6 @@ def _render(groups: Groups) -> None:
     parser.add_argument("target", type=Path, help="a model PAC, or a port manifest")
     parser.add_argument("--pac", type=Path, help="the built PAC (default: build it in memory)")
     parser.add_argument("--side", choices=("port", "source"), default="port")
-    parser.add_argument("--em-id", type=int, help="the donor's em id, for a bare MHP3rd PAC")
     parser.add_argument("--clip", help="a clip name or slot (default: the viewport's opening pose)")
     parser.add_argument("--slot", type=int, help="the clip in this slot")
     parser.add_argument("--frames", type=_floats, metavar="F,F,..", help="default: mid-clip")
@@ -221,7 +219,7 @@ def run_render(args: argparse.Namespace) -> int:
         games = None if args.pac and args.side == "port" else _games(args)
         scene = Scene.from_manifest(_manifest(args.target), args.pac, args.side, games)
     else:
-        scene = Scene.from_path(args.target, args.em_id)
+        scene = Scene.from_path(args.target)
     options = shots.Options(
         views=args.view,
         clip=clip,
@@ -391,7 +389,7 @@ def run_scene(args: argparse.Namespace) -> int:
         games = None if args.pac and args.side == "port" else _games(args)
         scene = Scene.from_manifest(_manifest(args.target), args.pac, args.side, games)
     else:
-        scene = Scene.from_path(args.target, args.em_id)
+        scene = Scene.from_path(args.target)
     print(scene.summary())
     if args.groups:
         print("\n  idx  verts  tris  tex  infl")

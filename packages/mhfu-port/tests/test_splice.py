@@ -81,10 +81,11 @@ def translate(
     slots: dict[str, int] | None = None,
     picks: dict[str, manifest.Move] | None = None,
     combos: dict[tuple[str, str], int] | None = None,
+    stands: dict[str, int] | None = None,
     **routines: str,
 ) -> tuple[list[str], splice.Translator]:
     translator = splice.Translator(
-        donor(**routines), brain_spec or spec(), survey, slots, picks, combos
+        donor(**routines), brain_spec or spec(), survey, slots, picks, combos, stands
     )
     return lines(translator.paste("base_0", "base_3")), translator
 
@@ -393,6 +394,18 @@ def test_side_is_an_arc_with_the_arms_as_they_are():
     )
     assert got == ["if_target_in_arc 0 127", "  enter 1 2 0", "else", "  enter 1 3 0"]
     assert not translator.findings
+
+
+def test_an_arc_is_the_hosts():
+    got, translator = translate(
+        base_0=blk("if_target_in_arc", 32, 96, head=enter(2, 3), arms=[other(enter(2, 4))])
+    )
+    assert got == ["if_target_in_arc 32 96", "  enter 1 2 0", "else", "  enter 1 3 0"]
+    assert not translator.findings
+
+
+def test_a_nop_is_nothing():
+    assert translate(base_0=f"{opcode_hex('nop')} {enter(2, 3)}")[0] == ["enter 1 2 0"]
 
 
 def test_global_540_is_case_2():
@@ -887,6 +900,48 @@ def test_a_picker_with_a_variant_that_has_no_slot_is_an_error():
     assert (
         found(translator) == [("error", "P3_OWN_MISSING")] and "c" in translator.findings[0].message
     )
+
+
+# ---- the posture
+
+FREE = {number: script_vars.Var(number, script_vars.Kind.FREE, 0, ()) for number in (4, 5)}
+STANDING = manifest.Posture(query=0, rests=[(1, 1), (0, 12)])
+ASKS = blk("switch_query", 0, arms=[case(0, enter(2, 3)), case(1, enter(2, 4))])
+
+
+def test_the_posture_is_a_variable_each_own_move_notes():
+    got, translator = translate(
+        spec(posture=STANDING, pairs=PAIRS | {"7,13": "slam"}),
+        survey=FREE,
+        slots=VARIANTS,
+        stands={"slam": 1},
+        base_0=f"{enter(7, 13)} {ASKS}",
+    )
+    assert got == [
+        "set_var 4 1",
+        f"enter {OWN} 5 0",
+        "if_var 4 1",
+        "  enter 1 2 0",
+        "else",
+        "  enter 1 3 0",
+    ]
+    assert found(translator) == [("info", "P3_POSTURE")]
+
+
+def test_a_script_that_never_asks_notes_nothing():
+    got, _ = translate(
+        spec(posture=STANDING, pairs={"7,13": "slam"}),
+        survey=FREE,
+        slots=VARIANTS,
+        stands={"slam": 1},
+        base_0=enter(7, 13),
+    )
+    assert got == [f"enter {OWN} 5 0"]
+
+
+def test_a_posture_with_no_free_variable_is_an_error():
+    _, translator = translate(spec(posture=STANDING), survey={}, base_0=ASKS)
+    assert ("error", "P3_POSTURE") in found(translator)
 
 
 # ---- the call history

@@ -55,9 +55,10 @@ class Fake:
         active=10,
         arms: dict[Pair, tuple[p3hits.Arm, ...]] | None = None,
         hand: Sequence[int] = (),
+        parts: dict[Pair, list[tuple[int, int, int]]] | None = None,
     ) -> None:
         plans = [plan] if isinstance(plan, Plan) else list(plan)
-        self.armed = arms or {}
+        self.armed, self.parts = arms or {}, parts or {}
         self.lengths, self.step = LENGTHS, p3hits.STEP_FRAMES
         self.plans = {plan.pair: plan for plan in plans}
         self.moveset = SimpleNamespace(pairs={pair: pair for pair in self.plans})
@@ -80,6 +81,9 @@ class Fake:
 
     def arms(self, pair: Pair, base: Plan) -> tuple[p3hits.Arm, ...]:
         return self.armed.get(pair) or (p3hits.Arm(((0, 255),), base),)
+
+    def parting(self, pair: Pair, arms: object) -> list[tuple[int, int, int]] | None:
+        return self.parts.get(pair)
 
     def match(self, record: int) -> own.Match:
         host = self.hosts.get(record)
@@ -735,11 +739,11 @@ def hand(pair: Pair, *steps: Step, to: Pair = (0, 0), complete: bool = True) -> 
     return Plan(pair, steps, (to,), complete)
 
 
-def chained(plans: Sequence[Plan], pairs: str = "", heads=((7, 13),), tables: str = "", arms=None):
+def chained(plans: Sequence[Plan], pairs: str = "", heads=((7, 13),), tables: str = "", **kwargs):
     """The heads derived from a fake walk over `plans`; `pairs` and `tables` are added to TEXT."""
     port_manifest = manifest.loads(TEXT + pairs + tables)
     found: list = []
-    fake = Fake(plans, arms=arms)
+    fake = Fake(plans, **kwargs)
     derivation = own.Derivation(port_manifest, fake, lambda: fake, found.append, heads)  # type: ignore[arg-type]
     for head in heads:
         derivation.run(own.Entry(head))
@@ -935,14 +939,28 @@ def test_a_pair_with_arms_is_a_picker_over_a_chain_per_arm():
     manifest.check(port_manifest)
 
 
+def test_a_pair_that_picks_what_follows_as_it_ends_hands_over_to_a_picker():
+    plans = [hand((7, 13), step(61)), hand((7, 14), step(59)), hand((7, 15), step(62))]
+    arms = two_arms(step(61), left=(7, 14), right=(7, 15))
+    heads = [(7, 13), (7, 14), (7, 15)]
+    parts = {(7, 13): [(0, 127, 0), (128, 255, 1)]}
+    port_manifest, _, _ = chained(
+        plans, '"7,14" = "own"\n"7,15" = "own"\n', heads, arms=arms, parts=parts
+    )
+    assert port_manifest.moves["p3_7_13"].after == "p3_7_13_next"
+    picker = port_manifest.moves["p3_7_13_next"]
+    assert picker.pick == [(0, 127, "p3_7_14"), (128, 255, "p3_7_15")]
+    manifest.check(port_manifest)
+
+
 def test_an_arm_that_turns_by_the_bearing_is_an_aim_move_and_one_that_does_not_is_not():
     aimed = dataclasses.replace(step(61), code=(0, 10, 30, 60), aim=True)
-    fixed = dataclasses.replace(step(62), code=(0, -5, -20))
+    fixed = dataclasses.replace(step(62), code=(0, -0x7000, -0xC000))  # it wraps
     arms = {(7, 13): (arm(0, 127, aimed), arm(128, 255, fixed))}
     port_manifest, _, _ = chained([hand((7, 13), step(61))], arms=arms)
     left, right = port_manifest.moves["p3_7_13_a0"], port_manifest.moves["p3_7_13_a1"]
     assert left.steer == Steer(turn="aim", walls=False) and left.code_turn == [0, 10, 30, 60]
-    assert right.steer == Steer(walls=False) and right.code_turn == [0, -5, -20]
+    assert right.steer == Steer(walls=False) and right.code_turn == [0, -0x7000, 0x4000]
     manifest.check(port_manifest)
 
 
@@ -951,7 +969,7 @@ def test_a_variant_a_list_follows_ends_where_the_donor_hands_over():
     arms = two_arms(last, pair=(7, 14), then=[step(62)], left=(7, 20))
     plans = [hand((7, 14), last, to=(7, 20)), hand((7, 20), step(59))]
     port_manifest, found, _ = chained(
-        plans, '"7,14" = ["own", "stamp"]\n', [(7, 14)], "[moves.stamp]\nanim = 9\n", arms
+        plans, '"7,14" = ["own", "stamp"]\n', [(7, 14)], "[moves.stamp]\nanim = 9\n", arms=arms
     )
     first = port_manifest.moves["p3_7_14_a0"]
     assert first.after is None and first.stop == 52  # not a wall or a count of frames
@@ -1044,9 +1062,22 @@ def test_a_pair_a_chain_hands_over_to_may_go_by_the_side():
     plans = [hand((7, 13), step(61), to=(7, 14)), hand((7, 14), step(59))]
     port_manifest, found, _ = chained(plans, arms=two_arms(step(59), pair=(7, 14)))
     assert port_manifest.moves["p3_7_13"].after == "p3_7_14"
-    assert port_manifest.moves["p3_7_14"].sides == ("p3_7_14_a0", "p3_7_14_a1")
+    assert port_manifest.moves["p3_7_14"].ways == ("p3_7_14_a0", "p3_7_14_a1", None, 0)
     assert not next_findings(found)
     manifest.check(port_manifest)
+
+
+def test_a_pair_a_chain_hands_over_to_may_go_by_what_is_ahead():
+    plans = [hand((7, 13), step(61), to=(7, 14)), hand((7, 14), step(59))]
+    ahead = p3hits.Arm(((0, 47), (208, 255)), hand((7, 14), step(59)))
+    sides = [arm(low, high, step(clip), pair=(7, 14)) for low, high, clip in SIDES]
+    port_manifest, found, _ = chained(plans, arms={(7, 14): (ahead, *sides)})
+    names = ("p3_7_14_a1", "p3_7_14_a2", "p3_7_14_a0")
+    assert port_manifest.moves["p3_7_14"].ways == (*names, 48) and not next_findings(found)
+    manifest.check(port_manifest)
+
+
+SIDES = ((48, 127, 60), (128, 207, 61))
 
 
 def test_a_pair_that_picks_among_more_is_not_followed():

@@ -65,9 +65,17 @@ def _manifest_with(extra: str = OWN) -> manifest.Manifest:
     return manifest.loads(HEAD + extra)
 
 
+UNCUT = "sever_below = -1,"
+"""What a module for a rig without a tail tip says, as most here are."""
+
+
 def _body(text: str) -> list[str]:
     lines = [line.strip() for line in moves.BUILD.sub("", text).splitlines()]
-    return [line for line in lines if line not in ("return {", "},", "}", "") and line[:2] != "--"]
+    return [
+        line
+        for line in lines
+        if line not in ("return {", "},", "}", "", UNCUT) and line[:2] != "--"
+    ]
 
 
 def test_build():
@@ -351,14 +359,24 @@ def test_what_a_derived_move_says_reaches_the_module():
         assert word not in plain
 
 
-def test_a_side_is_two_slots():
-    """An own move goes on with the left or the right variant of a picker of the two halves."""
-    side = "[moves.side]\npick = [[0, 127, 'dash'], [128, 255, 'stamp']]\n"
-    text = OWN + side + "[moves.o]\nanim = 9\ncarrier = [0, 2]\nafter = 'side'\n"
-    port_manifest = _manifest_with(text)
-    assert moves.follows(port_manifest, "side") == ("dash", "stamp")
+@pytest.mark.parametrize(
+    ("arcs", "names", "line"),
+    [
+        ([[0, 127, "dash"], [128, 255, "stamp"]], 2, 'after = "dash", after_right = "stamp",'),
+        (
+            [[0, 47, "o"], [48, 127, "dash"], [128, 207, "stamp"], [208, 255, "o"]],
+            3,
+            'after = "dash", after_right = "stamp", after_ahead = "o", ahead = 48,',
+        ),
+    ],
+)
+def test_a_picker_that_follows_is_its_slots(arcs, names, line):
+    """An own move goes on with the variant for the target's side, or for one ahead."""
+    text = f"{OWN}[moves.side]\npick = {arcs}\n[moves.o]\nanim = 9\ncarrier = [0, 2]\n"
+    port_manifest = _manifest_with(text + "[moves.p]\nanim = 9\ncarrier = [0, 2]\nafter = 'side'\n")
+    assert moves.follows(port_manifest, "side") == ("dash", "stamp", "o")[:names]
     assert moves.follows(port_manifest, "dash") == ("dash",)
-    assert 'after = "dash", after_right = "stamp"' in moves.lua(port_manifest, LAYOUT, {6})
+    assert line in moves.lua(port_manifest, LAYOUT, {6})
 
 
 def test_an_aim_across_a_window_reaches_the_module():
@@ -516,9 +534,11 @@ def test_more_combos_than_the_table_holds_are_refused():
     )
 
 
+TIP = Tip(((46, 42), (47, 42), (48, 43)), (0.0, 0.0, -705.0))
+
+
 def test_tip():
-    tip = Tip(((46, 42), (47, 42), (48, 43)), (0.0, 0.0, -705.0))
-    body = _body(moves.lua(_manifest_with(), LAYOUT, {6}, tip))
+    body = _body(moves.lua(_manifest_with(), LAYOUT, {6}, TIP))
     assert body[-1] == "tip = { { 46, 42 }, { 47, 42 }, { 48, 43 } },"
     assert not any(
         line.startswith("tip") for line in _body(moves.lua(_manifest_with(), LAYOUT, {6}))
@@ -822,16 +842,25 @@ def test_the_gate_and_natural_rage_reach_the_module():
     port_manifest = _board()
     port_manifest.parts["tail"] = manifest.Part(3, severable=True, sever_below=50)
     port_manifest.behaviour.natural_rage = False
-    body = _body(moves.lua(port_manifest, LAYOUT, {6}))
-    assert body[-2:] == ["sever_below = 50,", "natural_rage = false,"]
-    assert moves.sever_below(port_manifest) == 50 and moves.sever_below(_manifest_with()) is None
+    body = _body(moves.lua(port_manifest, LAYOUT, {6}, TIP))
+    assert body[-3:-1] == ["sever_below = 50,", "natural_rage = false,"]
+    assert moves.sever_below(port_manifest, TIP) == 50
 
 
 def test_the_defaults_leave_both_out():
     port_manifest = _manifest_with()
     port_manifest.parts["tail"] = manifest.Part(3, severable=True)
-    body = _body(moves.lua(port_manifest, LAYOUT, {6}))
+    body = _body(moves.lua(port_manifest, LAYOUT, {6}, TIP))
     assert not any(line.startswith(("sever_below", "natural_rage")) for line in body)
+
+
+def test_a_rig_without_a_tip_is_never_cut():
+    port_manifest = _manifest_with()
+    assert UNCUT in moves.lua(port_manifest, LAYOUT, {6})
+    assert UNCUT not in moves.lua(port_manifest, LAYOUT, {6}, TIP)
+    port_manifest.parts["tail"] = manifest.Part(3, severable=True)
+    with pytest.raises(ValueError, match="parts.tail is severable"):
+        moves.lua(port_manifest, LAYOUT, {6})
 
 
 def test_a_module_without_the_board_has_no_tables():

@@ -87,7 +87,8 @@ def test_from_donor_clamps():
     body = skeleton(PARENTS, LOCAL)
     assert rig.from_donor(body, host(), 0).animated == 12
     assert rig.from_donor(body, host(), 99).animated == 12
-    assert rig.from_donor(body, host(), 10).tip is None
+    tipless = rig.from_donor(body, host(), 10)
+    assert (tipless.tip, tipless.animated, tipless.skeleton.params) == (None, 12, [0])
 
 
 @pytest.mark.parametrize("animated", [9, 13])

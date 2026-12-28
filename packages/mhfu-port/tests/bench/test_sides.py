@@ -18,6 +18,7 @@ from mhfu_port.bench.port import NODES, PLAYING, Port, flat_floor
 from mhfu_port.bench.rules import Situation
 from mhfu_port.bench.side import ACTIVE, RETURN, Job
 from mhfu_port.layout import Layout
+from mhfu_port.p3moveset import SPECIES
 from mhfu_port.p3species import GLOBAL_540
 from modkit_testing import mips as asm
 from ppsspp_debug.snapshot import Commands, Snapshot
@@ -46,7 +47,7 @@ def donor():
     memory.write_u32(p3hits.GLOBALS, BLOCK)
     memory.write_u32(BLOCK + original.MONSTERS_ENTITIES, OTHER)
     memory.write_u32(BLOCK + original.MONSTERS_ENTITIES + 8, MONSTER)
-    memory.write_u8(MONSTER + original.SPECIES, DONOR)
+    memory.write_u8(MONSTER + SPECIES, DONOR)
     memory.write(MONSTER + original.POSITIONS[1], struct.pack("<3f", *PLACE))
     memory.write(MONSTER + original.SIZE, struct.pack("<f", 1.5))
     memory.write_u32(original.WORLD, WORLD)
@@ -96,7 +97,7 @@ def test_the_monster_is_found(donor, host, tmp_path):
 
 
 def test_a_snapshot_without_them_is_refused(donor, host, tmp_path):
-    donor.write_u8(MONSTER + original.SPECIES, 1)
+    donor.write_u8(MONSTER + SPECIES, 1)
     with pytest.raises(ValueError, match="no MHP3rd monster 23"):
         original_side(donor, tmp_path)
     host.write_u32(REGISTRY + A.EM_MOVES.MAGIC, 0)

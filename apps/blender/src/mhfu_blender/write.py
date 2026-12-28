@@ -339,7 +339,8 @@ def _donor(model: Model, skeleton: Skeleton, groups: Mapping[int, Geometry]) -> 
             f"{kept[first_over.group]} vertex {first_over.vertex}"
         )
     bones = [replace(bone, name=None) for bone in skeleton.bones]
-    fu_skeleton = Skeleton(bones, list(skeleton.params), magic=FU_MAGIC)
+    roots = rig.roots_of([bone.parent for bone in bones])
+    fu_skeleton = Skeleton(bones, roots, magic=FU_MAGIC)
     try:
         out = mesh.build(skinned, scale, tip=rig.tip_of(fu_skeleton))
     except ValueError as error:

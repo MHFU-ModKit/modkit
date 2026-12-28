@@ -80,7 +80,7 @@ def judge(
     """What `gaps` come to by the limits."""
     levels: dict[Measure, Level] = {}
     for gap in (gap for found in gaps.values() for gap in found):
-        level = rules.limits[gap.measure].level(gap.value)
+        level = rules.level(gap.measure, gap.value)
         levels[gap.measure] = max(level, levels.get(gap.measure, Level.SAME))
     named = frozenset(name for one in deviations if one.pair == pair for name in one.measures)
     return Verdict(pair, gaps, levels, named)
@@ -185,4 +185,20 @@ class Bench:
             job.situation: compare(donor_track, port_track, self.rules.limits)
             for job, donor_track, port_track in zip(planned, ours, theirs, strict=True)
         }
+        for situation, found in gaps.items():
+            if any(gap.measure == "missing_clip" and gap.value for gap in found):
+                gaps[situation] = self._closest(planned[0].pair, situation)
         return judge(planned[0].pair, gaps, self.rules, self.expanded.deviations)
+
+    def _closest(self, pair: Pair, situation: Situation) -> tuple[Gap, ...]:
+        """The least of what the two differ in from `Rules.around` it, its own first."""
+        planned = jobs(self.expanded, pair, self.rules.around(situation))
+        ours, theirs = (one.tracks(planned, self.rules.frames) for one in (self.donor, self.port))
+        found = [
+            compare(donor_track, port_track, self.rules.limits)
+            for donor_track in ours
+            for port_track in theirs
+        ]
+        return min(
+            found, key=lambda gaps: sum(self.rules.level(gap.measure, gap.value) for gap in gaps)
+        )

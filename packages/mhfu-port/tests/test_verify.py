@@ -38,7 +38,7 @@ def skeleton(parents=PARENTS, local=LOCAL, streams=None):
         Bone(parent=parent, position=offset, stream=stream)
         for parent, offset, stream in zip(parents, local, streams, strict=True)
     ]
-    return Skeleton(bones, [0, len(bones)])
+    return Skeleton(bones, [0])
 
 
 def model(joints=JOINT):
@@ -189,10 +189,12 @@ def test_tip_check(data, tmp_path, capsys):
     assert verify.tip_check(host, host).detail == "chain 45 46 47, carriers 43 43 44"
     one = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     del one.model.meshes[1:]
-    assert verify.tip_check(one, host).detail.startswith("one mesh record")
+    lone = verify.tip_check(one, host)
+    assert lone.detail.startswith("one mesh record") and not lone.ok
     adopted = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     adopted.skeleton.bones[45].parent = 1
-    assert verify.tip_check(adopted, host).detail == "no tip chain at params[1]"
+    uncut = verify.tip_check(adopted, host)
+    assert uncut.detail == "no tail tip: never cut" and uncut.ok
     swapped = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     swapped.model.meshes[1].groups[0] = swapped.model.meshes[0].groups[0]
     assert "ride joints off the tip" in verify.tip_check(swapped, host).detail
@@ -200,13 +202,13 @@ def test_tip_check(data, tmp_path, capsys):
     bare = tmp_path / "bare.bin"
     bare.write_bytes(pac(rest()))
     assert main(["verify", str(bare)]) == 0
-    assert main(["verify", str(bare), "--host", str(TIGREX), "--data", str(data.mhfu.root)]) == 1
-    assert "FAIL  the host's dropped tail" in capsys.readouterr().out
+    assert main(["verify", str(bare), "--host", str(TIGREX), "--data", str(data.mhfu.root)]) == 0
+    assert "PASS  the host's dropped tail" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("name", ["brute_tigrex", "zinogre"])
+@pytest.mark.parametrize("name", ["brute_tigrex", "lagombi", "zinogre"])
 def test_ports(data, tmp_path, name):
-    """The issue's bar: both ports, as built, pass verify against their donor."""
+    """Every port, as built, passes verify against its donor."""
     port_manifest = manifest.load(PORTS / f"{name}.toml")
     pac = tmp_path / "port.bin"
     pac.write_bytes(build.build(port_manifest, data).pac)
@@ -316,7 +318,7 @@ def rows(found):
 def test_audit_details():
     assert rows(verify.audit(port(rest()))) == [
         ("every parent precedes its child", True, ""),
-        ("the skeleton's animated count fits it", True, ""),
+        ("the skeleton lists its roots", True, ""),
         ("the animated joints' streams form contiguous runs", True, ""),
         ("each stream past the first is one subtree", True, ""),
         ("each animation stream carries its part's joints", True, ""),

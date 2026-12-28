@@ -81,10 +81,12 @@ keeps everything else: its roaming, sections, target pick and interrupts.
 | `switch_mode` | `if_mode2` for mode 1, the default as its else |
 | `if_enraged` | `if_enraged` |
 | `if_facing ang` | `if_pursuit_off_facing` at `ang * 360 / 256` degrees with the arms swapped; past 127, `if_off_facing` |
-| `switch_query arg` | `[brain] charge`: args 0 (charged) and 6 (cooldown running) stay a `switch_query`, which the framework answers, cases ascending and repeats dropped; any other arg, or no `charge`, is answer 0: the case 0 arm or else the default, the rest dropped (`P3_FOLDED`, naming them) |
+| `switch_query arg` | `[brain] charge`: args 0 (charged) and 6 (cooldown running) stay a `switch_query`, which the framework answers, cases ascending and repeats dropped; the arg `[brain.posture]` names is an `if_var` ([Posture](#posture)); any other arg, or no `charge`, is answer 0: the case 0 arm or else the default, the rest dropped (`P3_FOLDED`, naming them) |
 | `switch_dist` | `switch_dist`: the cases are hundreds in both; a case at or under an earlier one, which no distance reaches, goes |
 | `switch_hp` | `switch_hp` with each case one higher: MHP3rd's matches the integer HP percent at or below it, MHFU's below it |
 | `if_target_side` | `if_target_in_arc 0 127`: the target's bearing minus the facing in the first half turn (bit 15 clear), arms as they are |
+| `if_target_in_arc lo hi` | the same |
+| `nop` | dropped |
 | `switch_global_540` | its case 2, the only value the scripts test (the default without one): the host has no such word |
 | `if_target_state`, `if_tired`, `if_stamina_low`, `if_target_set` | no host state: `[brain.when]` picks the arm; with `[brain] fatigue`, `if_tired` and `if_stamina_low 0` are `if_gauge_a_low` ([Fatigue](#fatigue)) |
 | `if_object_near` | false |
@@ -113,11 +115,21 @@ added to the first arm and the `32 - hi` from its end to the last (they never oc
 then takes the arm one random over all of them would. A group of one arm is its body.
 
 Findings are errors (`P3_PAIR_UNMAPPED`, `P3_OWN_MISSING`, `P3_UNSUPPORTED`,
-`P3_HOST_OP`, `P3_UNDECIDED`, `P3_LATCH`, `P3_HISTORY`, `P3_WIDE`, `P3_ROUTINE`, `P3_FATIGUE_HOST`), which stop a
+`P3_HOST_OP`, `P3_UNDECIDED`, `P3_LATCH`, `P3_HISTORY`, `P3_POSTURE` with no free variable, `P3_WIDE`, `P3_ROUTINE`, `P3_FATIGUE_HOST`), which stop a
 build, warnings (`P3_FOLDED`, `P3_APPROX`, `P3_PAIR_UNUSED` (not for a pair the charge table names or whose
 move another pair plays), `P3_WHEN`, `P3_WHEN_IGNORED`, a
 `P3_HISTORY` for a call before the read) and notes (`P3_DROPPED`, `P3_WEIGHT`, `P3_SPLIT`, an `info`
 `P3_FOLDED`).
+
+### Posture
+
+A donor that rests in more than one way (on all fours, upright) keeps which one, and its script asks
+with a `switch_query` of its own. `[brain.posture]` names that arg and each answer with the clip of
+its rest, the one it starts in first. The splice notes the rest in the host's next free variable
+before each own move: the one whose first pose the move's last clip ends nearest
+(`mhfu_port.brain.posture`); a clip that ends about as near to two is a warning (`P3_POSTURE`).
+
+### Host pairs
 
 A host pair needs what the host's own script does around it. em75 enters (1, 0) only after a
 destination is set (`set_target kind=2`, a `walk_next` step) and, mostly, a turn (1, 2) toward it;
@@ -226,11 +238,15 @@ clip that hands to the next by `after`:
 - **A near target.** Where a handler ends its clip early by the target's distance, it is walked with
   a target that comes near at one AI frame or another, which tells the clip frames it looks at that
   and the distance (`Move.near`).
+- **Turns and walks to the target.** Most handlers call two engine helpers for them, which the walk
+  runs as they are (`mhfu_port.p3seek`): a turn on the spot by a record (the clip by the side and
+  size of the angle, played again until the target is ahead) becomes a picker over its clips, and a
+  walk that ends as far as the target was, or `distance` past it, a move with `near.covers`.
 - **Motion by code.** The walk keeps the cells a handler moves the monster by (position, velocity,
   acceleration, the floor: `mhfu_port.p3motion`), which the handler's float loads and stores and
   its helpers (`VEL_APPLY`, `VEL_ACC`, `VEL_WORLD`, `CURVE_DELTA`, `curve_move`, `LIFT`, ...) act
-  on, so the tests of the clip cursor and of the height come out as in the donor (an air roll
-  lasts 22 AI frames, the stamp's hop 18, its wind-up 16 or 39). Each step's motion, in the
+  on, and so does what a handler does itself on the vector unit (`mhfu.em.vectors`): the tests of
+  the clip cursor and of the height come out as in the donor (an air roll lasts 22 AI frames, the stamp's hop 18, its wind-up 16 or 39). Each step's motion, in the
   monster's frame at the step's first frame, becomes `Move.travel` (cumulative x, z every 2 clip
   frames, the first (0, 0): what the first frames did shows from the second), `Move.lunge` (the
   handler's window and distances), and, for a jump, `Clip.lift`: a one-shot copy of the clip cut to
@@ -389,6 +405,35 @@ donor looks at a point of its walk that the port has not. The moves module's
 | `P3_LOOK_CLIP` | warning | a clip looks in one donor pair and not, or at another rate, in the next: the higher rate |
 | `P3_LOOK_RIG` | info, error | a port on its host's skeleton does not look; a neck the port's rig lacks |
 | `P3_LOOK_SIZE` | error | more joints or clips than the framework holds |
+
+### Where it is hit
+
+`brain.hurt` reads a donor's hurt volumes and damage grids at each build and adds them to the
+*expanded* manifest as `[[hurtbox]]` and `[[hitzone]]`, where the saved one has no hurtbox. Without
+them a port is hit in its host's volumes, which sit on the host's joint numbers.
+
+- **The volumes**: descriptor `+0x1C` points at records of 0x2C bytes (six u16: bone, second bone,
+  shape as in an attack's volume, grid row, part, kind; u32 flags; f32 radius; offset and far end),
+  ended by bone 0xFFFF. Flag 1 is a volume that goes with the cut tail: the host's marker record
+  (bone 0x7D) goes before it.
+- **The kind** becomes the host's flags, by the monsters both games have: 9, the lower legs, is
+  0x101; 0x12, the sphere about the body no weapon meets, is the host's pair 0x5 and 0x300; others
+  are 0. A volume of the part the host marks as the head gets that mark (0x8000000).
+- **The grids**: the hit block's `+0x14` and `+0x18` point at 8 rows of 10 percentages, the host's
+  columns 1 to 9 in the host's order and one more. The host has 7 rows: a volume on the eighth
+  takes the row most like it. A donor with one grid has it in each of the host's states.
+- **The parts** are the one thing a manifest says: `[parts.<name>] source` lists the donor parts
+  that feed the host's part `index`, by which the host flinches, breaks and cuts.
+- **Capsules** across two bones are halved as an attack's are, the longest first, while the host's
+  table (42 records in em75) has room; the others stay whole on their first bone.
+
+| Finding | Level | What |
+|---|---|---|
+| `P3_HURT_HOST` | warning | no part names its source, or the host's own volumes are unknown: hit where the host is |
+| `P3_HURT_PART` | error | a donor part that is no part's source |
+| `P3_HURT_RIG` | warning | a volume on a bone the port has not: left out |
+| `P3_HURT_ROOM` | warning | more volumes than the host's table holds |
+| `P3_HURT_ROW` | info | a grid row the host has not, and the one that stands in |
 
 ## Checking
 
