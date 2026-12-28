@@ -241,6 +241,7 @@ static_assert(sizeof(mhfu_charge_pair_t)       == MHFU_CHARGE_PAIR_SIZE,   "CHAR
 static_assert(sizeof(mhfu_charge_cfg_t)        == MHFU_CHARGE_CFG_SIZE,    "CHARGE_CFG layout");
 static_assert(offsetof(mhfu_charge_cfg_t, pair_count) == MHFU_CHARGE_CFG_PAIR_COUNT,
               "CHARGE_CFG layout");
+static_assert(offsetof(mhfu_charge_cfg_t, grid) == MHFU_CHARGE_CFG_GRID, "CHARGE_CFG layout");
 static_assert(offsetof(mhfu_charge_cfg_t, chip_gauge) == MHFU_CHARGE_CFG_CHIP_GAUGE,
               "CHARGE_CFG layout");
 static_assert(offsetof(mhfu_charge_cfg_t, chip_durability) == MHFU_CHARGE_CFG_CHIP_DURABILITY,
@@ -1542,9 +1543,18 @@ static void look(uint32_t ent)
     g_look_frames += (uint32_t)turned;
 }
 
+/* The damage grid of a monster whose charge picks it, over the one its species' step wrote. */
+static void chg_grid(uint32_t ent)
+{
+    const chg_t *charge = g_charge;
+    if (charge->enabled && charge->cfg.grid && ent == g_board->entity)
+        mhfu_mem_write_u8(ent + MHFU_ENTITY_HITZONE_STATE, charge->charged ? charge->cfg.grid : 0);
+}
+
 /* what the brain slot's wrapper runs after the species brain */
 static void posed(uint32_t ent)
 {
+    chg_grid(ent);
     tip(ent);
     look(ent);
 }
