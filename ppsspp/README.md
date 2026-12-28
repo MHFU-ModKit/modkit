@@ -27,6 +27,17 @@ It fetches PPSSPP at the pinned commit into `~/.cache/modkit/ppsspp` (2.4 GB wit
 git, CMake and Ninja, plus Xcode's command line tools on macOS, or on Linux the packages the
 Dockerfile installs.
 
+## The snapshot runner
+
+```bash
+export SNAPSHOT_RUNNER=$(ppsspp/build.sh --runner | tail -n 1)
+```
+
+[`snapshot_runner/`](snapshot_runner) is a program of its own on PPSSPP's interpreter: it loads a
+game's memory from files and calls the game's own functions on it, with no game running, no
+threads and no GPU. `ppsspp_debug.snapshot` takes the memory from a stopped game and drives the
+program; what it reads and writes is at the top of `snapshot_runner.cpp`. A snapshot is game data.
+
 ## Example
 
 ```bash
@@ -101,4 +112,5 @@ on a Linux GPU and in software elsewhere.
 
 ## Licence
 
-The patches are GPL-2.0-or-later, like PPSSPP; the scripts and the container are MIT.
+The patches and `snapshot_runner.cpp` are GPL-2.0-or-later, like PPSSPP; the scripts and the
+container are MIT.
