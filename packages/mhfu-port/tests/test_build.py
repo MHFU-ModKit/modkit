@@ -29,26 +29,16 @@ def clip(tracks: int) -> Clip:
     return Clip([Track() for _ in range(tracks)])
 
 
-def donor(bones: int, *tracks: int, em: int | None = None) -> build.Donor:
+def donor(bones: int, *tracks: int) -> build.Donor:
     skeleton = Skeleton([Bone(parent=index - 1) for index in range(bones)])
     clips = {index + 1: clip(track_count) for index, track_count in enumerate(tracks)}
-    return build.Donor(p3rd.Pmo(), skeleton, None, clips, em)
-
-
-@pytest.mark.parametrize(("em_id", "want"), [(None, 58), (40, 40), (-1, None)])
-def test_em(em_id, want):
-    text = HEAD + (f"em_id = {em_id}\n" if em_id is not None else "")
-    assert build.em_of(manifest.loads(text)) == want
-
-
-def test_em_unknown_model():
-    assert build.em_of(manifest.loads(HEAD.replace("5248", "7"))) is None
+    return build.Donor(p3rd.Pmo(), skeleton, None, clips)
 
 
 def test_record_map():
-    donor_info = donor(6, 3, 3)
-    assert build.record_map(donor_info, Build()) == {2: 0, 3: 1, 4: 2}
-    assert build.record_map(donor_info, Build(bone_offset=0, skip_bones=[1])) == {0: 0, 2: 1, 3: 2}
+    donor_info = donor(3, 3, 3)
+    assert build.record_map(donor_info, Build()) == {0: 0, 1: 1, 2: 2}
+    assert build.record_map(donor_info, Build(bone_offset=1)) == {1: 0, 2: 1}
 
 
 def test_record_map_disagrees():

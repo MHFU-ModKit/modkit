@@ -174,13 +174,11 @@ def test_filler(make, synthetic_pac, monkeypatch):
 def test_settings():
     port_manifest = manifest.loads(
         "[port]\nname = 't'\nhost_species = 75\npac = 't.bin'\n"
-        "[source]\nmodel = 5248\nem_id = 58\ngeo = 9\n"
-        "[build]\nskin = 'source'\nbone_offset = 3\n"
+        "[source]\nmodel = 5248\ngeo = 9\n"
+        "[build]\nskin = 'source'\n"
     )
     out = found(validate.validate(port_manifest))
-    assert {"SOURCE_FILES_UNEXPECTED", "SKIN_SOURCE_WITHOUT_RIG", "BONE_OFFSET_OVERRIDE"} <= set(
-        out
-    )
+    assert {"SOURCE_FILES_UNEXPECTED", "SKIN_SOURCE_WITHOUT_RIG"} <= set(out)
 
 
 def test_parts(make, species):

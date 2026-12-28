@@ -392,7 +392,6 @@ def manifests(draw: st.DrawFn) -> Manifest:
         ),
         Source(
             draw(_ID),
-            em_id=draw(st.none() | st.integers(-1, 200)),
             geo_override=draw(st.none() | _ID),
             anim_override=draw(st.none() | _ID),
         ),

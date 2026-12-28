@@ -10,7 +10,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Self
 
-from mhfu_port import build, fk, layout, mesh, rig
+from mhfu_port import fk, layout, mesh, rig
 from mhfu_port.data import Data
 from mhfu_port.manifest import Clip as ManifestClip
 from mhfu_port.manifest import Manifest
@@ -44,16 +44,13 @@ class Scene(Model):
         name: str,
         geometry: bytes | None = None,
         moveset: bytes | None = None,
-        em_id: int | None = None,
         bone_offset: int | None = None,
         skip_bones: Sequence[int] | None = None,
         path: Path | None = None,
         manifest: Manifest | None = None,
     ) -> Self:
         """`Model.from_bytes`, the clips named by `manifest`."""
-        scene = super().from_bytes(
-            data, name, geometry, moveset, em_id, bone_offset, skip_bones, path
-        )
+        scene = super().from_bytes(data, name, geometry, moveset, bone_offset, skip_bones, path)
         if manifest is not None:
             scene.attach_manifest(manifest)
         return scene
@@ -70,13 +67,11 @@ class Scene(Model):
         its donor (`side="source"`) through the porter's own reading."""
         if side == "source":
             games = data or places.games()
-            species = build.em_of(manifest)
             return cls.from_bytes(
                 games.p3rd.read(manifest.source.model),
                 f"{manifest.port.name} (source)",
                 games.p3rd.read(manifest.source.geo),
                 games.p3rd.read(manifest.source.anim),
-                -1 if species is None else species,
                 manifest.build.bone_offset,
                 manifest.build.skip_bones,
                 manifest=manifest,
@@ -208,7 +203,7 @@ class Scene(Model):
 
 def open_scene(target: str | Path | Manifest, **kwargs: Any) -> Scene:
     """A PAC path, a manifest path or a loaded manifest; keywords go to `from_manifest` (`pac`,
-    `side`, `data`) or `from_path` (`em_id`)."""
+    `side`, `data`) or `from_path`."""
     if isinstance(target, Manifest):
         return Scene.from_manifest(target, **kwargs)
     path = Path(target)

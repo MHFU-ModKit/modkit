@@ -153,14 +153,11 @@ class Port:
 
 @dataclass
 class Source:
-    """The donor: its game, species and files."""
+    """The donor: its game and files."""
 
     model: int
     """Model, skeleton and textures."""
     game: str = "mhp3rd"
-    em_id: int | None = None
-    """Donor species, for a donor the builder's tables do not know; picks the anim
-    record-to-bone map. Negative builds unmapped."""
     geo_override: int | None = field(default=None, metadata=keyed("geo"))
     anim_override: int | None = field(default=None, metadata=keyed("anim"))
 
@@ -187,9 +184,10 @@ class Build:
     animated: int | None = None
     """Overrides the animated joint count derived from the moveset."""
     bone_offset: int | None = None
-    """Overrides the donor species' measured anim record-to-bone offset."""
+    """The first bone an animation record drives, for a rig whose bone names do not tell
+    (`mhfu_port.records`)."""
     skip_bones: list[int] | None = None
-    """Overrides the donor species' skipped bones."""
+    """And the bones the records step over."""
     drop_joints: list[int] | None = None
     blend_count: int = field(default=3, metadata=keyed("nb"))
     """Joints a guessed skin blends per vertex."""

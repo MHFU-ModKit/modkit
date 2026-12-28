@@ -21,7 +21,6 @@ replace = [77]
 
 [source]
 model = 100
-em_id = 40
 geo = 7
 
 [build]
