@@ -102,6 +102,10 @@ def word_of(value: float) -> int:
     return int(struct.unpack("<I", struct.pack("<f", value))[0])
 
 
+SIGN = 0x80000000
+"""The sign bit of a float's word."""
+
+
 def _set_less(x: int, y: int) -> int:
     return int(signed(x) < signed(y))
 
@@ -120,6 +124,12 @@ IMMEDIATE_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.cpu_sltiu: _set_less_unsigned,
 }
 """What an I-type ALU instruction computes from rs and its immediate."""
+
+
+def _shift_right(x: int, amount: int) -> int:
+    return (x & WORD_MASK) >> amount
+
+
 REGISTER_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.cpu_addu: lambda x, y: x + y,
     InstrId.cpu_add: lambda x, y: x + y,
@@ -131,14 +141,11 @@ REGISTER_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.cpu_nor: lambda x, y: ~(x | y),
     InstrId.cpu_slt: _set_less,
     InstrId.cpu_sltu: _set_less_unsigned,
+    InstrId.cpu_sllv: lambda amount, x: x << (amount & 31),
+    InstrId.r4000allegrex_srlv: lambda amount, x: _shift_right(x, amount & 31),
+    InstrId.cpu_srav: lambda amount, x: signed(x) >> (amount & 31),
 }
 """What an R-type ALU instruction computes from rs and rt; the caller masks the result."""
-
-
-def _shift_right(x: int, amount: int) -> int:
-    return (x & WORD_MASK) >> amount
-
-
 SHIFT_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.cpu_sll: lambda x, amount: x << amount,
     InstrId.cpu_srl: _shift_right,

@@ -32,6 +32,7 @@ from ..mips import (
     IMMEDIATE_OPS,
     REGISTER_OPS,
     SHIFT_OPS,
+    SIGN,
     SIGN_BRANCHES,
     WORD_MASK,
     ZERO_BRANCHES,
@@ -46,6 +47,7 @@ from ..mips import (
     word_of,
 )
 from ..overlay import Overlay
+from . import vectors
 from .replay import Replay
 
 __all__ = [
@@ -416,8 +418,6 @@ _FCC: dict[rabbitizer.Enum, bool] = {
     InstrId.cpu_bc1fl: False,
 }
 """Branches on the last float compare: True when they branch on it holding."""
-SIGN = 0x80000000
-"""The sign bit of a float's word."""
 _FLOAT: dict[rabbitizer.Enum, Callable[[float, float], float]] = {
     InstrId.cpu_add_s: lambda x, y: x + y,
     InstrId.cpu_sub_s: lambda x, y: x - y,
@@ -425,6 +425,10 @@ _FLOAT: dict[rabbitizer.Enum, Callable[[float, float], float]] = {
     InstrId.cpu_div_s: lambda x, y: x / y,
 }
 """Single-precision arithmetic the walker carries out; a divide by zero is unknown."""
+
+
+Rotation = Callable[[float, float, float], tuple[float, float]]
+"""What turning x and z by an angle makes of them."""
 
 
 class Walker:
@@ -442,7 +446,8 @@ class Walker:
     with the values of `args` there (registers, or the words they point to, `Pointed`), and the
     value of a `probes` instruction's register as it runs (a Site of kind "probe"). It reads
     constant-pool floats and does single-precision arithmetic on them; a call to a `returns` target
-    leaves that float in $f0. A float register is held as its bits, so `args` can name one
+    leaves that float in $f0, one to a `rotations` target turns the vector on the stack that a0
+    points to by $f12. A float register is held as its bits, so `args` can name one
     (`Fpr.fa0`). With `cells` (see `run`) it also reads and writes the entity's float cells and
     decides a branch on a float compare of two values it knows. With `pointers` a load of a word at
     a listed address is that pointer, and a word loaded off it is the one listed (an unlisted one is
@@ -464,6 +469,7 @@ class Walker:
         args: tuple[Register | Pointed, ...] = (Gpr.a1, Gpr.a2, Gpr.a3),
         probes: Mapping[int, Register] | None = None,
         returns: Mapping[int, float] | None = None,
+        rotations: Mapping[int, Rotation] | None = None,
         asks: Collection[int] | None = None,
         guards: bool = True,
         max_paths: int = 4000,
@@ -480,6 +486,7 @@ class Walker:
         )
         self.probes = {address: _KEYS[register] for address, register in (probes or {}).items()}
         self.returns = {target: word_of(value) for target, value in (returns or {}).items()}
+        self.rotations = dict(rotations or {})
         self.asks = asks
         self._found: list[tuple[dict[Site, None], tuple[int, ...]]] = []
         self.guards, self.max_paths, self.max_steps = guards, max_paths, max_steps
@@ -801,7 +808,9 @@ class Walker:
         if target in _FRAMED:
             bits = walk_path.env.get(_FA0)
             frame = round(float_of(bits), 2) if isinstance(bits, int) else None
-        said, back = self._tell(target, walk_path), self._back if self._decide else None
+        rotated = isinstance(target, int) and self._rotate(target, walk_path)
+        said = None if rotated else self._tell(target, walk_path)
+        back = self._back if self._decide else None
         for register in [held for held in walk_path.env if held in _CLOBBERS]:
             del walk_path.env[register]
         if back is not None:
@@ -821,6 +830,21 @@ class Walker:
             walk_path.env[_FV0] = word_of(said)
         elif isinstance(target, int) and target in self.returns:
             walk_path.env[_FV0] = self.returns[target]
+
+    def _rotate(self, target: int, walk_path: _Path) -> bool:
+        """Carry out a `rotations` call; False: it is none, or of no vector on the stack."""
+        rotation, start = self.rotations.get(target), walk_path.env.get(_A0)
+        if rotation is None or not isinstance(start, int):
+            return False
+        cells = start, start + 8
+        x, z = (self._word(walk_path, cell, 4) for cell in cells)
+        angle = walk_path.env.get(_FA0)
+        now: tuple[int | None, ...] = (None, None)
+        if x is not None and z is not None and isinstance(angle, int):
+            now = tuple(map(word_of, rotation(float_of(x), float_of(z), float_of(angle))))
+        for cell, value in zip(cells, now, strict=True):
+            _put(walk_path.facts, cell, 4, value)
+        return True
 
     # --- conditions ---
 
@@ -894,14 +918,14 @@ class Walker:
     def _decode(self, address: int) -> _Step:
         ins = self.code.instruction_at(address)
         act: Callable[[_Path], None] | None = None
-        if ins.doesStore() and ins.uniqueId not in _VECTORS:
+        if ins.getOpcodeName().startswith(_VECTOR_OPS):
+            act = self._vector(ins)
+        elif ins.doesStore():
             act = self._storing(ins)
         elif ins.uniqueId in _COMPARE:
             act = self._comparing(ins)
         elif ins.uniqueId in _WIDE:
             act = _multiplying(ins)
-        elif ins.uniqueId in _VECTORS:
-            act = _vector(ins)
         elif not ins.isNop():
             act = self._computing(ins)
         if address in self.probes and not ins.isNop():
@@ -930,12 +954,7 @@ class Walker:
             source = _KEYS[ins.ft]
 
             def store_float(walk_path: _Path) -> None:
-                bits, start = walk_path.env.get(source), walk_path.env.get(base)
-                place = _inside(start)
-                if self._keep is not None and place is not None:
-                    self._keep(place + offset, float_of(bits) if isinstance(bits, int) else None)
-                elif isinstance(start, int) and self._hold is not None:
-                    _put(walk_path.facts, start + offset, 4, bits)
+                self._put_float(walk_path, base, offset, walk_path.env.get(source))
 
             return store_float
         if ins.uniqueId not in _WIDTH:
@@ -958,6 +977,56 @@ class Walker:
                 self._keep(at, float_of(value) if isinstance(value, int) else None)
 
         return store
+
+    def _put_float(self, walk_path: _Path, base: int, offset: int, bits: Value | None) -> None:
+        start = walk_path.env.get(base)
+        place = _inside(start)
+        if self._keep is not None and place is not None:
+            self._keep(place + offset, float_of(bits) if isinstance(bits, int) else None)
+        elif isinstance(start, int) and self._hold is not None:
+            _put(walk_path.facts, start + offset, 4, bits)
+
+    def _vector(self, ins: Instruction) -> Callable[[_Path], None]:
+        moved = vectors.transfer(ins)
+        if moved is None:
+            act = vectors.operation(ins, _VECTOR)
+            return lambda walk_path: act(walk_path.env)
+        base, first = _KEYS[ins.rs], moved.offset
+        words = [(_VECTOR + lane, first + 4 * at) for at, lane in enumerate(moved.registers)]
+
+        def load(walk_path: _Path) -> None:
+            start = walk_path.env.get(base)
+            place = _inside(start)
+            for register, offset in words:
+                held = None
+                if place is not None:
+                    held = self._entity_word(walk_path, place + offset)
+                elif isinstance(start, int):
+                    held = self._word(walk_path, start + offset & WORD_MASK, 4)
+                walk_path.env[register] = _UNKNOWN if held is None else held
+
+        def store(walk_path: _Path) -> None:
+            for register, offset in words:
+                self._put_float(walk_path, base, offset, walk_path.env.get(register))
+
+        return load if moved.loads else store
+
+    def _entity_word(self, walk_path: _Path, at: int) -> int | None:
+        """The bits of the word at `at` in the entity: a float cell, or one the path stored."""
+        if self._load is not None and (held := self._load(at)) is not None:
+            return held
+        return word if isinstance(word := walk_path.facts.get((at, 4)), int) else None
+
+    def _word(self, walk_path: _Path, address: int, size: int, extends: bool = False) -> int | None:
+        """What the path stored at `address`, else what the code's memory holds there."""
+        fact = _held(walk_path.facts, address, size)
+        try:
+            raw = (
+                self.code.mem.read(address, size) if fact is None else fact.to_bytes(size, "little")
+            )
+        except Unmapped:
+            return None
+        return int.from_bytes(raw, "little", signed=extends) & WORD_MASK
 
     def _comparing(self, ins: Instruction) -> Callable[[_Path], None]:
         holds, left, right = _COMPARE[ins.uniqueId], _KEYS[ins.fs], _KEYS[ins.ft]
@@ -1001,10 +1070,8 @@ class Walker:
             if is_word and at == 0:
                 return VTABLE
             if is_float or is_word:
-                if self._load is not None and (held := self._load(at)) is not None:
-                    return held
-                if isinstance(word := walk_path.facts.get((at, 4)), int):
-                    return word  # the bits of a word the path stored
+                if (word := self._entity_word(walk_path, at)) is not None:
+                    return word
             fact = _held(walk_path.facts, at, width)
             if fact is not None:
                 return _extend(fact, width) & WORD_MASK if extends else fact
@@ -1017,16 +1084,7 @@ class Walker:
                 return self._tables[address]
             if self._hold is None and not is_float:
                 return None
-            fact, size = _held(walk_path.facts, address, width or 4), width or 4
-            try:
-                raw = (
-                    self.code.mem.read(address, size)
-                    if fact is None
-                    else fact.to_bytes(size, "little")
-                )
-            except Unmapped:
-                return None
-            return int.from_bytes(raw, "little", signed=extends) & WORD_MASK
+            return self._word(walk_path, address, width or 4, extends)
 
         def load(walk_path: _Path) -> Value | None:
             base = walk_path.env.get(base_register)
@@ -1284,34 +1342,8 @@ def _truncated(bits: int) -> int | None:
         return None
 
 
-_VECTORS = (InstrId.r4000allegrex_lv_s, InstrId.r4000allegrex_sv_s, InstrId.r4000allegrex_vabs_s)
-"""The vector unit's ops a float's absolute value takes: through the stack, for want of a move."""
-
-
-def _vector(ins: Instruction) -> Callable[[_Path], None]:
-    raw, takes = ins.getRaw(), ins.uniqueId == InstrId.r4000allegrex_lv_s
-    if ins.uniqueId == InstrId.r4000allegrex_vabs_s:
-        into, source = _VECTOR + (raw & 0x7F), _VECTOR + (raw >> 8 & 0x7F)
-
-        def absolute(walk_path: _Path) -> None:
-            value = walk_path.env.get(source)
-            walk_path.env[into] = value & ~SIGN if isinstance(value, int) else _UNKNOWN
-
-        return absolute
-    register, base = _VECTOR + (raw >> 16 & 0x1F | (raw & 3) << 5), _KEYS[ins.rs]
-    offset = _extend(raw & 0xFFFC, 2)
-
-    def through(walk_path: _Path) -> None:
-        start = walk_path.env.get(base)
-        if not isinstance(start, int):
-            return
-        if takes:
-            held = _held(walk_path.facts, start + offset, 4)
-            walk_path.env[register] = _UNKNOWN if held is None else held
-        else:
-            _put(walk_path.facts, start + offset, 4, walk_path.env.get(register))
-
-    return through
+_VECTOR_OPS = ("v", "lv", "sv", "mtv")
+"""How the names of the vector unit's instructions start, but for a move out of it."""
 
 
 def _dests(ins: Instruction) -> list[Register]:
