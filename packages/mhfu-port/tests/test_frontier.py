@@ -10,7 +10,7 @@ from mhfu_port import frontier, verify
 from mhfu_port.cli import main
 from mhfu_port.mesh import GLOW_BLEND, GLOW_LIGHTING, PALETTE
 from mhp_formats import Pac, Pmo, Tmh, fu
-from mhp_formats.anim import Clip, Keyframe, Track
+from mhp_formats.anim import Channel, Clip, Keyframe, Track
 from mhp_formats.frontier import Anim, Fmod, WideChannel
 from mhp_formats.skeleton import Bone, Skeleton
 from mhp_formats.testing import fmod, fmod_mesh
@@ -48,8 +48,16 @@ def folder(tmp_path):
     return root
 
 
-def frame():
-    return Pac([b"old"] * 4 + [b"kept"])
+def host_clip():
+    return Clip([Track([Channel(0x40, [Keyframe(7, 0)])]), Track()])
+
+
+def frame(parents=(-1, 0)):
+    """A host's PAC with a clip in slots 0, 1 and 5."""
+    rig = Skeleton([Bone(parent=parent) for parent in parents], [0, 2])
+    clip = host_clip()
+    anim = fu.Anim([[clip, clip, None, None, None, clip]])
+    return Pac([rig.to_bytes(), b"old", b"old", anim.to_bytes(), b"kept"])
 
 
 def test_convert(folder):
@@ -65,14 +73,22 @@ def test_convert(folder):
     red, blue = Tmh.from_bytes(bank).images
     assert red.decode()[:4] == b"\xff\0\0\xff"
     assert (blue.width, blue.height, blue.decode()[3]) == (512, 32, 0)
-    clip, *rest = fu.Anim.from_bytes(anim).streams[0]
-    assert clip.tracks[0].channels[0].keyframes == [Keyframe(32, 0), Keyframe(48, 8)]
-    assert rest == [None] * 4 and converted.clips == 1
+    first, second, *rest, last = fu.Anim.from_bytes(anim).streams[0]
+    assert first.tracks[0].channels[0].keyframes == [Keyframe(32, 0), Keyframe(48, 8)]
+    assert second.tracks[0].channels[0].keyframes == [Keyframe(7, 0)] and last == second
+    assert rest == [None] * 3 and converted.clips == 1
+    assert converted.filled == ["stream 0: slots 1, 5"] and not converted.parks
     assert converted.left_out == [
         "stream 0 slot 2: keys of an unknown form",
         "stream 0 slot 3: 1 tracks for 2 joints",
         "stream 0 slot 4: keys before frame 0",
     ]
+
+
+def test_another_rig_gets_no_host_clips(folder):
+    converted = frontier.convert(frontier.read(folder), frame(parents=(-1, 0, 1)))
+    assert converted.parks and not converted.filled
+    assert fu.Anim.from_bytes(converted.pac.entries[3]).streams[0][1:] == [None] * 4
 
 
 def test_glow(folder):
@@ -132,4 +148,5 @@ def test_command(folder, tmp_path, capsys):
     assert main([*arguments, "--data", str(data)]) == 0
     shown = capsys.readouterr().out
     assert "left out: stream 0 slot 2" in shown and "1 clips" in shown
+    assert "the host's clip: stream 0: slots 1, 5" in shown and "never ends" not in shown
     assert len(verify.Port(out.read_bytes()).model.meshes) == 2
