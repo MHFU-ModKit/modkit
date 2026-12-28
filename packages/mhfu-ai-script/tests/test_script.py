@@ -228,6 +228,16 @@ def test_random_shifted():
     assert routine.insns[0].args == {"n": 2, "shift": 5}
 
 
+def test_frontier():
+    branches = [f"80{arm:02x}02" for arm in range(1, 17)]
+    raw = reader("570002", "57010001", "570101a0", "5703", "800010", *branches, "80ff", "ff00")
+    routine = script.decode(raw, BASE, script.FRONTIER)
+    assert routine.clean
+    assert [insn.args["case"] for insn in routine.insns[1:3]] == [0x0001, 0x01A0]
+    assert names(routine).count("random.branch") == 16
+    assert not script.decode(raw, BASE).clean
+
+
 def test_range():
     routine = script.decode(
         reader("830001", "8301", "05000100", "8302", "05000200", "83ff", "ff00"), BASE

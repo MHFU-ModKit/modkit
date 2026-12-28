@@ -11,7 +11,7 @@ a `u16` a big-endian pair, and `@list` the header list the value indexes.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import cache
 
@@ -23,6 +23,7 @@ __all__ = [
     "COUNTED",
     "END_KINDS",
     "FIRST_DEEP",
+    "FRONTIER",
     "LISTS",
     "NUMBERED",
     "OPCODES",
@@ -244,11 +245,18 @@ class Opcode:
             return "open"
         return "close" if sub == CLOSE[self.shape] else "mid"
 
+    def mark(self, sub: int) -> str | None:
+        """What a marker's sub-code is called; a number past `BLOCKS`' is the shape's first."""
+        marks = BLOCKS[self.shape]
+        if self.shape in NUMBERED and self.role(sub) == "mid":
+            return marks[1]
+        return marks.get(sub)
+
     def mnemonic(self, sub: int | None) -> str:
         """The name, a marker's sub-code spelled out: `if_enraged.else`."""
         if self.role(sub) in (None, "open") or sub is None:
             return self.name
-        return f"{self.name}.{BLOCKS[self.shape][sub]}"
+        return f"{self.name}.{self.mark(sub)}"
 
     def layout(self, key: int | None) -> str:
         """The operand layout of the instruction `key` selects: a block's sub-code, or for a
@@ -257,8 +265,7 @@ class Opcode:
             return self.sub_layouts.get(key, self.args) if key is not None else self.args
         if key == 0:
             return self.args
-        marks = BLOCKS[self.shape]
-        return self.label if key is not None and marks.get(key) in _LABELLED else ""
+        return self.label if key is not None and self.mark(key) in _LABELLED else ""
 
     def plain_layout(self, args: Mapping[str, object]) -> str:
         """The layout of a plain opcode with these operands."""
@@ -517,3 +524,19 @@ END_KINDS: Mapping[int, str] = {
 """The kinds of `end` the game acts on, named by where they go; any other it ignores."""
 
 BY_NAME: Mapping[str, Opcode] = {opcode.name: opcode for opcode in OPCODES.values()}
+
+
+def _frontier(opcode: Opcode) -> Opcode:
+    if opcode.shape is Shape.RANDOM:
+        wide = dict.fromkeys(range(1, FRONTIER_BRANCHES + 1), opcode.lengths[1])
+        return replace(opcode, lengths={**opcode.lengths, **wide})
+    if opcode.name == "switch_class":
+        return replace(opcode, label="case:u16", lengths={**opcode.lengths, 1: 4})
+    return opcode
+
+
+FRONTIER_BRANCHES = 32
+"""Branches a Frontier random can have: its weights add up to 32, as MHFU's."""
+FRONTIER: Mapping[int, Opcode] = {code: _frontier(opcode) for code, opcode in OPCODES.items()}
+"""Monster Hunter Frontier's table: MHFU's, but for wider randoms and `switch_class` cases of two
+bytes."""

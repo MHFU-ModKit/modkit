@@ -86,6 +86,9 @@ SCHEMA = 2
 LEGACY_SCHEMA = 1
 """Read as well: its behaviour is a `[[rule]]` list."""
 
+Game = Literal["mhp3rd", "frontier"]
+FRONTIER: Game = "frontier"
+"""Monster Hunter Frontier: `[brain]` alone is read; `mhfu-port frontier` makes the model PAC."""
 Skin = Literal["auto", "transfer", "source"]
 SKINS: tuple[Skin, ...] = typing.get_args(Skin)
 Shape = Literal["sphere", "capsule"]
@@ -158,10 +161,16 @@ class Source:
     """The donor: its game and files."""
 
     model: int
-    """Model, skeleton and textures."""
-    game: str = "mhp3rd"
+    """Model, skeleton and textures: an MHP3rd file, or a Frontier monster's `emNNN` number."""
+    game: Game = "mhp3rd"
     geo_override: int | None = field(default=None, metadata=keyed("geo"))
     anim_override: int | None = field(default=None, metadata=keyed("anim"))
+
+    @property
+    def file(self) -> int:
+        """The MHP3rd file `model`; ManifestError for a donor of another game."""
+        _need(self.game != FRONTIER, "source.game", "`mhfu-port frontier` builds a Frontier model")
+        return self.model
 
     @property
     def geo(self) -> int:
@@ -616,9 +625,9 @@ class Brain:
     becomes the donor's `entry` and what it calls."""
 
     donor: int
-    """The MHP3rd monster id whose script it is."""
+    """The MHP3rd monster id, or the Frontier `emNNN` number, whose script it is."""
     splice: str
-    """The host routine whose body is replaced."""
+    """The host routine whose body is replaced, on every map type that has its own."""
     entry: str
     """The donor routine pasted there."""
     slot: int = 0
@@ -1046,6 +1055,13 @@ def _brain(brain: Brain) -> None:
         _need(record >= 0, f"brain.attacks.{key}", "a host record id is 0 or more")
 
 
+def _frontier_brain(brain: Brain) -> None:
+    """What of `[brain]` is derived from MHP3rd's files, and so is not to be had from Frontier's."""
+    for name in ("slot", "history", "when", "attacks", "fatigue", "charge"):
+        _need(not getattr(brain, name), f"brain.{name}", "is for an MHP3rd donor")
+    _need(not brain.derived(), "brain.pairs", f"{OWN!r} is for an MHP3rd donor")
+
+
 def _deviations(port_manifest: Manifest) -> None:
     pairs = {pair_of(key) for key in port_manifest.brain.pairs} if port_manifest.brain else set()
     seen: set[Pair] = set()
@@ -1185,6 +1201,8 @@ def _validate(port_manifest: Manifest) -> None:
                 claimed[key] = name
     if port_manifest.brain is not None:
         _brain(port_manifest.brain)
+        if port_manifest.source.game == FRONTIER:
+            _frontier_brain(port_manifest.brain)
         derived = port_manifest.brain.derived()
         for donor, plays in port_manifest.brain.pairs.items():
             for move_target in targets_of(plays):

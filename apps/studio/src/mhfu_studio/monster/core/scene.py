@@ -68,7 +68,7 @@ class Scene(Model):
         if side == "source":
             games = data or places.games()
             return cls.from_bytes(
-                games.p3rd.read(manifest.source.model),
+                games.p3rd.read(manifest.source.file),
                 f"{manifest.port.name} (source)",
                 games.p3rd.read(manifest.source.geo),
                 games.p3rd.read(manifest.source.anim),

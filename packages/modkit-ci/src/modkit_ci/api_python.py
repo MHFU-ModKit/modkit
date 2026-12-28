@@ -141,9 +141,11 @@ def _turned_private(
         if name.rpartition(".")[0] in gone:
             continue
         try:
-            yield new[name]
+            member = new[name]
         except KeyError:
             continue  # removed, which griffe reports
+        if not (isinstance(member, griffe.Alias) and member.inherited):
+            yield member
 
 
 def _breaks(
