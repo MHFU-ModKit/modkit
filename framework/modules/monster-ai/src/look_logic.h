@@ -16,12 +16,12 @@ static inline const char *look_check(const mhfu_em_look_t *look)
 {
     if (look->joint_count < 1 || look->joint_count > MHFU_EM_LOOK_JOINTS) return "1..6 joints";
     if (look->clip_count > MHFU_EM_LOOK_CLIPS) return "too many clips";
-    for (int index = 0; index < look->joint_count; index++) {
+    for (uint32_t index = 0; index < look->joint_count; index++) {
         const mhfu_em_neck_t *neck = &look->joints[index];
         if (neck->end <= neck->joint) return "a joint past the end of its own";
         if (neck->reach < 1 || neck->reach >= 0x4000) return "a reach outside a quarter turn";
     }
-    for (int index = 0; index < look->clip_count; index++)
+    for (uint32_t index = 0; index < look->clip_count; index++)
         if (!(look->clips[index].rate > 0 && look->clips[index].rate <= 1)) return "a rate outside 0..1";
     return 0;
 }
