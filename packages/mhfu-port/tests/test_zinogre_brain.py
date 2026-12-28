@@ -672,7 +672,8 @@ def test_the_moves_module_carries_fatigue_and_charge(module_text):
         "p3_1_17 = { 55, 75, 100, 100 }, p3_1_20 = { 50, 50, 50, 50 }, "
         "p3_1_3 = { 50, 50, 50, 50 }, p3_1_6 = { 10, 15, 15, 20 } }, "
         'transform = "p3_1_4", chip_gauge = 5, chip_durability = 5, cooldown_up = 420, '
-        "cooldown_out = 900, discharge = { { 4, 16 }, { 4, 29 }, { 4, 30 }, { 4, 31 } } },"
+        "cooldown_out = 900, discharge = { { 4, 16 }, { 4, 29 }, { 4, 30 }, { 4, 31 } }, "
+        "grid = 1 },"
     )
 
 

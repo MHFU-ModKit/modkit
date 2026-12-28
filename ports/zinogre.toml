@@ -686,57 +686,53 @@ walls = false
 
 [parts.head]
 index = 0
-hitzone_row = 0
-label = "em75's, a flinch of it measured live"
+source = [
+    0,
+]
 
 [parts.neck]
 index = 1
-hitzone_row = 1
-label = "em75's neck and upper body, from its hurtbox table; not hit live"
+source = [
+    1,
+]
 
 [parts.body]
 index = 2
-hitzone_row = 3
-label = "em75's, a flinch of it measured live"
+source = [
+    2,
+]
 
 [parts.tail]
 index = 3
-hitzone_row = 4
 severable = true
-label = "em75's, a flinch of it measured live; the cut counts here"
 sever_below = 50
+source = [
+    7,
+]
 
 [parts.left_foreleg]
 index = 4
-hitzone_row = 5
-label = "em75's, a flinch of it measured live"
+source = [
+    3,
+]
 
 [parts.left_hindleg]
 index = 5
-hitzone_row = 6
-label = "em75's, a flinch of it measured live"
+source = [
+    5,
+]
 
 [parts.right_foreleg]
 index = 6
-hitzone_row = 5
-label = "em75's, a flinch of it measured live"
+source = [
+    4,
+]
 
 [parts.right_hindleg]
 index = 7
-hitzone_row = 6
-label = "em75's, a flinch of it measured live"
-
-[[hurtbox]]
-bone = 35
-radius = 230.0
-part = 0
-hitzone_row = 0
-offset = [
-    0.0,
-    0.0,
-    0.0,
+source = [
+    6,
 ]
-flags = 134217728
 
 [[hitbox]]
 bone = 10

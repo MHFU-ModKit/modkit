@@ -299,7 +299,8 @@ cooldown start; they run down while it is not charged. A hit (an AI frame in whi
 takes `chip_gauge` from the gauge, or `chip_durability` from the durability while charged. At 100,
 once the move player is idle and no chain is due, it plays the `transform` own move, forced: its
 start sets charged, durability 100, gauge 100. Durability 0 or a `discharge` pair (the knockout, the
-traps) discharges it: gauge 0, `cooldown_out` frames of cooldown. The state stays across areas; a new
+traps) discharges it: gauge 0, `cooldown_out` frames of cooldown. With `grid` it is hit by that
+damage grid while charged and by the first while not. The state stays across areas; a new
 monster, the quest's end, `mhfu.em_clear()` and `mhfu.em_charge(nil)` reset or drop it, and
 `mhfu.em_charge_status()` reads it. A moves module's `charge` table does all of it with the port,
 its `ups` keys and `transform` by move name or slot; `mhfu-port` writes it from the donor's code

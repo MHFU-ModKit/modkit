@@ -50,6 +50,8 @@ SEVERED = 0x1
 """The flag of a volume that goes with the cut tail; the host marks one by the record before it."""
 LEGS, REACH = 0x9, 0x12
 """Bits of the kind: the lower legs', and those of the sphere about the body no weapon meets."""
+UNMET = 0x152
+"""Bits of the kind a weapon passes by: `REACH`'s and those of a volume for something else."""
 HOST_LEGS, HOST_REACH = 0x101, (0x5, 0x300)
 """The host's flags for the two, by the species both games have."""
 HOST_HEAD = 1 << 27
@@ -69,6 +71,11 @@ class Hurt(NamedTuple):
     radius: float
     offset: Point
     far: Point
+
+    @property
+    def carried(self) -> bool:
+        """Whether the host has a use for it: what a weapon meets, and the sphere about the body."""
+        return not self.kind & UNMET or self.kind & REACH == REACH
 
     @property
     def records(self) -> int:
@@ -134,7 +141,8 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
             )
         return port_manifest, found
     slot = Species.read(data.p3rd).slots[brain.donor][brain.slot]
-    hurts, grids = read(data.p3rd.overlay(slot.file), slot.addr)
+    volumes, grids = read(data.p3rd.overlay(slot.file), slot.addr)
+    hurts = [volume for volume in volumes if volume.carried]
     if lost := sorted({hurt.part for hurt in hurts} - part_of.keys()):
         say("error", "P3_HURT_PART", f"donor part {', '.join(map(str, lost))}: no part's source")
         return port_manifest, found
