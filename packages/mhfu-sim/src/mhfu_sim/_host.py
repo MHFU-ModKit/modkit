@@ -19,6 +19,8 @@ HELD_CAP = CONFIG.log.held  # src/core/log.cpp EARLY_CAP
 HELD = "--- held until ms0 was safe ---"
 SLOTS = addresses.ENTITY_REGISTRY.count or 0
 LISTED = CONFIG.bindings.entities_listed  # mods/lua_host/bind_entity.cpp lb_entities_of_type
+RESERVED_MOST, RESERVED_BYTES = 4, 0x4000  # mods/lua_host/bind_memory.cpp
+RESERVED = addresses.USER_RAM_END - RESERVED_MOST * RESERVED_BYTES
 F32_MAX = struct.unpack("<f", b"\xff\xff\x7f\x7f")[0]
 WORD = 0xFFFFFFFF
 
@@ -36,6 +38,8 @@ class Host:
         self.held: list[str] = []
         self.held_size = 0
         self.dropped = 0
+        self.reserved: dict[str, int] = {}
+        """The size of each block `reserve` gave, in the order asked for."""
 
     def ms0_io_safe(self) -> bool:
         """src/core/memory.cpp mhfu_world_ms0_io_safe: in an area or the village."""
@@ -122,6 +126,17 @@ def read_u32(host: Host, address: int) -> int:  # bind_memory.cpp lb_read_u32
 @_binds
 def read_f32(host: Host, address: int) -> float:  # bind_memory.cpp lb_read_f32
     return host.memory.f32(address & WORD)
+
+
+@_binds
+def reserve(host: Host, name: str, size: int) -> int | None:  # bind_memory.cpp lb_reserve
+    if not 0 < len(name.encode()) < 24 or not 0 < size <= RESERVED_BYTES:
+        raise ValueError("reserve takes 1 to 23 characters and at most 0x4000 bytes")
+    if name not in host.reserved and len(host.reserved) == RESERVED_MOST:
+        return None
+    if host.reserved.setdefault(name, size + 3 & ~3) < size:
+        return None
+    return int(RESERVED) + RESERVED_BYTES * list(host.reserved).index(name)
 
 
 @_binds

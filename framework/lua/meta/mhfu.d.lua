@@ -12,7 +12,7 @@ mhfu = {}
 
 ---The API's version, raised whenever a declaration here changes; a mod that needs something added
 ---in version N checks `mhfu.api_version >= N`.
-mhfu.api_version = 14
+mhfu.api_version = 15
 
 -- log, memory and world state (bind_memory.cpp) ----------------------------------------------
 
@@ -62,6 +62,20 @@ function mhfu.read_u32(addr) end
 ---@param addr integer
 ---@return boolean
 function mhfu.mem_valid(addr) end
+
+---The address of a zeroed block of size bytes (at most 0x4000, 64-aligned) that stays until the game
+---quits, for tables the game keeps pointers into. The same name returns the same block, so a mod may
+---ask again after a hot reload; nil when there is no room, or the block of that name is smaller. Four
+---names at most.
+---
+---```lua
+---local base = mhfu.reserve("my_mod", 256)
+---if base then mhfu.write_u32(base, 1) end
+---```
+---@param name string 1 to 23 characters
+---@param size integer
+---@return integer?
+function mhfu.reserve(name, size) end
 
 ---Writes the low 8 bits of v at addr, unchecked.
 ---@param addr integer

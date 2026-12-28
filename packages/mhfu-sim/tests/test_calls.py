@@ -158,3 +158,14 @@ def test_a_stub_that_raises_fails_the_test(world: World, load: Callable[..., boo
     world.stub("read_u8", broken)
     with pytest.raises(ZeroDivisionError):
         load("pcall(mhfu.read_u8, 0)")
+
+
+def test_a_reserved_block_is_kept(world: World) -> None:
+    world.lua.execute('base = mhfu.reserve("a", 6); mhfu.write_u32(base + 4, 7)')
+    assert world.lua.eval('mhfu.reserve("a", 8) == base and mhfu.read_u32(base + 4)') == 7
+    assert world.lua.eval('mhfu.reserve("a", 9)') is None, "it does not grow"
+    assert world.lua.eval('mhfu.reserve("b", 0x4000) % 64') == 0
+    assert (
+        world.lua.eval('mhfu.reserve("c", 1) and mhfu.reserve("d", 1) and mhfu.reserve("e", 1)')
+        is None
+    )
