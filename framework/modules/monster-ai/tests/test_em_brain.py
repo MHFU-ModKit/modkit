@@ -367,13 +367,15 @@ class Game(HostEntity):
         chip_durability: int = 0,
         up: int = 420,
         out: int = 900,
+        grid: int = 0,
     ) -> int:
         """mhfu_em_charge with these settings (an up gains 100 at any HP unless told); what it
         returned."""
         ups = {0: (100, 100, 100, 100)} if ups is None else ups
         struct_layout = addresses.CHARGE_CFG
         buffer = ctypes.create_string_buffer(int(struct_layout.size or 0))
-        struct.pack_into("<BBB", buffer, struct_layout.TRANSFORM, transform, len(ups), len(pairs))
+        counts = (transform, len(ups), len(pairs), grid)
+        struct.pack_into("<4B", buffer, struct_layout.TRANSFORM, *counts)
         struct.pack_into(
             "<hhHH", buffer, struct_layout.CHIP_GAUGE, chip_gauge, chip_durability, up, out
         )
@@ -3085,6 +3087,20 @@ def test_a_charged_monster_is_discharged_by_hits(game: Game) -> None:
     assert (game.ask(CHARGED_Q), game.ask(COOLDOWN_Q)) == (0, 1)
     game.frames(700)
     assert game.ask(COOLDOWN_Q) == 0
+
+
+def test_the_charge_picks_the_damage_grid_over_the_species(game: Game) -> None:
+    def shown(species_wrote: int) -> int:
+        game.poke(addresses.ENTITY.HITZONE_STATE, "b", species_wrote)
+        game.lib.mhfu_em_host_brain(ENT)
+        return int(game.peek(addresses.ENTITY.HITZONE_STATE, "b")[0])
+
+    charge_armed(game, grid=1)
+    assert (shown(0), shown(1)) == (0, 0)  # enraged, not charged
+    start(game, UP_A)
+    game.until(lambda: game.chg().charged == 1)
+    assert (shown(0), shown(1)) == (1, 1)
+    assert game.charge() and (shown(0), shown(1)) == (0, 1)  # the species' own choice again
 
 
 def test_the_cooldown_stands_while_charged(game: Game) -> None:

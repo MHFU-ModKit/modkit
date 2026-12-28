@@ -373,7 +373,8 @@ A donor pair becomes the own move `[brain.pairs]` plays for it (the last item of
 charge-up pair the map lacks is a warning, the transform's an error; a pair mapped for the table
 that the script never enters is not reported unused. Two charge-ups on one move take the larger
 gain in each band. The moves module's `charge = { ups = { name = { g95, g75, g40, glow } },
-transform = name, chip_gauge, chip_durability, cooldown_up, cooldown_out, discharge = {{m, s}} }`
+transform = name, chip_gauge, chip_durability, cooldown_up, cooldown_out, discharge = {{m, s}},
+grid }`
 is written with the module (`mhfu-port build`, `inject`, the studio's deploy).
 
 | Finding | Level | What |
@@ -418,10 +419,14 @@ them a port is hit in its host's volumes, which sit on the host's joint numbers.
   (bone 0x7D) goes before it.
 - **The kind** becomes the host's flags, by the monsters both games have: 9, the lower legs, is
   0x101; 0x12, the sphere about the body no weapon meets, is the host's pair 0x5 and 0x300; others
-  are 0. A volume of the part the host marks as the head gets that mark (0x8000000).
+  are 0. The game's weapon test passes by a volume with a bit of 0x152, so all but 0x12 of those
+  are left out (the Zinogre's 0x100, on his back). A volume of the part the host marks as the head gets that mark (0x8000000).
 - **The grids**: the hit block's `+0x14` and `+0x18` point at 8 rows of 10 percentages, the host's
   columns 1 to 9 in the host's order and one more. The host has 7 rows: a volume on the eighth
   takes the row most like it. A donor with one grid has it in each of the host's states.
+- **Which grid counts**: em75's step takes its second while enraged, as the Brute does. The
+  Zinogre's code takes his in the function that charges him (it calls `0x09C973B4`), so his
+  `charge` table says `grid = 1` and the framework's charge picks it.
 - **The parts** are the one thing a manifest says: `[parts.<name>] source` lists the donor parts
   that feed the host's part `index`, by which the host flinches, breaks and cuts.
 - **Capsules** across two bones are halved as an attack's are, the longest first, while the host's

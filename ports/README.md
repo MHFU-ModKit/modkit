@@ -227,11 +227,13 @@ itself, and refuses a `severable` part.
 An event fires in the AI frame it is seen; `part` narrows a flinch or a break to one part (`[parts]`
 names them; em75's: 0 head, 1 neck, 2 body, 3 tail, 4/6 the left/right foreleg, 5/7 the left/right
 hind leg). With `source`, the donor parts each stands for, the build takes the volumes the port is
-hit in and their damage from the donor. `on_flinch` plays an own move in place of the host's flinch:
-the engine counts the flinch and applies the damage, then enters the move's carrier instead of
-`(4,x)`; a flinch that breaks a part plays the break path's move instead. An own move asked while
-the monster's notice runs waits for combat, so the "!" and the roar are not cut; a `force` block
-plays it at once (its carrier `[0, 4]` is the roar pair, which the notice enters itself).
+hit in and their damage from the donor, the second damage grid included: a donor that is hit by it
+while charged picks it by the charge, any other by the host's rage. `on_flinch` plays an own move in
+place of the host's flinch: the engine counts the flinch and applies the damage, then enters the
+move's carrier instead of `(4,x)`; a flinch that breaks a part plays the break path's move instead.
+An own move asked while the monster's notice runs waits for combat, so the "!" and the roar are not
+cut; a `force` block plays it at once (its carrier `[0, 4]` is the roar pair, which the notice
+enters itself).
 
 A schema 1 file lists `[[rule]]` tables instead; it loads as one chain of blocks a rule, in the
 same order, and the next save writes schema 2.
@@ -328,7 +330,8 @@ His tail cuts only below 50% HP (`sever_below`); natural rage stays on.
 
 All build and animate in the game with the Tigrex's AI. Every clip of the first and the last plays
 in the game, on the frames the build gives it in every body part, the Zinogre's in entries 100 and
-up included (`mhfu clips sweep`). Their moves and hitboxes are work in progress in the studio.
+up included (`mhfu clips sweep`). Each is hit in its donor's own volumes. Their moves and hitboxes
+are work in progress in the studio.
 
 ## Licence
 

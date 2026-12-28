@@ -14,6 +14,7 @@ from mhfu_port.cli import main
 from mhfu_port.cli.own import describe
 from mhfu_port.cli.splice import summary
 from mhfu_port.lua_modules import write
+from mhfu_port.rig import Tip
 
 PORTS = checkout.ports()
 TEXT = """
@@ -247,7 +248,7 @@ def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
     seen: list = []
     write(
         port_manifest,
-        SimpleNamespace(layout=placed, rig=SimpleNamespace(tip=None)),
+        SimpleNamespace(layout=placed, rig=SimpleNamespace(tip=Tip(((45, 43),), (0.0, 0.0, 0.0)))),
         tmp_path,
         data,
         seen.append,
