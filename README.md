@@ -30,7 +30,7 @@ monster-editor, hud, blender-addon, formats), which are archived.
 | [`studio`](apps/studio) | The studio: ported monsters and map edits | GPL-3.0-or-later |
 | [`hud`](apps/hud) | A live HUD next to PPSSPP | MIT |
 | [`blender`](apps/blender) | The Blender extension for monster models | GPL-3.0-or-later |
-| [`ppsspp`](ppsspp) | PPSSPP patched for automation, its build, and a headless container to run it in | GPL-2.0-or-later patches, MIT rest |
+| [`ppsspp`](ppsspp) | PPSSPP patched for automation, its build, a headless container to run it in, and a runner that calls a game's functions on a memory snapshot | GPL-2.0-or-later patches and runner, MIT rest |
 
 Also here:
 
@@ -84,8 +84,8 @@ extracted files, no memory dumps, no disassembly.
 
 MIT, except the file-format library and everything that bundles it, which are GPL-3.0-or-later
 because they contain code derived from [mhff](https://github.com/svanheulen/mhff), and the
-PPSSPP patches, which are GPL-2.0-or-later like PPSSPP, and the PRX linker script, which is
-PSPSDK's under BSD-3-Clause. Every file's licence is machine-readable
+PPSSPP patches and the snapshot runner, which are GPL-2.0-or-later like PPSSPP, and the PRX linker
+script, which is PSPSDK's under BSD-3-Clause. Every file's licence is machine-readable
 ([REUSE](https://reuse.software/); check with `reuse lint`).
 
 Not affiliated with or endorsed by Capcom. Monster Hunter is a trademark of Capcom Co., Ltd.

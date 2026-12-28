@@ -77,6 +77,23 @@ boot: a PRX plugin runs only if the state was saved with it running.
 `Lane(n).prepare(game).emulator(binary)` is a PPSSPP of its own: its own HOME (memory stick),
 game image and debugger port 45100 + n, hidden on macOS, so several run side by side.
 
+## Calling a game's functions without the game
+
+```python
+from ppsspp_debug.snapshot import Commands, Snapshot, replay
+
+with ppsspp.breakpoint(function) as hits:
+    hits.next(timeout=30)
+    snapshot = Snapshot.take(ppsspp, folder)  # RAM, video RAM, scratchpad, registers
+commands = Commands().write(address, data).call(function, pointer).read(pointer, 0x100)
+replay(snapshot, commands).output  # the 0x100 bytes after the call
+```
+
+`replay()` runs [`snapshot_runner`](../../ppsspp/README.md#the-snapshot-runner), which
+`ppsspp/build.sh --runner` builds. `keep()` and `restore()` try one state many ways,
+`call(..., traced=True)` tells what memory a function reads and writes. Every system call answers
+0, so a function that waits for one does not return. A snapshot holds the game: do not share it.
+
 ## Patched PPSSPP
 
 The modkit's PPSSPP build ([`ppsspp/`](../../ppsspp)) fixes the first two rows of the table.
@@ -103,6 +120,8 @@ print what they measure with `-s`:
 ```bash
 PPSSPP_BINARY=/path/to/PPSSPPSDL PPSSPP_GAME=/path/to/game.iso uv run pytest packages/ppsspp-debug -s
 ```
+
+With `SNAPSHOT_RUNNER` set to the runner, the replays of a made-up program run too.
 
 `PPSSPP_CONTAINER=ppsspp` in place of `PPSSPP_BINARY` runs them in the modkit's container, with
 `PPSSPP_GAME` a path inside it.

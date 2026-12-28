@@ -81,7 +81,7 @@ Every new file carries an SPDX header matching its area:
 | Area | Licence |
 |---|---|
 | `packages/mhp-formats`, `packages/mhfu-port`, `packages/mhfu-map-edit`, `apps/studio`, `apps/blender` | GPL-3.0-or-later |
-| `ppsspp/patches` | GPL-2.0-or-later |
+| `ppsspp/patches`, `ppsspp/snapshot_runner/snapshot_runner.cpp` | GPL-2.0-or-later |
 | everything else | MIT |
 
 ```python
