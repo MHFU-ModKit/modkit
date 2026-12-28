@@ -73,7 +73,7 @@ def test_a_framework_block_is_told_from_the_canary_among_the_constants(find, can
     low = int(addresses.FRAMEWORK_PRX)
     image = Image(bytes(blocks.WINDOW), low)
     image.write_u32(low + 0x100, canary)
-    image.write_u32(low + 0x100 + field, 0x1234)  # no slot, no state
+    image.write_u32(low + 0x100 + field, low + 4)  # a pointer, its low byte a state
     assert find(image) is None
     image.write_u32(low + 0x4_0000, canary)
     found = find(image)

@@ -23,8 +23,8 @@ __all__ = ["CHUNK", "WINDOW", "in_framework", "locate", "move_player", "own_regi
 CHUNK = 0x40000
 """Bytes per request while scanning."""
 WINDOW = 0x100000
-"""Bytes from `FRAMEWORK_PRX` that hold the PRX image, which its build budget keeps under 576 KB,
-and the blocks it allocates first."""
+"""Bytes from `FRAMEWORK_PRX` that hold the PRX image, which its build budget (framework/Makefile)
+bounds, and the blocks it allocates first."""
 MOVE_STATES = 5
 """The values MOVE_STATE.STATE takes."""
 
@@ -70,7 +70,8 @@ def in_framework(
     mem: Memory, canary: int, offset: int, accept: Callable[[int], bool]
 ) -> int | None:
     """`locate` in the framework's image and first blocks; None when no framework is loaded. The
-    image's own constants hold the canaries too, so `accept` tests another field."""
+    image's own constants hold the canaries too, each in a row with a pointer to its name, so
+    `accept` tests a field that no pointer passes for."""
     low = int(addresses.FRAMEWORK_PRX)
     return locate(mem, canary, offset, [(low, low + WINDOW)], accept)
 
@@ -94,6 +95,8 @@ def move_player(mem: Memory) -> MoveState | None:
         mem,
         addresses.MOVE_STATE_CANARY,
         struct_.MAGIC,
-        lambda found: mem.u8(found + struct_.STATE) < MOVE_STATES,
+        lambda found: (
+            mem.u8(found + struct_.STATE) < MOVE_STATES and mem.u8(found + struct_.OVER) <= 1
+        ),
     )
     return None if address is None else MoveState(mem, address)
