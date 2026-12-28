@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 sp00ktober
+# The situations the bench plays every move in, and what counts as a difference.
+
+# The donor's main states a brain picks from; reactions start from what happens to the monster.
+mains = [1, 2, 7]
+# AI frames a move is watched.
+frames = 300
+# Where the target stands: degrees from the monster's facing, toward its left, and units away.
+bearings = [10.0, 100.0, -100.0, 170.0]
+distances = [700.0]
+
+# Per measure: up to `same` nobody sees it, from `wrong` it is a fault, between them it shows.
+# Without a `wrong` it is never a fault.
+[limits.missing_clip]
+unit = "clips"
+same = 0
+wrong = 1
+
+[limits.extra_clip]
+unit = "clips"
+same = 0
+
+# The middle frame's mean joint distance, with place and turn taken out.
+[limits.pose]
+unit = "units"
+same = 5
+wrong = 20
+
+[limits.path]
+unit = "units"
+same = 60
+wrong = 200
+
+[limits.height]
+unit = "units"
+same = 60
+wrong = 200
+
+[limits.turn]
+unit = "degrees"
+same = 6
+wrong = 20
+
+# How much longer or shorter a clip plays.
+[limits.time]
+unit = "frames"
+same = 5
+wrong = 12
+
+[limits.missing_hit]
+unit = "hits"
+same = 0
+wrong = 1
+
+[limits.extra_hit]
+unit = "hits"
+same = 0
+wrong = 1
+
+# How far a hit starts or ends off at the same clip frame, or pauses where the donor's does not.
+[limits.hit_time]
+unit = "frames"
+same = 3
+wrong = 8
+
+# How far a hit of one stays clear of a standing hunter whom the other's catches.
+[limits.hit_reach]
+unit = "units"
+same = 30
+wrong = 100

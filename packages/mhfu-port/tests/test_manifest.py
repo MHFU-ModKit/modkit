@@ -295,6 +295,49 @@ def test_the_pairs_that_play_a_move_follow_its_name():
     assert brain.pairs["7,15"] == "own" and brain.users("slam") == []
 
 
+DEVIATION = (
+    BRAIN
+    + """[brain.pairs]
+'7,13' = 'own'
+[[deviation]]
+pair = [7, 13]
+measures = ["turn", "hit_time"]
+reason = "the engine has no such turn"
+"""
+)
+
+
+def test_a_deviation_names_what_stays_wrong():
+    [deviation] = manifest.loads(_with(DEVIATION)).deviations
+    assert deviation.pair == (7, 13) and deviation.measures == ["turn", "hit_time"]
+    assert manifest.loads(manifest.dumps(manifest.loads(_with(DEVIATION)))).deviations == [
+        deviation
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "why"),
+    [
+        ("pair = [7, 13]", "pair = [7, 14]", "not in brain.pairs"),
+        ('["turn", "hit_time"]', "[]", "needs a measure"),
+        ('"turn"', '"turns"', "measures"),
+        ("the engine has no such turn", " ", "needs a reason"),
+        ("[[deviation]]", DEVIATION[DEVIATION.index("[[dev") :] + "[[deviation]]", "one already"),
+    ],
+)
+def test_a_deviation_is_checked(old, new, why):
+    with pytest.raises(ManifestError, match=why):
+        manifest.loads(_with(DEVIATION.replace(old, new, 1)))
+
+
+@pytest.mark.parametrize(
+    ("name", "pair"),
+    [("p3_7_13", (7, 13)), ("p3_7_13_2", (7, 13)), ("p3_7_1x", None), ("slam", None)],
+)
+def test_an_own_move_s_name_says_its_pair(name, pair):
+    assert manifest.own_pair(name) == pair
+
+
 def test_a_name_no_pair_derives_is_no_own_move():
     with pytest.raises(manifest.ManifestError, match="'p3_7_0' is no own move"):
         manifest.loads(_with(BRAIN + "[brain.pairs]\n'7,23' = [[1, 2], 'p3_7_0']\n"))

@@ -48,7 +48,6 @@ from mhfu.findings import Finding, Level
 from mhfu.steering import Lunge
 from mhfu_ai_script.check import finding_at
 from mhp_formats import fu
-from numpy.typing import NDArray
 
 from .. import build, fk, layout, moves, p3charge, p3hits, p3motion, p3moveset, sequence
 from ..data import Data
@@ -66,6 +65,7 @@ from ..manifest import (
 )
 from ..p3hits import Arm, Plan, Step, Walk
 from ..travel import KEY_STEP
+from ..volumes import Point, Prim, distance, rows
 from ._report import hand_over
 from .spare import (
     HOST_NO_DAMAGE,
@@ -95,10 +95,6 @@ __all__ = [
 ]
 
 Pair = tuple[int, int]
-Floats = NDArray[np.float64]
-Point = tuple[float, float, float]
-Prim = tuple[Point, Point, float]
-"""A sphere or capsule in bind space: its two ends and its radius."""
 
 FLOOR = 0.25
 """The overlap below which a donor record has no host record. The matches that hold overlap at
@@ -263,16 +259,6 @@ class Matcher:
         return x, y, z
 
 
-def _inside(points: Floats, prims: Sequence[Prim]) -> NDArray[np.bool_]:
-    out = np.zeros(len(points), bool)
-    for start, end, radius in prims:
-        off, axis = points - start, np.subtract(end, start)
-        if length := float(axis @ axis):
-            off -= np.clip(off @ axis / length, 0, 1)[:, None] * axis
-        out |= np.einsum("ij,ij->i", off, off) <= radius * radius
-    return out
-
-
 @lru_cache(maxsize=1024)
 def overlap(left: tuple[Prim, ...], right: tuple[Prim, ...]) -> float:
     """How much of the union of two sets of spheres and capsules both hold, by sampling their
@@ -283,7 +269,7 @@ def overlap(left: tuple[Prim, ...], right: tuple[Prim, ...]) -> float:
     box_low = np.min([np.minimum(start, end) - radius for start, end, radius in both], axis=0)
     box_high = np.max([np.maximum(start, end) + radius for start, end, radius in both], axis=0)
     points = box_low + np.random.default_rng(0).random((SAMPLES, 3)) * (box_high - box_low)
-    left_inside, right_inside = _inside(points, left), _inside(points, right)
+    left_inside, right_inside = (distance(points, rows(prims)) <= 0 for prims in (left, right))
     union = int((left_inside | right_inside).sum())
     return float((left_inside & right_inside).sum() / union) if union else 0.0
 

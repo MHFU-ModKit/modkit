@@ -37,6 +37,7 @@ __all__ = [
     "Claim",
     "Clip",
     "DERIVED_TURNS",
+    "Deviation",
     "EVENTS",
     "Effect",
     "Hitbox",
@@ -45,6 +46,7 @@ __all__ = [
     "MOVE_ATTACKS",
     "Manifest",
     "ManifestError",
+    "Measure",
     "Move",
     "NODE_CAPSULE",
     "NODE_SPHERE",
@@ -70,6 +72,7 @@ __all__ = [
     "load",
     "loads",
     "own_name",
+    "own_pair",
     "pair_of",
     "save",
     "span_problems",
@@ -498,6 +501,7 @@ Target = Pair | str
 Plays = Target | list[Target]
 """A `[brain.pairs]` value: one target, or several played in order."""
 _PAIR = re.compile(r"(\d+),(\d+)")
+_OWN_NAME = re.compile(r"p3_(\d+)_(\d+)(?:_|$)")
 
 
 @dataclass
@@ -617,6 +621,39 @@ def own_name(pair: Pair) -> str:
     return f"p3_{pair[0]}_{pair[1]}"
 
 
+def own_pair(name: str) -> Pair | None:
+    """The donor pair `own_name` names, or whose arm or later step the own move is: (7, 13) for
+    `p3_7_13_2` too. None for a move the manifest names itself."""
+    match = _OWN_NAME.match(name)
+    return None if match is None else (int(match[1]), int(match[2]))
+
+
+Measure = Literal[
+    "missing_clip",
+    "extra_clip",
+    "pose",
+    "path",
+    "height",
+    "turn",
+    "time",
+    "missing_hit",
+    "extra_hit",
+    "hit_time",
+    "hit_reach",
+]
+"""What `mhfu_port.bench` compares a pair by; bench.toml says what each is and its limits."""
+
+
+@dataclass
+class Deviation:
+    """A donor pair the port plays wrong by the bench's limits, and stays that way."""
+
+    pair: Pair
+    measures: list[Measure]
+    """What is wrong about it; the bench still fails on any other measure."""
+    reason: str
+
+
 @dataclass
 class Manifest:
     """One port. Clips, moves and parts are keyed by name."""
@@ -636,6 +673,7 @@ class Manifest:
     brain: Brain | None = None
     path: Path | None = field(default=None, compare=False, repr=False, metadata={"stored": False})
     """Where it was loaded from; not part of its identity."""
+    deviations: list[Deviation] = field(default_factory=list, metadata=keyed("deviation"))
 
     def rename_clip(self, old: str, new: str) -> None:
         """Rename a clip in place, and every move that plays it."""
@@ -844,6 +882,18 @@ def _brain(brain: Brain) -> None:
         _need(record >= 0, f"brain.attacks.{key}", "a host record id is 0 or more")
 
 
+def _deviations(port_manifest: Manifest) -> None:
+    pairs = {pair_of(key) for key in port_manifest.brain.pairs} if port_manifest.brain else set()
+    seen: set[Pair] = set()
+    for index, deviation in enumerate(port_manifest.deviations):
+        where = f"deviation[{index}]"
+        _need(deviation.pair in pairs, where, f"{deviation.pair} is not in brain.pairs")
+        _need(deviation.pair not in seen, where, f"{deviation.pair} has one already")
+        _need(bool(deviation.measures), where, "needs a measure")
+        _need(bool(deviation.reason.strip()), where, "needs a reason")
+        seen.add(deviation.pair)
+
+
 def _validate(port_manifest: Manifest) -> None:
     """The rules the types cannot say: bounds and cross-references."""
     slots: dict[int, str] = {}
@@ -1024,6 +1074,7 @@ def _validate(port_manifest: Manifest) -> None:
     for name, move in port_manifest.moves.items():
         if move.picker:  # after the loop above: a variant may come later
             _picker(port_manifest, move, f"moves.{name}")
+    _deviations(port_manifest)
     own = sum(move.played for move in port_manifest.moves.values())
     _need(own <= OWN_MOVES, "moves", f"{own} own moves, the framework holds {OWN_MOVES}")
     validate(port_manifest)
