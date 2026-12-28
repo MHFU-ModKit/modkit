@@ -105,6 +105,15 @@ def test_plays_the_build_has_first(make_pair: Any, species: Any) -> None:
     )
 
 
+def test_plays_the_entry_of_the_hosts_action(make: Any, make_pair: Any, species: Any) -> None:
+    """em01's action 5 plays entry 6."""
+    port_manifest = make("")
+    port_manifest.port.host_species = 1
+    species_intel = species([make_pair(1, 4, a1=[5])])
+    now = actions.plays_now(port_manifest, species_intel.pair(1, 4), 1, 4, None, COV)
+    assert now.slot == 6
+
+
 def test_timing_in_the_row(make: Any, intel: SpeciesIntel) -> None:
     port_manifest = make(
         '[clips.walk]\nslot = 1\nimpact_frame = 7\n[moves.c]\nmain = 1\nsub = 4\nclip = "walk"'

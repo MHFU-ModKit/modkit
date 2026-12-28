@@ -137,7 +137,7 @@ def test_commands():
 
 
 def test_driven(data):
-    driven = slots.driven(Moveset(data.mhfu.species_overlay(TIGREX)))
+    driven = slots.driven(Moveset(data.mhfu.species_overlay(TIGREX)), TIGREX)
     assert driven[24] == ((0, 8),) and driven[25] == (
         (0, 9),
     )  # one handler, told apart by its case
@@ -207,7 +207,7 @@ def games(tmp_path, donor, monkeypatch):
     (tmp_path / "p3" / "data_files" / f"file_{BRUTE_MOVESET:05d}.bin").write_bytes(anim.to_bytes())
     monkeypatch.setattr(files.Extracted, "species_overlay", lambda self, species: None)
     monkeypatch.setattr(slots_cli, "Moveset", lambda overlay: None)
-    monkeypatch.setattr(slots, "driven", lambda moveset: DRIVEN)
+    monkeypatch.setattr(slots, "driven", lambda moveset, species: DRIVEN)
     return [
         "--host",
         str(TIGREX),

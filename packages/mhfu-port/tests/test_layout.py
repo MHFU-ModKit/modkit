@@ -28,6 +28,7 @@ def host(entries: set[int], partial: set[int] = frozenset(), slots: int = 100) -
 def test_capacity():
     assert layout.capacity(host({1}), TIGREX) == 123
     assert layout.capacity(host({1}), 99) == 100
+    assert layout.capacity(host({1}), 1) == 101
     assert layout.capacity(host({1}, slots=10), TIGREX) == 10
     odd = host({1})
     odd.streams[1][30] = odd.streams[3][30] = odd.streams[5][30] = Clip()
@@ -276,6 +277,17 @@ def test_lua():
     body = [line for line in text.splitlines() if " = " in line]
     # entry 2's own name is taken by the clip in entry 3, so it goes unnamed
     assert body == ['  ["dash-stop"] = 1,  -- MHP3rd 1', "  clip_02 = 3,  -- MHP3rd 7"]
+
+
+def test_lua_names_the_action_that_plays_the_entry():
+    port_manifest = manifest.loads(
+        '[port]\nname = "z"\nhost_species = 1\npac = "z.bin"\n[source]\nmodel = 5339\n'
+    )
+    turn = travel.Turn(4, (0, 0x2000), 0, 90.0)
+    got = layout.Layout({4: 4, 5: 5}, turns={5: turn})
+    text = layout.lua(port_manifest, got)
+    assert "clip_04 = 4," in text and "clip_05 = 6," in text
+    assert '[6] = "00002000"' in layout.turns_lua(port_manifest, got)
 
 
 def test_turns_lua():

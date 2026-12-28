@@ -2,9 +2,9 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """What each executor entry of a built port plays, and which (main, sub) pairs reach it.
 
-The animation id `a1` a behaviour handler passes the executor IS the entry (`fk.entry_slot`
-names its slot in each stream); so an entry is "the clip the engine plays when the brain enters
-these pairs".
+The action id `a1` a behaviour handler passes the executor plays the entry of that number, but for
+the few `layout.ACTIONS` names (`fk.entry_slot` names an entry's slot in each stream); so an entry
+is "the clip the engine plays when the brain enters these pairs".
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from mhfu.entries import ENTRY_BANK, PART_STREAMS
 from mhp_formats import AnimPack, Clip, Pac, fu
 
 from .fk import entry_of
-from .layout import Layout, LayoutError, played
+from .layout import Layout, LayoutError, action, played
 from .motion import frames
 
 __all__ = [
@@ -56,13 +56,13 @@ def anim_of(pac: bytes) -> fu.Anim:
     return fu.Anim.from_bytes(found[0])
 
 
-def driven(moveset: Moveset) -> dict[int, tuple[Pair, ...]]:
-    """Animation id -> the pairs whose handler passes it as a literal."""
+def driven(moveset: Moveset, species: int) -> dict[int, tuple[Pair, ...]]:
+    """Entry -> the pairs whose handler plays it, by a literal action id."""
     out: dict[int, list[Pair]] = {}
     for key, pair in sorted(moveset.pairs.items()):
         for a1 in moveset.animations(pair).ids:
-            out.setdefault(a1, []).append(key)
-    return {a1: tuple(pairs) for a1, pairs in sorted(out.items())}
+            out.setdefault(action(species, a1), []).append(key)
+    return {entry: tuple(pairs) for entry, pairs in sorted(out.items())}
 
 
 def fingerprint(clip: Clip) -> Fingerprint:

@@ -168,6 +168,8 @@ def plays_now(
         )
         return _plays(manifest, slot, cov, move, claimed)
     a1 = () if pair_intel is None else pair_intel.a1
+    if manifest is not None:
+        a1 = tuple(layout.action(manifest.port.host_species, action) for action in a1)
     if not a1:
         return Plays(None, computed=pair_intel is not None and pair_intel.a1_computed)
     slot = next((candidate for candidate in a1 if candidate in cov.slots), a1[0])

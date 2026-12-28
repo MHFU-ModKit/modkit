@@ -46,10 +46,11 @@ from typing import Any, TypeVar
 from mhfu import addresses, hitbox, inject, steering
 from mhfu.em import attacks
 from mhfu.files import Extracted
+from mhfu.mips import Code
 
 from . import behaviour
 from .behaviour import Rule
-from .layout import Layout
+from .layout import Layout, action
 from .manifest import OWN_MOVES, Manifest, ManifestError, Move, pair_of, span_problems
 from .rig import Tip
 
@@ -86,15 +87,16 @@ __all__ = [
     "records",
     "sever_below",
     "slots",
+    "spawner",
 ]
 
 Pair = tuple[int, int]
 T = TypeVar("T")
 FLOAT_MAX = 3.4e38
 
-HUBS: dict[int, Pair] = {75: (0, 2)}
-"""Host species -> the pair an own move rides when it names no carrier: em75's alert hub, which
-takes one clip and hands back to the brain once it ends."""
+HUBS: dict[int, Pair] = {1: (0, 17), 75: (0, 2)}
+"""Host species -> the pair an own move rides when it names no carrier: the alert hub, which takes
+one clip and hands back to the brain once it ends (em01's and em75's are the same code)."""
 KEYS: int = addresses.STEER_SPEC.KEYS.count or 0
 """Turn keys the move player holds for one move."""
 POOL: int = addresses.EM_MOVES.KEYS.count or 0
@@ -278,6 +280,15 @@ def records(game: Extracted, species: int) -> frozenset[int]:
     return frozenset(
         record.index - off for record in ([] if table is None else table.attacks) if any(record.raw)
     )
+
+
+def spawner(game: Extracted, species: int) -> int | None:
+    """The attack spawner an own move on `species` names: None for em75's, the framework's own."""
+    ovl = game.species_overlay(species)
+    found = attacks.spawner(Code(ovl, ovl.text))
+    if found is None or found.function == addresses.TIGREX_ATTACK_SPAWN:
+        return None
+    return found.function
 
 
 def keys_of(text: str | None) -> list[int]:
@@ -524,7 +535,8 @@ def _steer(port_manifest: Manifest, name: str, layout: Layout) -> dict[str, Any]
 
 def _own_move(port_manifest: Manifest, name: str, layout: Layout, slot: int) -> dict[str, Any]:
     move = port_manifest.moves[name]
-    out: dict[str, Any] = {"entry": entry(port_manifest, name, layout), "slot": slot}
+    played_by = action(port_manifest.port.host_species, entry(port_manifest, name, layout))
+    out: dict[str, Any] = {"entry": played_by, "slot": slot}
     if move.clip is not None:
         out["clip"] = move.clip
     if move.attacks:
@@ -625,8 +637,9 @@ def lua(
     tip: Tip | None = None,
     fatigue: Mapping[str, Any] | None = None,
     charge: Mapping[str, Any] | None = None,
+    spawns: int | None = None,
 ) -> str:
-    """The module; `check`s first."""
+    """The module; `check`s first. `spawns` is the host's attack spawner (`spawner`)."""
     check(port_manifest, layout, known)
     src = (
         f"ports/{port_manifest.path.name}"
@@ -648,6 +661,8 @@ def lua(
         body = (
             _own_move(port_manifest, name, layout, slot_of[name]) if move.own else pair_move(move)
         )
+        if "attacks" in body and spawns is not None:
+            body["spawner"] = spawns
         out.append(f"    {lua_key(name)} = {lua_value(body)},")
     out += ["  },"]
     if pairs := combos(port_manifest)[:COMBOS]:

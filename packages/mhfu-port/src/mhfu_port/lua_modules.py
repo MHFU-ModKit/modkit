@@ -41,6 +41,7 @@ def texts(
             built.tip,
             None if stamina is None else stamina.module(),
             None if charging is None else charging.module(),
+            moves.spawner(games.mhfu, species),
         ),
         hit_tables.module_name(port_manifest): hit_tables.lua(
             port_manifest, hit_tables.host_in(games.mhfu, species)
