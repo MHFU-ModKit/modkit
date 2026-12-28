@@ -31,6 +31,11 @@ def bind_host(lib: ctypes.CDLL) -> None:
     ]
 
 
+def clip_steps(frames: float, speed: float) -> int:
+    """The AI frames from the one that starts a clip of `frames` to the one that finds it over."""
+    return int(frames // speed) + 1
+
+
 class HostEntity:
     """The entity at ENT in the host's memory, and the hunter."""
 
@@ -74,9 +79,8 @@ class HostEntity:
                     self.poke(block + addresses.CLIP_BLOCK.BLEND, "i", left - 1)
                     if left > 1:
                         continue
-                phase = min(phase + speed, end)
-                self.poke(block + addresses.CLIP_BLOCK.PHASE, "f", phase)
-                if phase >= end:
+                self.poke(block + addresses.CLIP_BLOCK.PHASE, "f", min(phase + speed, end))
+                if phase + speed > end:
                     self.poke(block + addresses.CLIP_BLOCK.FLAGS, "H", 0)
 
     def calls(self) -> list[Call]:

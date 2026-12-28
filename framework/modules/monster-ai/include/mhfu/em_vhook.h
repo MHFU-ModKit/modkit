@@ -116,8 +116,9 @@ typedef struct {
     uint32_t sever_pct;          /* mhfu_em_sever_gate's percent, 0 off */
     uint32_t gate_refused;       /* tail cuts the gate refused */
     uint32_t natural_rage;       /* mhfu_em_natural_rage */
-    uint32_t own_enters;         /* AI script enters of MHFU_OWN_MOVE_MAIN, whether the slot held a move or not */
-    uint32_t own_last;           /* slot or combo id + 1 of the last filed (a byte), 0 none */
+    uint32_t own_enters;         /* AI script enters of MHFU_OWN_MOVE_MAIN and MHFU_OWN_COMBO_MAIN,
+                                  * whether the slot held a move or not */
+    uint32_t own_last;           /* slot or combo id + 1 of the last filed, 0 none */
 } mhfu_em_status_t;
 
 /* 1 while a big monster's vtable is wrapped (from its spawn to the next quest_beginning). */
@@ -180,24 +181,30 @@ int  mhfu_em_tip(const uint8_t (*pairs)[2], int count);
  * An AI script plays a slot too: `enter MHFU_OWN_MOVE_MAIN k 0`. The slot-32 stub enters the slot's
  * carrier (em75's hub (0,2) for an empty slot) in place of the main the game has no table for, and
  * files the same forced request mhfu_em_play does; the brain plays the move at the next AI step.
- * An id from MHFU_EM_MOVES up names a combo (mhfu_em_combo): the stub enters the hub and files the
- * id, never reading a slot past the registry, and the brain plays the combo's first move; its THEN
- * follows that move's chain in place. The script's next pair waits for the carrier's hand-back, as
+ * `enter MHFU_OWN_COMBO_MAIN k 0` plays combo k (mhfu_em_combo): the stub enters the hub and files
+ * the id MHFU_EM_COMBO_ID + k, and the brain plays the combo's first move; its THEN follows that
+ * move's chain in place. The script's next pair waits for the carrier's hand-back, as
  * after a native pair: the wake the hub raises inside the run is cleared by the script's tick after
  * it, and the move player clears the one its own entry of the hub raises.
- * mhfu_em_status_t.own_enters counts these enters, own_last gives the slot or id + 1 (a byte) of
- * the last that was filed. */
+ * mhfu_em_status_t.own_enters counts these enters, own_last gives the slot or id + 1 of the last
+ * that was filed. */
 #define MHFU_EM_MOVES   MHFU_OWN_MOVES
 #define MHFU_EM_NO_MOVE 0xFFu
 #define MHFU_EM_NO_LUNGE 0xFFu   /* mhfu_em_own_t.lunge_at: no lunge */
-/* The pools' sizes, MHFU_EM_KEYS, _SAMPLES, _TURNS and _LUNGES, are consts in addresses.toml. */
+/* The pools' sizes, MHFU_EM_KEYS, _SAMPLES, _TURNS, _LUNGES and _EXTRAS, are consts in
+ * addresses.toml. */
 
-/* struct EM_COMBO in addresses.toml: an enter id from MHFU_EM_MOVES up is a combo, the move
- * `first` played on em75's hub and then `then` in place; 0xFF: none registered */
+/* struct EM_COMBO in addresses.toml: the move `first` played on em75's hub and then `then` in
+ * place, or `then_right` as mhfu_em_next_t.after_right; first 0xFF: none registered */
 typedef struct {
-    uint8_t first, then;
+    uint8_t first, then, then_right, _pad;
 } mhfu_em_combo_t;
-#define MHFU_EM_COMBO_IDS MHFU_EM_MOVES_COMBOS_COUNT   /* the ids of a byte: combos are from MHFU_EM_MOVES */
+
+/* What follows a move (EM_OWN.AFTER, AFTER_RIGHT and HAND in addresses.toml) */
+typedef struct {
+    uint8_t after, after_right;              /* slots; MHFU_EM_NO_MOVE: none, `after` on both sides */
+    uint8_t hand[MHFU_EM_OWN_HAND_COUNT];    /* the next move's blend by the angle left; 0: its own */
+} mhfu_em_next_t;
 
 /* struct EM_OWN in addresses.toml */
 typedef struct {
@@ -207,8 +214,14 @@ typedef struct {
     uint16_t sample_at, sample_count;        /* its travel samples in mhfu_em_moves_t.samples */
     uint16_t turn_at, turn_count;            /* its code turn in mhfu_em_moves_t.turns */
     uint8_t  stuck_main, stuck_sub, stuck_mode;
-    uint8_t  after;                          /* slot played when this one ends; MHFU_EM_NO_MOVE */
+    mhfu_em_next_t next;
     uint8_t  lunge_at;                       /* its lunge in mhfu_em_moves_t.lunges, or NO_LUNGE */
+    uint8_t  along;
+    uint8_t  extra_at, extra_count;          /* its extra turns in mhfu_em_moves_t.extras */
+    uint8_t  speed_count;
+    uint8_t  settles;
+    mhfu_steer_speed_t speeds[MHFU_STEER_SPEEDS];
+    mhfu_steer_slide_t slides[MHFU_STEER_SLIDES];
     uint32_t valid;
 } mhfu_em_own_t;
 
@@ -219,43 +232,48 @@ typedef struct {
     uint32_t tag_slot, tag_started;          /* the slot of the move player's move, if ours */
     uint32_t plays, chained;
     uint32_t key_top, sample_top, lunge_top; /* pool entries in use */
-    uint32_t turn_top;
-    uint32_t tag_then;                       /* the slot after the combo's first move, else NO_MOVE */
+    uint32_t turn_top, extra_top;
+    uint32_t tag_then, tag_right;            /* the combo's THEN and THEN_RIGHT, else NO_MOVE */
     uint32_t req_force;                      /* REQ_SLOT starts while the notice runs */
     mhfu_em_own_t moves[MHFU_EM_MOVES];
-    mhfu_em_combo_t combos[MHFU_EM_COMBO_IDS];  /* by enter id: only MHFU_EM_MOVES.. are read */
+    mhfu_em_combo_t combos[MHFU_EM_COMBOS];
     uint16_t keys[MHFU_EM_KEYS];
     mhfu_travel_sample_t samples[MHFU_EM_SAMPLES];
     mhfu_steer_lunge_t lunges[MHFU_EM_LUNGES];
     int16_t      turns[MHFU_EM_TURNS];
+    mhfu_steer_t extras[MHFU_EM_EXTRAS];
     mhfu_steer_spec_t scratch;               /* the steering handed to the move player */
 } mhfu_em_moves_t;
 
 /* Empties every slot and the pools: turn keys, travel samples, lunges, code turns. */
 void mhfu_em_moves_clear(void);
-/* Slot `slot` plays `move`, steered by `spec`; `after` is a slot or MHFU_EM_NO_MOVE. Its keys, travel
+/* Slot `slot` plays `move`, steered by `spec`, and `next` follows it. Its keys, travel
  * samples, code turn and lunge are copied into the pools unless a pool holds that run already,
  * anywhere, value for value (a lunge byte for byte): then the slot points there. 0 for a bad slot
  * or no room left in a pool for what is new. */
-int  mhfu_em_move(int slot, const mhfu_move_t *move, const mhfu_steer_spec_t *spec, uint8_t after);
-/* Combo `id` (MHFU_EM_MOVES..255): an enter of it plays slot `first` on the hub, then `then` in
- * place, as the AFTER of a move is (mhfu_em_chain), once `first` ends. 0 for an id that is no
+int  mhfu_em_move(int slot, const mhfu_move_t *move, const mhfu_steer_spec_t *spec,
+                  const mhfu_em_next_t *next);
+/* Combo `combo` (0..MHFU_EM_COMBOS-1): an enter of it plays slot `first` on the hub, then `then`
+ * (`then_right`, unless MHFU_EM_NO_MOVE, where the target is to the monster's right by then) in
+ * place, as the AFTER of a move is (mhfu_em_chain), once `first` ends. 0 for a number that is no
  * combo's, a slot with no move, or a `first` that does not ride the hub; the check is here, where
  * a port registers, and the enter-action stub never trusts an id. Taken in place of `first`'s
  * AFTER, if it has one, and only by this play: any other play, a reaction, a stop or a
  * replacement of `first` drops it. Cleared by mhfu_em_moves_clear. */
-int  mhfu_em_combo(int id, int first, int then);
-/* Plays slot (or combo id) on entity at its next AI step, forced past the notice wait
+int  mhfu_em_combo(int combo, int first, int then, int then_right);
+/* Plays slot (or combo MHFU_EM_COMBO_ID + k) on entity at its next AI step, forced past the notice wait
  * (MOVE.FORCE) or not; 0 while nothing is wrapped or the slot is empty or the combo none. */
 int  mhfu_em_play(uint32_t entity, int slot, int force);
 /* The slot of the move the move player runs (entering or playing), if it came from here; -1. */
 int  mhfu_em_playing(void);
 /* The move player's step ended and asks for the successor in place: the playing slot's AFTER into
- * *mv and *steer (the registry's scratch), taken and counted as a play, when it rides the same
- * carrier and the move has no back pair of its own; else 0, and the old way follows (the carrier
- * is entered, and the brain plays the AFTER once the move ends into it). The one place a
- * successor is chosen. */
-int  mhfu_em_chain(uint32_t entity, mhfu_move_t *move, const mhfu_steer_spec_t **steer);
+ * *move and *steer (the registry's scratch), its blend by the slot's HAND and the angle to the
+ * target, and *settle what it does in each AI frame of that blend, taken and counted as a play,
+ * when it rides the same carrier and the move has no back pair of its own; else 0, and the carrier
+ * is entered and the brain plays the AFTER once the move ends into it. The one place a successor is
+ * chosen. */
+int  mhfu_em_chain(uint32_t entity, mhfu_move_t *move, const mhfu_steer_spec_t **steer,
+                   mhfu_steer_settle_t *settle);
 /* The registry, or 0 before the framework's init. */
 const volatile mhfu_em_moves_t *mhfu_em_moves(void);
 

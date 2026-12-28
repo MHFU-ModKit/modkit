@@ -6,10 +6,12 @@ Needs the `strategies` extra. A manifest a strategy draws validates and loads ba
 its TOML; a routine encodes to bytes that decode back to the same tree."""
 
 from collections.abc import Sequence
-from typing import Literal, NamedTuple
+from operator import itemgetter
+from typing import Literal, NamedTuple, get_args
 
 from hypothesis import strategies as st
-from mhfu import hitzone
+from mhfu import hitzone, steering
+from mhfu.steering import Hold
 from mhfu_ai_script import vars as script_vars
 
 from .behaviour import MAIN_STATES, PARTS, Behaviour
@@ -17,6 +19,9 @@ from .brain import p3, p3ops
 from .brain.p3ops import CASE, ELSE, ENDS, OPS, Kind, P3Op
 from .manifest import (
     BYTE,
+    HANDS,
+    MAKES,
+    MOST_BLEND,
     OWN,
     ROWS,
     SKINS,
@@ -38,7 +43,9 @@ from .manifest import (
     Port,
     Source,
     Steer,
+    Swing,
     Target,
+    Turn,
 )
 
 __all__ = ["manifests", "p3_brains", "p3_routines"]
@@ -172,14 +179,41 @@ def _attack_windows(draw: st.DrawFn) -> list[AttackWindow]:
     return out
 
 
+_SPEED = st.tuples(st.integers(0, 900), st.integers(1, 400))
+"""A clip speed: from a frame on, percent."""
+
+
+@st.composite
+def _swing(draw: st.DrawFn, turns: Sequence[Turn]) -> Swing:
+    turn = draw(st.sampled_from(turns))
+    window = draw(st.tuples(st.integers(0, 90), st.integers(91, 400)))
+    return Swing(
+        turn,
+        draw(st.none() | st.integers(1, 0xFFFF)),
+        angle=float(draw(st.integers(-359, 359))) if turn == "fixed" else None,
+        window=window if turn in ("fixed", "aim") else None,
+        hold=draw(st.sampled_from(get_args(Hold))) if turn in ("hunter", "away") else "turns",
+    )
+
+
 @st.composite
 def _steer(draw: st.DrawFn) -> Steer:
     return Steer(
-        draw(st.sampled_from(TURNS).filter(lambda turn: turn != "fixed")),
-        draw(st.none() | st.integers(1, 0xFFFF)),
+        **vars(draw(_swing(TURNS))),
         walls=draw(st.booleans()),
         dir=draw(_NUMBER),
+        extras=draw(st.lists(_swing(MAKES), max_size=2)),
+        settles=draw(st.integers(0, 0xF)),
     )
+
+
+@st.composite
+def _near(draw: st.DrawFn) -> steering.Near:
+    """Frames any clip of `_clips` has."""
+    frames = draw(st.lists(st.integers(1, 3), min_size=1, max_size=3, unique=True).map(sorted))
+    ends, once, past = (draw(st.booleans()) for _ in range(3))
+    lets_pass = draw(st.integers(0, 0xF))
+    return steering.Near(tuple(frames), draw(st.integers(1, 0x7FFF)), ends, once, past, lets_pass)
 
 
 @st.composite
@@ -208,7 +242,16 @@ def _moves(draw: st.DrawFn, clips: Sequence[str]) -> dict[str, Move]:
             move.length = draw(st.none() | st.integers(1, 900))
             move.travel = draw(st.none() | st.lists(st.tuples(_NUMBER, _NUMBER), max_size=3))
             move.code_turn = draw(st.none() | st.lists(st.integers(-0x8000, 0x7FFF), max_size=3))
-            move.aim_out = draw(st.integers(0, 0xFF))
+            move.blend = draw(st.none() | st.integers(-MOST_BLEND, MOST_BLEND))
+            move.lead = draw(st.none() | st.tuples(_NUMBER, _NUMBER)) if move.blend else None
+            move.speeds = draw(
+                st.none() | st.lists(_SPEED, max_size=2, unique_by=itemgetter(0)).map(sorted)
+            )
+            move.along = draw(st.sampled_from(steering.ALONG))
+            move.hand = draw(
+                st.none() | st.text("0123456789abcdef", min_size=HANDS, max_size=HANDS)
+            )
+            move.near = draw(st.none() | _near())
             move.carrier = draw(st.none() | _PAIR)
             move.host_attacks = draw(st.booleans())
         else:

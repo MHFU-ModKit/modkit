@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from mhfu import addresses, files
-from mhfu.em.moveset import Moveset, Walker, known
+from mhfu.em.moveset import Moveset, Place, Pointed, Walker, known
 from mhfu.memory import Image
 from mhfu.mips import Code, Gpr
 from modkit_testing import mips as asm
@@ -497,7 +497,73 @@ def test_a_float_load_reads_the_word_the_path_stored_before():
     assert [site.args[0] for site in walker.run(BASE)] == [6]
 
 
-def test_persist_reports_the_stores_to_the_entity():
+def test_an_address_inside_the_entity_reaches_its_cells():
+    """Loads and stores by it, a float cell's word among them; `decide` is told of a Place."""
+    code_image = code(
+        asm.addu("s0", "a0", "zero"),
+        asm.addiu("v0", "s0", 0x80),
+        asm.lw("v1", 4, "v0"),
+        asm.addiu("a1", "s0", 0xF90),
+        asm.sw("v1", 8, "a1"),
+        asm.li("a2", 5),
+        asm.jal(EXEC),
+        asm.NOP,
+        asm.RET,
+        asm.NOP,
+    )
+    held: dict[tuple[int, int], int] = {}
+    seen = []
+
+    def decide(pc, target, args):
+        seen.append(args)
+        return 0
+
+    Walker(code_image, {}).run(BASE, None, {}, decide, cells={0x84: 3.0}, persist=held)
+    ((place, plain, _),) = seen
+    assert (place, plain) == (0xF90, 5)
+    assert isinstance(place, Place) and not isinstance(plain, Place)
+    assert held == {(0xF98, 4): 0x4040_0000}
+
+
+def test_an_argument_may_be_a_word_the_path_put_in_memory():
+    thing = addresses.ACTION_EXECUTOR
+    code_image = code(
+        asm.li("v0", 7),
+        asm.sw("v0", 0x14, "sp"),
+        asm.addiu("a1", "sp", 0x10),
+        asm.jal(thing),
+        asm.NOP,
+        asm.RET,
+        asm.NOP,
+    )
+    words = (Pointed(Gpr.a1, 4), Pointed(Gpr.a1, 8), Pointed(Gpr.a2, 0))
+    (site,) = Walker(code_image, {thing: "anim"}, args=words).run(BASE, persist={})
+    assert site.args == (7, None, None)
+
+
+@pytest.mark.parametrize(("value", "told"), [(-3.0, 3), (3.0, 3), (None, None)])
+def test_the_vector_unit_gives_a_floats_absolute_value(value, told):
+    thing = addresses.ACTION_EXECUTOR
+    code_image = code(
+        asm.lwc1(1, 0xB0, "a0"),
+        asm.swc1(1, 0, "sp"),
+        asm.lv_s(0, 0, "sp"),
+        asm.vabs_s(0x21, 0),
+        asm.sv_s(0x21, 4, "sp"),
+        asm.lwc1(2, 4, "sp"),
+        asm.trunc_w_s(0, 2),
+        asm.mfc1("a1", 0),
+        asm.jal(thing),
+        asm.NOP,
+        asm.RET,
+        asm.NOP,
+    )
+    cells = {} if value is None else {0xB0: value}
+    (site,) = Walker(code_image, {thing: "anim"}).run(BASE, cells=cells, persist={})
+    assert site.args[0] == told
+
+
+def test_persist_takes_the_stores_to_the_entity():
     code_image = code(
         asm.addu("s0", "a0", "zero"),
         asm.li("v0", 7),
@@ -509,14 +575,35 @@ def test_persist_reports_the_stores_to_the_entity():
         asm.RET,
         asm.NOP,
     )
+    held = {(0xFC8, 4): 9, (0xB4, 1): 3}
+    assert Walker(code_image, {}).run(BASE, persist=held) == []
+    assert held == {(0xB4, 1): 3, (0x5E, 1): 7, (0xFC0, 4): 7}
+
+
+def test_persist_is_current_in_a_call():
+    """A helper `decide` answers for sees the stores before it, in a run told again too."""
+    code_image = code(
+        asm.addu("s0", "a0", "zero"),
+        asm.li("v0", 7),
+        asm.sw("v0", 0x74, "s0"),
+        asm.jal(EXEC),
+        asm.NOP,
+        asm.li("v0", 9),
+        asm.sw("v0", 0x74, "s0"),
+        asm.RET,
+        asm.NOP,
+    )
     walker = Walker(code_image, {})
-    assert walker.run(BASE) == []
-    stores = [(site.kind, site.args) for site in walker.run(BASE, persist=True)]
-    assert stores == [
-        ("store", (0x5E, 1, 7)),
-        ("store", (0xFC0, 4, 7)),
-        ("store", (0xFC8, 2, None)),
-    ]
+    for _ in range(2):
+        held: dict[tuple[int, int], int] = {}
+        seen: list[int] = []
+
+        def decide(pc, target, args, held=held, seen=seen):
+            seen.append(held[0x74, 4])
+            return 0
+
+        walker.run(BASE, None, {}, decide, persist=held)
+        assert seen == [7] and held == {(0x74, 4): 9}
 
 
 def test_game(game):
@@ -634,15 +721,17 @@ def test_masked_cell():
 
 
 def bound_pair(*body):
-    """The stores `persist` reports for code that ends in a return."""
+    """The cells `persist` holds after code that ends in a return."""
     program = code(asm.addu("s0", "a0", "zero"), *body, asm.RET, asm.NOP)
-    return [site.args for site in Walker(program, {}).run(BASE, persist=True)]
+    held: dict[tuple[int, int], int] = {}
+    Walker(program, {}).run(BASE, persist=held)
+    return held
 
 
 def test_persist_masks():
-    assert bound_pair(asm.li("v0", 0x1FF), asm.sb("v0", 0x40, "s0")) == [(0x40, 1, 0xFF)]
-    assert bound_pair(asm.li("v0", -1), asm.sh("v0", 0x40, "s0")) == [(0x40, 2, 0xFFFF)]
-    assert bound_pair(asm.li("v0", -1), asm.sw("v0", 0x40, "s0")) == [(0x40, 4, 0xFFFF_FFFF)]
+    assert bound_pair(asm.li("v0", 0x1FF), asm.sb("v0", 0x40, "s0")) == {(0x40, 1): 0xFF}
+    assert bound_pair(asm.li("v0", -1), asm.sh("v0", 0x40, "s0")) == {(0x40, 2): 0xFFFF}
+    assert bound_pair(asm.li("v0", -1), asm.sw("v0", 0x40, "s0")) == {(0x40, 4): 0xFFFF_FFFF}
 
 
 def facts_after(*stores):

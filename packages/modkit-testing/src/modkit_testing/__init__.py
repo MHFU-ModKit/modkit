@@ -12,6 +12,9 @@ from hypothesis import settings
 PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
 DEFAULT_PROFILE = "dev"
 DEEP_PROFILE = "deep"
+GAME_DATA = frozenset({"mhfu_data", "mhp3rd_data"})
+GAME_DATA_TIMEOUT = 600
+"""Seconds a test on game data may take: the first of a module derives a whole port."""
 
 # ci: few examples and no database; dev: local runs; deep: before a release, no time limits
 settings.register_profile("ci", max_examples=50, deadline=500, database=None)
@@ -32,10 +35,15 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Under the deep profile no test has pytest-timeout's per-test limit."""
+    """Under the deep profile no test has pytest-timeout's per-test limit; one on game data has a
+    longer one."""
     if _profile(config) == DEEP_PROFILE:
         for item in items:
             item.add_marker(pytest.mark.timeout(0), append=False)
+        return
+    for item in items:
+        if GAME_DATA.intersection(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.timeout(GAME_DATA_TIMEOUT))
 
 
 @pytest.fixture(scope="session", autouse=True)

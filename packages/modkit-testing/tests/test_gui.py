@@ -286,7 +286,7 @@ def test_the_machine_uses_every_kind_of_step() -> None:
     scripted = Scripted(CONTROLS)
     run_state_machine_as_test(
         machine(scripted, Profile(texts=("sample",), keys=("Ctrl+K",))),
-        settings=ci_settings(examples=30, steps=20),
+        settings=ci_settings(examples=300, steps=20),
     )
     assert set(scripted.calls()) >= {"click", "type", "select", "key", "drag", "scroll", "find"}
     typed = [params["text"] for method, params in scripted.log if method == "type"]

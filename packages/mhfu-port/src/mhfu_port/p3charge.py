@@ -49,8 +49,6 @@ GAUGE, DURABILITY, COOLDOWN = 0xFF4, 0xFF3, 0xFCC
 """The entity's charge gauge (s16), the charged durability (s8) and the cooldown (s16)."""
 REPEATS, VARIANT = 0xF64, 0xF67
 """The entity bytes a charge-up counts its repeats in, and the species' variant flag."""
-TRACK = ((REPEATS, 1), (GAUGE, 2))
-"""The cells a charge-up's run carries from frame to frame."""
 START = {(VARIANT, 1): 0, (GAUGE, 2): 0}
 """What a run starts with: the normal spawn and an empty gauge."""
 BANDS = (1.0, 0.85, 0.6, 0.2)
@@ -143,7 +141,7 @@ def _pairs(moveset: p3moveset.Moveset) -> dict[str, list[p3moveset.Pair]]:
 def walk_of(p3rd: Extracted, monster: int, anim: bytes, slot: int = 0) -> Walk:
     """The walk of a monster with a charge state: its charge-ups count their repeats, from an empty
     gauge."""
-    return Walk.from_monster(p3rd, monster, anim, slot, track=TRACK, facts=START)
+    return Walk.from_monster(p3rd, monster, anim, slot, facts=START)
 
 
 @lru_cache(maxsize=1)

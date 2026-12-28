@@ -4,7 +4,7 @@
 
 A handler spawns an attack by id, the record names a volume set, and the set is the same volume
 record a hurtbox is, keyed by `set`. Bones index the port's own rig. The runtime writes each set
-in place over the host's set of that index, so a set holds at most its `capacities` entry; only
+over the host's set of that index, so a set holds at most its `capacities` entry; only
 `power`, `element` and `volume` of a record are decoded and authorable. Both are species data.
 """
 
@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from mhfu.em.intel import HitSphere
+from mhfu_port.hit_tables import AttackTables
 from mhfu_port.manifest import BYTE, Attack, Hitbox, Manifest, ManifestError
 
 from mhfu_studio.monster.document import PortDocument
@@ -24,15 +25,20 @@ LEVERS = ("power", "element", "volume")
 
 
 class AttackSession:
-    """Hitbox and attack-record edits on a document, each one undo step. `capacities` maps a set
-    to the records that fit in place; a set missing from it is not checked."""
+    """Hitbox and attack-record edits on a document, each one undo step. Without the host's
+    `tables` no set is checked for room."""
 
     _FIELDS = ("bone", "radius", "set", "shape", "offset", "far", "flags", "label")
 
     def __init__(self, doc: PortDocument, bone_count: int | None = None) -> None:
         self.doc = doc
         self.bone_count = bone_count
-        self.capacities: dict[int, int] = {}
+        self.tables: AttackTables | None = None
+
+    @property
+    def capacities(self) -> dict[int, int]:
+        """Set -> how many volumes fit there."""
+        return {} if self.tables is None else self.tables.rooms(self.manifest)
 
     @property
     def manifest(self) -> Manifest:

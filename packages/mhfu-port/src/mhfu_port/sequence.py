@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from .manifest import Manifest, ManifestError
 
-__all__ = ["chain", "groups", "head_of", "heads", "loops", "step_name"]
+__all__ = ["chain", "groups", "head_of", "heads", "loops", "reach", "step_name"]
 
 
 def chain(port_manifest: Manifest, head: str) -> list[str]:
@@ -21,6 +21,22 @@ def chain(port_manifest: Manifest, head: str) -> list[str]:
     while name is not None and name in port_manifest.moves and name not in out:
         out.append(name)
         name = port_manifest.moves[name].after
+    return out
+
+
+def reach(port_manifest: Manifest, name: str) -> set[str]:
+    """Every move that can play once `name` does: it, the variants of a picker, and what they hand
+    to."""
+    out: set[str] = set()
+    todo = [name]
+    while todo:
+        one = todo.pop()
+        if one in out or one not in port_manifest.moves:
+            continue
+        out.add(one)
+        move = port_manifest.moves[one]
+        todo += [variant for _, _, variant in move.pick or ()]
+        todo += [] if move.after is None else [move.after]
     return out
 
 

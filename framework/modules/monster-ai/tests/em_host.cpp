@@ -48,6 +48,7 @@ uint8_t  mhfu_mem_read_u8(uint32_t address)  { uint8_t *cell = to_host(address, 
 uint16_t mhfu_mem_read_u16(uint32_t address) { uint16_t value = 0; uint8_t *cell = to_host(address, 2); if (cell) memcpy(&value, cell, 2); return value; }
 uint32_t mhfu_mem_read_u32(uint32_t address) { uint32_t value = 0; uint8_t *cell = to_host(address, 4); if (cell) memcpy(&value, cell, 4); return value; }
 float    mhfu_mem_read_f32(uint32_t address) { float value = 0; uint8_t *cell = to_host(address, 4); if (cell) memcpy(&value, cell, 4); return value; }
+void     mhfu_mem_write_f32(uint32_t address, float value) { uint8_t *cell = to_host(address, 4); if (cell) memcpy(cell, &value, 4); }
 void     mhfu_mem_write_u8(uint32_t address, uint8_t value) { uint8_t *cell = to_host(address, 1); if (cell) *cell = value; }
 void     mhfu_mem_write_u16(uint32_t address, uint16_t value) { uint8_t *cell = to_host(address, 2); if (cell) memcpy(cell, &value, 2); }
 void     mhfu_mem_write_u32(uint32_t address, uint32_t value) { uint8_t *cell = to_host(address, 4); if (cell) memcpy(cell, &value, 4); }
@@ -74,9 +75,9 @@ void mhfu_host_enter(uint32_t entity, uint32_t main_state, uint32_t sub_state, u
     if (cell) { cell[0] = (uint8_t)main_state; cell[1] = (uint8_t)sub_state; }
     if (main_state == 0 && sub_state == 2) mhfu_mem_write_u8(entity + MHFU_ENTITY_SCRIPT_WAKE, 1);   /* the hub wakes the AI script */
 }
-void mhfu_host_execute(uint32_t entity, uint32_t entry, uint32_t start)
+void mhfu_host_execute(uint32_t entity, uint32_t entry, uint32_t blend, uint32_t start)
 {
-    record('X', entity, entry, 0, start);
+    record('X', entity, entry, blend, start);
     for (uint32_t block_index = 0; block_index < MHFU_ENTITY_CLIP_BLOCKS_COUNT; block_index++) {
         uint32_t block = entity + MHFU_ENTITY_CLIP_BLOCKS + block_index * MHFU_CLIP_BLOCK_SIZE;
         uint32_t node = 0x5000u + entry;

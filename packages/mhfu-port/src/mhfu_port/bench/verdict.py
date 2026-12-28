@@ -8,13 +8,14 @@ from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from mhfu import addresses
 from mhp_formats.pac import Pac
 from ppsspp_debug.snapshot import Snapshot
 
 from .. import build, lua_modules, moves, sequence, verify
 from ..brain import own
 from ..data import Data
-from ..manifest import Deviation, Manifest, Measure, Pair, own_pair, pair_of
+from ..manifest import Deviation, Manifest, Measure, Pair, pair_of
 from ..model import ANIMATION
 from .compare import Gap, compare
 from .original import Original
@@ -92,26 +93,26 @@ def jobs(expanded: Manifest, pair: Pair, situations: Iterable[Situation]) -> lis
     if not names or len(names) != len(targets):
         raise ValueError("a host pair")
     slots, combos, picks = moves.slots(expanded), moves.combo_ids(expanded), moves.picks(expanded)
+    if len(names) == 1 and names[0] in picks and (after := picks[names[0]].after) is not None:
+        names.append(after)
     out = []
     for situation in situations:
         turn = round(situation.bearing / 360 * ARCS) % ARCS
-        chosen = [
-            next(variant for low, high, variant in picks[name] if low <= turn <= high)
-            if name in picks
-            else name
-            for name in names
-        ]
-        enter = slots.get(chosen[0]) if len(chosen) == 1 else combos.get((chosen[0], chosen[1]))
-        if enter is None:
-            raise ValueError(f"no slot for {' + '.join(chosen)}")
-        played = [step for name in chosen for step in sequence.chain(expanded, name)]
+        first, *rest = names
+        if first in picks:
+            arcs = picks[first].pick or ()
+            first = next(variant for low, high, variant in arcs if low <= turn <= high)
+        number = combos.get((first, rest[0])) if rest else slots.get(first)
+        if number is None:
+            raise ValueError(f"no slot for {' + '.join([first, *rest])}")
+        main = addresses.OWN_COMBO_MAIN if rest else addresses.OWN_MOVE_MAIN
+        played = set[str]().union(*(sequence.reach(expanded, name) for name in (first, *rest)))
         out.append(
             Job(
                 pair=pair,
                 situation=situation,
-                enter=enter,
-                slots=frozenset(slots[name] for name in played),
-                follows=frozenset({pair, *filter(None, map(own_pair, played))}),
+                enter=(int(main), number),
+                slots=frozenset(slots[name] for name in played if name in slots),
             )
         )
     return out

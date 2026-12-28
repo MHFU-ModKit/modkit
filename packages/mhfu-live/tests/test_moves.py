@@ -36,13 +36,48 @@ def test_start_and_stop_round_trip() -> None:
     raw = move.pack()
     assert struct.unpack_from("<HH", raw, addresses.MOVE.START) == (24, 86)
     assert moves.Move.unpack(raw) == move
-    assert moves.Move(53).pack()[addresses.MOVE.START :] == bytes(4)
+    assert moves.Move(53).pack()[addresses.MOVE.START : addresses.MOVE.LEAD] == bytes(4)
 
 
-def test_aim_out_round_trips() -> None:
-    raw = moves.Move(53, aim_out=10).pack()
-    assert raw[addresses.MOVE.AIM_OUT] == 10 and moves.Move.unpack(raw).aim_out == 10
-    assert moves.Move(53).pack()[addresses.MOVE.AIM_OUT] == 0
+@pytest.mark.parametrize(("blend", "held"), [(None, 0), (0, 1), (3, 6), (-3, 0xFA)])
+def test_blend_round_trips(blend: int | None, held: int) -> None:
+    """MOVE.BLEND is the executor's a2: twice the AI frames, 1 a cut, 0 the row's own."""
+    raw = moves.Move(53, blend=blend).pack()
+    assert raw[addresses.MOVE.BLEND] == held and moves.Move.unpack(raw).blend == blend
+
+
+@pytest.mark.parametrize("lead", [None, (0.0, 0.0), (-7.25, 40.5)])
+def test_lead_round_trips(lead: tuple[float, float] | None) -> None:
+    """None is the engine's own root motion, not a lead of nothing."""
+    raw = moves.Move(53, blend=3, lead=lead).pack()
+    assert raw[addresses.MOVE.LEADS] == (lead is not None) and moves.Move.unpack(raw).lead == lead
+
+
+@pytest.mark.parametrize(
+    "near",
+    [
+        None,
+        steering.Near((40,), 1000),
+        steering.Near((92,), 1200, ends=True),
+        steering.Near((114, 126, 146), 800, once=True, past=True, lets_pass=2),
+    ],
+)
+def test_near_round_trips(near: steering.Near | None) -> None:
+    assert moves.Move.unpack(moves.Move(53, near=near).pack()).near == near
+
+
+def test_turns_speeds_and_along_round_trip() -> None:
+    steer = moves.Steer(
+        turn="hunter",
+        window=(4, 10),
+        hold="stands",
+        extras=(moves.Turn("away", 200, window=(12, 20)), moves.Turn("fixed", total=-90.0)),
+        speeds=((0, 50), (10, 150)),
+        along="target_z",
+    )
+    assert moves.Steer.unpack(steer.pack()) == steer
+    with pytest.raises(ValueError, match="extra turns"):
+        moves.Steer(extras=(moves.Turn("hunter"),) * 9).pack()
 
 
 def test_attack_word() -> None:
@@ -165,7 +200,7 @@ def test_steer_unpacks_what_it_packs():
         (0, 6, 1),
         (10, 40),
         ((0, 0), (-2.5, 40.25), (3, 100)),
-        steering.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0),
+        steering.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0, "kept", 6),
         (0, 300, -900, 32767),
     )
     assert moves.Steer.unpack(steer.pack()) == steer

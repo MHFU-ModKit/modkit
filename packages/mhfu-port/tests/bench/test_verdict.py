@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from mhfu import addresses
 from mhfu_port import manifest, moves
 from mhfu_port.bench import Bench, Level, Situation, default_rules
 from mhfu_port.bench.verdict import jobs, judge
@@ -37,6 +38,7 @@ clip = "bite"
 clip = "bite"
 """
 )
+OWN, COMBO = int(addresses.OWN_MOVE_MAIN), int(addresses.OWN_COMBO_MAIN)
 SLOTS = moves.slots(manifest.loads(TEXT))
 RULES = replace(default_rules(), bearings=(90.0, -90.0), frames=120)
 
@@ -68,23 +70,32 @@ def bench(track, port_manifest):
 
 def test_a_job_is_what_the_brain_would_enter(port_manifest):
     [left, right] = jobs(port_manifest, (7, 1), RULES.situations)
-    assert left.enter == right.enter == SLOTS["p3_7_1"]
+    assert left.enter == right.enter == (OWN, SLOTS["p3_7_1"])
     assert left.slots == {SLOTS["p3_7_1"], SLOTS["p3_7_5"]}
-    assert left.follows == {(7, 1), (7, 5)}
 
 
 def test_a_job_picks_by_the_bearing(port_manifest):
     left, right = jobs(port_manifest, (7, 2), RULES.situations)
-    assert (left.enter, right.enter) == (SLOTS["p3_7_2_left"], SLOTS["p3_7_2_right"])
-    assert left.follows == {(7, 2)}
+    slots = SLOTS["p3_7_2_left"], SLOTS["p3_7_2_right"]
+    assert [left.enter, right.enter] == [(OWN, slot) for slot in slots]
 
 
 def test_a_turn_first_is_a_combo(port_manifest):
     left, _ = jobs(port_manifest, (7, 3), RULES.situations)
-    assert left.enter >= manifest.OWN_MOVES
+    number = moves.combo_id(port_manifest, "p3_7_2_left", "p3_7_1")
+    assert left.enter == (COMBO, number)
     assert left.slots == {SLOTS[name] for name in ("p3_7_2_left", "p3_7_1", "p3_7_5")}
     with pytest.raises(ValueError, match="host pair"):
         jobs(port_manifest, (7, 4), RULES.situations)
+
+
+def test_what_follows_a_turn_goes_by_the_side(port_manifest):
+    """A picker with an `after` of two halves: a combo that can go on with either."""
+    port_manifest.moves["p3_7_6"] = replace(port_manifest.moves["p3_7_2"], after="p3_7_2")
+    port_manifest.brain.pairs["7,6"] = "own"
+    _, right = jobs(port_manifest, (7, 6), RULES.situations)
+    assert right.enter == (COMBO, moves.combo_id(port_manifest, "p3_7_2_right", "p3_7_2"))
+    assert right.slots == {SLOTS["p3_7_2_left"], SLOTS["p3_7_2_right"]}
 
 
 def test_a_named_fault_does_not_fail(track, bench):

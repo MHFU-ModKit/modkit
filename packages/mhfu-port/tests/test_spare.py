@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
+from mhfu.hitzone import STRIDE
 from mhfu_port import manifest
 from mhfu_port.brain import own, spare
 from mhfu_port.manifest import AttackWindow
@@ -22,6 +24,10 @@ def host_attack(index: int, kinds: dict[int, int], sets: int) -> SimpleNamespace
         family=0x10 if kinds.get(index) == ROAR_KIND else 0,
         angle=0,
         half_0c=4096 if index == 38 else 0,
+        tag=index % 2,
+        element=0,
+        value_14=0,
+        index=index,
         volume_set=own_set,
         power=50,
         unknown_01=10,
@@ -36,7 +42,13 @@ def table(sizes: dict[int, int] | None = None, records: int = RECORDS, **kinds: 
     by_id = {int(name[1:]): kind for name, kind in kinds.items()}
     return SimpleNamespace(
         attacks=[host_attack(index, by_id, sets) for index in range(records)],
-        volumes=[SimpleNamespace(volumes=[object()] * sized[index]) for index in range(sets)],
+        volumes=[
+            SimpleNamespace(
+                address=sum(sized[before] + 1 for before in range(index)) * STRIDE,
+                volumes=[object()] * sized[index],
+            )
+            for index in range(sets)
+        ],
     )
 
 
@@ -95,6 +107,17 @@ def test_a_spare_takes_the_first_plain_record_and_a_fitting_set():
     assert spare_pool.take(1) is got and len(port_manifest.attacks) == 1, "one record, one spare"
 
 
+def test_the_roots_volumes_are_at_the_monsters_place():
+    """The port's joint 0 is drawn at the hip, the donor's is not."""
+    port_manifest = manifest_of()
+    hits = donor(rec(1), sets=((vol(0), vol(5)),))
+    spares(port_manifest, hits, joint_of={0: 0, 5: 9}).take(1, stands=(3.0, 137.0, -4.0))
+    assert [hitbox.offset for hitbox in port_manifest.hitboxes] == [
+        [-3.0, -136.0, 6.0],
+        [0.0, 1.0, 2.0],
+    ]
+
+
 def test_the_set_is_the_smallest_that_holds_the_volumes():
     port_manifest = manifest_of()
     three = (vol(5), vol(6), vol(5, offset=(9.0, 9.0, 9.0)))
@@ -114,10 +137,23 @@ def test_records_on_one_donor_set_share_the_host_set():
     assert one.set == two.set and one.id != two.id and len(port_manifest.hitboxes) == 1
 
 
-def test_a_donor_set_too_big_for_any_free_set():
+def test_a_donor_set_too_big_for_one_free_set_runs_on_over_the_next():
+    hits = donor(rec(1), rec(2, volumes=1), sets=(tuple(vol(5) for _ in range(4)), (vol(5),)))
+    port_manifest = manifest_of()
+    spare_pool = spares(port_manifest, hits, table({20: 1}))
+    one, two = spare_pool.take(1), spare_pool.take(2)
+    assert isinstance(one, spare.Spare) and isinstance(two, spare.Spare)
+    assert (one.set, one.volumes) == (19, 4), "2 + 1 and the sentinel between them"
+    assert {hitbox.set for hitbox in port_manifest.hitboxes[:4]} == {19}
+    assert two.set == 18, "20 is gone too"
+
+
+def test_a_donor_set_too_big_for_all_free_sets():
     hits = donor(rec(1), sets=(tuple(vol(5) for _ in range(4)),))
-    got = spares(manifest_of(), hits, table(dict.fromkeys(range(18, 56), 3))).take(1)
-    assert got == "4 volume(s), the largest free set holds 3"
+    apart = "[[hitbox]]\nbone = 1\nradius = 1.0\nset = {}\n"
+    every_other = manifest_of("".join(apart.format(index) for index in range(19, 56, 2)))
+    got = spares(every_other, hits, table(dict.fromkeys(range(18, 56), 3))).take(1)
+    assert got == "4 volume(s), no free sets hold them"
 
 
 def test_authored_and_chosen_ids_and_sets_are_skipped():
@@ -201,13 +237,42 @@ def test_volumes_land_on_the_ports_joints():
         port_manifest, donor(rec(1), sets=(vols,)), table({18: 6}), joint_of={5: 9, 6: 12, 125: 3}
     )
     got = spare_pool.take(1)
-    assert isinstance(got, spare.Spare) and got.volumes == 4
-    cap, across, short = port_manifest.hitboxes[1:]
+    assert isinstance(got, spare.Spare) and got.volumes == 5
+    cap, across, back, short = port_manifest.hitboxes[1:]
     assert (port_manifest.hitboxes[0].bone, port_manifest.hitboxes[0].shape) == (9, "sphere")
     assert (cap.bone, cap.shape, cap.far) == (12, "capsule", [0.0, 0.0, 50.0])
     assert (across.bone, across.shape, across.radius) == (9, "capsule", 77.0)
-    assert across.far == [5.0, 94.0, -7.0]  # bone 12 at (0, 100, 0) + far, from bone 9 at (5, 6, 7)
+    # from bone 9 at (5, 6, 7) to bone 12 at (0, 100, 0) + far: each to the middle, on its own bone
+    assert (across.offset, across.far) == ([0.0, 1.0, 2.0], [2.5, 47.5, -2.5])
+    assert (back.bone, back.shape, back.radius) == (12, "capsule", 77.0)
+    assert (back.offset, back.far) == ([10.0, 0.0, 0.0], [7.5, -46.5, 4.5])
     assert short.shape == "sphere" and short.far is None, "a second bone off the rig: a sphere"
+
+
+def test_a_capsule_across_two_bones_stays_whole_without_room():
+    port_manifest = manifest_of()
+    across = vol(5, "capsule2", bone2=6, far=(10.0, 0.0, 0.0))
+    held = "".join(
+        f"[[hitbox]]\nbone = 1\nradius = 1.0\nset = {index}\n" for index in range(19, 56)
+    )
+    port_manifest = manifest_of(held)
+    got = spares(port_manifest, donor(rec(1), sets=((across,),)), table({18: 1})).take(1)
+    assert isinstance(got, spare.Spare) and got.volumes == 1
+    assert port_manifest.hitboxes[-1].far == [5.0, 94.0, -7.0]
+
+
+def test_a_record_that_hurts_nobody_is_the_most_like_the_hosts():
+    tbl = table(r8=ROAR_KIND, r45=ROAR_KIND, r47=ROAR_KIND, r50=ROAR_KIND)
+    tbl.attacks[8].tag = 0
+    port_manifest = manifest_of()
+    spare_pool = spares(port_manifest, donor(rec(1, power=0), rec(2), rec(3, power=0)), tbl)
+    got = spare_pool.take(1, 0, tbl.attacks[8])
+    assert isinstance(got, spare.Spare) and got.id == 50, "45 and 47 have another tag"
+    (attack,) = port_manifest.attacks
+    assert (attack.kind, attack.power) == (ROAR_KIND, 0)
+    tbl.attacks[8].family = 0x20
+    got = spare_pool.take(3, 0, tbl.attacks[8])
+    assert got == "the host's table has no spare record like its 8"
 
 
 def test_no_volume_on_the_rig_or_no_such_record():
@@ -253,8 +318,14 @@ class Stub:
         self.binding = SimpleNamespace(joint_of={5: 9, 6: 12})
         self.bind = BIND
 
-    def plan(self, pair: object) -> Plan:
+    def plan(self, pair: object, bearing: int | None = None, carried: int = 0) -> Plan:
         return self._plan
+
+    def dispatched(self, pair: tuple[int, int]) -> tuple[int, int]:
+        return pair
+
+    def hand(self, plan: Plan) -> tuple[int, ...]:
+        return ()
 
     def arms(self, pair: object, base: Plan) -> tuple[Arm, ...]:
         return (Arm(((0, 255),), base),)
@@ -273,7 +344,7 @@ def derive(hits: Hits, hosts: dict[int, int], spawns: list[Hit], tbl=None):
     found: list = []
     stub = Stub(plan, hits, hosts, tbl)
     derivation = own.Derivation(port_manifest, stub, lambda: stub, found.append, [(7, 13)])  # type: ignore[arg-type]
-    derivation.run((7, 13))
+    derivation.run(own.Entry((7, 13)))
     derivation.finish()
     return port_manifest, found
 
@@ -310,7 +381,7 @@ class Two(Stub):
         self.plans = plans
         self.moveset = SimpleNamespace(pairs={pair: pair for pair in plans})
 
-    def plan(self, pair: object) -> Plan:
+    def plan(self, pair: object, bearing: int | None = None, carried: int = 0) -> Plan:
         return self.plans[pair]
 
 
@@ -327,7 +398,7 @@ def test_the_scale_reads_the_pairs_a_handler_hands_over_to():
     port_manifest = manifest_of("[clips.charge]\nsource = 61\n")
     stub = Two(plans, hits, {1: 7, 2: 8})
     derivation = own.Derivation(port_manifest, stub, lambda: stub, [].append, [(7, 13)])  # type: ignore[arg-type]
-    derivation.run((7, 13))
+    derivation.run(own.Entry((7, 13)))
     assert port_manifest.moves["p3_7_13"].after == "p3_7_14"
     attack = port_manifest.attacks[0]
     assert attack.power == round(60 * 0.875), "the ratios 1.25 and 0.5 are the follow-up's"
@@ -338,10 +409,15 @@ def test_the_scale_falls_back_where_nothing_matched():
     assert port_manifest.attacks[0].power == round(100 * spare.POWER_SCALE)
 
 
-def test_a_record_that_hurts_nobody_plays_its_match():
-    port_manifest, found = derive(donor(rec(1, power=0)), {1: 8}, [Hit(0, 1, 0, 10.0, 20.0)])
+def test_a_record_that_hurts_nobody_plays_its_match_if_that_is_the_same():
+    hits, spawns = donor(rec(1, power=0)), [Hit(0, 1, 0, 10.0, 20.0)]
+    with patch.object(own, "WHOLE", 0.5):
+        port_manifest, found = derive(hits, {1: 8}, spawns)
     assert port_manifest.moves["p3_7_13"].attacks == [AttackWindow(8, 10, 20, label="donor 1")]
     assert port_manifest.attacks == [] and not found
+    port_manifest, _ = derive(hits, {1: 8}, spawns)
+    (attack,) = port_manifest.attacks
+    assert (attack.id, attack.kind, attack.power) == (34, 2, 0), "the match's kind and tag"
 
 
 def test_a_refused_spare_falls_back_on_the_match_with_a_warning():
