@@ -5,7 +5,7 @@
 # The donor's main states a brain picks from; reactions start from what happens to the monster.
 mains = [1, 2, 7]
 # AI frames a move is watched.
-frames = 300
+frames = 450
 # Where the target stands: degrees from the monster's facing, toward its left, and units away.
 bearings = [10.0, 100.0, -100.0, 170.0]
 distances = [700.0]

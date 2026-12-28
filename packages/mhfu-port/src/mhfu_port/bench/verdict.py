@@ -8,13 +8,14 @@ from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from mhfu import addresses
 from mhp_formats.pac import Pac
 from ppsspp_debug.snapshot import Snapshot
 
 from .. import build, lua_modules, moves, sequence, verify
 from ..brain import own
 from ..data import Data
-from ..manifest import Deviation, Manifest, Measure, Pair, own_pair, pair_of
+from ..manifest import Deviation, Manifest, Measure, Pair, pair_of
 from ..model import ANIMATION
 from .compare import Gap, compare
 from .original import Original
@@ -109,9 +110,8 @@ def jobs(expanded: Manifest, pair: Pair, situations: Iterable[Situation]) -> lis
             Job(
                 pair=pair,
                 situation=situation,
-                enter=enter,
+                enter=(int(addresses.OWN_MOVE_MAIN), enter),
                 slots=frozenset(slots[name] for name in played),
-                follows=frozenset({pair, *filter(None, map(own_pair, played))}),
             )
         )
     return out

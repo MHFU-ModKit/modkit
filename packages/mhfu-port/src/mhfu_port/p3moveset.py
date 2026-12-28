@@ -137,6 +137,8 @@ END = {
     0x09CAAA58: ((0, 0), (0, 1)),  # noaddr
 }
 """Move-end helpers, each entering the pairs it can leave the monster in."""
+RESTS = frozenset(pair for pairs in END.values() for pair in pairs)
+"""The pairs a move that is over ends in."""
 ATTACK = 0x09C97F04  # noaddr: (entity, slot, record, flags) spawns an attack from a 28-byte row
 ATTACK0 = 0x09C9811C  # noaddr: the same with flags 0
 

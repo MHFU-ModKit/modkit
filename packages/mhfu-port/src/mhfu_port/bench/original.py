@@ -4,21 +4,23 @@
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Sequence
 
 import numpy as np
-from numpy.typing import NDArray
 from ppsspp_debug.snapshot import Commands, Snapshot
 
 from .. import p3hits
-from ..volumes import ALONG, AROUND, Bound, Floats
+from ..p3moveset import RESTS
+from ..p3species import GLOBAL_540
+from ..volumes import ALONG, AROUND, Bound
 from .side import RETURN, Job, Rows, Side, floats
 from .track import Track
 
 __all__ = ["Original"]
 
-MONSTERS = 0x09DA9600  # noaddr: MHP3rd, pointer to the block with the monsters' entities
 MONSTERS_ENTITIES = 0x250
+"""Where the block at `p3hits.GLOBALS` keeps the monsters' entities."""
 MONSTERS_COUNT = 4
 WORLD = 0x09DAB1C0  # noaddr: MHP3rd, pointer to the collision world
 WORLD_HEAD = 0x502C
@@ -38,6 +40,7 @@ JOINTS = 0xE58
 ACT_SET = 0x09C97A90  # noaddr: MHP3rd, (entity, main, sub, mode)
 WALL_STEP = 0x09C8429C  # noaddr: MHP3rd, keeps an entity out of the walls
 FLOOR_QUERY = 0x09C98AC8  # noaddr: MHP3rd, without it a monster keeps its floor
+BRAIN = 0x09C6FA10  # noaddr: MHP3rd, a frame of the script that picks the next pair
 MOVE = 0x0889F99C  # noaddr: MHP3rd, a frame of the monster's handler
 POSE = 0x0889FA48  # noaddr: MHP3rd, then its travel and pose
 ATTACKS = 0x09D2FA28  # noaddr: MHP3rd, (world, pass) runs that pass's attacks
@@ -54,23 +57,6 @@ NODE = np.dtype(
 )
 MARKERS = {1000: AROUND, 1001: ALONG}
 """The bones that are none."""
-STEP = 2.0
-"""Clip frames a clip plays an AI frame unless a handler says otherwise."""
-CUT = 4.0
-"""A cursor that moves on by as much or more has changed clips."""
-
-
-def _steps(clip: NDArray[np.int64], cursor: Floats) -> Floats:
-    """How far on from its cursor each frame poses: a step the cursor takes only after. One that
-    halts or ends a clip takes the step of the clip's next frame that moves on, else its last."""
-    moved = np.append(np.diff(cursor), 0.0)
-    steps = np.where((moved > 0) & (moved < CUT), moved, np.nan)
-    for order in (range(len(clip) - 2, -1, -1), range(1, len(clip))):
-        for frame in order:
-            other = frame + (1 if order.step < 0 else -1)
-            if np.isnan(steps[frame]) and clip[other] == clip[frame]:
-                steps[frame] = steps[other]
-    return np.nan_to_num(steps, nan=STEP)
 
 
 class Original(Side):
@@ -96,7 +82,7 @@ class Original(Side):
         self.size = self.memory.f32(self.entity + SIZE)
 
     def _find(self) -> tuple[int, int]:
-        first = self.memory.u32(MONSTERS) + MONSTERS_ENTITIES
+        first = self.memory.u32(p3hits.GLOBALS) + MONSTERS_ENTITIES
         entities = [self.memory.u32(first + 4 * index) for index in range(MONSTERS_COUNT)]
         found = [one for one in entities if one and self.memory.u8(one + SPECIES) == self.species]
         if not found:
@@ -105,7 +91,10 @@ class Original(Side):
         return found[0], self.world + WORLD_HEAD
 
     def _ready(self, commands: Commands) -> Commands:
-        return commands.write(WALL_STEP, RETURN).write(FLOOR_QUERY, RETURN)
+        for function in (WALL_STEP, FLOOR_QUERY, BRAIN):
+            commands.write(function, RETURN)
+        word = self.memory.u32(p3hits.GLOBALS) + p3hits.GLOBAL_WORD
+        return commands.write(word, struct.pack("<H", GLOBAL_540))
 
     def _start(self, commands: Commands, job: Job) -> None:
         target = self._target(job.situation)
@@ -124,12 +113,11 @@ class Original(Side):
         commands.call(SWEEP, self.world)
 
     def _track(self, rows: Rows, job: Job) -> Track:
-        clip, cursor = rows["clip"].astype(int), rows["cursor"].astype(float)
         pairs = [(int(main), int(sub)) for main, sub in rows["pair"]]
-        left = (frame for frame, pair in enumerate(pairs) if frame and pair not in job.follows)
+        left = (frame for frame, pair in enumerate(pairs) if frame and pair in RESTS)
         return Track(
-            clip=clip,
-            phase=cursor + _steps(clip, cursor),
+            clip=rows["clip"].astype(int),
+            phase=rows["cursor"].astype(float),
             joints=self._moved(rows, self.compared),
             hits=self._hits(rows, self.size),
             end=next(left, len(rows)),
