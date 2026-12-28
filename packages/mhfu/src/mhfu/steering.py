@@ -217,8 +217,8 @@ class Near:
     """MOVE.NEAR: the move ends as its clip comes to one of `frames`, in a loop each time round, if
     the target is nearer than `distance`, which is scaled by the monster's size."""
 
-    frames: tuple[int, ...]
-    distance: int
+    frames: tuple[int, ...] = ()
+    distance: int = 0
     ends: bool = False
     """That ends the pair the move belongs to: what follows it does not play."""
     once: bool = False
@@ -227,22 +227,32 @@ class Near:
     """Or that the monster has gone further than the target was as the clip started."""
     lets_pass: int = 0
     """How many of `frames` it goes on past once the target is near."""
+    covers: bool = False
+    """It ends at any frame instead, from `frames[0]` on where there is one, once the monster has
+    gone `distance`, which may be negative, further than the target was at that frame, without
+    one as the clip started."""
+    keeps: bool = False
+    """With `covers`: that was as the move before it read it, not as this clip started."""
 
     def pack_into(self, out: bytearray) -> None:
         """Its fields of a struct MOVE."""
         fields = addresses.MOVE
-        how = self.ends | self.once << 1 | self.past << 2 | self.lets_pass << 4
+        how = self.ends | self.once << 1 | self.past << 2 | self.covers << 3
+        how |= (self.keeps if self.covers else self.lets_pass) << 4
         struct.pack_into("<B", out, fields.NEAR_HOW, how)
         struct.pack_into(f"<{len(self.frames)}H", out, fields.NEAR_FRAMES, *self.frames)
-        struct.pack_into("<H", out, fields.NEAR, self.distance)
+        struct.pack_into("<H", out, fields.NEAR, self.distance & 0xFFFF)
 
     @classmethod
     def unpack(cls, raw: bytes) -> Near | None:
-        """Those of a struct MOVE; None where it names no frame."""
+        """Those of a struct MOVE; None where it holds none."""
         fields = addresses.MOVE
         held = struct.unpack_from(f"<{fields.NEAR_FRAMES.count}H", raw, fields.NEAR_FRAMES)
         frames = tuple(frame for frame in held if frame)
         how = raw[fields.NEAR_HOW]
         (distance,) = struct.unpack_from("<H", raw, fields.NEAR)
-        said = cls(frames, distance, bool(how & 1), bool(how & 2), bool(how & 4), how >> 4)
-        return said if frames else None
+        ends, once, past, covers = (bool(how & 1 << bit) for bit in range(4))
+        if covers:
+            distance -= (distance & 0x8000) << 1
+            return cls(frames, distance, ends, covers=True, keeps=bool(how >> 4))
+        return cls(frames, distance, ends, once, past, how >> 4) if frames else None

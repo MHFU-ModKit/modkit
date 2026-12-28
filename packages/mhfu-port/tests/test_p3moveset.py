@@ -15,7 +15,7 @@ from mhfu.testing import overlay_image
 from mhfu_port import p3moveset
 from mhfu_port.cli import main
 from mhfu_port.cli.p3moveset import COLUMNS
-from mhfu_port.p3moveset import Attack, Moveset
+from mhfu_port.p3moveset import SPECIES, Attack, Moveset
 from mhp_formats import p3rd
 from modkit_testing import mips as asm
 
@@ -324,7 +324,7 @@ def test_pair_sites(species):
 
 def test_translator(species):
     moveset, _ = species
-    assert moveset.translator == {(0, 2): frozenset([(0, 1)]), (1, 7): frozenset([(1, 0)])}
+    assert moveset.translator == {(0, 2): {(0, 1), (0, 2)}, (1, 7): {(1, 0)}}
     alias, target = moveset.pairs[1, 7], moveset.pairs[1, 0]
     assert (alias.handler, alias.clips, alias.next) == (target.handler, target.clips, target.next)
     assert moveset.pairs[0, 2].computed  # a conditional rewrite leaves the pair its own row
@@ -337,11 +337,11 @@ def virtual_address(index):
     return BASE + 4 * index
 
 
-def translator(*words, data=()):
+def translator(*words, data=(), facts=None):
     """The translator whose code is `words` at BASE, followed by the data words."""
     blob = struct.pack(f"<{len(words) + len(data)}I", *words, *data)
     return p3moveset._Translator(
-        Code(Image(blob, BASE), range(BASE, virtual_address(len(words)))), BASE
+        Code(Image(blob, BASE), range(BASE, virtual_address(len(words)))), BASE, facts
     )
 
 
@@ -357,6 +357,26 @@ def test_translator_learns_equality():
         asm.NOP,
     )
     assert run(3, 9) == {(3, 9), (3, 3)}
+
+
+@pytest.mark.parametrize(
+    ("facts", "into"),
+    [(None, {(3, 9), (3, 17)}), ({(SPECIES, 1): 43}, {(3, 9)}), ({(SPECIES, 1): 44}, {(3, 17)})],
+)
+def test_translator_knows_the_species(facts, into):
+    """Monsters that share an overlay are told apart by their id."""
+    run = translator(
+        asm.lbu("v1", SPECIES, "a0"),
+        asm.li("v0", 44),
+        asm.bne("v1", "v0", virtual_address(6), virtual_address(2)),
+        asm.li("at", 17),
+        asm.sb("at", 0, "a2"),
+        asm.NOP,
+        asm.RET,
+        asm.NOP,
+        facts=facts,
+    )
+    assert run(3, 9) == into
 
 
 def test_translator_through_a_jump_table():
@@ -419,7 +439,7 @@ def test_cli(written, tmp_path, capsys):
     by_pair = {(row["main"], row["sub"]): row for row in rows}
     assert by_pair["1", "3"]["clips"] == "13 14" and by_pair["1", "3"]["kind"] == "reaction"
     assert by_pair["0", "1"]["attacks"] == "3:11:1" and by_pair["0", "0"]["next"] == "1:2"
-    assert by_pair["0", "2"]["computed"] == "yes" and by_pair["0", "2"]["rewrites"] == "0:1"
+    assert by_pair["0", "2"]["computed"] == "yes" and by_pair["0", "2"]["rewrites"] == "0:1 0:2"
     assert "9 pairs" in capsys.readouterr().err
 
 
@@ -439,6 +459,7 @@ def test_cli_not_an_em_overlay(tmp_path, capsys):
 
 BRUTE, BRUTE_PACK = 5246, 5250
 ZINOGRE, ZINOGRE_PACK = 5337, 5341
+LAGOMBI = 5352
 
 
 def pack_ids(path: Path) -> set[int]:
@@ -468,11 +489,8 @@ def test_brute(brute, mhp3rd_data):
     assert not any(entry.computed for entry in pairs) and len(ids) == 75
     assert ids <= pack_ids(mhp3rd_data / f"file_{BRUTE_PACK:05d}.bin")
     assert len(brute.sites) == 145 and not brute.orphans
-    assert brute.translator == {
-        (1, 0): frozenset([(1, 1)]),
-        (2, 0): frozenset([(2, 1)]),
-        (2, 25): frozenset([(2, 3)]),
-    }
+    into = {(1, 0): (1, 1), (2, 0): (2, 1), (2, 25): (2, 3)}
+    assert brute.translator == {src: {src, target} for src, target in into.items()}
 
 
 def test_brute_variants_ride_the_entry(brute):
@@ -497,6 +515,16 @@ def test_zinogre_alias(zinogre):
     assert (alias.handler, alias.clips) == (target.handler, target.clips)
     assert target.clips == (221, 222, 223)  # a variant's row of a constant id table
     assert zinogre.pairs[7, 1].clips == (218, 219, 220)
+
+
+def test_monsters_that_share_an_overlay(mhp3rd_data):
+    """em042 to em044 run one code; em044 alone rolls, and then every pair is its (1, 17)."""
+
+    def moves(species):
+        return Moveset(Overlay.from_path(mhp3rd_data / f"file_{LAGOMBI:05d}.bin"), species)
+
+    lagombi, volvidon = moves(43), moves(44)
+    assert not lagombi.translator and volvidon.translator[7, 0] == {(7, 0), (1, 17)}
 
 
 def test_cli_by_monster_id(mhp3rd_data, capsys):

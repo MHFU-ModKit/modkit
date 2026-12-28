@@ -530,6 +530,8 @@ def turn_of(clip: Clip, skeleton: Skeleton, authored: float | None = None) -> Tu
         progress = grid / frame_count
         theta = data + (math.radians(authored) - net) * (3 * progress**2 - 2 * progress**3)
     keys = tuple(int(key) for key in np.round(theta / math.tau * TURN))
+    if authored is None and not any(keys):
+        return None
     return Turn(frame_count, keys, round(net / math.tau * TURN), authored)
 
 

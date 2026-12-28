@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* em_vhook: the core wraps slots of the spawned big monster's species vtable,
  * MONSTER_VTABLE.ENTER_ACTION (provisions a behaviour pair), .AI_STEP (every frame), .ANIM_EVENTS,
- * .QUERY (the AI script's switch_query) and OBJ_VTABLE.BRAIN (the tail tip).
+ * .QUERY (the AI script's switch_query) and OBJ_VTABLE.BRAIN (the tail tip, the look).
  *
  *   substitution  the engine's (main, id) is rewritten before enter-action runs, so our
  *                 pair is provisioned like a native one;
@@ -27,7 +27,8 @@
  *                 charge-up own moves, hits and a transform own move, answered to the AI script's
  *                 switch_query (mhfu/charge.h);
  *   step          a C function on every AI frame, on the game thread, before the host step;
- *   tail tip      a port's tip joints posed from carriers of the live tail until the drop.
+ *   tail tip      a port's tip joints posed from carriers of the live tail until the drop;
+ *   look          a port's neck turned toward its target while certain clips play.
  *
  * The tail cut runs to its drop first: while an entity is in em75's cut pair (4,4) with
  * ENTITY.SEVERED and the drop (ENTITY.FLAGS 0x4000, then (4,15)) still to come, requests, plays,
@@ -110,10 +111,12 @@ typedef struct {
     uint32_t events_muted;       /* animation-event steps skipped (mhfu_em_mute_events) */
     uint32_t tip_pairs;          /* the tail tip's pairs in force (mhfu_em_tip) */
     uint32_t tip_copies;         /* frames the tip was posed */
+    uint32_t look_joints;        /* the look's joints in force (mhfu_em_look) */
+    uint32_t look_frames;        /* frames it turned a neck */
     uint32_t cut_waits;          /* AI frames the cut held what we start */
     int32_t  vars[MHFU_EM_VARS]; /* the board's counters */
     uint32_t broken;             /* the board's BROKEN: bit k, part k broke */
-    uint32_t sever_pct;          /* mhfu_em_sever_gate's percent, 0 off */
+    int32_t  sever_pct;          /* mhfu_em_sever_gate's percent, 0 off, -1 no cut */
     uint32_t gate_refused;       /* tail cuts the gate refused */
     uint32_t natural_rage;       /* mhfu_em_natural_rage */
     uint32_t own_enters;         /* AI script enters of MHFU_OWN_MOVE_MAIN and MHFU_OWN_COMBO_MAIN,
@@ -169,6 +172,32 @@ void mhfu_em_status(mhfu_em_status_t *out);
  * MHFU_EM_TIP_MAX. Dropped with the wrap at the quest's end. */
 int  mhfu_em_tip(const uint8_t (*pairs)[2], int count);
 
+/* --- the look --------------------------------------------------------------------------------
+ * MHP3rd's: while a clip of `clips` plays and the monster is in combat, its neck turns toward its
+ * target, else back. The bearing from the first joint's place, less the yaw, is shared out by
+ * `reach` and held to it; each joint turns about the vertical through itself, with every joint on
+ * it, in the draw (JOINT.POSE) and in the hit volumes (JOINT.WORLD) alike. After the species brain,
+ * on every entity of the wrapped species. */
+typedef struct {
+    uint8_t  joint, end;   /* the joint; what hangs on it are the joints up to `end` */
+    uint16_t reach;        /* the most it turns, YAW units */
+} mhfu_em_neck_t;
+
+typedef struct {
+    uint32_t input;        /* the clip as ENTITY.ANIM_INPUT[0] has it */
+    float    rate;         /* the share of its reach a joint turns by a frame, 0..1 */
+} mhfu_em_look_clip_t;
+
+typedef struct {
+    uint32_t joint_count, clip_count;
+    mhfu_em_neck_t      joints[MHFU_EM_LOOK_JOINTS];   /* the lowest first */
+    mhfu_em_look_clip_t clips[MHFU_EM_LOOK_CLIPS];
+} mhfu_em_look_t;
+
+/* NULL turns it off. 0 while nothing is wrapped or for a look it cannot run, logged. Dropped with
+ * the wrap at the quest's end. */
+int  mhfu_em_look(const mhfu_em_look_t *wanted);
+
 /* --- own moves ------------------------------------------------------------------------------
  * A port's own moves, by slot, in partition memory. The brain, in C on the wrapped AI step, plays
  * one through the move player that same AI frame: one asked for (mhfu_em_play), else the AFTER of
@@ -194,15 +223,21 @@ int  mhfu_em_tip(const uint8_t (*pairs)[2], int count);
 /* The pools' sizes, MHFU_EM_KEYS, _SAMPLES, _TURNS, _LUNGES and _EXTRAS, are consts in
  * addresses.toml. */
 
-/* struct EM_COMBO in addresses.toml: the move `first` played on em75's hub and then `then` in
- * place, or `then_right` as mhfu_em_next_t.after_right; first 0xFF: none registered */
+/* struct EM_THEN in addresses.toml; MHFU_EM_NO_MOVE: none */
 typedef struct {
-    uint8_t first, then, then_right, _pad;
+    uint8_t slot, right, ahead, within;
+} mhfu_em_then_t;
+
+/* struct EM_COMBO in addresses.toml: the move `first` played on em75's hub and then `then` in
+ * place; first 0xFF: none registered */
+typedef struct {
+    uint8_t first;
+    mhfu_em_then_t then;
 } mhfu_em_combo_t;
 
-/* What follows a move (EM_OWN.AFTER, AFTER_RIGHT and HAND in addresses.toml) */
+/* What follows a move (EM_OWN.AFTER and HAND in addresses.toml) */
 typedef struct {
-    uint8_t after, after_right;              /* slots; MHFU_EM_NO_MOVE: none, `after` on both sides */
+    mhfu_em_then_t after;
     uint8_t hand[MHFU_EM_OWN_HAND_COUNT];    /* the next move's blend by the angle left; 0: its own */
 } mhfu_em_next_t;
 
@@ -220,9 +255,9 @@ typedef struct {
     uint8_t  extra_at, extra_count;          /* its extra turns in mhfu_em_moves_t.extras */
     uint8_t  speed_count;
     uint8_t  settles;
-    mhfu_steer_speed_t speeds[MHFU_STEER_SPEEDS];
+    uint8_t  valid;
+    alignas(4) mhfu_steer_speed_t speeds[MHFU_STEER_SPEEDS];   /* copied by words */
     mhfu_steer_slide_t slides[MHFU_STEER_SLIDES];
-    uint32_t valid;
 } mhfu_em_own_t;
 
 /* struct EM_MOVES in addresses.toml */
@@ -233,7 +268,7 @@ typedef struct {
     uint32_t plays, chained;
     uint32_t key_top, sample_top, lunge_top; /* pool entries in use */
     uint32_t turn_top, extra_top;
-    uint32_t tag_then, tag_right;            /* the combo's THEN and THEN_RIGHT, else NO_MOVE */
+    mhfu_em_then_t tag_then;                 /* the combo's THEN, else none */
     uint32_t req_force;                      /* REQ_SLOT starts while the notice runs */
     mhfu_em_own_t moves[MHFU_EM_MOVES];
     mhfu_em_combo_t combos[MHFU_EM_COMBOS];
@@ -253,14 +288,13 @@ void mhfu_em_moves_clear(void);
  * or no room left in a pool for what is new. */
 int  mhfu_em_move(int slot, const mhfu_move_t *move, const mhfu_steer_spec_t *spec,
                   const mhfu_em_next_t *next);
-/* Combo `combo` (0..MHFU_EM_COMBOS-1): an enter of it plays slot `first` on the hub, then `then`
- * (`then_right`, unless MHFU_EM_NO_MOVE, where the target is to the monster's right by then) in
+/* Combo `combo` (0..MHFU_EM_COMBOS-1): an enter of it plays slot `first` on the hub, then `then` in
  * place, as the AFTER of a move is (mhfu_em_chain), once `first` ends. 0 for a number that is no
  * combo's, a slot with no move, or a `first` that does not ride the hub; the check is here, where
  * a port registers, and the enter-action stub never trusts an id. Taken in place of `first`'s
  * AFTER, if it has one, and only by this play: any other play, a reaction, a stop or a
  * replacement of `first` drops it. Cleared by mhfu_em_moves_clear. */
-int  mhfu_em_combo(int combo, int first, int then, int then_right);
+int  mhfu_em_combo(int combo, int first, const mhfu_em_then_t *then);
 /* Plays slot (or combo MHFU_EM_COMBO_ID + k) on entity at its next AI step, forced past the notice wait
  * (MOVE.FORCE) or not; 0 while nothing is wrapped or the slot is empty or the combo none. */
 int  mhfu_em_play(uint32_t entity, int slot, int force);
@@ -270,9 +304,10 @@ int  mhfu_em_playing(void);
  * *move and *steer (the registry's scratch), its blend by the slot's HAND and the angle to the
  * target, and *settle what it does in each AI frame of that blend, taken and counted as a play,
  * when it rides the same carrier and the move has no back pair of its own; else 0, and the carrier
- * is entered and the brain plays the AFTER once the move ends into it. The one place a successor is
- * chosen. */
-int  mhfu_em_chain(uint32_t entity, mhfu_move_t *move, const mhfu_steer_spec_t **steer,
+ * is entered and the brain plays the AFTER once the move ends into it. With `walked` the walk is
+ * over and the moves that would go on with it are left out: -1 when the pair ends with them. The
+ * one place a successor is chosen. */
+int  mhfu_em_chain(uint32_t entity, int walked, mhfu_move_t *move, const mhfu_steer_spec_t **steer,
                    mhfu_steer_settle_t *settle);
 /* The registry, or 0 before the framework's init. */
 const volatile mhfu_em_moves_t *mhfu_em_moves(void);
@@ -312,7 +347,8 @@ int  mhfu_em_rage(int enabled);
  * On is the default, and the quest's end sets it. */
 void mhfu_em_natural_rage(int enabled);
 
-/* The tail cut only below pct percent of the monster's HP (1..100), 0 for any. The cut's gate
+/* The tail cut only below pct percent of the monster's HP (1..100), 0 for any, -1 for none (a
+ * model without a tail tip has nothing to drop). The cut's gate
  * (OBJ_VTABLE.CUT_GATE) of the wrapped species' vtable is wrapped, and it refuses at or above
  * pct for a monster of that vtable while the species' own gate runs on every other cut: it has
  * its own refusals. 0 while nothing is wrapped or pct is out of range. */

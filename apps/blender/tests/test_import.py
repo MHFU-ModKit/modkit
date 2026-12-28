@@ -145,7 +145,7 @@ def test_brute(
 ) -> None:
     stored = module("stored")
     owner = load(mhp3rd_data / "file_05248.bin")
-    assert (owner[stored.GAME], owner[stored.EM_ID]) == ("mhp3rd", 58)
+    assert owner[stored.GAME] == "mhp3rd"
     assert owner.data.bones[1].name == "j01 COG"
     model = check_round_trip(module, owner)
     check_poses(posed, module, owner, model, 4)

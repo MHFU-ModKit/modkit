@@ -153,7 +153,9 @@ move before it ends on its clip, its length, its stop or a wall and names it as 
 says (`play_move`, and `from_move` to fire while one plays). `mhfu_port.lua` does all of it from the
 port's generated `<name>_moves.lua`: `port:move("stamp")` (`ports/README.md` "Moves and
 behaviour"). Its `tip` goes to `mhfu.em_tip`: each tip joint takes its carrier's pose after the
-species brain, so the tail stays whole until it drops.
+species brain, so the tail stays whole until it drops. Its `look` goes to `mhfu.em_look`: the neck
+turns toward the target while a clip plays that the donor looks in, and the head's hit volumes with
+it.
 
 An own move's `steer` (`mhfu.MoveSteer`) sets how YAW follows its clip: a turn curve, a turn
 toward or away from the hunter at `rate` units a frame, a fixed turn, walls that end the move. The
@@ -262,8 +264,9 @@ the monster is enraged, so the engine's rage start runs in the next AI frame (it
 `mhfu.em_natural_rage(false)` raises the species' anger threshold once per monster so damage never
 starts rage (`true` restores it). `mhfu.em_sever_gate(pct)` wraps the species' tail-cut gate
 (`OBJ_VTABLE.CUT_GATE`, a vtable swap) so the tail cuts only below `pct` percent of the monster's
-HP; the species' own gate still runs on the cuts it allows. A port's moves module sets the last
-two with `natural_rage = false` and `sever_below = <pct>`; the quest's end drops both.
+HP, or never at -1; the species' own gate still runs on the cuts it allows. A port's moves module
+sets the last two with `natural_rage = false` and `sever_below = <pct>`, -1 for a rig without a tail
+tip, which has nothing to drop; the quest's end drops both.
 
 ## Fatigue
 

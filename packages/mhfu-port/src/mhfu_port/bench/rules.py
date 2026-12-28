@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 from functools import cache
 from importlib.resources import files
@@ -61,14 +61,26 @@ class Rules:
     frames: int
     bearings: tuple[float, ...]
     distances: tuple[float, ...]
+    beside: float
     limits: dict[str, Limit]
     """Per `Measure`."""
+
+    def level(self, measure: Measure, value: float) -> Level:
+        """What a difference of `value` is by the measure's limit."""
+        return self.limits[measure].level(value)
 
     @property
     def situations(self) -> list[Situation]:
         """Every bearing at every distance."""
         return [
             Situation(bearing, distance) for distance in self.distances for bearing in self.bearings
+        ]
+
+    def around(self, situation: Situation) -> list[Situation]:
+        """`situation` and the two `beside` it."""
+        return [
+            replace(situation, bearing=situation.bearing + off)
+            for off in (0.0, -self.beside, self.beside)
         ]
 
 

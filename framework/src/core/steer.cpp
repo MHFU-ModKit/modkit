@@ -129,7 +129,8 @@ INLINE float ramp(uint16_t low, uint16_t high, float frame)
 
 INLINE int32_t round_to(float value) { return (int32_t)(value < 0 ? value - 0.5f : value + 0.5f); }
 
-/* the code turn at `clock`: the values joined by straight lines, held outside them; 0 without any */
+/* the code turn at `clock`: the values joined by straight lines the short way, held outside them; 0
+ * without any */
 INLINE float code_turn(const volatile mhfu_steer_spec_t *spec, float clock)
 {
     uint32_t count = spec->turn_count < MHFU_STEER_TURNS ? spec->turn_count : MHFU_STEER_TURNS;
@@ -144,7 +145,7 @@ INLINE float code_turn(const volatile mhfu_steer_spec_t *spec, float clock)
         fraction = position - (float)index;
     }
     float value = spec->turns[index];
-    if (fraction > 0) value += ((float)spec->turns[index + 1] - value) * fraction;
+    if (fraction > 0) value += (float)(int16_t)(spec->turns[index + 1] - spec->turns[index]) * fraction;
     return value;
 }
 

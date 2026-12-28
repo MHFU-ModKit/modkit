@@ -428,7 +428,6 @@ class EmMoves(View):
     tag_started = u32(addresses.EM_MOVES.TAG_STARTED)
     plays = u32(addresses.EM_MOVES.PLAYS)
     chained = u32(addresses.EM_MOVES.CHAINED)
-    tag_then = u32(addresses.EM_MOVES.TAG_THEN)
 
 
 class Game(View):

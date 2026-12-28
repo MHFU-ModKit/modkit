@@ -32,6 +32,7 @@ __all__ = [
     "lead_origin",
     "partition",
     "reorder",
+    "roots_of",
     "tip_of",
 ]
 
@@ -124,7 +125,7 @@ def _plus(left: Vec3, right: Vec3) -> Vec3:
 @dataclass(frozen=True)
 class Rig:
     skeleton: Skeleton
-    """PAC entry 0 of the port; `params[1]` is the animated joint count."""
+    """PAC entry 0 of the port; `params` are its roots, 0 and a tip's, the animated count."""
     parents: list[int]
     """Per output joint."""
     bind: list[Vec3]
@@ -143,21 +144,21 @@ class Rig:
 
 
 def from_donor(donor: Skeleton, host: Skeleton, animated: int) -> Rig:
-    """Ship the donor's own skeleton: `animated` donor bones (clamped to the rig) are split into
-    streams read off its bone tree and reordered so each stream is a contiguous run.
+    """Ship the donor's own skeleton: its bones up to the tail tip (`animated` of them, all without
+    a tip) are split into streams read off its bone tree and reordered so each stream is a
+    contiguous run.
 
     The host's overlay pins the hip to a joint index, the end of its leading origin chain, so
     the donor's shorter chain is padded to the same length. A second root (the tail tip's chain)
     stays unparented at `params[1]`, as on a native rig; raises for one anywhere else.
     """
-    bone_count = len(donor.bones)
-    if not 0 < animated <= bone_count:
-        animated = bone_count
     parents = [bone.parent for bone in donor.bones]
     if any(parent >= index for index, parent in enumerate(parents)):
         raise ValueError("a donor bone's parent does not come before it")
     roots = [index for index, parent in enumerate(parents) if index and parent < 0]
-    if roots and roots != [animated]:
+    if not roots:
+        animated = len(parents)
+    elif roots != [animated]:
         raise ValueError(
             f"donor roots at bones {roots}: only one, at the animated count {animated}, can be "
             "the tail tip's"
@@ -180,9 +181,14 @@ def from_donor(donor: Skeleton, host: Skeleton, animated: int) -> Rig:
         bone = donor.bones[old]
         shape.append(Bone(scale=bone.scale, rotation=bone.rotation, position=bone.position))
     bones = _linked(shape, out_parents, streams)
-    skeleton = Skeleton(bones, [0, sum(streams)], magic=FU_MAGIC)
+    skeleton = Skeleton(bones, roots_of(out_parents), magic=FU_MAGIC)
     out_bind = bind_world(out_parents, [bone.position for bone in bones])
     return Rig(skeleton, out_parents, out_bind, streams, joint_of, lead_pad, tip_of(skeleton))
+
+
+def roots_of(parents: Sequence[int]) -> list[int]:
+    """The joints without a parent: a skeleton's `params`, each of which the engine walks."""
+    return [joint for joint, parent in enumerate(parents) if parent < 0]
 
 
 def from_host(host: Skeleton) -> Rig:

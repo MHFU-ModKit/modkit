@@ -21,7 +21,7 @@ from mhfu_ai_script.budget import LIMIT
 from mhfu_ai_script.build import Built, lift_row
 
 from .. import data, manifest, moves
-from ..brain import charge, fatigue, frontier, own, p3, splice
+from ..brain import charge, fatigue, frontier, own, p3, posture, splice
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -143,6 +143,7 @@ def splice_report(
     stamina, helper = fatigue.table(port_manifest, games)
     charging, powered = charge.table(port_manifest, games)
     named = charging.named if charging is not None else ()
+    standing, stood = posture.rests(port_manifest, games)
     spliced = splice.splice(
         donor,
         host,
@@ -153,9 +154,10 @@ def splice_report(
         named,
         moves.picks(port_manifest),
         moves.combo_ids(port_manifest),
+        standing,
     )
     built = Built.from_lift(host, spliced.edits)
-    findings = [*derived, *helper, *powered, *spliced.findings, *built.findings]
+    findings = [*derived, *helper, *powered, *stood, *spliced.findings, *built.findings]
     return SpliceReport(brain_spec, spliced, built, findings, stamina, charging)
 
 

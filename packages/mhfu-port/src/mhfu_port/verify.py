@@ -506,14 +506,15 @@ def swell(port: Port) -> Swell | None:
 
 def tip_check(port: Port, host: Port) -> Check:
     """A host whose model has a tail tip (a chain at `params[1]` and mesh record 1) draws the
-    port's mesh record 1 at the cut, and crashes the game without one: the port needs its own
-    chain, the map that carries it (`rig.tip_of`) and a mesh record 1 on that chain alone."""
+    port's mesh record 1 at the cut, and crashes the game without one: a port has its own chain,
+    the map that carries it (`rig.tip_of`) and a mesh record 1 on that chain alone, or no chain and
+    is never cut (`moves.sever_below`)."""
     name = "the host's dropped tail finds the port's tip (mesh record 1 and its map)"
     if len(host.model.meshes) < 2 or _tip(host)[0] is None:
         return Check(name, True, "the host drops no tail")
     tip, why = _tip(port)
     if tip is None:
-        return Check(name, False, why)
+        return Check(name, not why, why or "no tail tip: never cut")
     if len(port.model.meshes) < 2:
         return Check(name, False, "one mesh record: the dropped tail draws record 1")
     first = len(port.model.meshes[0].groups)
@@ -544,7 +545,7 @@ def _tip(port: Port) -> tuple[Tip | None, str]:
         tip = tip_of(port.skeleton)
     except ValueError as error:
         return None, str(error)
-    return tip, "no tip chain at params[1]" if tip is None else ""
+    return tip, ""
 
 
 def _against(port: Port, donor: Skeleton, parts: Sequence[Part]) -> list[Check]:

@@ -220,6 +220,12 @@ def _branches(block: p3.Block) -> tuple[list[p3.Node], list[p3.Node]]:
     return block.head, next((arm.body for arm in block.arms if arm.sub == p3ops.ELSE), [])
 
 
+def _arm(node: p3.Block, value: int) -> p3.Arm | None:
+    """The arm a switch takes for `value`: the case with it, else the default."""
+    arms = [arm for arm in node.arms if arm.sub == p3ops.CASE and arm.value == value]
+    return next(iter(arms or [arm for arm in node.arms if arm.sub != p3ops.CASE]), None)
+
+
 def pair_in(insn: p3.Insn | ir.Insn) -> Pair:
     """The pair an `enter` of a game's own script names."""
     main, sub = insn.args["main"], insn.args["sub"]
@@ -237,6 +243,7 @@ class Graft(ABC):
         slots: Mapping[str, int] | None = None,
         picks: Mapping[str, Move] | None = None,
         combos: Mapping[tuple[str, str], int] | None = None,
+        stands: Mapping[str, int] | None = None,
     ) -> None:
         self.spec = spec
         self.slots: Mapping[str, int] = slots or {}
@@ -245,6 +252,8 @@ class Graft(ABC):
         """The arcs of each picker, `(lo, hi, variant)`, by name."""
         self.combos: Mapping[tuple[str, str], int] = combos or {}
         """The number of each combo of two own moves."""
+        self.stands: Mapping[str, int] = stands or {}
+        """The rest of `Brain.posture` each own move ends in, by name."""
         self.findings: list[Finding] = []
         self.routines: dict[str, list[ir.Node]] = {}
         """The new routines, by name."""
@@ -257,6 +266,8 @@ class Graft(ABC):
         """The donor pairs the routines the entry reaches enter, whether or not they are kept."""
         self.asked: set[str] = set()
         """The `[brain.when]` tests the translation looked up."""
+        self.stance: int | None = None
+        """The variable that keeps the rest of the last own move, once the region asks for it."""
 
     @abstractmethod
     def paste(self, name: str, item: str) -> list[ir.Node]:
@@ -318,9 +329,15 @@ class Graft(ABC):
                 self.add(where, "error", "P3_OWN_MISSING", text)
                 return []
             self.uses[pair, target] += 1
-            return [edit.insn("enter", addresses.OWN_MOVE_MAIN, slot, 0)]
+            return [*self._stood(target), edit.insn("enter", addresses.OWN_MOVE_MAIN, slot, 0)]
         self.uses[pair, target] += 1
         return [edit.insn("enter", *target, 0)]
+
+    def _stood(self, own_name: str) -> list[ir.Node]:
+        """The note of the rest the own move ends in, for the posture the script asks later."""
+        if self.stance is None or own_name not in self.stands:
+            return []
+        return [edit.insn("set_var", self.stance, self.stands[own_name])]
 
     def _pick(
         self, pair: Pair, picker: str, then: Pair | str | None, where: Where | str
@@ -344,9 +361,10 @@ class Graft(ABC):
             assert isinstance(then, str) and (ident := ids[variant]) is not None
             self.uses[pair, variant] += 1
             last = self.picks.get(then)
-            for follower in (then,) if last is None else last.sides or ():
+            ways = None if last is None else last.ways
+            for follower in (then,) if ways is None else ways.names:
                 self.uses[pair, follower] += 1
-            return [edit.insn("enter", addresses.OWN_COMBO_MAIN, ident, 0)]
+            return [*self._stood(then), edit.insn("enter", addresses.OWN_COMBO_MAIN, ident, 0)]
 
         nodes = enter(arcs[-1][2])
         for low, high, variant in reversed(arcs[:-1]):
@@ -429,8 +447,9 @@ class Translator(Graft):
         slots: Mapping[str, int] | None = None,
         picks: Mapping[str, Move] | None = None,
         combos: Mapping[tuple[str, str], int] | None = None,
+        stands: Mapping[str, int] | None = None,
     ) -> None:
-        super().__init__(spec, slots, picks, combos)
+        super().__init__(spec, slots, picks, combos, stands)
         self.donor, self.survey = donor, survey
         self.var: int | None = None
         """The history variable, once the region is known to read the call before."""
@@ -453,8 +472,9 @@ class Translator(Graft):
 
     def scan(self, name: str, item: str) -> None:
         """What the entry reaches: routines that do not decode, the pairs entered, and a read of
-        the call before, which needs the history variable."""
-        reads = False
+        the call before or of the posture, which need a variable each."""
+        reads = asks = False
+        posture = self.spec.posture
         seen: set[str] = set()
         todo = [name]
         while todo:
@@ -469,6 +489,8 @@ class Translator(Graft):
                 if not isinstance(node, p3.Insn | p3.Block):
                     continue
                 reads = reads or node.opcode.name == "switch_prev_call"
+                if posture is not None and node.opcode.name == "switch_query":
+                    asks = asks or node.args["arg"] == posture.query
                 if node.opcode.name == "enter":
                     self.entered.add((node.args["main"], node.args["sub"]))
                 entry_pair = node.opcode.entry(node.args) if node.opcode.name in TRANSFERS else None
@@ -476,6 +498,8 @@ class Translator(Graft):
                     todo.append(entry_address)
         if reads:
             self.var = self.history_var(item)
+        if asks:
+            self.stance = self.free_var(item, "P3_POSTURE", "posture")
 
     def history_var(self, item: str) -> int | None:
         """The variable that keeps the last call: the manifest's, which the survey may doubt, else
@@ -495,19 +519,18 @@ class Translator(Graft):
                 item, "error", "P3_HISTORY", "switch_prev_call needs brain.history, a script var"
             )
             return None
-        if not (free := script_vars.free(survey)):
+        return self.free_var(item, "P3_HISTORY", "call history")
+
+    def free_var(self, item: str, code: str, what: str) -> int | None:
+        """The host's first free variable the translation does not use yet, for `what`."""
+        survey = self.survey or {}
+        free = next((one for one in script_vars.free(survey) if one != self.var), None)
+        if free is None:
             kinds = ", ".join(f"{variable.number} {variable.kind}" for variable in survey.values())
-            self.add(
-                item, "error", "P3_HISTORY", f"no script variable is free for the history: {kinds}"
-            )
+            self.add(item, "error", code, f"no script variable is free for the {what}: {kinds}")
             return None
-        self.add(
-            item,
-            "info",
-            "P3_HISTORY",
-            f"the call history is script variable {free[0]}, the first free one",
-        )
-        return free[0]
+        self.add(item, "info", code, f"the {what} is script variable {free}, the first free one")
+        return free
 
     def pasted(self, name: str, item: str) -> list[ir.Node]:
         if name in self._stack:
@@ -679,6 +702,9 @@ class Translator(Graft):
             self.add(where, "error", "P3_UNSUPPORTED", "end before the end of the routine")
         return []
 
+    def _nop(self, node: p3.Insn, where: Where) -> list[ir.Node]:
+        return []
+
     def _call(self, node: p3.Insn, where: Where) -> list[ir.Node]:
         index = node.args["routine"]
         name = self.donor.entry(p3ops.CALL, index)
@@ -794,8 +820,7 @@ class Translator(Graft):
     ) -> list[ir.Node]:
         """A switch whose value is taken as `value`: the case with it, else the default, in its
         place; the arms with code that go are named (a note even when none does, with `say`)."""
-        arms = [arm for arm in node.arms if arm.sub == p3ops.CASE and arm.value == value]
-        keep = next(iter(arms or [arm for arm in node.arms if arm.sub != p3ops.CASE]), None)
+        keep = _arm(node, value)
         gone = [arm for arm in node.arms if arm is not keep and arm.body]
         if gone:
             names = ", ".join(
@@ -810,13 +835,28 @@ class Translator(Graft):
         return self.sub(keep.body, where) if keep else []
 
     def _query(self, node: p3.Block, where: Where) -> list[ir.Node]:
-        """The host's `switch_query` on an arg the charge helper answers; any other is taken as
-        answer 0, as is every one without `[brain] charge`."""
+        """The host's `switch_query` on an arg the charge helper answers, a test of the variable on
+        the one that asks for the posture; any other is taken as answer 0, as is every one without
+        `[brain] charge`."""
         arg = node.args["arg"]
+        posture = self.spec.posture
+        if posture is not None and arg == posture.query:
+            return self._posture(node, where, [answer for answer, _ in posture.rests])
         if self.spec.charge and arg in QUERIES:
             return self._switch(node, where, arg, bound=False)
         why = "no charge helper" if not self.spec.charge else "the helper does not answer it"
         return self._answer(node, where, 0, why)
+
+    def _posture(self, node: p3.Block, where: Where, answers: Sequence[int]) -> list[ir.Node]:
+        """`if_var` on the noted rest: each rest's answer picks its arm, the first's the else."""
+        if self.stance is None:
+            return []
+        first, *others = [
+            self.sub(arm.body, where) if (arm := _arm(node, answer)) else [] for answer in answers
+        ]
+        for index, then in enumerate(others, 1):
+            first = self.if_(where, node.opcode.name, "if_var", (self.stance, index), then, first)
+        return first
 
     def _dist(self, node: p3.Block, where: Where) -> list[ir.Node]:
         return self._switch(node, where)
@@ -825,12 +865,19 @@ class Translator(Graft):
         return self._switch(node, where, shift=HP_SHIFT)
 
     def _side(self, node: p3.Block, where: Where) -> list[ir.Node]:
+        return self._arc(node, where, SIDE)
+
+    def _in_arc(self, node: p3.Block, where: Where) -> list[ir.Node]:
+        """The host's test of the same name: both take `lo << 8` to `hi << 8`, ends included."""
+        return self._arc(node, where, (node.args["lo"], node.args["hi"]))
+
+    def _arc(self, node: p3.Block, where: Where, arc: tuple[int, int]) -> list[ir.Node]:
         then, other = _branches(node)
         return self.if_(
             where,
             node.opcode.name,
             "if_target_in_arc",
-            SIDE,
+            arc,
             self.sub(then, where),
             self.sub(other, where),
         )
@@ -975,6 +1022,7 @@ OPS: Mapping[str, Callable[..., list[ir.Node]]] = {
     "enter": Translator._enter,
     "end": Translator._end,
     "end_alias": Translator._end,
+    "nop": Translator._nop,
     "call": Translator._call,
     "call_base": Translator._call_base,
     "random": Translator._random,
@@ -983,6 +1031,7 @@ OPS: Mapping[str, Callable[..., list[ir.Node]]] = {
     "if_enraged": Translator._enraged,
     "if_facing": Translator._facing,
     "if_target_side": Translator._side,
+    "if_target_in_arc": Translator._in_arc,
     "switch_query": Translator._query,
     "switch_dist": Translator._dist,
     "switch_hp": Translator._health,
@@ -1057,14 +1106,18 @@ def splice(
     named: Collection[Pair] = (),
     picks: Mapping[str, Move] | None = None,
     combos: Mapping[tuple[str, str], int] | None = None,
+    stands: Mapping[str, int] | None = None,
 ) -> Spliced:
     """The host's `spec.splice` routine with the donor's `spec.entry` in its place, as edits to
     `host`; `findings` say what could not carry over, an error that it cannot be built. `survey`
     (`vars.survey` of the host) picks the call history's variable when `spec.history` is None;
     `slots` (`moves.slots`) numbers the own moves that `spec.pairs` plays, `picks` and `combos`
-    (`moves.picks`, `moves.combo_ids`) the pickers and the combos of them; `overlay` (the host's
+    (`moves.picks`, `moves.combo_ids`) the pickers and the combos of them, `stands`
+    (`posture.rests`) the rest each ends in; `overlay` (the host's
     species overlay) lets `spec.fatigue` see whether its code drains gauge A."""
-    return graft(host, Translator(donor, spec, survey, slots, picks, combos), overlay, named)
+    return graft(
+        host, Translator(donor, spec, survey, slots, picks, combos, stands), overlay, named
+    )
 
 
 def _targets(host: ir.Program, name: str) -> list[ir.Routine]:

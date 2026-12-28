@@ -43,7 +43,7 @@ def host_compile(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., None
         (gen / "addresses.gen.h").write_text(header, encoding="utf-8")
         includes = [FRAMEWORK / "include", FRAMEWORK / "src" / "core", *CARRIED_INCLUDES, gen]
         subprocess.run(
-            [compiler, "-std=gnu++17", "-Wall", "-DMHFU_HOST", *flags]
+            [compiler, "-std=gnu++17", "-Wall", "-Wsign-compare", "-DMHFU_HOST", *flags]
             + [f"-I{include_dir}" for include_dir in includes]
             + [str(source) for source in sources],
             check=True,

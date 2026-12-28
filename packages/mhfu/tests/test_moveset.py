@@ -548,7 +548,7 @@ def test_the_vector_unit_gives_a_floats_absolute_value(value, told):
         asm.lwc1(1, 0xB0, "a0"),
         asm.swc1(1, 0, "sp"),
         asm.lv_s(0, 0, "sp"),
-        asm.vabs_s(0x21, 0),
+        asm.vector("vabs.s", 0x21, 0),
         asm.sv_s(0x21, 4, "sp"),
         asm.lwc1(2, 4, "sp"),
         asm.trunc_w_s(0, 2),

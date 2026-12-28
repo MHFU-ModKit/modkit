@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import struct
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Literal, NamedTuple
 
-from mhfu.em.moveset import Site, Walker, known, loads
+from mhfu.em.moveset import Cell, Site, Walker, known, loads
 from mhfu.memory import Unmapped
 from mhfu.mips import (
     CALL_CLOBBERS,
@@ -56,9 +56,12 @@ __all__ = [
     "Pairs",
     "REACTIONS",
     "RECORDS",
+    "SPECIES",
     "SUB",
 ]
 
+SPECIES = 0x62
+"""ENTITY.species: the monster's id, which an overlay several monsters share goes by."""
 MAIN = 0x18C
 """ENTITY.main: the action's main state; ACT_SET alone writes it."""
 SUB = 0x18D
@@ -234,8 +237,11 @@ class _Found:
 class Moveset:
     """The move table of one MHP3rd em overlay."""
 
-    def __init__(self, ovl: Overlay) -> None:
+    def __init__(self, ovl: Overlay, species: int | None = None) -> None:
+        """`species` is the monster's id: without it, the moves of all that share the overlay."""
         self.ovl = ovl
+        self.facts: dict[Cell, int] = {} if species is None else {(SPECIES, 1): species}
+        """The entity's cells a walk knows, whatever the pair."""
         self.code = Code(ovl, ovl.text)
 
     # --- the tick and the species vtable ---
@@ -321,21 +327,21 @@ class Moveset:
 
     @cached_property
     def translator(self) -> dict[Pairs, frozenset[Pairs]]:
-        """The pairs the species translator can leave in place of each it rewrites.
+        """What the species translator can leave in place of each pair it rewrites.
 
         Run for every main the tick switches on and every sub, along every path an unknown (an
-        entity cell, a call's result) forks. A pair it leaves alone is not listed; a conditional
-        rewrite lists only where it can go. A rewrite every pair of a main gets (a state override)
-        is listed like the rest."""
+        entity cell, a call's result) forks. A pair it leaves alone is not listed; one it rewrites
+        only in some state is among its own destinations. A rewrite every pair of a main gets (a
+        state override) is listed like the rest."""
         vtable = self.vtable
         if vtable is None or (function := self.ovl.u32(vtable + VT_TRANSLATE)) not in self.ovl.text:
             return {}
-        run = _Translator(self.code, function)
+        run = _Translator(self.code, function, self.facts)
         out = {}
         for main in range(self.main_count):
             for sub in range(SUBS):
-                if target := run(main, sub) - {(main, sub)}:
-                    out[main, sub] = target
+                if (into := run(main, sub)) - {(main, sub)}:
+                    out[main, sub] = into
         return out
 
     # --- the pairs ---
@@ -363,7 +369,7 @@ class Moveset:
 
     def _route(self, tick: int, main: int, sub: int) -> _Route:
         """Follow the tick's one call out of each level (later ones only by a tail call)."""
-        facts = known({MAIN: main, SUB: sub})
+        facts = {**self.facts, **known({MAIN: main, SUB: sub})}
         chain: list[int] = []
         entry: tuple[int | None, ...] = ()
         shape = []
@@ -409,7 +415,7 @@ class Moveset:
                     handler = route.chain[-1]
                 elif route.chain:
                     handler = self._case(route.chain[0], sub)
-                sites = self._clips.run(tick, facts=known({MAIN: main, SUB: sub}))
+                sites = self._clips.run(tick, facts={**self.facts, **known({MAIN: main, SUB: sub})})
                 out[main, sub] = _pair(
                     main, sub, handler, self._read(sites, route.entry), route.entry
                 )
@@ -429,8 +435,9 @@ class Moveset:
         rewrites, which takes its destination's handler and clips. A rewrite most of a main's subs
         share is that main's override, not an alias: no rows. Sorted by (main, sub)."""
         rows = dict(self._rows)
-        reach = Counter((src[0], dests) for src, dests in self.translator.items())
-        for src, dests in self.translator.items():
+        rewrites = {src: dests - {src} for src, dests in self.translator.items()}
+        reach = Counter((src[0], dests) for src, dests in rewrites.items())
+        for src, dests in rewrites.items():
             into = [rows[destination] for destination in sorted(dests) if destination in rows]
             if src not in rows and into and reach[src[0], dests] * 2 <= SUBS:
                 rows[src] = _alias(src, into)
@@ -602,8 +609,8 @@ class _Sym:
 
 
 _Value = int | _Sym
-_AT_MAIN, _AT_SUB = 0x1000, 0x1004
-"""Where the run puts the two bytes the translator gets pointers to."""
+_AT_MAIN, _AT_SUB, _AT_ENTITY = 0x1000, 0x1004, 0x2000
+"""Where the run puts the two bytes the translator gets pointers to, and the entity."""
 
 
 @dataclass
@@ -632,17 +639,21 @@ class _State:
 class _Translator:
     """The species translator, `f(entity, u8 *main, u8 *sub)`, interpreted on one pair.
 
-    It knows the two bytes and what it computes from literals; entity cells and call results are
-    unknown, a branch on one forks, and the equal side learns its value. A pc runs once per path."""
+    It knows the two bytes, the entity's bytes in `facts` and what it computes from literals; other
+    entity cells and call results are unknown, a branch on one forks, and the equal side learns its
+    value. A pc runs once per path."""
 
-    def __init__(self, code: Code, function: int) -> None:
+    def __init__(self, code: Code, function: int, facts: Mapping[Cell, int] | None = None) -> None:
         self.code, self.function = code, function
+        self.cells = {_AT_ENTITY + offset: value for (offset, _), value in (facts or {}).items()}
 
     def __call__(self, main: int, sub: int) -> frozenset[Pairs]:
         """The (main, sub) pairs the translator can end with for this input."""
         out: set[Pairs] = set()
         start = _State(
-            self.function, {Gpr.a1: _AT_MAIN, Gpr.a2: _AT_SUB}, {_AT_MAIN: main, _AT_SUB: sub}
+            self.function,
+            {Gpr.a0: _AT_ENTITY, Gpr.a1: _AT_MAIN, Gpr.a2: _AT_SUB},
+            {**self.cells, _AT_MAIN: main, _AT_SUB: sub},
         )
         work, paths = [start], 0
         while work and paths < MAX_PATHS:

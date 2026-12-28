@@ -3,6 +3,7 @@
 """Both halves on made-up memory: what they find in it and what they make of a replay's rows."""
 
 import struct
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -17,6 +18,7 @@ from mhfu_port.bench.port import NODES, PLAYING, Port, flat_floor
 from mhfu_port.bench.rules import Situation
 from mhfu_port.bench.side import ACTIVE, RETURN, Job
 from mhfu_port.layout import Layout
+from mhfu_port.p3moveset import SPECIES
 from mhfu_port.p3species import GLOBAL_540
 from modkit_testing import mips as asm
 from ppsspp_debug.snapshot import Commands, Snapshot
@@ -45,7 +47,7 @@ def donor():
     memory.write_u32(p3hits.GLOBALS, BLOCK)
     memory.write_u32(BLOCK + original.MONSTERS_ENTITIES, OTHER)
     memory.write_u32(BLOCK + original.MONSTERS_ENTITIES + 8, MONSTER)
-    memory.write_u8(MONSTER + original.SPECIES, DONOR)
+    memory.write_u8(MONSTER + SPECIES, DONOR)
     memory.write(MONSTER + original.POSITIONS[1], struct.pack("<3f", *PLACE))
     memory.write(MONSTER + original.SIZE, struct.pack("<f", 1.5))
     memory.write_u32(original.WORLD, WORLD)
@@ -95,7 +97,7 @@ def test_the_monster_is_found(donor, host, tmp_path):
 
 
 def test_a_snapshot_without_them_is_refused(donor, host, tmp_path):
-    donor.write_u8(MONSTER + original.SPECIES, 1)
+    donor.write_u8(MONSTER + SPECIES, 1)
     with pytest.raises(ValueError, match="no MHP3rd monster 23"):
         original_side(donor, tmp_path)
     host.write_u32(REGISTRY + A.EM_MOVES.MAGIC, 0)
@@ -136,6 +138,26 @@ def test_the_target_stands_at_its_bearing(donor, tmp_path):
     assert struct.unpack("<3f", bytes.fromhex(target)) == pytest.approx(
         struct.unpack("<3f", left), abs=1e-3
     )
+
+
+@pytest.mark.parametrize("make", [original_side, port_side], ids=["original", "port"])
+def test_a_job_starts_where_the_monster_stood(make, donor, host, tmp_path, monkeypatch):
+    """The clip a snapshot caught it in still moves it in the first frame."""
+    side = make(donor if make is original_side else host, tmp_path)
+    sent = []
+
+    def replay(_, commands):
+        sent[:] = commands.lines
+        return SimpleNamespace(output=bytes(3 * side.row.itemsize))
+
+    monkeypatch.setattr("mhfu_port.bench.side.replay", replay)
+    monkeypatch.setattr(side, "_step", lambda commands: commands.lines.append("step"))
+    monkeypatch.setattr(side, "_track", lambda rows, _: len(rows))
+    assert side.tracks([JOB], 3) == [3]
+    place = struct.pack("<3f", *PLACE).hex()
+    first = sent.index("step")
+    placed = [f"write {MONSTER + offset:x} {place}" for offset in side.positions]
+    assert sent[first:] == ["step", *placed, "step", "step"]
 
 
 def test_the_donor_plays_what_its_brain_begins(donor, tmp_path):

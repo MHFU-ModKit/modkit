@@ -30,8 +30,7 @@ gives the line a Lua mod needs to load it into the running game.
 
 File > Import > MHFU Model (.bin), or the MHFU tab of the 3D view's sidebar, reads an MHFU
 monster model PAC (`file_0{em + 6110}`), a built port, or an MHP3rd model PAC. An MHP3rd model
-finds its geometry (`file_N+1`) and moveset (`file_N+2`) next to it unless you name them, and its
-em id, which picks the record map, from its file name unless you give it.
+finds its geometry (`file_N+1`) and moveset (`file_N+2`) next to it unless you name them.
 
 - **Units.** Everything inside the armature is in game units with Y up. The armature object is
   turned Z up and scaled 0.01 for show; that transform is not part of the model, so edit in Edit

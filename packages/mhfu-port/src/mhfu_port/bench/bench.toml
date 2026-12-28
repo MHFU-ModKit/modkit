@@ -9,6 +9,9 @@ frames = 450
 # Where the target stands: degrees from the monster's facing, toward its left, and units away.
 bearings = [10.0, 100.0, -100.0, 170.0]
 distances = [700.0]
+# Where the two play different clips, the target is put this many degrees to either side of there
+# too and the closest plays count: with it right ahead or behind, rounding picks the donor's side.
+beside = 1.0
 
 # Per measure: up to `same` nobody sees it, from `wrong` it is a fault, between them it shows.
 # Without a `wrong` it is never a fault.

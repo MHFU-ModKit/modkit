@@ -100,12 +100,7 @@ def of_build(port_manifest: Manifest, data: Data) -> Report:
     binding's joint map."""
     donor, host = build.donor(port_manifest, data), build.host(port_manifest, data)
     record_of = build.record_map(donor, port_manifest.build)
-    bind = build.binding(
-        port_manifest.build,
-        donor,
-        host,
-        build.animated(port_manifest.build, record_of, len(donor.skeleton.bones)),
-    )
+    bind = build.bound(port_manifest.build, donor, host, record_of)
     parts = build.parts(donor, port_manifest.build)
     skinned, used = build.skin(parts, port_manifest.build, bind, host)
     model = pmo.Pmo.from_bytes(mesh.build(skinned, donor.model.scale, tip=bind.rig.tip).to_bytes())

@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Hit volumes in space, spheres and capsules: a row each, its two ends (x, y, z twice, the same for
-a sphere) and its radius."""
+a sphere) and its radius; and `ride`, a donor's volume as the host's tables hold one."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from typing import NamedTuple
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Literal, NamedTuple, Protocol
 
 import numpy as np
+from mhfu import hitzone
 from numpy.typing import NDArray
 
 __all__ = [
@@ -18,9 +19,11 @@ __all__ = [
     "Floats",
     "Point",
     "Prim",
+    "Ridden",
     "distance",
     "place",
     "reach",
+    "ride",
     "rows",
 ]
 
@@ -43,6 +46,70 @@ class Bound(NamedTuple):
     far_bone: int
     far: Point
     radius: float
+
+
+class Donated(Protocol):
+    """A volume as a donor's record has it."""
+
+    @property
+    def bone(self) -> int: ...
+    @property
+    def bone2(self) -> int: ...
+    @property
+    def shape(self) -> str: ...
+    @property
+    def radius(self) -> float: ...
+    @property
+    def offset(self) -> Point: ...
+    @property
+    def far(self) -> Point: ...
+
+
+class Ridden(NamedTuple):
+    """One donor volume, or half of one, on a joint of the port's rig."""
+
+    joint: int
+    shape: Literal["sphere", "capsule"]
+    radius: float
+    offset: list[float]
+    far: list[float] | None
+
+    @classmethod
+    def between(cls, joint: int, radius: float, start: Floats, end: Floats | None) -> Ridden:
+        """A sphere, or the capsule to `end`."""
+        far = None if end is None else end.tolist()
+        return cls(joint, "sphere" if end is None else "capsule", radius, start.tolist(), far)
+
+
+def ride(
+    volume: Donated,
+    joint_of: Mapping[int, int],
+    bind: Floats,
+    halved: bool = True,
+    stands: Sequence[float] = (0.0, 0.0, 0.0),
+) -> list[Ridden]:
+    """A donor's volume on the port's joints, joint 0 being at `stands`; none for an empty one or
+    one off the rig. The host has no capsule across two bones: one becomes two, each on its bone
+    from its own end to the middle of both in bind pose, or without `halved` one on the first."""
+    joint = joint_of.get(volume.bone)
+    if volume.bone in hitzone.MARKER_BONES or volume.radius <= 0 or joint is None:
+        return []
+    radius, start = float(volume.radius), np.asarray(volume.offset, float)
+    far = np.asarray(volume.far, float)
+    second = joint_of.get(volume.bone2) if volume.shape == "capsule2" else None
+    if second is None:
+        if joint == 0:
+            start, far = start - stands, far - stands
+        return [Ridden.between(joint, radius, start, far if volume.shape == "capsule" else None)]
+    across = bind[second] + far - bind[joint]
+    if not halved:
+        return [Ridden.between(joint, radius, start, across)]
+    middle = (start + across) / 2
+    back = bind[joint] + middle - bind[second]
+    return [
+        Ridden.between(joint, radius, start, middle),
+        Ridden.between(second, radius, far, back),
+    ]
 
 
 WIDTH = 7

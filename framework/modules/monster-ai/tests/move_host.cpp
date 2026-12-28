@@ -65,7 +65,7 @@ static mhfu_move_t g_chain_move;
 static mhfu_steer_spec_t g_chain_spec;
 static int g_chains;
 static mhfu_steer_settle_t g_settle;
-int mhfu_em_chain(uint32_t, mhfu_move_t *move, const mhfu_steer_spec_t **steer,
+int mhfu_em_chain(uint32_t, int, mhfu_move_t *move, const mhfu_steer_spec_t **steer,
                   mhfu_steer_settle_t *settle)
 {
     if (g_chains <= 0) return 0;

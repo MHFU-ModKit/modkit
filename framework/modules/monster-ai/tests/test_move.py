@@ -1403,6 +1403,15 @@ def test_the_code_turn_moves_base_along_its_curve(
     assert sum(cursor == start for cursor, _ in seen) == 1 + blend
 
 
+def test_a_code_turn_goes_on_past_half_a_turn(game: Game) -> None:
+    """Its values wrap; between two it goes the short way."""
+    game.speed = 1.0
+    steer(game, turns=(0, 0x5000, -0x6000, -0x1000))
+    game.play(46)
+    seen = [base for _, base in playing(game, 9)]
+    assert seen[-8:-1] == [0, 0x2800, 0x5000, 0x7800, 0xA000, 0xC800, 0xF000]
+
+
 def test_a_loop_carries_the_code_turn_on(game: Game) -> None:
     steer(game, turns=(0, 100, 200, 300))
     game.play(46)
@@ -1698,6 +1707,25 @@ def test_near_is_scaled_by_the_size(game: Game) -> None:
     assert ends_near(game, lambda frame: 199.0) == 10
 
 
+@pytest.mark.parametrize(
+    ("ending", "ended"), [({}, 20), ({"length": 50}, 50), ({"near_how": 8}, 0)]
+)
+def test_a_loop_plays_on_where_something_else_ends_it(
+    game: Game, ending: dict[str, int], ended: int
+) -> None:
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.hunter_at(0.0, 5000.0)
+    game.play(46, **ending)
+    flags = game.block(0) + addresses.CLIP_BLOCK.FLAGS
+    for frame in range(60):
+        game.frame()
+        if frame == 21 and ended != 20:
+            assert game.peek(flags, "H")[0] == 3  # nor does the carrier see it end
+        game.poke(flags, "H", 2 if frame == 20 else 3)
+        game.poke(game.block(0) + addresses.CLIP_BLOCK.PHASE, "f", 2.0 * (frame % 20))
+    assert game.state("END_FRAME")[0] == ended
+
+
 @pytest.mark.parametrize(("since", "ended"), [(0, 10), (11, 15), (21, 27)])
 def test_a_loop_comes_to_the_near_frames_again(game: Game, since: int, ended: int) -> None:
     """But not to the one it goes on from."""
@@ -1711,3 +1739,17 @@ def test_near_is_past_where_the_target_stood_too(game: Game, how: int, ended: in
     game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
     steer(game, samples=tuple((0, 25 * at) for at in range(31)))  # past 300 at frame 25
     assert ends_near(game, lambda frame: 300.0, how=how) == ended
+
+
+@pytest.mark.parametrize(("first", "ended"), [(0, 4), (20, 22)])
+def test_a_walk_goes_as_far_as_the_target_was_at_its_first_frame(
+    game: Game, first: int, ended: int
+) -> None:
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    steer(game, samples=tuple((0, 25 * at) for at in range(31)))
+    x, z = entity_position(game)
+    aim_at(game, x, z - 100.0)
+    game.play(46, near_frames=(first,), near=0, near_how=8, length=60)
+    while game.state("STATE", "B")[0] != DONE:
+        game.frame()
+    assert game.state("END_FRAME")[0] == ended

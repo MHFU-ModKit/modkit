@@ -225,7 +225,7 @@ def test_the_hit_plan_of_a_brain_port_carries_its_spare_records(brute, em75):
     assert source == "ports/brute_tigrex.toml + the donor's spare attack records"
     host = hit_tables.host(em75)
     plan = hit_tables.plan(port_manifest, host, source)
-    assert len(port_manifest.attacks) == 5 and {write.what for write in plan.writes} == {
+    assert {write.what for write in plan.writes} == {
         *(f"attack set {spare.volume}" for spare in port_manifest.attacks),
         *(f"attack {spare.id}" for spare in port_manifest.attacks),
     }

@@ -212,6 +212,7 @@ def test_donor(write: ModuleType, donor: bytes) -> None:
     entries = Pac.from_bytes(out.pac).entries
     skeleton = Skeleton.from_bytes(entries[0])
     assert skeleton.magic == FU_MAGIC and {bone.name for bone in skeleton.bones} == {None}
+    assert model.skeleton.params == [0, 3] and skeleton.params == [0]
     assert [bone.position for bone in skeleton.bones] == [
         bone.position for bone in model.skeleton.bones
     ]

@@ -11,7 +11,7 @@ import numpy as np
 from ppsspp_debug.snapshot import Commands, Snapshot
 
 from .. import p3hits
-from ..p3moveset import RESTS
+from ..p3moveset import RESTS, SPECIES
 from ..p3species import GLOBAL_540
 from ..volumes import ALONG, AROUND, Bound
 from .side import RETURN, Job, Rows, Side, floats
@@ -28,7 +28,6 @@ HUNTER = 0x09BB7A8C  # noaddr: MHP3rd, pointer to the hunter's entity
 TARGET_COPY = 0x09B48640  # noaddr: MHP3rd, the target's place again, its chest
 CHEST = 190.0
 
-SPECIES = 0x62
 POSITIONS = (0x40, 0x80, 0x90)
 YAW = 0x74
 SIZE = 0xA0

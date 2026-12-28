@@ -1248,7 +1248,6 @@ pair = [
     101,
 ]
 measures = [
-    "missing_clip",
     "path",
     "turn",
 ]
@@ -1260,7 +1259,6 @@ pair = [
     102,
 ]
 measures = [
-    "missing_clip",
     "path",
     "turn",
 ]
