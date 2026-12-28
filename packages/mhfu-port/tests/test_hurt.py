@@ -76,6 +76,11 @@ def test_the_host_reads_the_kind_from_its_own_flags():
     assert flags(volume(), {3}) == [HOST_HEAD]
 
 
+def test_what_no_weapon_meets_is_not_carried():
+    kinds = {kind: volume(kind=kind).carried for kind in (0, 4, 9, 0x12, 0x80, 0x92, 0x100, 0x40)}
+    assert [kind for kind, carried in kinds.items() if not carried] == [0x100, 0x40]
+
+
 def test_what_goes_with_the_tail_is_marked():
     one = volume(flags=SEVERED)
     (row,) = hurt.lay([one], JOINT_OF, BIND, 9)[0]
@@ -103,11 +108,19 @@ def test_both_games_grids_hold_the_same_columns(data):
     assert sum(same) >= 5
 
 
-def test_the_lagombi_is_hit_on_his_own_rig(data):
-    port_manifest = manifest.load(checkout.ports() / "lagombi.toml")
+@pytest.mark.parametrize(
+    ("name", "joints", "parts"),
+    [
+        ("lagombi", 31, {0, 1, 2, 4, 5}),
+        ("zinogre", 46, set(range(8))),
+        ("brute_tigrex", 45, set(range(8))),
+    ],
+)
+def test_a_port_is_hit_on_its_own_rig(data, name, joints, parts):
+    port_manifest = manifest.load(checkout.ports() / f"{name}.toml")
     port = own.expanded(port_manifest, data)
-    joints = {box.bone for box in port.hurtboxes}
-    assert max(joints) < 31 and {box.part for box in port.hurtboxes} == {0, 1, 2, 4, 5}
+    boxes = [box for box in port.hurtboxes if box.bone != JOINER]
+    assert max(box.bone for box in boxes) < joints and {box.part for box in boxes} == parts
     host = hit_tables.host_in(data.mhfu, port_manifest.port.host_species)
     assert host is not None and len(port.hurtboxes) <= host.capacity
     assert not port_manifest.hurtboxes and not hit_tables.plan(port, host).notes
