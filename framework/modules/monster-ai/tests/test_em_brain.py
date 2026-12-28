@@ -102,7 +102,14 @@ class Status(ctypes.Structure):
         ("sub_left", ctypes.c_uint32 * 4),
         *[
             (name, ctypes.c_uint32)
-            for name in ("events_muted", "tip_pairs", "tip_copies", "cut_waits")
+            for name in (
+                "events_muted",
+                "tip_pairs",
+                "tip_copies",
+                "look_joints",
+                "look_frames",
+                "cut_waits",
+            )
         ],
         ("vars", ctypes.c_int32 * (addresses.EM_BOARD.VARS.count or 0)),
         ("broken", ctypes.c_uint32),
@@ -428,6 +435,7 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib.mhfu_em_host_gate.argtypes = [ctypes.c_uint32]
     lib.host_gate.argtypes = [ctypes.c_uint32]
     lib.mhfu_em_tip.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.mhfu_em_look.argtypes = [ctypes.c_void_p]
     lib.mhfu_host_enter.argtypes = [ctypes.c_uint32] * 4
     lib.mhfu_em_fatigue.argtypes = [ctypes.c_void_p]
     lib.mhfu_em_fatigue_status.argtypes = [ctypes.c_void_p]
@@ -1526,6 +1534,172 @@ def test_tip_takes_up_to_eight_and_clears(game: Game) -> None:
     set_pose(game, 3, 30.0)
     game.lib.mhfu_em_host_brain(ENT)
     assert pose(game, 5) == (0.0,) * 16
+
+
+# --- the look: the neck turns toward the target, in the pose and in the hit volumes
+
+QUARTER = 0x4000
+REACHES = (3641, 3641, 5461)  # 20, 20 and 30 degrees
+LOOK_CLIP, LOOK_RATE = 1004, 0.03
+
+
+class Neck(ctypes.Structure):
+    _fields_ = [("joint", ctypes.c_uint8), ("end", ctypes.c_uint8), ("reach", ctypes.c_uint16)]
+
+
+class LookClip(ctypes.Structure):
+    _fields_ = [("input", ctypes.c_uint32), ("rate", ctypes.c_float)]
+
+
+class LookSpec(ctypes.Structure):
+    """mhfu_em_look_t."""
+
+    _fields_ = [
+        ("joint_count", ctypes.c_uint32),
+        ("clip_count", ctypes.c_uint32),
+        ("joints", Neck * int(addresses.EM_LOOK_JOINTS)),
+        ("clips", LookClip * int(addresses.EM_LOOK_CLIPS)),
+    ]
+
+
+def look(game: Game, *joints: tuple[int, int, int], rate: float = LOOK_RATE) -> int:
+    spec = LookSpec(len(joints), 1)
+    for index, joint in enumerate(joints):
+        spec.joints[index] = Neck(*joint)
+    spec.clips[0] = LookClip(LOOK_CLIP, rate)
+    return int(game.lib.mhfu_em_look(ctypes.byref(spec)))
+
+
+NECK = tuple((3 + index, 7, reach) for index, reach in enumerate(REACHES))
+"""Joints 3, 4 and 5, each on the one before, with 6 on the last."""
+
+
+def straighten(game: Game) -> None:
+    """The pose the brain leaves: each joint 100 units ahead of the one before."""
+    for joint in range(2, 9):
+        for field in (addresses.JOINT.POSE, addresses.JOINT.WORLD):
+            matrix = [1.0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 50, 100.0 * joint, 1]
+            at = _pose_at(joint) - int(addresses.JOINT.POSE) + int(field)
+            struct.pack_into("<16f", game.mem, at, *matrix)
+
+
+def looking(game: Game, x: float = 1000.0, z: float = 300.0) -> None:
+    """A fight, the clip that looks and the hunter at (x, z); joint 3 stands at (0, 300)."""
+    tailed(game)
+    straighten(game)
+    game.poke(addresses.ENTITY.COMBAT_MODE, "B", 1)
+    game.poke(addresses.ENTITY.ANIM_INPUT, "H", LOOK_CLIP)
+    game.hunter_at(x, z)
+    game.frame()  # the AI step that knows the monster
+
+
+def heading(game: Game, joint: int, field: int | None = None) -> float:
+    """The degrees `joint` is turned by."""
+    at = _pose_at(joint) - int(addresses.JOINT.POSE) + int(field or addresses.JOINT.POSE)
+    side, ahead = (
+        struct.unpack_from("<f", game.mem, at + 32)[0],
+        struct.unpack_from("<f", game.mem, at + 40)[0],
+    )
+    return math.degrees(math.atan2(side, ahead))
+
+
+def brain_frames(game: Game, count: int) -> None:
+    for _ in range(count):
+        straighten(game)
+        game.lib.mhfu_em_host_brain(ENT)
+
+
+def test_the_neck_turns_by_its_share_and_no_further(game: Game) -> None:
+    looking(game)  # 90 degrees to the left, past the neck's 70
+    assert look(game, *NECK)
+    brain_frames(game, 1)
+    assert heading(game, 3) == pytest.approx(109 * 360 / 0x10000, abs=0.01)
+    brain_frames(game, 40)
+    turned = [round(heading(game, joint)) for joint in range(2, 9)]
+    assert turned == [0, 20, 40, 70, 70, 0, 0]
+    assert game.status().look_joints == 3 and game.status().look_frames == 41
+
+
+def test_the_hit_volumes_turn_with_the_picture(game: Game) -> None:
+    looking(game)
+    look(game, *NECK)
+    brain_frames(game, 41)
+    assert heading(game, 6, int(addresses.JOINT.WORLD)) == pytest.approx(heading(game, 6))
+    # joint 4 swings about joint 3, 100 units ahead of it
+    x, _, z = pose(game, 4)[12:15]
+    assert (x, z) == pytest.approx(
+        (100 * math.sin(math.radians(20)), 300 + 100 * math.cos(math.radians(20))), abs=0.1
+    )
+
+
+def test_a_target_within_reach_is_shared_out(game: Game) -> None:
+    looking(game, x=1000.0, z=1300.0)  # 45 degrees
+    look(game, *NECK)
+    brain_frames(game, 60)
+    assert heading(game, 6) == pytest.approx(45, abs=0.05)
+    assert heading(game, 3) == pytest.approx(45 * 20 / 70, abs=0.05)
+
+
+@pytest.mark.parametrize(
+    ("field", "fmt", "value"),
+    [(addresses.ENTITY.ANIM_INPUT, "H", LOOK_CLIP + 1), (addresses.ENTITY.COMBAT_MODE, "B", 0)],
+    ids=["another clip", "no fight"],
+)
+def test_the_neck_turns_back(game: Game, field: int, fmt: str, value: int) -> None:
+    looking(game)
+    look(game, *NECK)
+    brain_frames(game, 41)
+    game.poke(field, fmt, value)
+    brain_frames(game, 1)
+    back = sum(int(reach * 0.03) for reach in REACHES)
+    assert heading(game, 6) == pytest.approx(70 - back * 360 / 0x10000, abs=0.02)
+    brain_frames(game, 40)
+    assert heading(game, 6) == 0
+
+
+def test_a_pose_the_brain_left_alone_is_not_turned_again(game: Game) -> None:
+    looking(game)
+    look(game, *NECK)
+    brain_frames(game, 10)
+    before = pose(game, 6)
+    for _ in range(5):
+        game.lib.mhfu_em_host_brain(ENT)
+    assert pose(game, 6) == before
+
+
+def test_a_target_that_leaves_the_front_is_followed(game: Game) -> None:
+    """The pose is the same in every frame, as nothing has turned it."""
+    looking(game, x=0.0, z=2000.0)
+    look(game, *NECK)
+    brain_frames(game, 3)
+    assert heading(game, 6) == 0 and game.status().look_frames == 0
+    game.hunter_at(1000.0, 300.0)
+    brain_frames(game, 41)
+    assert heading(game, 6) == pytest.approx(70, abs=0.1)
+
+
+def test_the_look_leaves_other_monsters_and_goes(game: Game) -> None:
+    looking(game)
+    look(game, *NECK)
+    game.poke(addresses.ENTITY.VTABLE, "I", int(addresses.GIADROME_VTABLE))
+    brain_frames(game, 5)
+    assert heading(game, 6) == 0
+    game.poke(addresses.ENTITY.VTABLE, "I", int(addresses.TIGREX_VTABLE))
+    assert game.lib.mhfu_em_look(None) == 1
+    brain_frames(game, 5)
+    assert heading(game, 6) == 0
+
+
+@pytest.mark.parametrize(
+    ("joints", "rate"),
+    [((), LOOK_RATE), (((3, 3, 100),), LOOK_RATE), (((3, 7, QUARTER),), LOOK_RATE), (NECK, 1.5)],
+    ids=["no joint", "an empty run", "a reach too far", "a rate past 1"],
+)
+def test_a_look_it_cannot_run_is_refused(
+    game: Game, joints: tuple[tuple[int, int, int], ...], rate: float
+) -> None:
+    tailed(game)
+    assert look(game, *joints, rate=rate) == 0 and game.status().look_joints == 0
 
 
 def test_the_cut_holds_a_rule_until_the_drop(game: Game) -> None:

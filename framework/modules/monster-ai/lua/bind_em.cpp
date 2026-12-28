@@ -147,6 +147,8 @@ int lb_em_status(lua_State *L)
     SF_INT("events_muted", status.events_muted);
     SF_INT("tip_pairs",  status.tip_pairs);
     SF_INT("tip_copies", status.tip_copies);
+    SF_INT("look_joints", status.look_joints);
+    SF_INT("look_frames", status.look_frames);
     SF_INT("cut_waits",  status.cut_waits);
     SF_INT("broken",     status.broken);
     SF_INT("sever_pct",  status.sever_pct);
@@ -241,6 +243,47 @@ int lb_em_tip(lua_State *L)
         lua_pop(L, 3);
     }
     lua_pushboolean(L, mhfu_em_tip(pairs, count));
+    return 1;
+}
+
+/* { joints = { {joint, end, reach}, ... }, clips = { {input, rate}, ... } }, nil for none */
+int lb_em_look(lua_State *L)
+{
+    if (lua_isnoneornil(L, 1)) {
+        lua_pushboolean(L, mhfu_em_look(0));
+        return 1;
+    }
+    luaL_checktype(L, 1, LUA_TTABLE);
+    mhfu_em_look_t look;
+    lua_getfield(L, 1, "joints");
+    luaL_checktype(L, -1, LUA_TTABLE);
+    lua_getfield(L, 1, "clips");
+    luaL_checktype(L, -1, LUA_TTABLE);
+    look.joint_count = (uint32_t)luaL_len(L, -2);
+    look.clip_count = (uint32_t)luaL_len(L, -1);
+    if (look.joint_count > MHFU_EM_LOOK_JOINTS || look.clip_count > MHFU_EM_LOOK_CLIPS) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    for (uint32_t index = 0; index < look.joint_count; index++) {
+        lua_rawgeti(L, -2, (lua_Integer)index + 1);
+        luaL_checktype(L, -1, LUA_TTABLE);
+        for (int field = 1; field <= 3; field++) lua_rawgeti(L, -field, field);
+        look.joints[index].joint = (uint8_t)luaL_checkinteger(L, -3);
+        look.joints[index].end = (uint8_t)luaL_checkinteger(L, -2);
+        look.joints[index].reach = (uint16_t)luaL_checkinteger(L, -1);
+        lua_pop(L, 4);
+    }
+    for (uint32_t index = 0; index < look.clip_count; index++) {
+        lua_rawgeti(L, -1, (lua_Integer)index + 1);
+        luaL_checktype(L, -1, LUA_TTABLE);
+        lua_rawgeti(L, -1, 1);
+        lua_rawgeti(L, -2, 2);
+        look.clips[index].input = (uint32_t)luaL_checkinteger(L, -2);
+        look.clips[index].rate = (float)luaL_checknumber(L, -1);
+        lua_pop(L, 3);
+    }
+    lua_pushboolean(L, mhfu_em_look(&look));
     return 1;
 }
 

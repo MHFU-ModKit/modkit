@@ -285,6 +285,8 @@ end
 --           the manifest's, true
 --   tip     { {joint, carrier}, ... }: the tail tip's joints follow the carriers until the tail
 --           drops (mhfu.em_tip); default: the manifest's
+--   look    { joints, clips }: the neck turns toward the target in those clips (mhfu.em_look);
+--           default: the manifest's, none
 --   fatigue a stamina for the monster, charged per pair it enters and own move it starts, shown to
 --           the AI script as gauge A low (mhfu.em_fatigue, mhfu.Fatigue); `own` keys are slots or
 --           own move names; default: the manifest's, none
@@ -305,6 +307,7 @@ function port.define(spec)
     combos  = spec.combos or made.combos or {},
     _shared = made.shared or {},   -- the strings the moves' `body` names
     tip     = spec.tip or made.tip,
+    look    = spec.look or made.look,
     fatigue = spec.fatigue or made.fatigue,
     charge  = spec.charge or made.charge,
     _vars   = spec.vars or made.vars or {},          -- board counter name -> index
@@ -862,6 +865,15 @@ function Port:_arm_native()
       log("[port:%s] tail tip: %d joint(s) %s", self.name, #self.tip,
           mhfu.em_tip(self.tip) and "follow their carriers until the drop" or "refused")
     end
+  end
+  if mhfu.em_look ~= nil then
+    local ok = mhfu.em_look(self.look) == true   -- nil turns it off
+    if self.look ~= nil then
+      log("[port:%s] look: %s", self.name, ok and "armed" or "refused (see the framework log)")
+    end
+  elseif self.look and not port._once["look:" .. self.name] then
+    port._once["look:" .. self.name] = true
+    log("[port:%s] this framework has no mhfu.em_look: the neck stays straight", self.name)
   end
 end
 

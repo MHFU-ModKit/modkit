@@ -236,14 +236,18 @@ extern "C" uint32_t mhfu_move_target_pos(uint32_t entity)
     return target + MHFU_ENTITY_POSITION;
 }
 
+extern "C" uint16_t mhfu_move_yaw(uint32_t entity)
+{
+    const bool playing = g_state && g_state->entity == entity && g_state->state == MHFU_MOVE_PLAYING;
+    return playing ? g_state->steer.base : mhfu_mem_read_u16(entity + MHFU_ENTITY_YAW);
+}
+
 extern "C" int16_t mhfu_move_angle(uint32_t entity)
 {
     const float *position = (const float *)direct(entity + MHFU_ENTITY_POSITION);
     const mhfu_vec3_t *target = (const mhfu_vec3_t *)direct(mhfu_move_target_pos(entity));
     if (!position) return 0;
-    const bool playing = g_state && g_state->entity == entity && g_state->state == MHFU_MOVE_PLAYING;
-    const uint16_t yaw = playing ? g_state->steer.base : mhfu_mem_read_u16(entity + MHFU_ENTITY_YAW);
-    return mhfu_steer_angle(position, target, yaw);
+    return mhfu_steer_angle(position, target, mhfu_move_yaw(entity));
 }
 
 /* How far off x and z the monster stands; -1 where that cannot be read */
