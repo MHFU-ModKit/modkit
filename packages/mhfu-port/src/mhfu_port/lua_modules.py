@@ -11,30 +11,27 @@ from . import data, hit_tables, layout, manifest, moves
 from .brain import charge, fatigue, own
 from .build import Built
 
-__all__ = ["write"]
+__all__ = ["texts", "write"]
 
 
-def write(
+def texts(
     port_manifest: manifest.Manifest,
     built: Built,
-    where: Path,
     games: data.Data,
     report: own.Report | None = None,
-) -> list[Path]:
-    """Write the port's clips, turns, moves and hit table modules into `where`, each whole and only
-    when it changed, since the game re-runs a module that changed on disk; those written. `built` is
-    of `port_manifest` as `own.expanded` leaves it: a build of the manifest before it lacks the
-    lifted copies of jumps the moves play. The moves module carries the own moves `[brain.pairs]`
-    derive (a no-op on an expanded `port_manifest`) and, with `[brain] fatigue` and `charge`, the
-    stamina and charge tables (`fatigue.table`, `charge.table`), each finding of which goes to
-    `report`. Raises `ManifestError` for a move or a hit table the game cannot carry, before any is
-    written."""
+) -> dict[str, str]:
+    """The port's clips, turns, moves and hit table modules by file name. `built` is of
+    `port_manifest` as `own.expanded` leaves it: a build of the manifest before it lacks the lifted
+    copies of jumps the moves play. The moves module carries the own moves `[brain.pairs]` derive (a
+    no-op on an expanded `port_manifest`) and, with `[brain] fatigue` and `charge`, the stamina and
+    charge tables (`fatigue.table`, `charge.table`), each finding of which goes to `report`. Raises
+    `ManifestError` for a move or a hit table the game cannot carry."""
     port_manifest = own.expanded(port_manifest, games, report)
     stamina = fatigue.expanded(port_manifest, games, report)
     charging = charge.expanded(port_manifest, games, report)
     species = port_manifest.port.host_species
     known = moves.records(games.mhfu, species)
-    texts = {
+    return {
         layout.module_name(port_manifest): layout.lua(port_manifest, built.layout),
         layout.turns_module_name(port_manifest): layout.turns_lua(port_manifest, built.layout),
         moves.module_name(port_manifest): moves.lua(
@@ -49,9 +46,21 @@ def write(
             port_manifest, hit_tables.host_in(games.mhfu, species)
         ),
     }
+
+
+def write(
+    port_manifest: manifest.Manifest,
+    built: Built,
+    where: Path,
+    games: data.Data,
+    report: own.Report | None = None,
+) -> list[Path]:
+    """Write `texts` into `where`, each whole and only when it changed, since the game re-runs a
+    module that changed on disk; those written. None is where one cannot be made."""
+    made = texts(port_manifest, built, games, report)
     where.mkdir(parents=True, exist_ok=True)
     out = []
-    for name, text in texts.items():
+    for name, text in made.items():
         path = where / name
         if path.is_file() and path.read_text(encoding="utf-8") == text:
             continue

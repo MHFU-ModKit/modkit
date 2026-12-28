@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 sp00ktober
+"""Both halves on made-up memory: what they find in it and what they make of a replay's rows."""
+
+import struct
+
+import numpy as np
+import pytest
+from mhfu import addresses as A
+from mhfu.hitzone import MARKER_BONES, SENTINEL_BONE
+from mhfu.memory import Image
+from mhfu.structs import NO_OWN_MOVE
+from mhfu_port.bench import original, port
+from mhfu_port.bench.original import Original
+from mhfu_port.bench.port import NODES, PLAYING, Port, flat_floor
+from mhfu_port.bench.rules import Situation
+from mhfu_port.bench.side import ACTIVE, Job
+from mhfu_port.layout import Layout
+from modkit_testing import mips as asm
+from ppsspp_debug.snapshot import Commands, Snapshot
+
+FREE = A.RAM.start + 0x190_0000
+MONSTER, OTHER, BLOCK, WORLD, VOLUMES, PACK = (FREE + 0x1_0000 * step for step in range(6))
+REGISTRY, PLAYER = (int(A.FRAMEWORK_PRX) + offset for offset in (0x100, 0x8_0000))
+PLACE = (1000.0, 50.0, -300.0)
+STAMP, ANIMATION = 0x1234_5679, b"clips"
+JOB = Job((7, 1), Situation(90.0, 700.0), 3, frozenset({3, 4}), frozenset({(7, 1), (7, 2)}))
+DONOR, HOST = 23, 75
+
+
+class Memory(Image):
+    def __init__(self):
+        super().__init__(bytes(len(A.RAM)), A.RAM.start)
+
+    def snapshot(self, folder):
+        (folder / "ram.bin").write_bytes(self.data)
+        return Snapshot(folder)
+
+
+@pytest.fixture
+def donor():
+    memory = Memory()
+    memory.write_u32(original.MONSTERS, BLOCK)
+    memory.write_u32(BLOCK + original.MONSTERS_ENTITIES, OTHER)
+    memory.write_u32(BLOCK + original.MONSTERS_ENTITIES + 8, MONSTER)
+    memory.write_u8(MONSTER + original.SPECIES, DONOR)
+    memory.write(MONSTER + original.POSITIONS[1], struct.pack("<3f", *PLACE))
+    memory.write(MONSTER + original.SIZE, struct.pack("<f", 1.5))
+    memory.write_u32(original.WORLD, WORLD)
+    return memory
+
+
+@pytest.fixture
+def host():
+    memory = Memory()
+    memory.write_u32(int(A.ENTITY_REGISTRY) + 4, MONSTER)
+    memory.write_u8(MONSTER + A.ENTITY.SPECIES, HOST)
+    memory.write(MONSTER + A.ENTITY.POSITION, struct.pack("<3f", *PLACE))
+    memory.write_u32(MONSTER + A.ENTITY.ACTION_TABLE, PACK)
+    memory.write(PACK, ANIMATION)
+    memory.write_u32(int(A.COLLISION_WORLD_PTR), WORLD)
+    memory.write_u32(REGISTRY + A.EM_MOVES.MAGIC, int(A.EM_MOVES_CANARY))
+    memory.write_u32(REGISTRY + A.EM_MOVES.TAG_SLOT, NO_OWN_MOVE)
+    memory.write_u32(PLAYER + A.MOVE_STATE.MAGIC, int(A.MOVE_STATE_CANARY))
+    memory.write_u32(FREE, STAMP)
+    return memory
+
+
+def original_side(memory, folder):
+    return Original(memory.snapshot(folder), DONOR, [1, 0], 2)
+
+
+def port_side(memory, folder):
+    placed = Layout({10: 200, 11: 201}, cuts={11: (30, 60)})
+    return Port(memory.snapshot(folder), HOST, [1, 0], 2, placed, 1.5)
+
+
+def posed(rows):
+    """Both joints at their own height over the monster's place."""
+    rows["joints"][:] = np.eye(4)
+    rows["joints"][:, :, 3, :3] = PLACE
+    rows["joints"][:, 1, 3, 1] += 200
+    return rows
+
+
+def test_the_monster_is_found(donor, host, tmp_path):
+    side = original_side(donor, tmp_path)
+    assert (side.entity, side.size, side.place) == (MONSTER, 1.5, PLACE)
+    side = port_side(host, tmp_path)
+    assert (side.entity, side.place) == (MONSTER, PLACE)
+    assert side.tag == REGISTRY + A.EM_MOVES.TAG_SLOT
+    assert side.state == PLAYER + A.MOVE_STATE.STATE
+
+
+def test_a_snapshot_without_them_is_refused(donor, host, tmp_path):
+    donor.write_u8(MONSTER + original.SPECIES, 1)
+    with pytest.raises(ValueError, match="no MHP3rd monster 23"):
+        original_side(donor, tmp_path)
+    host.write_u32(REGISTRY + A.EM_MOVES.MAGIC, 0)
+    with pytest.raises(ValueError, match="framework is not loaded"):
+        port_side(host, tmp_path)
+    host.write_u8(MONSTER + A.ENTITY.SPECIES, 1)
+    with pytest.raises(ValueError, match="no MHFU monster 75"):
+        port_side(host, tmp_path)
+
+
+def test_a_snapshot_in_an_attack_is_refused(donor, host, tmp_path):
+    for memory, side, head, owner in (
+        (donor, original_side, original.WORLD_HEAD, original.NODE.fields["owner"][1]),
+        (host, port_side, A.COLLISION_WORLD.LIST_HEAD, port.NODE.fields["owner"][1]),
+    ):
+        memory.write_u32(WORLD + head, BLOCK + 0x800)
+        memory.write_u32(BLOCK + 0x800 + owner, OTHER)
+        side(memory, tmp_path)
+        memory.write_u32(BLOCK + 0x800 + owner, MONSTER)
+        with pytest.raises(ValueError, match="is attacking"):
+            side(memory, tmp_path)
+
+
+@pytest.mark.parametrize(("stamp", "clips"), [(STAMP + 2, ANIMATION), (STAMP, b"other")])
+def test_another_build_is_refused(host, tmp_path, stamp, clips):
+    side = port_side(host, tmp_path)
+    side.check(STAMP, ANIMATION)
+    with pytest.raises(ValueError, match="another build"):
+        side.check(stamp, clips)
+
+
+def test_the_target_stands_at_its_bearing(donor, tmp_path):
+    commands = Commands()
+    original_side(donor, tmp_path)._start(commands, JOB)
+    left = struct.pack("<3f", PLACE[0] + 700, PLACE[1], PLACE[2])
+    written = [line.split() for line in commands.lines if line.startswith("write")]
+    target = next(data for _, at, data in written if int(at, 16) == MONSTER + original.TARGET)
+    assert struct.unpack("<3f", bytes.fromhex(target)) == pytest.approx(
+        struct.unpack("<3f", left), abs=1e-3
+    )
+
+
+def test_the_donor_s_track(donor, tmp_path):
+    side = original_side(donor, tmp_path)
+    rows = posed(np.zeros(6, side.row))
+    rows["pair"] = [(0, 1), (7, 1), (7, 1), (7, 2), (1, 0), (1, 0)]
+    rows["clip"] = [8, 8, 8, 9, 9, 9]
+    rows["cursor"] = [0, 0, 2.4, 0, 2, 4]
+    got = side._track(rows, JOB)
+    assert got.end == 4 and got.clip.tolist() == [8, 8, 8, 9, 9, 9]
+    # it poses at the cursor plus the step it takes next; a halt or a clip's end takes the nearest
+    assert got.phase == pytest.approx([2.4, 2.4, 4.8, 2, 4, 6])
+    assert got.joints[0].tolist() == [[0, 200, 0], [0, 0, 0]]
+
+
+def test_the_port_s_track(host, tmp_path):
+    side = port_side(host, tmp_path)
+    rows = posed(np.zeros(6, side.row))
+    rows["slot"] = [NO_OWN_MOVE, 3, 3, 4, 5, 5]
+    rows["state"] = [0, *[PLAYING] * 5]
+    rows["input"] = [1000, 1010, 1010, 1011, 1010, 1010]
+    rows["phase"] = [50, 0, 2, 0, 2, 4]
+    got = side._track(rows, JOB)
+    assert got.end == 3 and got.clip.tolist() == [200, 200, 201, 200, 200]
+    assert got.phase[:3].tolist() == [0, 2, 30]  # clip 201 is held from its frame 30 on
+    rows["slot"] = 5
+    with pytest.raises(ValueError, match=r"does not play \(7, 1\)"):
+        side._track(rows, JOB)
+
+
+def test_only_the_monster_s_active_attacks_hit(host, tmp_path):
+    volume = A.HIT_VOLUME
+    joiner, _, own = MARKER_BONES
+    for index, bone in enumerate((1, joiner, own)):
+        at = VOLUMES + index * volume.size
+        host.write(at + volume.BONE, struct.pack("<H", bone))
+        host.write(at + volume.RADIUS, struct.pack("<f", 100.0))
+    host.write(VOLUMES + 3 * volume.size + volume.BONE, struct.pack("<H", SENTINEL_BONE))
+    side = port_side(host, tmp_path)
+    rows = posed(np.zeros(3, side.row))
+    rows["nodes"]["volumes"][:, :3] = VOLUMES
+    rows["nodes"]["owner"][:, :3] = [MONSTER, OTHER, MONSTER]
+    rows["nodes"]["state"][:, :3] = [[ACTIVE, ACTIVE, 1], [1, ACTIVE, 0], [0, 0, 0]]
+    rows["nodes"]["places"][:, 0, 0, :3] = np.array(PLACE) + (0, 0, 40)
+    got = side._hits(rows, 1.5)
+    assert [len(volumes) for volumes in got] == [2, 0, 0]
+    assert got[0].tolist() == [[0, 200, 0, 0, 200, 0, 150], [0, 0, 40, 0, 0, 40, 100]]
+    rows["nodes"]["owner"][0, NODES - 1] = OTHER
+    with pytest.raises(ValueError, match="more attacks"):
+        side._hits(rows, 1.5)
+
+
+def test_the_flat_floor_answers_its_height():
+    [bits] = struct.unpack("<I", struct.pack("<f", 50.5))
+    want = [
+        asm.lui("t2", bits >> 16),
+        asm.ori("t2", "t2", bits & 0xFFFF),
+        asm.sw("t2", 0, "t0"),
+        asm.sw("t2", 0, "t1"),
+        asm.addiu("v0", "zero", 1),
+        asm.RET,
+        asm.NOP,
+    ]
+    assert flat_floor(50.5) == struct.pack("<7I", *want)
