@@ -498,8 +498,11 @@ class AsyncClient:
 
     # memory
 
-    async def read(self, address: int, size: int) -> bytes:
-        reply = await self._call("memory.read", {"address": address, "size": size})
+    async def read(self, address: int, size: int, *, replacements: bool = True) -> bytes:
+        """`size` bytes of memory; without `replacements` the game's own instructions where
+        PPSSPP put its markers over them."""
+        request = {"address": address, "size": size, "replacements": replacements}
+        reply = await self._call("memory.read", request)
         return base64.b64decode(reply["base64"])
 
     async def read_u8(self, address: int) -> int:

@@ -87,6 +87,8 @@ class FakePPSSPP:
         """hle.thread.list's entries, as PPSSPP sends them (`thread()` makes one)."""
         self.modules: list[dict[str, Any]] = []
         """hle.module.list's entries, as PPSSPP sends them."""
+        self.mapping: list[dict[str, Any]] = []
+        """memory.mapping's ranges, as PPSSPP sends them; their addresses lie in `memory`."""
         self.received: list[dict[str, Any]] = []
         self.port = 0
         self.connections: list[ServerConnection] = []
@@ -292,6 +294,7 @@ class FakePPSSPP:
             "memory.write": self._write,
             "memory.readString": self._read_string,
             "memory.disasm": self._disasm,
+            "memory.mapping": self._mapping,
             "cpu.status": self._status,
             "cpu.stepping": self._pause,
             "cpu.resume": self._resume,
@@ -400,6 +403,9 @@ class FakePPSSPP:
             for index in range(msg.get("count", 1))
         ]
         await self._reply(websocket, msg, range={"start": start}, branchGuides=[], lines=lines)
+
+    async def _mapping(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
+        await self._reply(websocket, msg, ranges=self.mapping)
 
     async def _status(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         await self._reply(
