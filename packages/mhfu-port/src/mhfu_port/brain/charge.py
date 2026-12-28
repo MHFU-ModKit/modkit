@@ -58,10 +58,10 @@ class Charge:
     cooldown_out: int
     discharge: tuple[Pair, ...]
     """Host pairs that discharge a charged monster."""
-    grid: int = 0
-    """The damage grid it is hit by while charged, the first while not; 0 leaves it to the host."""
     named: frozenset[Pair] = field(default_factory=frozenset, compare=False)
     """The donor pairs it reads, whether or not the script enters them."""
+    grid: int = 0
+    """The damage grid it is hit by while charged, the first while not; 0 leaves it to the host."""
 
     def module(self) -> dict[str, Any]:
         """The moves module's `charge` table: `mhfu.em_charge`'s, `ups` and `transform` by name."""
