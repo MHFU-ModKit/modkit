@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""`mhfu-port frontier`: a Frontier monster's model and clips as an MHFU model PAC."""
+"""`mhfu-port frontier`: a Frontier monster's model and clips as an MHFU model PAC, and with a port
+file the modules of its moves and hits."""
 
 from __future__ import annotations
 
@@ -11,7 +12,8 @@ from typing import TYPE_CHECKING
 from mhfu.files import Extracted, monster_pac
 from mhp_formats.pac import Pac
 
-from .. import frontier
+from .. import frontier, frontier_port, lua_modules, manifest
+from ..brain.frontier import find
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -32,6 +34,18 @@ def register(sub: Subparsers) -> None:
         "--glow", type=int, nargs="+", default=[], metavar="MESH", help="draw these additively"
     )
     parser.add_argument("-o", "--out", type=Path, help="without it, only list the meshes")
+    parser.add_argument(
+        "--port",
+        type=Path,
+        metavar="TOML",
+        help="its port file, for the host, the glow and the modules, written beside --out",
+    )
+    parser.add_argument(
+        "--client", type=Path, help="Frontier's PC client, unpacked (default: in $MHFZ_DATA)"
+    )
+    parser.add_argument(
+        "--enemies", type=Path, help="its mhfemd.bin, unpacked by ReFrontier, for --port"
+    )
     parser.add_argument("--data", type=Path, help="extracted MHFU (default: $MHFU_DATA)")
     parser.set_defaults(run=run)
 
@@ -46,10 +60,22 @@ def run(args: argparse.Namespace) -> int:
             triangle_count = sum(map(len, mesh.triangles.values()))
             print(f"mesh {index}: {triangle_count} triangles, textures {worn}")
         return 0
-    if args.host is None:
-        raise ValueError("--out needs --host")
-    frame = Pac.from_bytes(Extracted.find(args.data).read(monster_pac(args.host)))
-    converted = frontier.convert(monster, frame, args.glow)
+    port = None if args.port is None else manifest.load(args.port)
+    if port is not None and (args.host is not None or args.glow):
+        raise ValueError("--port says the host and the glow: no --host or --glow beside it")
+    host = args.host if port is None else port.port.host_species
+    if host is None:
+        raise ValueError("--out needs --port or --host")
+    game = Extracted.find(args.data)
+    frame = Pac.from_bytes(game.read(monster_pac(host)))
+    glow = args.glow if port is None else port.build.glow or []
+    converted = frontier.convert(monster, frame, glow)
+    made: dict[str, str] = {}
+    if port is not None:
+        if args.enemies is None:
+            raise ValueError("--port needs --enemies")
+        client = find(args.client)
+        made = frontier_port.texts(port, converted, game, client, args.enemies)
     pac = converted.pac.to_bytes()
     args.out.write_bytes(pac)
     for clip in converted.left_out:
@@ -60,4 +86,6 @@ def run(args: argparse.Namespace) -> int:
         print("another rig than the host's: its empty slots stay empty, and a move of the host")
         print("that plays one never ends")
     print(f"wrote {args.out}: {len(pac)} bytes, {converted.clips} clips")
+    for path in lua_modules.place(made, args.out.parent):
+        print(f"wrote {path}")
     return 0

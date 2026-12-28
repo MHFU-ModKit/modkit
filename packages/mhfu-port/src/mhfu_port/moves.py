@@ -741,8 +741,10 @@ def lua(
     charge: Mapping[str, Any] | None = None,
     look: Mapping[str, Any] | None = None,
     spawns: int | None = None,
+    enraged: Mapping[str, Any] | None = None,
 ) -> str:
-    """The module; `check`s first. `spawns` is the host's attack spawner (`spawner`)."""
+    """The module; `check`s first. `spawns` is the host's attack spawner (`spawner`), `enraged` what
+    rage changes (`mhfu_port.lua`'s `enraged`)."""
     check(port_manifest, layout, known)
     src = (
         f"ports/{port_manifest.path.name}"
@@ -799,6 +801,8 @@ def lua(
         out.append(f"  charge = {lua_value(charge)},")
     if look is not None:
         out.append(f"  look = {lua_value(look)},")
+    if enraged is not None:
+        out.append(f"  enraged = {lua_value(enraged)},")
     out += ["}", ""]
     text = "\n".join(out)
     build = zlib.crc32(text.encode("utf-8")) & 0x7FFF_FFFF or 1

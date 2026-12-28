@@ -6,7 +6,7 @@ import struct
 import numpy as np
 import pytest
 from mhfu.files import monster_pac
-from mhfu_port import frontier, verify
+from mhfu_port import frontier, frontier_port, hit_tables, verify
 from mhfu_port.cli import main
 from mhfu_port.mesh import GLOW_BLEND, GLOW_LIGHTING, PALETTE
 from mhp_formats import Pac, Pmo, Tmh, fu
@@ -17,6 +17,22 @@ from mhp_formats.testing import fmod, fmod_mesh
 from PIL import Image
 
 HOST = 1
+PORT = """
+schema = 2
+[port]
+name = "nine"
+host_species = 1
+pac = "nine.bin"
+[source]
+model = 900
+game = "frontier"
+[build]
+glow = [1]
+glow_enraged = true
+[moves.bite]
+anim = 0
+attack = [{ id = 6, frame = 1 }]
+"""
 SQUARE = [(0.0, 0.0, 5.0), (10.0, 0.0, 5.0), (0.0, 20.0, 5.0), (10.0, 20.0, 5.0)]
 STRIP = [(0, [0, 1, 2, 3])]
 EARLY = (0.0, -3.0, 0.0, 0.0)
@@ -150,3 +166,41 @@ def test_command(folder, tmp_path, capsys):
     assert "left out: stream 0 slot 2" in shown and "1 clips" in shown
     assert "the host's clip: stream 0: slots 1, 5" in shown and "never ends" not in shown
     assert len(verify.Port(out.read_bytes()).model.meshes) == 2
+
+
+def test_command_with_a_port(folder, tmp_path, monkeypatch):
+    data, enemies, out = tmp_path / "data_files", tmp_path / "enemies", tmp_path / "out"
+    for directory in (data, out):
+        directory.mkdir()
+    (data / f"file_{monster_pac(HOST):05d}.bin").write_bytes(frame().to_bytes())
+    (tmp_path / "nine.toml").write_text(PORT)
+    enemies.write_bytes(b"")
+    (tmp_path / "client.dll").write_bytes(b"")
+    tables = hit_tables.AttackTables(0x500, 0x604, (b"\1" * 24,) * 6, 0x600, {0: (7, 1)})
+    host = hit_tables.Host(HOST, 0x100, 9, 0x200, (0x300,), tables)
+    grids = hit_tables.Brought((b"r" * 24,), (), (b"a" * 70, b"b" * 70))
+    replaced = {
+        "hit_tables.host_in": lambda game, species: host,
+        "hitzone.space": lambda game, species: None,
+        "hitzone.own_set": lambda space, overlay, species: None,
+        "Extracted.species_overlay": lambda game, species: None,
+        "Client.from_bytes": lambda raw: None,
+        "frontier_hits.carry": lambda port, *rest: (port, grids),
+        "moves.records": lambda game, species: frozenset({1}),
+        "moves.spawner": lambda game, species: 0x1234,
+    }
+    for name, answer in replaced.items():
+        monkeypatch.setattr(f"{frontier_port.__name__}.{name}", answer)
+    arguments = ["frontier", str(folder), "--port", str(tmp_path / "nine.toml")]
+    arguments += ["--data", str(data), "-o", str(out / "nine.bin")]
+    assert main(arguments) == 1, "the enemies are missing"
+    arguments += ["--client", str(tmp_path / "client.dll"), "--enemies", str(enemies)]
+    assert main([*arguments, "--glow", "1"]) == 1
+    assert main(arguments) == 0
+    assert (
+        len(Pmo.from_bytes(Pac.from_bytes((out / "nine.bin").read_bytes()).entries[1]).meshes) == 2
+    )
+    moves = (out / "nine_moves.lua").read_text()
+    assert "enraged = { hitzones = true, meshes = { 1 } }" in moves and "attacks={{1,6}}" in moves
+    assert "clip_00 = 0,  -- Frontier 0" in (out / "nine_clips.lua").read_text()
+    assert "block = {" in (out / "nine_hit.lua").read_text()

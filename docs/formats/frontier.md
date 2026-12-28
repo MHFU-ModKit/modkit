@@ -62,6 +62,20 @@ The headers are found through a table, a pointer per map type to a pointer per `
 address is known for one build of the client, told by its link time (`mhfu_port.brain.frontier`).
 The moves the script enters are x86 code, which nothing here reads.
 
+## Hits
+
+All at addresses known for that one build (`mhfu_port.brain.frontier_hits`). A volume is MHFU's record
+([hitbox](../../packages/mhfu/src/mhfu/hitzone.py)), and so is a damage grid.
+
+- **Attack records**, 0x28 bytes, one table a class of monsters: `u16` frames before it hits, `u16`
+  frames it lives, `u16` power, `u16` kind, `u8` at 8, `u8` family at 0xA (0x52 or 0x54), four `u8`
+  from 0xC (angle, ?, tag, element), `u16` volume set, `u16`, `u16` status flags, `u16`, `u32` status
+  amount. The records MHFU has too are equal but for the kind's number.
+- **Hurt volumes**: a table of 0x28 bytes a species, its first word the set. Flag 0x800 is on the legs
+  and 0x1800 on one sphere about the body, neither known to MHFU; the head has no flag.
+- **Damage grids** in `mhfemd.bin`: from 0x7A0 a record of 0xC0 bytes a species, at 0xC a pointer to
+  the grid of each quest rank, 70 bytes a state. Espinas has two, the second while he is enraged.
+
 ## Porting
 
 `mhfu-port frontier` puts the model, textures and clips into a host's PAC (`mhfu_port.frontier`).
@@ -72,5 +86,5 @@ both rigs have the same joint tree and body parts: a host's move that plays an e
 
 `mhfu-port splice` puts the combat part of a monster's script into the host's, from a manifest with
 `[source] game = "frontier"` ([ports/README.md](../../ports/README.md)). `[brain.pairs]` names a host
-move for each of its own, so the choice is the monster's and the attack is the host's. How near
-"near" is stays the host's too: the limits of `switch_range` are species data, not script.
+move, or an own move of the port, for each of its own. How near "near" is stays the host's: the
+limits of `switch_range` are species data, not script.

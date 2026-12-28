@@ -202,6 +202,10 @@ class Build:
     drop_joints: list[int] | None = None
     blend_count: int = field(default=3, metadata=keyed("nb"))
     """Joints a guessed skin blends per vertex."""
+    glow: list[int] | None = None
+    """A Frontier model's meshes drawn additively."""
+    glow_enraged: bool = False
+    """Those are drawn only while it is enraged."""
 
 
 @dataclass
@@ -1199,9 +1203,12 @@ def _validate(port_manifest: Manifest) -> None:
                     f"claims main {main} as moves.{claimed.get(key)} does",
                 )
                 claimed[key] = name
+    glow, from_frontier = port_manifest.build.glow, port_manifest.source.game == FRONTIER
+    _need(glow is None or from_frontier, "build.glow", "is for a Frontier model")
+    _need(bool(glow) or not port_manifest.build.glow_enraged, "build.glow_enraged", "needs glow")
     if port_manifest.brain is not None:
         _brain(port_manifest.brain)
-        if port_manifest.source.game == FRONTIER:
+        if from_frontier:
             _frontier_brain(port_manifest.brain)
         derived = port_manifest.brain.derived()
         for donor, plays in port_manifest.brain.pairs.items():
