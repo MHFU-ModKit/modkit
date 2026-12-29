@@ -1161,6 +1161,12 @@ local function hit_tick(handle)
       intact and ", already in place" or "", #plan._w, size, id)
 end
 
+-- The monster is the port's from here on. A new one is a new quest's: its seam starts empty.
+local function adopt(handle, ent)
+  handle.ent = ent
+  handle._native_armed = false
+end
+
 -- ------------------------------------------------------------- events
 -- Registered once per boot and dispatched to whatever ports exist, so a mod reload re-runs its
 -- setup, rebuilds its ports and never stacks a handler.
@@ -1200,8 +1206,7 @@ end)
 mhfu.on_bigmonster_spawn(function(ent, monster_type, slot, health)
   for name, handle in pairs(port.ports) do
     if monster_type == handle.species and handle.ent == 0 then
-      handle.ent = ent
-      handle._native_armed = false   -- a new quest's seam starts empty
+      adopt(handle, ent)
       log("[port:%s] SPAWN ent=0x%08X slot=%d hp=%d sec=%d pos=(%d,%d,%d)",
           name, ent, slot, health, mhfu.read_u16(ent + OFF_SECTION),
           math.floor(read_float(ent + OFF_POS)), math.floor(read_float(ent + OFF_POS + 4)),
@@ -1342,7 +1347,7 @@ function mhfu_tick()
     if handle.ent == 0 then
       local live_entities = mhfu.entities_of_type(handle.species)
       if live_entities and live_entities[1] and live_entities[1] ~= 0 then
-        handle.ent = live_entities[1]
+        adopt(handle, live_entities[1])
         log("[port:%s] adopted live_entities entity 0x%08X (no spawn event)", handle.name, handle.ent)
       end
     end

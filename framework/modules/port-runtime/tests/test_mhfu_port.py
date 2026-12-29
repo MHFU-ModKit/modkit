@@ -864,12 +864,14 @@ def test_fatigue_is_armed_with_the_port(world: World) -> None:
 
 PROJECTILE_MESHES = """
 function mhfu.em_installed() return true end
+function mhfu.entities_of_type() return { ENT } end
 function mhfu.em_move(slot, t) return true end
 function mhfu.em_moves_clear() return true end
 local TABLE = mhfu.addr.PROJECTILE_KIND_MESH
 local port = require("mhfu_port")
 
--- every quest loads the table anew, so each spawn writes it again; a kind not named is left alone
+-- every quest loads the table anew, so each monster taken over writes it again, its spawn event
+-- seen or not; a kind not named is left alone
 package.loaded.z_moves = { moves = {}, rules = {}, projectile_meshes = { { 15, 3 }, { 30, 4 } } }
 mhfu.write_u16(TABLE + 2 * 14, 77)
 local z = port.define{ name = "z", species = 75 }
@@ -878,7 +880,7 @@ ticks(1)
 assert(mhfu.read_u16(TABLE + 30) == 3 and mhfu.read_u16(TABLE + 60) == 4)
 assert(mhfu.read_u16(TABLE + 28) == 77)
 mhfu.write_u16(TABLE + 30, 0)
-z._native_armed = false
+z.ent = 0
 ticks(1)
 assert(mhfu.read_u16(TABLE + 30) == 3)
 """
