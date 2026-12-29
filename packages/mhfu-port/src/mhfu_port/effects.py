@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 import numpy as np
-from mhp_formats import Vec3, p3rd, pmo
+from mhp_formats import p3rd, pmo
 from mhp_formats.pac import Pac
 from mhp_formats.psp.vtype import quantize
 from mhp_formats.tmh import Tmh, TmhImage
@@ -23,8 +23,8 @@ from .model import EFFECT_MODEL, EFFECT_TEXTURES, effect_meshes
 
 __all__ = ["Effects", "Placed", "from_p3rd", "put", "slots"]
 
-_LIGHTING, _BLEND, _SHADOW = 0x80000007, 0xDF000032, 0xFFFFFF
-"""A solid mesh's values, those of the chunk Blangonga throws; a glowing one's are `mesh`'s."""
+_BLEND = 0xDF000032
+"""By the texture's and the vertices' alpha; a glowing mesh's is `mesh.GLOW_BLEND`."""
 _UV_LIMIT = 1.99
 """The most a 16-bit texture coordinate holds before the mesh's `uv_scale`."""
 
@@ -46,7 +46,7 @@ class Placed(NamedTuple):
 
 @dataclass
 class _Mesh:
-    """A donor mesh ready to quantise: scaled, with normals and no negative texture coordinate."""
+    """A donor mesh ready to quantise: scaled, with no negative texture coordinate."""
 
     parts: list[Part] = field(default_factory=list)
     uv_scale: tuple[float, float] = (1.0, 1.0)
@@ -104,7 +104,7 @@ def put(host: Pac, wanted: Mapping[str, EffectMesh], donated: Effects | None) ->
             image_at[image] = len(bank.images)
             bank.images.append(donated.images[image])
         while len(model.meshes) <= places[name]:
-            model.meshes.append(pmo.Mesh([], [0], lighting=_LIGHTING, blend=_BLEND))
+            model.meshes.append(pmo.Mesh([], [0], lighting=mesh.GLOW_LIGHTING, blend=_BLEND))
         model.meshes[places[name]] = _mesh(model, made, image_at, wanted[name].glow)
     entries = list(host.entries)
     entries[EFFECT_MODEL], entries[EFFECT_TEXTURES] = model.to_bytes(), bank.to_bytes()
@@ -127,7 +127,6 @@ def _ready(parts: Sequence[Part], effect: EffectMesh) -> _Mesh:
             replace(
                 part,
                 positions=[(x * size, y * size, z * size) for x, y, z in part.positions],
-                normals=part.normals or _normals(part),
                 uvs=uvs,
             )
         )
@@ -136,23 +135,6 @@ def _ready(parts: Sequence[Part], effect: EffectMesh) -> _Mesh:
     for part in out.parts:
         part.uvs = [(tex_u / across, tex_v / down) for tex_u, tex_v in part.uvs]
     return out
-
-
-def _normals(part: Part) -> list[Vec3]:
-    """Per vertex, the mean of its faces' normals by their area: vertices at one place share it, so
-    a seam in the texture shows no edge."""
-    positions = np.array(part.positions)
-    corners = np.array(part.triangles, dtype=np.intp).reshape(-1, 3)
-    first, second, third = (positions[corners[:, corner]] for corner in range(3))
-    faces = np.cross(second - first, third - first)
-    _, place = np.unique(positions.round(3), axis=0, return_inverse=True)
-    place = place.reshape(-1)
-    total = np.zeros((place.max() + 1, 3))
-    for corner in range(3):
-        np.add.at(total, place[corners[:, corner]], faces)
-    length = np.linalg.norm(total, axis=1, keepdims=True)
-    unit = total / np.where(length > 0, length, 1.0)
-    return [(float(x), float(y), float(z)) for x, y, z in unit[place]]
 
 
 def _widen(model: pmo.Pmo, parts: Sequence[Part]) -> None:
@@ -172,8 +154,7 @@ def _widen(model: pmo.Pmo, parts: Sequence[Part]) -> None:
 def _mesh(model: pmo.Pmo, made: _Mesh, image_at: Mapping[int, int], glow: bool) -> pmo.Mesh:
     worn = sorted({image_at[part.texture] for part in made.parts})
     first = len(model.materials)
-    shadow = mesh.GLOW_SHADOW if glow else _SHADOW
-    model.materials += [pmo.Material(mesh.COLOR, shadow, texture) for texture in worn]
+    model.materials += [pmo.Material(mesh.COLOR, mesh.GLOW_SHADOW, texture) for texture in worn]
     return pmo.Mesh(
         [
             mesh.rigid_group(part, model.scale, worn.index(image_at[part.texture]))
@@ -181,6 +162,6 @@ def _mesh(model: pmo.Pmo, made: _Mesh, image_at: Mapping[int, int], glow: bool) 
         ],
         list(range(first, len(model.materials))),
         made.uv_scale,
-        mesh.GLOW_LIGHTING if glow else _LIGHTING,
+        mesh.GLOW_LIGHTING,
         mesh.GLOW_BLEND if glow else _BLEND,
     )

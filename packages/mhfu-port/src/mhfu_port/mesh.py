@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
@@ -13,7 +13,7 @@ from mhp_formats import Vec3, p3rd, pmo
 from mhp_formats.pac import Pac
 from mhp_formats.pmo import Influence, Triangle
 from mhp_formats.psp.color import Rgba
-from mhp_formats.psp.vtype import BITS8, BITS16, VertexType, quantize_vertices
+from mhp_formats.psp.vtype import BITS8, BITS16, COLOR_8888, NONE, VertexType, quantize_vertices
 from numpy.typing import NDArray
 
 from .rig import OFFSET_TOL, Tip
@@ -368,8 +368,23 @@ def group(skinned: Skinned, scale: Vec3, material: int = 0) -> pmo.Group:
 
 
 def rigid_group(part: Part, scale: Vec3, material: int = 0) -> pmo.Group:
-    """`part` as a group no bone moves, as in an effect model."""
-    return pmo.Group(_block(part, scale), material)
+    """`part` as a group no bone moves, as in an effect model: with the normals and the colours it
+    has."""
+    vtype = VertexType(
+        texture=BITS16,
+        color=COLOR_8888 if part.colors else NONE,
+        normal=BITS8 if part.normals else NONE,
+        position=BITS16,
+    )
+    vertices = quantize_vertices(
+        vtype,
+        part.positions,
+        scale,
+        normals=part.normals or None,
+        uvs=part.uvs,
+        colors=part.colors or None,
+    )
+    return pmo.Group(pmo.Block.build(vertices, part.triangles), material)
 
 
 def _bones(skinned: Skinned) -> list[pmo.BoneSlot]:
@@ -392,10 +407,10 @@ def _weights(skinned: Skinned) -> list[list[float]]:
     return weights
 
 
-def _block(part: Part, scale: Vec3, weights: list[list[float]] | None = None) -> pmo.Block:
-    vtype = VertexType(texture=BITS16, normal=BITS8, position=BITS16)
-    if weights is not None:
-        vtype = replace(vtype, weight=BITS8, weight_count=len(weights[0]))
+def _block(part: Part, scale: Vec3, weights: list[list[float]]) -> pmo.Block:
+    vtype = VertexType(
+        texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=len(weights[0])
+    )
     vertices = quantize_vertices(
         vtype,
         part.positions,

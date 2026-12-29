@@ -97,10 +97,14 @@ def test_two_textures():
     assert len(bank.images) == 3
 
 
-def test_missing_normals():
-    model, _ = built(effects.put(host(), {"ball": EffectMesh(4)}, donated(part(normals=[]))))
-    normals = model.meshes[2].groups[0].block.vertices.normals()
-    assert np.allclose(normals, [(0.0, -1.0, 0.0)] * 3, atol=0.02)
+def test_colours_are_kept():
+    faded = [(255, 255, 255, 0), (85, 85, 85, 255), (221, 238, 255, 255)]
+    given = part(normals=[])
+    given.colors = faded
+    model, _ = built(effects.put(host(), {"ball": EffectMesh(4)}, donated(given)))
+    vertices = model.meshes[2].groups[0].block.vertices
+    assert vertices.colors() == faded and not vertices.normals()
+    assert not model.meshes[2].lighting & 1
 
 
 @pytest.mark.parametrize(
