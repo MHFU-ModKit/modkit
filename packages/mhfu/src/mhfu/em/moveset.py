@@ -452,7 +452,8 @@ class Walker:
     (`Fpr.fa0`). With `cells` (see `run`) it also reads and writes the entity's float cells and
     decides a branch on a float compare of two values it knows. With `pointers` a load of a word at
     a listed address is that pointer, and a word loaded off it is the one listed (an unlisted one is
-    unknown). A pc runs at most once per path; `max_paths` path ends and `max_steps` per path bound
+    unknown). A pc runs at most once per path, but for a loop on values it knows where it `counts`
+    those; `max_paths` path ends and `max_steps` per path bound
     a walk, and `truncated` names the functions that hit one.
     """
 
@@ -473,6 +474,7 @@ class Walker:
         rotations: Mapping[int, Rotation] | None = None,
         asks: Collection[int] | None = None,
         guards: bool = True,
+        counts: bool = False,
         max_paths: int = 4000,
         max_steps: int = 700,
     ) -> None:
@@ -491,6 +493,7 @@ class Walker:
         self.asks = asks
         self._found: list[tuple[dict[Site, None], tuple[int, ...]]] = []
         self.guards, self.max_paths, self.max_steps = guards, max_paths, max_steps
+        self.counts = counts
         self.truncated: set[int] = set()
         self._steps: dict[int, _Step] = {}
         self._memo: dict[tuple[object, ...], tuple[Site, ...]] = {}
@@ -684,6 +687,8 @@ class Walker:
             walk_path.pc = target
             return
         fork = self._cond(ins, walk_path)
+        if self.counts and fork.outcome and target in walk_path.visited:
+            walk_path.visited.clear()
         if fork.outcome is None and self._decide is not None:
             said = self._decide(walk_path.pc, None, ())
             fork = fork if said is None else _Fork(bool(said))
