@@ -6,9 +6,9 @@ import sys
 
 import numpy as np
 import pytest
-from mhfu_port.model import MHFU, MHP3RD, Model, ModelError
+from mhfu_port.model import EFFECT_MODEL, MHFU, MHP3RD, Model, ModelError, effect_meshes
 from mhfu_port.testing import model_pac
-from mhp_formats import Pac, fu
+from mhp_formats import Pac, fu, pmo
 
 BUNDLED = ("model", "fk", "motion", "mesh", "records", "constraints")
 """The modules a Blender extension imports: mhfu's standard-library modules (`mhfu.entries`)
@@ -61,6 +61,12 @@ def test_refused():
         Model.from_bytes(Pac([b"abc" * 8]).to_bytes(), "x")
     with pytest.raises(ModelError, match="the skeleton is entry 1"):
         Model.from_bytes(model_pac(skeleton_at=1), "x")
+
+
+def test_effect_meshes():
+    model = pmo.Pmo([pmo.Mesh(), pmo.Mesh()], [pmo.Material()], (1.0, 1.0, 1.0), 1.0).to_bytes()
+    assert effect_meshes(Pac([b""] * EFFECT_MODEL + [model])) == 2
+    assert effect_meshes(Pac([b""] * 7)) == effect_meshes(Pac([b"abc"])) == 0
 
 
 def test_from_path(tmp_path):

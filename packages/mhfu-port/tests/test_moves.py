@@ -138,7 +138,7 @@ def test_projectiles_and_flames_reach_the_module():
     ("extra", "why"),
     [
         (FIRE.replace("frame = 60", "frame = 228"), "frame 228 is past the clip's 228"),
-        (FIRE.replace("bone = 34", "bone = 34\nkind = 5"), "kind 5 draws a model"),
+        (FIRE.replace("bone = 34", "bone = 34\nkind = 5"), "kind 5 is not one a port can fire"),
         (
             FIRE.replace("frame = 57", "frame = 228"),
             r"flame\[0\]: frame 228 is past the clip's 228",
@@ -148,6 +148,14 @@ def test_projectiles_and_flames_reach_the_module():
 def test_a_launch_the_game_cannot_carry(extra: str, why: str):
     with pytest.raises(ManifestError, match=why):
         moves.check(_manifest_with(extra), LAYOUT, {6})
+
+
+@pytest.mark.parametrize(("kind", "needed"), [(0, 3), (11, 3), (12, 3), (13, 7)])
+def test_a_projectile_needs_its_meshes(kind: int, needed: int):
+    firing = _manifest_with(FIRE.replace("bone = 34", f"bone = 34\nkind = {kind}"))
+    moves.check(firing, LAYOUT, {6}, needed)
+    with pytest.raises(ManifestError, match=f"kind {kind} draws {needed} meshes"):
+        moves.check(firing, LAYOUT, {6}, needed - 1)
 
 
 @pytest.mark.parametrize(

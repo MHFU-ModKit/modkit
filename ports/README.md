@@ -103,7 +103,7 @@ move together:
 [[moves.fire_low.projectile]]
 frame = 26
 bone = 34
-kind = 0            # Rathian's fireball, the default; 11 and 12 are Fatalis'
+kind = 0            # Rathian's fireball, the default
 pitch = 40          # degrees down; yaw = degrees to the monster's facing
 
 [[moves.fire_low.flame]]
@@ -112,8 +112,11 @@ bone = 36
 kind = 2            # the flash of a shot, the default; 1 = a flame that hangs there
 ```
 
-The other projectile kinds draw the second model of the firing monster's PAC, which a port does not
-carry yet, so the build refuses them.
+A projectile, its trail and its burst are drawn from the PAC's effect model (entries 5 and 6), which a
+port keeps from its host. The fireballs 0, 11 and 12 use its first three meshes, so they look like fire on
+Rathian (em01) and like whatever those meshes are on another host. The thrown 2, 3, 13, 25, 26 and 27 use
+seven. The game hangs on a missing mesh, so the build refuses a kind whose meshes the model lacks, and every
+kind that is not tested.
 
 `start` and `stop` are clip frames, so they hold at any blend and cursor rate; a `stop` past the end
 of a clip that does not loop holds its last pose until then. `length` is AI frames from the dispatch,

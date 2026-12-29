@@ -11,7 +11,7 @@ from mhfu import hitzone
 from mhfu.files import Extracted
 from mhp_formats import fu
 
-from . import hit_tables, layout, motion, moves
+from . import hit_tables, layout, model, motion, moves
 from .brain import frontier_hits, hurt
 from .brain.frontier import Client
 from .fk import part_clip
@@ -68,6 +68,7 @@ def texts(
             converted.tip,
             spawns=moves.spawner(game, species),
             enraged=enraged,
+            effect_meshes=model.effect_meshes(converted.pac),
         ),
         hit_tables.module_name(port_manifest): hit_tables.lua(
             port_manifest, host, layout.source_of(port_manifest), brought

@@ -29,6 +29,8 @@ from . import fk, mesh, motion, records
 __all__ = [
     "ANIMATION",
     "Clip",
+    "EFFECT_MODEL",
+    "EFFECT_TEXTURES",
     "MHFU",
     "MHP3RD",
     "MODEL",
@@ -38,17 +40,25 @@ __all__ = [
     "SKELETON",
     "TEXTURES",
     "clip_key",
+    "effect_meshes",
 ]
 
 MHFU = "mhfu"
 MHP3RD = "mhp3rd"
 
-SKELETON, MODEL, TEXTURES, ANIMATION = range(4)
-"""An MHFU model PAC's entries; the others and the tail ride along."""
+SKELETON, MODEL, TEXTURES, ANIMATION, _, EFFECT_MODEL, EFFECT_TEXTURES = range(7)
+"""An MHFU model PAC's entries; the others and the tail ride along. The effect model is what the
+monster's projectiles are drawn from."""
 
 
 class ModelError(ValueError):
     """The file cannot be assembled into a model."""
+
+
+def effect_meshes(pac: Pac) -> int:
+    """How many meshes the PAC's effect model has, 0 without one."""
+    entry = pac.entries[EFFECT_MODEL] if len(pac.entries) > EFFECT_MODEL else b""
+    return len(pmo.Pmo.from_bytes(entry).meshes) if pmo.Pmo.sniff(entry) else 0
 
 
 def clip_key(slot: int) -> str:
