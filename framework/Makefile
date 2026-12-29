@@ -10,7 +10,7 @@ PRXS  = build/mhfu_framework.prx build/mhfu_boot.prx
 
 # ceilings on PT_LOAD p_memsz in bytes; the image shares the user partition with the game, so
 # growth is a reviewed edit of the number
-FRAMEWORK_BUDGET = 602512
+FRAMEWORK_BUDGET = 464244
 BOOT_BUDGET      = 4096
 
 .PHONY: all clean tidy tidy-run
@@ -66,7 +66,8 @@ $(GEN)/prelude.lua: lua/lib/_prelude.lua tools/lua_api.py ../packages/mhfu-sim/s
 SYSROOT  = build/sysroot
 TIDY_C   = $(shell git ls-files '*.c' | grep -v '^third_party/')
 TIDY_CXX = $(shell git ls-files '*.cpp' | grep -v '^third_party/')
-TIDY_SYS = --target=mipsel-unknown-elf -nostdinc -Iinclude -Isrc/core -I$(GEN) -Ithird_party/tlsf \
+TIDY_SYS = --target=mipsel-unknown-elf -nostdinc -Iinclude -Isrc/core -I$(GEN) \
+           -Ithird_party/tlsf -Ithird_party/lua \
            $(addprefix -I,$(addsuffix /include,$(MODULE_DIRS))) -Imods/lua_host \
            $(addprefix -isystem ,$(wildcard $(SYSROOT)/psp/include/c++/*) \
            $(wildcard $(SYSROOT)/psp/include/c++/*/psp) $(wildcard $(SYSROOT)/lib/gcc/psp/*/include) \

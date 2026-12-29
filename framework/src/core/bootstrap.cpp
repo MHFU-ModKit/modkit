@@ -130,11 +130,11 @@ static int framework_main(SceSize args, void *argp)
 }
 
 /* Runs on the kernel loader thread (tiny stack, FPU off): no I/O here. Spawn the framework
- * thread, with a 256 KB stack for the Lua VM setup, and return at once. */
+ * thread, whose stack also runs the mods' scripts at boot, and return at once. */
 extern "C" int module_start(SceSize args, void *argp)
 {
     SceUID thread = sceKernelCreateThread("mhfu_framework", framework_main, 0x18,
-                                      0x40000, THREAD_ATTR_USER, NULL);
+                                      MHFU_LUA_STACK, THREAD_ATTR_USER, NULL);
     if (thread >= 0) {
         sceKernelStartThread(thread, args, argp);
         return 0;

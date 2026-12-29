@@ -56,17 +56,18 @@ def host_compile(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., None
 def host_lib(
     host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFactory
 ) -> Callable[..., ctypes.CDLL]:
-    """build(*sources) compiles framework sources (paths relative to framework/) into one
-    shared library; the address header is rendered fresh, and MHFU_HOST is defined."""
+    """build(*sources, flags=()) compiles framework sources (paths relative to framework/) into
+    one shared library; the address header is rendered fresh, and MHFU_HOST is defined."""
     header = addresses.RENDER["c"](addresses.table())
 
-    def build(*sources: str) -> ctypes.CDLL:
+    def build(*sources: str, flags: Sequence[str] = ()) -> ctypes.CDLL:
         out = tmp_path_factory.mktemp("host") / "lib.so"
         host_compile(
             [FRAMEWORK / source for source in sources],
             "-shared",
             "-fPIC",
             "-O1",
+            *flags,
             "-o",
             str(out),
             header=header,

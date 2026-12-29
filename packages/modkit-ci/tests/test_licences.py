@@ -52,11 +52,12 @@ def test_notices_name_the_known_libraries() -> None:
     assert "Copyright (c) 2006-2016, Matthew Conte" in parts["TLSF"].copyright
 
 
-def test_tlsf_notice_matches_the_vendored_header() -> None:
-    header = (ROOT / "framework/third_party/tlsf/tlsf.h").read_text(encoding="utf-8")
-    tlsf = next(part for part in licences.components(ROOT) if part.name.startswith("TLSF"))
-    for line in tlsf.copyright:
-        assert line.replace("Copyright (c) ", "") in header
+@pytest.mark.parametrize(("name", "header"), [("TLSF", "tlsf/tlsf.h"), ("Lua", "lua/lua.h")])
+def test_notice_matches_the_vendored_header(name: str, header: str) -> None:
+    text = (ROOT / "framework/third_party" / header).read_text(encoding="utf-8")
+    part = next(part for part in licences.components(ROOT) if part.name.startswith(name))
+    for line in part.copyright:
+        assert re.sub(r"^Copyright \([cC]\) ", "", line).rstrip(".") in text
 
 
 def test_licence_texts_exist() -> None:
