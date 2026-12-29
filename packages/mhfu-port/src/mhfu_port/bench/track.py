@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
@@ -22,6 +22,8 @@ class Launch:
     """The frame it is first there."""
     path: Floats
     """(frames, 3): where it is from then on."""
+    waits: int = field(default=0, kw_only=True)
+    """How many frames it does not hit yet: MHFU has it at the bone in them, wherever it starts."""
     hits: tuple[Floats, ...]
     """Its volumes, `Track.hits` rows, in each frame it can hit."""
 

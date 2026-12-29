@@ -275,6 +275,18 @@ def test_what_flies_is_a_launch(host, tmp_path, behind):
     assert [volumes[0, :3].tolist() for volumes in launch.hits] == [list(at) for at in way[1:3]]
 
 
+def test_one_that_starts_off_the_bone_is_a_launch_too(host, tmp_path):
+    """It waits at the bone for a frame and is then where it starts."""
+    volume_set(host, MARKER_BONES[2])
+    side = port_side(host, tmp_path)
+    way = [(0.0, 350.0, 90.0 * step) for step in range(3)]
+    orb = [(0x10, ACTIVE, way[step], way[max(0, step - 1)]) for step in range(3)]
+    rows = played(side, [(0x10, 1, (9.0, 40.0, 0.0), (9.0, 40.0, 0.0))], *([one] for one in orb))
+    hits, [launch] = side._attacks(rows, 1.5, len(rows))
+    assert not any(len(volumes) for volumes in hits)
+    assert (launch.start, launch.waits, len(launch.path)) == (0, 1, 4)
+
+
 def test_the_next_move_s_attacks_are_not_read(host, tmp_path):
     """They can hang on a bone of the host's that the port lacks."""
     volume_set(host, 999)
