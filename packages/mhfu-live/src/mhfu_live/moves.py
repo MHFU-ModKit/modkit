@@ -37,6 +37,7 @@ from mhfu_live.shell_anim import STALLED, Bridge, Opcode
 
 __all__ = [
     "Attack",
+    "Flame",
     "FORCE",
     "FULL_TURN",
     "HpWrite",
@@ -45,6 +46,7 @@ __all__ = [
     "OWN",
     "Part",
     "Played",
+    "Projectile",
     "STALE",
     "Spawn",
     "Stale",
@@ -104,6 +106,61 @@ class Attack:
 
 
 @dataclass(frozen=True)
+class Projectile:
+    """A projectile of `kind` leaving `bone` at clip frame `frame` (PROJECTILE_SPAWN); degrees,
+    `pitch` down, `yaw` to the monster's facing."""
+
+    kind: int
+    frame: int
+    bone: int
+    variant: int = 0
+    pitch: float = 0.0
+    yaw: float = 0.0
+
+
+@dataclass(frozen=True)
+class Flame:
+    """The mouth's flame of `kind` at `bone` on clip frame `frame` (FLAME_SPAWN)."""
+
+    kind: int
+    frame: int
+    bone: int
+
+
+Launch = Attack | Projectile | Flame
+"""What one MOVE_ATTACK holds."""
+
+
+def _launch(raw: bytes, offset: int) -> Launch:
+    fields = addresses.MOVE_ATTACK
+    frame, id_ = struct.unpack_from("<HH", raw, offset + fields.FRAME)
+    (end,) = struct.unpack_from("<H", raw, offset + fields.END)
+    bone, yaw = struct.unpack_from("<Bb", raw, offset + fields.BONE)
+    if not bone:
+        return Attack(id_, frame, end or None)
+    kind, variant = id_ & 0xFF, id_ >> 8
+    if variant == addresses.MOVE_FLAME:
+        return Flame(kind, frame, bone)
+    return Projectile(kind, frame, bone, variant, end * 360 / FULL_TURN, yaw * 360 / 0x100)
+
+
+def _pack_launch(launch: Launch, out: bytearray, offset: int) -> None:
+    fields = addresses.MOVE_ATTACK
+    id_, end, bone, yaw = 0, 0, 0, 0
+    match launch:
+        case Attack():
+            id_, end = launch.id, launch.end or 0
+        case Projectile():
+            id_, bone = launch.kind | launch.variant << 8, launch.bone
+            end = round(launch.pitch * FULL_TURN / 360) % FULL_TURN
+            yaw = (round(launch.yaw * 0x100 / 360) + 0x80) % 0x100 - 0x80
+        case Flame():
+            id_, bone = launch.kind | addresses.MOVE_FLAME << 8, launch.bone
+    struct.pack_into("<HH", out, offset + fields.FRAME, launch.frame, id_)
+    struct.pack_into("<HBb", out, offset + fields.END, end, bone, yaw)
+
+
+@dataclass(frozen=True)
 class Move:
     """What `mhfu_move_t` holds: an entry, its attacks, the carrier
     pair it rides, the pair entered at the end (None: the carrier hands off itself). The
@@ -111,7 +168,7 @@ class Move:
     (0,1) is not entered as itself when ENTITY+0x4B9 is set (the translator makes it (0,2))."""
 
     entry: int
-    attacks: tuple[Attack, ...] = ()
+    attacks: tuple[Launch, ...] = ()
     carrier: Pair = (0, 2)
     back: tuple[int, int, int] | None = None
     length: int = 0
@@ -148,10 +205,7 @@ class Move:
         assert addresses.MOVE_ATTACK.size
         attacks = []
         for index in range(min(attack_count, addresses.MOVE.ATTACKS.count or 0)):
-            offset = fields.ATTACKS + index * addresses.MOVE_ATTACK.size
-            frame, id_ = struct.unpack_from("<HH", raw, offset + addresses.MOVE_ATTACK.FRAME)
-            (end,) = struct.unpack_from("<H", raw, offset + addresses.MOVE_ATTACK.END)
-            attacks.append(Attack(id_, frame, end or None))
+            attacks.append(_launch(raw, fields.ATTACKS + index * addresses.MOVE_ATTACK.size))
         (spawner,) = struct.unpack_from("<I", raw, fields.SPAWNER)
         start, stop = struct.unpack_from("<HH", raw, fields.START)
         (lead,) = steering.path_of([struct.unpack_from("<hh", raw, fields.LEAD)])
@@ -186,9 +240,7 @@ class Move:
         struct.pack_into("<BBBBB", out, fields.CARRIER_MAIN, *self.carrier, *back)
         struct.pack_into("<BBB", out, fields.SKIP, int(self.skip), self.part, len(self.attacks))
         for index, atk in enumerate(self.attacks):
-            offset = fields.ATTACKS + index * addresses.MOVE_ATTACK.size
-            struct.pack_into("<HH", out, offset + addresses.MOVE_ATTACK.FRAME, atk.frame, atk.id)
-            struct.pack_into("<H", out, offset + addresses.MOVE_ATTACK.END, atk.end or 0)
+            _pack_launch(atk, out, fields.ATTACKS + index * addresses.MOVE_ATTACK.size)
         struct.pack_into("<I", out, fields.SPAWNER, self.spawner)
         struct.pack_into("<BB", out, fields.HOST_ATTACKS, int(self.host_attacks), int(self.force))
         struct.pack_into("<HH", out, fields.START, self.start, self.stop)
@@ -415,13 +467,15 @@ class Part:
 @dataclass(frozen=True)
 class Spawn:
     id: int
+    """The attack record, or the projectile's or flame's kind."""
     frame: int
     """The clip frame it was asked for."""
     spawned: int | None
     """AI frame after the dispatch; None if it never spawned."""
     cursor: float
     node: int
-    """The attack node; 0 when the spawner refused (out of section)."""
+    """The attack node, 0 when the game refused it (out of section); a projectile and a flame
+    have none."""
     end: int | None = None
     """The clip frame it was to be ended at."""
     ended: int | None = None
@@ -683,12 +737,12 @@ def watch(
     )
     spawns = tuple(
         Spawn(
-            atk.id,
+            atk.id if isinstance(atk, Attack) else atk.kind,
             atk.frame,
             None if spawn_frame == NEVER else spawn_frame,
             cur,
             node,
-            atk.end,
+            atk.end if isinstance(atk, Attack) else None,
             None if ended == NEVER else ended,
             how,
         )

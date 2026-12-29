@@ -35,8 +35,8 @@ entry = "base_3"
 "3,2" = "charge_poisoned"
 "3,4" = "poison_lunge"
 "3,5" = [3, 4]
-"3,6" = [3, 23]
-"3,7" = [[2, 12], [3, 4]]
+"3,6" = "fire_twice"
+"3,7" = "fire_twice_leap"
 "3,8" = "wing_press"
 "3,9" = "horn_sweep"
 "3,10" = "wing_press_sweep"
@@ -108,6 +108,61 @@ attack = [
 ]
 
 [moves.poison_ram.steer]
+walls = false
+
+[moves.fire_twice]
+anim = 114
+after = "fire_low"
+projectile = [
+    { frame = 76, bone = 34, pitch = 32, yaw = -27 },
+    { frame = 122, bone = 34, pitch = 32, yaw = 27 },
+]
+flame = [
+    { frame = 76, bone = 36 },
+    { frame = 122, bone = 36 },
+]
+
+[moves.fire_twice.steer]
+walls = false
+
+[moves.fire_low]
+anim = 115
+projectile = [
+    { frame = 26, bone = 34, pitch = 40 },
+]
+flame = [
+    { frame = 26, bone = 36 },
+]
+
+[moves.fire_low.steer]
+walls = false
+
+[moves.fire_twice_leap]
+anim = 114
+after = "fire_leap"
+projectile = [
+    { frame = 76, bone = 34, pitch = 32, yaw = -27 },
+    { frame = 122, bone = 34, pitch = 32, yaw = 27 },
+]
+flame = [
+    { frame = 76, bone = 36 },
+    { frame = 122, bone = 36 },
+]
+
+[moves.fire_twice_leap.steer]
+walls = false
+
+[moves.fire_leap]
+anim = 116
+carrier = [2, 12]
+projectile = [
+    { frame = 50, bone = 34, pitch = 43 },
+]
+flame = [
+    { frame = 50, bone = 36 },
+]
+
+[moves.fire_leap.steer]
 walls = false
 
 [moves.horn_sweep]

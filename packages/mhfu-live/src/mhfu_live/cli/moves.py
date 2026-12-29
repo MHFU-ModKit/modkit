@@ -223,17 +223,18 @@ def report(played: moves.Played) -> list[str]:
             f"  part {part.part}: {held} (asked {part.asked[0]}:{part.asked[1]}), "
             f"peak {part.peak:g} of {part.end:g}: {ok}"
         )
-    for spawn in played.spawns:
-        name = f"{spawn.id}@{spawn.frame}" + (f"-{spawn.end}" if spawn.end else "")
+    for spawn, launch in zip(played.spawns, played.move.attacks, strict=False):
+        name = f"{type(launch).__name__.lower()} {spawn.id}@{spawn.frame}"
+        name += f"-{spawn.end}" if spawn.end else ""
         if spawn.spawned is None:
-            out.append(f"  attack {name}: never spawned")
+            out.append(f"  {name}: never spawned")
             continue
         ended = ""
         if spawn.ended is not None:
             how = {0: "it had ended itself", 0xFF: "no longer ours"}.get(spawn.ended_state, "ended")
             ended = f"; at AI frame {spawn.ended}: {how}"
         out.append(
-            f"  attack {name}: AI frame {spawn.spawned}, cursor {spawn.cursor:g}, node "
+            f"  {name}: AI frame {spawn.spawned}, cursor {spawn.cursor:g}, node "
             f"0x{spawn.node:08X}{ended}"
         )
     for hit, drop in played.damage():

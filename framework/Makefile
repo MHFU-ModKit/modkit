@@ -10,7 +10,7 @@ PRXS  = build/mhfu_framework.prx build/mhfu_boot.prx
 
 # ceilings on PT_LOAD p_memsz in bytes; the image shares the user partition with the game, so
 # growth is a reviewed edit of the number
-FRAMEWORK_BUDGET = 601680
+FRAMEWORK_BUDGET = 602448
 BOOT_BUDGET      = 4096
 
 .PHONY: all clean tidy tidy-run

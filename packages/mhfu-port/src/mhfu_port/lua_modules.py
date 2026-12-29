@@ -8,7 +8,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import data, hit_tables, layout, manifest, moves
+from mhp_formats.pac import Pac
+
+from . import data, hit_tables, layout, manifest, model, moves
 from .brain import charge, fatigue, look, own
 from .build import Built
 
@@ -45,6 +47,7 @@ def texts(
             None if charging is None else charging.module(),
             None if looking is None else looking.module(),
             moves.spawner(games.mhfu, species),
+            effect_meshes=model.effect_meshes(Pac.from_bytes(built.pac)),
         ),
         hit_tables.module_name(port_manifest): hit_tables.lua(
             port_manifest, hit_tables.host_in(games.mhfu, species)

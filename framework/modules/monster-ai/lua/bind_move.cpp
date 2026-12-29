@@ -26,6 +26,39 @@ static int list_at(lua_State *L, int table, int position, int fallback)
     return value;
 }
 
+static int in_turn(int degrees, int turn) { return degrees * turn / 360; }
+
+/* table[key]: attacks { frame, id, end }, projectiles { frame, kind, bone, variant, pitch, yaw }
+ * (degrees, pitch down) or flames { frame, kind, bone }, in the move's one list */
+static void launches(lua_State *L, int table, const char *key, mhfu_move_t *move)
+{
+    if (lua_getfield(L, table, key) == LUA_TTABLE) {
+        const int list = lua_gettop(L), count = (int)luaL_len(L, list);
+        for (int position = 1; position <= count && move->attack_count < MHFU_MOVE_MAX_ATTACKS; position++) {
+            if (lua_rawgeti(L, list, position) == LUA_TTABLE) {
+                const int one = lua_gettop(L);
+                mhfu_move_attack_t *attack = &move->attacks[move->attack_count++];
+                attack->frame = (uint16_t)list_at(L, one, 1, 0);
+                attack->id = (uint16_t)list_at(L, one, 2, 0);
+                if (*key == 'a') {
+                    attack->end = (uint16_t)list_at(L, one, 3, 0);
+                } else {
+                    const int bone = list_at(L, one, 3, 0);
+                    luaL_argcheck(L, bone > 0 && bone <= 0xFF && attack->id <= 0xFF, table,
+                                  "a projectile and a flame have a kind 0..255 and a bone 1..255");
+                    attack->bone = (uint8_t)bone;
+                    const int variant = *key == 'f' ? MHFU_MOVE_FLAME : list_at(L, one, 4, 0);
+                    attack->id |= (uint16_t)(variant << 8);
+                    attack->end = (uint16_t)in_turn(list_at(L, one, 5, 0), 0x10000);
+                    attack->yaw = (int8_t)in_turn(list_at(L, one, 6, 0), 0x100);
+                }
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+}
+
 static int hex(int character)
 {
     return character >= '0' && character <= '9' ? character - '0' : character >= 'a' && character <= 'f' ? character - 'a' + 10 : -1;
@@ -117,21 +150,9 @@ static void spec_of(lua_State *L, int table, mhfu_move_t *move)
         move->back_mode = (uint8_t)list_at(L, back, 3, 0);
     }
     lua_pop(L, 1);
-    if (lua_getfield(L, table, "attacks") == LUA_TTABLE) {
-        int attacks_index = lua_gettop(L);
-        int count = (int)luaL_len(L, attacks_index);
-        for (int position = 1; position <= count && move->attack_count < MHFU_MOVE_MAX_ATTACKS; position++) {
-            if (lua_rawgeti(L, attacks_index, position) == LUA_TTABLE) {
-                int one = lua_gettop(L);
-                mhfu_move_attack_t *attack = &move->attacks[move->attack_count++];
-                attack->frame = (uint16_t)list_at(L, one, 1, 0);
-                attack->id = (uint16_t)list_at(L, one, 2, 0);
-                attack->end = (uint16_t)list_at(L, one, 3, 0);
-            }
-            lua_pop(L, 1);
-        }
-    }
-    lua_pop(L, 1);
+    launches(L, table, "attacks", move);
+    launches(L, table, "projectiles", move);
+    launches(L, table, "flames", move);
 }
 
 static const char *const TURNS[] = {"still", "hunter", "away", "fixed", "aim", NULL};

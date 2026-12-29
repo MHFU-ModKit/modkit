@@ -60,6 +60,7 @@ from .manifest import (
     ManifestError,
     Move,
     Swing,
+    launches,
     pair_of,
     span_problems,
 )
@@ -71,6 +72,7 @@ __all__ = [
     "EXTRA_POOL",
     "LUNGES",
     "POOL",
+    "PROJECTILE_MESHES",
     "Pools",
     "SAMPLES",
     "SAMPLE_POOL",
@@ -110,6 +112,10 @@ FLOAT_MAX = 3.4e38
 HUBS: dict[int, Pair] = {1: (0, 17), 75: (0, 2)}
 """Host species -> the pair an own move rides when it names no carrier: the alert hub, which takes
 one clip and hands back to the brain once it ends (em01's and em75's are the same code)."""
+PROJECTILE_MESHES = {0: 3, 11: 3, 12: 3, 2: 7, 3: 7, 13: 7, 25: 7, 26: 7, 27: 7}
+"""Projectile kinds a port can fire -> the meshes the PAC's effect model needs, for the projectile,
+its trail and its burst: the game hangs on a missing one. The other kinds are untested or, as 5 and
+28, stop the game."""
 KEYS: int = addresses.STEER_SPEC.KEYS.count or 0
 """Turn keys the move player holds for one move."""
 POOL: int = addresses.EM_MOVES.KEYS.count or 0
@@ -428,11 +434,15 @@ def motion_problems(move: Move, frames: int | None) -> list[tuple[str, str]]:
 
 
 def problems(
-    port_manifest: Manifest, layout: Layout, known: Collection[int] | None = None
+    port_manifest: Manifest,
+    layout: Layout,
+    known: Collection[int] | None = None,
+    effect_meshes: int | None = None,
 ) -> list[str]:
     """Every own move or rule the module cannot carry: more own moves than slots, a clip with no
     entry, a start or stop past its clip or an attack outside them (`manifest.span_problems`), an
-    attack past its clip or with no record in `known` (the host's, when given), more turn keys,
+    attack past its clip or with no record in `known` (the host's, when given), a projectile that
+    draws more than the `effect_meshes` of the PAC's effect model (when given), more turn keys,
     travel samples, code-turn values, extra turns or lunges than the framework holds (`Pools`: a
     run it holds twice is held once), travel or a code turn past the clip, an aim with neither code
     turn nor window, a lunge or fixed turn window outside `[start, stop]`, no carrier; more combos
@@ -468,6 +478,22 @@ def problems(
                     f"{where}.attack[{attack_index}]: frame {attack.frame} is past the clip's "
                     f"{frames}"
                 )
+        for index, projectile in enumerate(move.projectiles):
+            if (needed := PROJECTILE_MESHES.get(projectile.kind)) is None:
+                out.append(
+                    f"{where}.projectile[{index}]: kind {projectile.kind} is not one a port can "
+                    f"fire, use one of {sorted(PROJECTILE_MESHES)}"
+                )
+            elif effect_meshes is not None and needed > effect_meshes:
+                out.append(
+                    f"{where}.projectile[{index}]: kind {projectile.kind} draws {needed} meshes "
+                    f"of the PAC's effect model, which has {effect_meshes}"
+                )
+        out += [
+            f"{where}.{key}[{index}]: frame {launch.frame} is past the clip's {frames}"
+            for key, index, launch in launches(move)
+            if frames is not None and launch.frame >= frames
+        ]
         keys = len(keys_of(curve(port_manifest, name, layout)))
         if keys > KEYS:
             out.append(f"{where}: the clip's turn has {keys} keys, a move holds {KEYS}")
@@ -526,9 +552,14 @@ def problems(
     return out
 
 
-def check(port_manifest: Manifest, layout: Layout, known: Collection[int] | None = None) -> None:
+def check(
+    port_manifest: Manifest,
+    layout: Layout,
+    known: Collection[int] | None = None,
+    effect_meshes: int | None = None,
+) -> None:
     """Raise `ManifestError` with the first of `problems`."""
-    found = problems(port_manifest, layout, known)
+    found = problems(port_manifest, layout, known, effect_meshes)
     if found:
         raise ManifestError(found[0])
 
@@ -632,6 +663,13 @@ def _own_move(
         ]
         if spawns is not None:
             out["spawner"] = spawns
+    if move.projectiles:
+        out["projectiles"] = [
+            [shot.frame, shot.kind, shot.bone, shot.variant, shot.pitch, shot.yaw]
+            for shot in move.projectiles
+        ]
+    if move.flames:
+        out["flames"] = [[flame.frame, flame.kind, flame.bone] for flame in move.flames]
     out["carrier"] = list(carrier(port_manifest, name))
     if move.length is not None:
         out["length"] = move.length
@@ -752,10 +790,11 @@ def lua(
     look: Mapping[str, Any] | None = None,
     spawns: int | None = None,
     enraged: Mapping[str, Any] | None = None,
+    effect_meshes: int | None = None,
 ) -> str:
-    """The module; `check`s first. `spawns` is the host's attack spawner (`spawner`), `enraged` what
-    rage changes (`mhfu_port.lua`'s `enraged`)."""
-    check(port_manifest, layout, known)
+    """The module; `check`s first, `effect_meshes` as `problems` takes it. `spawns` is the host's
+    attack spawner (`spawner`), `enraged` what rage changes (`mhfu_port.lua`'s `enraged`)."""
+    check(port_manifest, layout, known, effect_meshes)
     src = (
         f"ports/{port_manifest.path.name}"
         if port_manifest.path is not None

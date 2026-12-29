@@ -130,6 +130,16 @@ def test_pac(make, synthetic_pac):
     ) in code_places
     assert not any(where == "hurtbox[1]" for _, where in code_places), "a marker is not a joint"
     assert ("EFFECT_BONE_RANGE", "effect[0]") in code_places
+    fires = make(
+        "\n[moves.m]\nanim = 1\n[[moves.m.projectile]]\nframe = 1\nbone = 5\n"
+        "[[moves.m.projectile]]\nframe = 1\nbone = 2\n"
+    )
+    bones = [
+        finding.where
+        for finding in validate.validate(fires, synthetic_pac)
+        if finding.code == "LAUNCH_BONE_RANGE"
+    ]
+    assert bones == ["moves.m.projectile[0]"]
     assert validate.bone_count(synthetic_pac) == 3
     with pytest.raises(ValueError):
         validate.bone_count(b"\0" * 64)

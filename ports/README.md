@@ -95,6 +95,29 @@ turn = "clip"       # or still, hunter, away, fixed (angle over frames)
 walls = true        # a wall ahead ends it
 ```
 
+An own move can also fire a projectile of the game and light the flame at a fire breather's mouth, at a
+clip frame and from a bone of the port's skeleton (from 1 on); attacks, projectiles and flames are 4 a
+move together:
+
+```toml
+[[moves.fire_low.projectile]]
+frame = 26
+bone = 34
+kind = 0            # Rathian's fireball, the default
+pitch = 40          # degrees down; yaw = degrees to the monster's facing
+
+[[moves.fire_low.flame]]
+frame = 20
+bone = 36
+kind = 2            # the flash of a shot, the default; 1 = a flame that hangs there
+```
+
+A projectile, its trail and its burst are drawn from the PAC's effect model (entries 5 and 6), which a
+port keeps from its host. The fireballs 0, 11 and 12 use its first three meshes, so they look like fire on
+Rathian (em01) and like whatever those meshes are on another host. The thrown 2, 3, 13, 25, 26 and 27 use
+seven. The game hangs on a missing mesh, so the build refuses a kind whose meshes the model lacks, and every
+kind that is not tested.
+
 `start` and `stop` are clip frames, so they hold at any blend and cursor rate; a `stop` past the end
 of a clip that does not loop holds its last pose until then. `length` is AI frames from the dispatch,
 which the blend and the rate change. An attack must lie inside `[start, stop]`. A move derived from a donor pair gets its `start` and `stop` from the donor's own

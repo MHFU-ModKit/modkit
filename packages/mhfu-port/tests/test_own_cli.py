@@ -242,13 +242,13 @@ def test_the_cli_lists_the_moves(data, capsys):
 def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
     port_manifest = brute()
     donor = motion.moveset(data.p3rd.read(port_manifest.source.anim))
-    placed = layout.for_manifest(
-        port_manifest, donor, slots.anim_of(data.mhfu.read(port_manifest.port.host_frame))
-    )
+    host = data.mhfu.read(port_manifest.port.host_frame)
+    placed = layout.for_manifest(port_manifest, donor, slots.anim_of(host))
+    rig = SimpleNamespace(tip=Tip(((45, 43),), (0.0, 0.0, 0.0)))
     seen: list = []
     write(
         port_manifest,
-        SimpleNamespace(layout=placed, rig=SimpleNamespace(tip=Tip(((45, 43),), (0.0, 0.0, 0.0)))),
+        SimpleNamespace(layout=placed, rig=rig, pac=host),
         tmp_path,
         data,
         seen.append,

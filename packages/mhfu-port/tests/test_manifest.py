@@ -609,7 +609,10 @@ ANGLE_GOES = "moves.o.steer: angle goes with turn = fixed, or aim across a windo
 SLIDES_ARE = "moves.o.steer: slides are (angle of 1 to 32768 YAW units, x, z) by angle"
 OWN_REFUSED = [
     ("hold_max = 5\n", "moves.o: an own move has no claim or hold_max"),
-    (_attacks(5, id=1, frame=1), "moves.o: the move player holds 4 attacks"),
+    (
+        _attacks(5, id=1, frame=1),
+        "moves.o: the move player holds 4 attacks, projectiles and flames together",
+    ),
     (_attacks(1, id=-1, frame=0), "moves.o.attack[0]: id and frame are 0 or more"),
     (_attacks(1, id=0, frame=-1), "moves.o.attack[0]: id and frame are 0 or more"),
     (_attacks(1, id=0, frame=3, end=3), "moves.o.attack[0]: end is after frame"),
