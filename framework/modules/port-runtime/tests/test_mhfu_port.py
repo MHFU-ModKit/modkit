@@ -918,13 +918,19 @@ class GameFiles:
         return game_tables()
 
 
-def own_kinds(count: int) -> str:
-    """What the moves module of a port with `count` own kinds, the first the fastest, carries."""
+def own_kinds(count: int, strikes: int = 0) -> str:
+    """What the moves module of a port with `count` own kinds, the first the fastest, carries; that
+    one has a pattern of `strikes`."""
     port_manifest = manifest.loads(manifest_head())
     port_manifest.projectile_kinds = {
         f"kind_{index}": manifest.ProjectileKind(90.0 - index, -2.0, 130.0, mesh="ball")
         for index in range(count)
     }
+    if strikes:
+        port_manifest.projectile_kinds["kind_0"].fuse = 20
+        pattern = [manifest.Strike(66 + index, 400.0) for index in range(strikes)]
+        shot = manifest.Projectile(60, 1, "kind_0", strikes=pattern)
+        port_manifest.moves["throw"] = manifest.Move(projectiles=[shot])
     made = projectiles.module(port_manifest, {"ball": 7}, GameFiles())
     return moves.lua_value(made)
 
@@ -961,6 +967,14 @@ def row_of(world: World, kind: int) -> dict[str, bytes]:
     }
 
 
+def own_at(world: World, place: int) -> bytes:
+    """The OWN_PROJECTILE the game would find at `place`, from 0."""
+    (records, kind), *_ = [list(each.values()) for each in world.lua.eval("LED").values()]
+    assert kind == addresses.OWN_PROJECTILE_KIND
+    step = addresses.OWN_PROJECTILE.step
+    return world.memory.read(records + step * place, step)
+
+
 def test_own_projectile_kinds_are_written_beside_the_games(world: World) -> None:
     prepare(world)
     game = game_tables()
@@ -968,37 +982,50 @@ def test_own_projectile_kinds_are_written_beside_the_games(world: World) -> None
     before = {kind: row_of(world, kind) for kind in range(42)}
     world.lua.execute(OWN_PROJECTILES)
     world.lua.execute(f'z = thrower("z", {own_kinds(2)}) ticks(1)')
-    assert [world.lua.eval(f"SEAM[0].projectiles[{index}][2]") for index in (1, 2)] == [14, 29]
-    changed = [kind for kind in range(42) if row_of(world, kind) != before[kind]]
-    assert changed == [14, 29]
-    row = row_of(world, 14)
-    assert row["PROJECTILE_KIND_SPEED"] == struct.pack("<f", 90.0)
-    assert row["PROJECTILE_KIND_MESH"] == struct.pack("<h", 7)
-    led = [list(each.values()) for each in world.lua.eval("LED").values()]
-    ((records, first), (same, second)) = led
-    assert (first, second) == (14, 29) and records == same
+    kind = addresses.OWN_PROJECTILE_KIND
+    fired = [
+        [world.lua.eval(f"SEAM[0].projectiles[{at}][{cell}]") for cell in (2, 4)] for at in (1, 2)
+    ]
+    assert fired == [[kind, 0], [kind, addresses.OWN_PROJECTILE_PARTS]]
+    assert [each for each in range(42) if row_of(world, each) != before[each]] == [kind]
+    row = row_of(world, kind)
+    assert row["PROJECTILE_KIND_SPEED"] == struct.pack("<f", 1.0)
     own = addresses.OWN_PROJECTILE
-    assert [world.memory.u8(records + own.step * at + own.KIND) for at in (0, 1)] == [14, 29]
-    assert world.memory.u8(records + own.LOOK) == 17
-    volumes = world.memory.u32(addresses.PROJECTILE_SETS + 4 * 22)
-    walked = hitzone.walk_set(world.memory, volumes)
-    assert walked is not None and [each.radius for each in walked.volumes] == [130.0]
-    record = addresses.PROJECTILE_RECORDS + 0x18 * 47
-    assert world.memory.u8(record + addresses.ATTACK_RECORD.VOLUME_SET) == 22
+    for place in (0, 1):
+        record = own_at(world, place)
+        speed, gravity = struct.unpack_from("<2f", record, own.SPEED)
+        assert (speed, gravity, record[own.MESH], record[own.LOOK]) == (90.0 - place, -2.0, 7, 17)
+        walked = hitzone.walk_set(Image(record.ljust(256, b"\0"), 0), int(own.VOLUME))
+        assert walked is not None and [each.radius for each in walked.volumes] == [130.0]
 
 
 def test_two_ports_of_a_quest_throw_kinds_of_their_own(world: World) -> None:
     prepare(world)
+    most = addresses.OWN_PROJECTILES
     world.lua.execute(OWN_PROJECTILES)
     world.lua.execute(f'z = thrower("z", {own_kinds(1)}) ticks(1)')
-    world.lua.execute(f'y = thrower("y", {own_kinds(2)}) ticks(1)')
-    assert [list(world.lua.eval(f"{name}._kinds").values()) for name in "zy"] == [[14], [29]]
-    assert world.lua.eval("count(\"'kind_1' does not fly\")") == 1
-    assert world.lua.eval("#SEAM[0].projectiles") == 1
+    world.lua.execute(f'y = thrower("y", {own_kinds(most)}) ticks(1)')
+    starts = [addresses.OWN_PROJECTILE_PARTS * place for place in range(most)]
+    assert [list(world.lua.eval(f"{name}._kinds").values()) for name in "zy"] == [
+        starts[:1],
+        starts[1:],
+    ]
+    assert world.lua.eval(f"count(\"'kind_{most - 1}' does not fly\")") == 1
+    assert world.lua.eval("#SEAM[0].projectiles") == most - 1
     # a new quest without z: y takes over its place
     world.lua.execute("require('mhfu_port').ports.z = nil; y._native_armed = false")
     world.lua.execute("ticks(1)")
-    assert list(world.lua.eval("y._kinds").values()) == [14, 29]
+    assert list(world.lua.eval("y._kinds").values()) == starts
+
+
+def test_a_kind_with_patterns_takes_places_in_a_row(world: World) -> None:
+    prepare(world)
+    world.lua.execute(OWN_PROJECTILES)
+    world.lua.execute(f'z = thrower("z", {own_kinds(2, strikes=12)}) ticks(1)')
+    assert list(world.lua.eval("z._kinds").values()) == [0, 2 * addresses.OWN_PROJECTILE_PARTS]
+    behind = own_at(world, 0)[addresses.OWN_PROJECTILE.PATTERNS :][:2]
+    assert struct.unpack("<H", behind) == (addresses.OWN_PROJECTILE.step,)
+    assert struct.unpack_from("<3H", own_at(world, 1)) == (66, 0, 400)
 
 
 FATIGUE_SPEC = """

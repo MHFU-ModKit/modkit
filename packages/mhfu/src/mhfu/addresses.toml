@@ -216,6 +216,7 @@ EFFECT_SPAWN_FRAMED = { eu = 0x09ACB9C8, type = "fn", doc = "effect spawn once t
 EM_FACTORY = { eu = 0x09AB15D8, type = "fn", doc = "big-monster entity factory f(ctx, emId): a switch on emId whose cases install a species vtable" }
 ATTACK_SPAWNERS = { eu = 0x09B62F08, type = "code", doc = "start of game_task's attack-node constructors, one per species (TIGREX_ATTACK_SPAWN among them), (?, entity, attack id)" }
 FLAME_SPAWN = { eu = 0x09C7F280, type = "fn", doc = "(entity, bone, kind, size), returns nothing: the flame at a fire breather's mouth; kind 1 a flame that hangs there, 2 the flash of a shot, size 0 = 1.0, 1 = 1.5" }
+BONE_POSE = { eu = 0x08865F68, type = "fn", tools = true, doc = "(entity, bone), returns the bone's pose in the world: three axes and the place, 4 floats each" }
 PROJECTILE_SPAWN = { eu = 0x09B63D30, type = "fn", doc = "(*COLLISION_WORLD_PTR, entity, bone, kind, variant, pitch, yaw), returns nothing: a projectile leaving `bone` at the entity's YAW + yaw; kind 0 is Rathian's fireball" }
 PROJECTILE_KIND_MESH = { eu = 0x09C00F10, type = "s16[48]", doc = "by projectile kind, the mesh of the shooter's effect model (PAC entry 5) that flies, read at each draw; in game_task, so every quest loads it anew" }
 PROJECTILE_KIND_PARTS = { eu = 0x09C00D58, type = "s16[44]", tools = true, doc = "by projectile kind, how many parts (the thing itself, its trail) a node of it has" }
@@ -859,15 +860,17 @@ size = 0x250
 KIND = { offset = 0x0D, type = "u8", doc = "its row in the tables by projectile kind" }
 OWNER = { offset = 0x10, type = "ptr", doc = "the entity that threw it" }
 ALIVE = { offset = 0x14, type = "u8", doc = "ATTACK_NODE.STATE; 0: it hits nobody, and is gone, without an impact, once STATE is PROJECTILE_ENDS" }
-SET_INDEX = { offset = 0x26, type = "u8", doc = "its ATTACK_RECORD's VOLUME_SET, in PROJECTILE_SETS" }
-VOLUMES = { offset = 0x34, type = "ptr", doc = "the volume set it hits with; PROJECTILE_PICK_RECORD leaves it as it was" }
+RECORD = { offset = 0x1C, type = "ATTACK_RECORD", doc = "what it hits with, PROJECTILE_KIND_RECORD's until something writes it" }
+VOLUMES = { offset = 0x34, type = "ptr", doc = "the volume set it hits with, HIT_VOLUMEs" }
 POSITION = { offset = 0x40, type = "vec3", doc = "where it is" }
 BEFORE = { offset = 0x50, type = "vec3", doc = "POSITION a frame ago" }
 STATE = { offset = 0x7C, type = "u32", doc = "the offset in its vtable of what runs each frame: 0x24 it flies, PROJECTILE_ENDS" }
-VARIANT = { offset = 0x8B, type = "u8", doc = "what the spawn says; most kinds add it to their record. An OWN_PROJECTILE's: 0, then one for each of its SPLASHES, then one for each of its SWINGS" }
+VARIANT = { offset = 0x8B, type = "u8", doc = "what the spawn says; most kinds add it to their record. An own kind's: its place in the OWN_PROJECTILES times OWN_PROJECTILE_PARTS, plus 0, or one for each of its SPLASHES, then one for each of its SWINGS or PATTERNS" }
 YAW = { offset = 0x94, type = "u32", doc = "where it heads, 0x10000 a turn" }
 VELOCITY = { offset = 0xA0, type = "vec3", doc = "units a frame" }
+GRAVITY = { offset = 0xB4, type = "f32", doc = "what a frame adds to VELOCITY's y" }
 CLOCK = { offset = 0xC2, type = "s16", doc = "AI frames it has been there, 1 as it first moves" }
+BONE = { offset = 0x118, type = "s16", doc = "the owner's bone it left" }
 SCALE = { offset = 0x130, type = "vec3", doc = "what its mesh is drawn multiplied by" }
 
 [struct.PROJECTILE_SPLASH]
@@ -875,26 +878,47 @@ tools = true
 doc = "one mesh that grows and fades where an own projectile ends"
 size = "auto"
 [struct.PROJECTILE_SPLASH.fields]
-MESH = { offset = 0x0, type = "u16", doc = "of the owner's effect model" }
-FRAMES = { offset = "next", type = "u16", doc = "how long it shows; 0: none, and none behind it" }
-START = { offset = "next", type = "f32", doc = "its size at first" }
-END = { offset = "next", type = "f32", doc = "and at last" }
+TINT = { offset = 0x0, type = "u8[3]", doc = "red, green and blue its texture is multiplied by" }
+FRAMES = { offset = "next", type = "u8", doc = "how long it shows; 0: none, and none behind it" }
+MESH = { offset = "next", type = "u16", doc = "of the owner's effect model" }
+START = { offset = "next", type = "u16", doc = "its size at first, 0x100 the mesh's own" }
+END = { offset = "next", type = "u16", doc = "and at last" }
+UNUSED = { offset = "next", type = "u16", doc = "0" }
+
+[struct.PROJECTILE_STRIKE]
+tools = true
+doc = "one strike of a pattern (OWN_PROJECTILE.PATTERNS)"
+size = "auto"
+[struct.PROJECTILE_STRIKE.fields]
+FRAME = { offset = 0x0, type = "u16", doc = "the owner's clip frame it starts at, rising; 0xFFFF: none, the pattern's end" }
+ANGLE = { offset = "next", type = "u16", doc = "which way from the owner's place, 0x10000 a turn" }
+DISTANCE = { offset = "next", type = "u16", doc = "how far, in units" }
 
 [struct.OWN_PROJECTILE]
 tools = true
-doc = "how a projectile kind of a port's own flies and ends (projectile.h), over what its row of the game's tables says"
+doc = "a projectile kind of a port's own: how it flies, hits and ends (projectile.h), over the row of OWN_PROJECTILE_KIND"
 size = "auto"
 [struct.OWN_PROJECTILE.fields]
-KIND = { offset = 0x0, type = "u8", doc = "the row it has; 0: none" }
-LOOK = { offset = "next", type = "u8", doc = "the game's kind it is drawn as" }
+LOOK = { offset = 0x0, type = "u8", doc = "the game's kind it is drawn as" }
 IMPACT = { offset = "next", type = "u8", doc = "the game's kind it ends as" }
-PAD = { offset = "next", type = "u8", doc = "zero" }
+FUSE = { offset = "next", type = "u8", doc = "a strike: AI frames it stands on the ground, faded out, until its SPLASHES show; 0: it flies" }
+TURNS = { offset = "next", type = "u8", doc = "1: the ANGLEs of its PATTERNS are to the yaw it is launched at, 0: to the world" }
 LIFE = { offset = "next", type = "u16", doc = "AI frames until it is gone, faded out; 0: until it hits" }
-SWING_FRAMES = { offset = "next", type = "u16", doc = "AI frames it swings out and back, then straight on; 0: straight on" }
+HITS = { offset = "next", type = "u16", doc = "a strike: the AI frame from which on it hits" }
+MESH = { offset = "next", type = "u16", doc = "of the owner's effect model" }
+SWING_FRAMES = { offset = "next", type = "u16", doc = "AI frames it swings out and back, then straight on; 0: straight on; a strike's: how long its MESH shows, fading at FUSE" }
+SPEED = { offset = "next", type = "f32", doc = "units a frame it leaves at" }
+GRAVITY = { offset = "next", type = "f32", doc = "what a frame adds to its speed upward" }
+OFFSET = { offset = "next", type = "vec3", doc = "where it starts, on the axes of the bone it leaves" }
 SWINGS = { offset = "next", type = "f32[4]", doc = "units a frame it swings at most, to the left, by PROJECTILE_NODE.VARIANT past those of SPLASHES" }
+PATTERNS = { offset = "next", type = "u16[4]", doc = "a strike's, by PROJECTILE_NODE.VARIANT as SWINGS: the bytes from this record to its PROJECTILE_STRIKEs, which a node that shows and hits nothing starts for as long as the owner plays the clip it was launched in" }
 HEIGHT = { offset = "next", type = "f32", doc = "units above the owner's place it starts at, times the owner's size; 0: where the spawn puts it" }
 HOVER = { offset = "next", type = "f32", doc = "units above the floor it stays; 0: it lands" }
 SPLASHES = { offset = "next", type = "PROJECTILE_SPLASH[3]", doc = "what shows where it hits" }
+TINT = { offset = "next", type = "u32", doc = "what MESH is drawn multiplied by as it fades, red in the low byte; 0xFFFFFF: nothing" }
+RECORD = { offset = "next", type = "ATTACK_RECORD", doc = "what it hits with; VOLUME_SET is not read" }
+VOLUME = { offset = "next", type = "HIT_VOLUME", doc = "where it hits" }
+VOLUMES_END = { offset = "next", type = "u32", doc = "0xFFFF: no more volumes" }
 
 [struct.ATTACK_NODE_VTABLE]
 doc = "an attack node's vtable (ATTACK_NODE word 0); offsets from the vtable pointer, as STATE_FN names them"
@@ -1460,6 +1484,8 @@ FW_CANARY = { value = 0x46575354, doc = "FW_STATUS.CANARY: 'FWST'" }
 MOVE_STATE_CANARY = { value = 0x4D4F5650, doc = "MOVE_STATE.MAGIC: 'MOVP'" }
 EM_MOVES_CANARY = { value = 0x564F4D45, doc = "EM_MOVES.MAGIC: 'EMOV'" }
 PROJECTILE_ENDS = { value = 0x28, doc = "PROJECTILE_NODE.STATE that frees it; without it a node that is not ALIVE stays for 1000 frames" }
-OWN_PROJECTILES = { value = 2, doc = "projectile kinds of the ports' own a quest has room for, all ports together" }
+OWN_PROJECTILES = { value = 8, doc = "OWN_PROJECTILEs a quest has room for, all ports together; the PATTERNS of a kind take those behind it" }
+OWN_PROJECTILE_KIND = { value = 14, doc = "the game's projectile kind every own one is, one that nothing of the game spawns" }
+OWN_PROJECTILE_PARTS = { value = 8, doc = "PROJECTILE_NODE.VARIANTs of one own kind" }
 NO_FLOOR_Y = { value = 1000, doc = "ENTITY.GROUND_Y of a big monster GROUND_QUERY found no floor under (measured live: out of the player's section, not drawn; real floors read 0 to 50 on the snowy mountains)" }
 FW_LAYOUT = { value = 2, doc = "FW_STATUS.LAYOUT: raised with every change to the block's fields" }

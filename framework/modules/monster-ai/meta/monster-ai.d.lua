@@ -186,15 +186,16 @@ function mhfu.move_stop() end
 ---@return mhfu.MoveStatus
 function mhfu.move_status() end
 
----Makes the game's projectile `kind` fly and end as `own` says (struct OWN_PROJECTILE), for this
----quest. `own` is the address of `mhfu.addr.OWN_PROJECTILES` of them in memory that stays
----(`mhfu.reserve`), the same for every kind, with one whose KIND is `kind`.
+---Makes the game's projectile `kind` fly, hit and end as `own` says, for this quest: the address of
+---`mhfu.addr.OWN_PROJECTILES` records (struct OWN_PROJECTILE, 168 bytes) in memory that stays
+---(`mhfu.reserve`). A projectile's variant is `mhfu.addr.OWN_PROJECTILE_PARTS` times the place of its
+---own among them, plus the part it is.
 ---
 ---```lua
----local own = mhfu.reserve("orbs", mhfu.addr.OWN_PROJECTILES * 68)
+---local own = mhfu.reserve("orbs", mhfu.addr.OWN_PROJECTILES * 168)
 ---if own then
----    mhfu.write_u8(own, 14)   -- KIND; the rest is zero: straight, drawn and ending as a fireball
----    mhfu.projectile_own(own, 14)
+---    mhfu.write_u32(own + 12, 0x42B40000)   -- SPEED, 90.0; the rest is zero: straight, no power
+---    mhfu.projectile_own(own, mhfu.addr.OWN_PROJECTILE_KIND)
 ---end
 ---```
 ---@param own integer
