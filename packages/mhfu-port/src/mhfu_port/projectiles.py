@@ -3,7 +3,7 @@
 """A port's own projectile kinds: rows of the game's tables by kind, written over kinds that no
 monster fires, so the game's own fly on as they were.
 
-    module(manifest, effect_slots, game_task)   # what `<port>_moves.lua` carries of them
+    module(manifest, effect_slots, game)   # what `<port>_moves.lua` carries of them
 
 `mhfu_port.lua` picks the place of each at run time, so two ports of a quest get different ones,
 and writes the cells there: all of a row is read by kind number at the moment it is used. A row
@@ -20,6 +20,7 @@ from typing import Any, NamedTuple
 
 from mhfu import addresses, hitbox, hitzone
 from mhfu.addresses import Address
+from mhfu.files import GAME_TASK, Extracted
 from mhfu.memory import Image, Memory
 
 from .manifest import Impact, Look, Manifest, ProjectileKind
@@ -159,11 +160,12 @@ def _cells(kind: ProjectileKind, game_task: Memory, effect_slots: Mapping[str, i
 
 
 def module(
-    port_manifest: Manifest, effect_slots: Mapping[str, int], game_task: Memory
+    port_manifest: Manifest, effect_slots: Mapping[str, int], game: Extracted
 ) -> dict[str, Any] | None:
     """The own kinds as `mhfu_port.lua` writes them; None without one."""
     if not port_manifest.projectile_kinds:
         return None
+    game_task = game.overlay(GAME_TASK)
     step = addresses.ATTACK_RECORD.step
     records = int(addresses.PROJECTILE_RECORDS)
     (number,) = struct.unpack(

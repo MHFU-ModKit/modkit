@@ -913,6 +913,11 @@ def game_tables() -> Image:
     return tables
 
 
+class GameFiles:
+    def overlay(self, number: int) -> Image:
+        return game_tables()
+
+
 def own_kinds(count: int) -> str:
     """What the moves module of a port with `count` own kinds, the first the fastest, carries."""
     port_manifest = manifest.loads(manifest_head())
@@ -920,7 +925,7 @@ def own_kinds(count: int) -> str:
         f"kind_{index}": manifest.ProjectileKind(90.0 - index, -2.0, 130.0, mesh="ball")
         for index in range(count)
     }
-    made = projectiles.module(port_manifest, {"ball": 7}, game_tables())
+    made = projectiles.module(port_manifest, {"ball": 7}, GameFiles())
     return moves.lua_value(made)
 
 

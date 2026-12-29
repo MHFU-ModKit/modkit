@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from mhfu import hitzone
-from mhfu.files import GAME_TASK, Extracted
+from mhfu.files import Extracted
 from mhp_formats import fu
 
 from . import hit_tables, layout, model, motion, moves, projectiles
@@ -70,9 +70,7 @@ def texts(
             enraged=enraged,
             effect_meshes=model.effect_meshes(converted.pac),
             effect_slots=converted.effect_slots,
-            own_projectiles=projectiles.module(
-                port_manifest, converted.effect_slots, game.overlay(GAME_TASK)
-            ),
+            own_projectiles=projectiles.module(port_manifest, converted.effect_slots, game),
         ),
         hit_tables.module_name(port_manifest): hit_tables.lua(
             port_manifest, host, layout.source_of(port_manifest), brought
