@@ -247,7 +247,7 @@ function mhfu.move_block() end
 ---@field span? number default 0, which counts as the whole range
 ---@field base? number default 0, negative away from the target
 ---@field range? number default 0
----@field sight? "start"|"kept"|"now" the bearing to the target it goes along: as the clip starts (the default) or at `at`, as the clip before started, or anew each AI frame
+---@field sight? "start"|"kept"|"now"|"ahead" the bearing to the target it goes along: as the clip starts (the default) or at `at`, as the clip before started, or anew each AI frame; `"ahead"`: the monster's own facing
 ---@field at? integer clip frame `d` and the bearing are taken at instead, as the cursor comes to it
 
 ---What `mhfu.move_status()` returns.
@@ -259,7 +259,7 @@ function mhfu.move_block() end
 ---@field past? boolean or that the monster has gone further than the target was as the clip started
 ---@field lets_pass? integer how many of `frames` it goes on past once the target is near, default 0
 ---@field covers? boolean it ends at any frame instead, from `frames[1]` on, once the monster has gone `distance`, which may be negative, further than the target was at that frame, without one as the clip started
----@field keeps? boolean with `covers`: than the target was for the move before it, which went a part of that way
+---@field keeps? boolean with `covers`: once it has gone `distance` more than the move before it left of its way, which is how far the target was then where that move does not cover one
 
 ---@class mhfu.MoveStatus
 ---@field started integer moves started since boot

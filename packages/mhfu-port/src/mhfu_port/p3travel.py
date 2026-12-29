@@ -14,7 +14,7 @@ import itertools
 import math
 from collections.abc import Mapping, Sequence
 
-from mhfu.steering import Along, LungePath
+from mhfu.steering import Along, LungePath, Sight
 
 from .p3motion import turned
 from .travel import KEY_STEP
@@ -109,10 +109,14 @@ def toward(path: Path, along: Along, off: int) -> Path:
     return tuple(turned(x, z, -off) for x, z in path)
 
 
-def lunge_of(extra: Mapping[float, Path], start: float) -> LungePath | None:
-    """The lunge that `extra` is, what a path comes to more than from afar by the distance of the
-    target (0 and two more at least), in a frame with z toward the target; the clip frame at the
-    clock's 0 is `start`. None where it is none that a `LungePath` can say."""
+def lunge_of(extra: Mapping[float, Path], along: Along, off: int, start: float) -> LungePath | None:
+    """The lunge that `extra` is, what a path in the frame `along` comes to more than from afar by
+    the distance of the target at `off` (0 and two more at least): ahead where the path goes by the
+    monster's own facing; the clip frame at the clock's 0 is `start`. None where it is none that a
+    `LungePath` can say."""
+    ahead = along == "start"
+    if not ahead:
+        extra = {distance: toward(path, along, off) for distance, path in extra.items()}
     ends = {distance: path[-1][1] if path else 0.0 for distance, path in extra.items()}
     whole, (near, middle) = ends[0.0], sorted(distance for distance in ends if distance)[:2]
     slope = (ends[near] - whole) / near
@@ -128,7 +132,8 @@ def lunge_of(extra: Mapping[float, Path], start: float) -> LungePath | None:
     if any(abs(share - line) > FACED for share, line in zip(shares, straight, strict=True)):
         return None
     window = start + KEY_STEP * low, start + KEY_STEP * high
-    return LungePath(window, 0.0, span, round(whole, 1), round(-whole, 1))
+    sight: Sight = "ahead" if ahead else "start"
+    return LungePath(window, 0.0, span, round(whole, 1), round(-whole, 1), sight)
 
 
 def _straight(low: int, high: int, count: int) -> Sequence[float]:

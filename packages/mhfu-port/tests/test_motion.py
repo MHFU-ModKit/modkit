@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import dataclasses
 import hashlib
 from collections.abc import Sequence
 from pathlib import Path
@@ -17,6 +18,7 @@ from mhp_formats.skeleton import Bone, Skeleton
 
 ROT = (0x008, 0x010, 0x020)
 LOC_Y = 0x080
+LOC_Z = 0x100
 SCALE = (0x200, 0x400, 0x800)
 BODY = (0, 2, 4)
 
@@ -204,10 +206,31 @@ def test_cuts_meet():
     assert whole == src.tracks[0].channels[0]
 
 
-@pytest.mark.parametrize(("start", "length"), [(-1, 4), (0, 0), (10, 11)])
+@pytest.mark.parametrize("length", [21, 22, 26, 30, 35, 41])
+def test_a_cut_goes_on_round_the_loop(length):
+    src = eased()
+    turn = src.tracks[0].channels[0]
+    way = Channel(LOC_Z, [Keyframe(0, 0, 10, 10), Keyframe(200, 20, 10, 10)])
+    src.tracks[0].channels.append(way)
+    got = motion.cut(src, 4, length - 4)
+    assert (motion.frames(got), got.loop) == (length - 4, 0)
+    turned, _, _, went = (channel.keyframes for channel in got.tracks[0].channels)
+    cursor, rounds = 4, 0
+    for shown in range(0, length - 3, motion.KEY_STEP):
+        far = rounds * (200 - 120)
+        assert motion.value_at(went, shown) == pytest.approx(10 * cursor + far, abs=1)
+        assert motion.value_at(turned, shown) == pytest.approx(
+            motion.value_at(turn.keyframes, cursor), abs=1
+        )
+        cursor += motion.KEY_STEP
+        if cursor > 20:
+            cursor, rounds = 12, rounds + 1
+
+
+@pytest.mark.parametrize(("start", "length"), [(-1, 4), (0, 0), (20, 4), (10, 11)])
 def test_cut_refuses(start, length):
     with pytest.raises(ValueError, match="not within the clip's 20"):
-        motion.cut(eased(), start, length)
+        motion.cut(dataclasses.replace(eased(), loop=0), start, length)
 
 
 def test_moveset():

@@ -30,7 +30,7 @@ from mhfu.overlay import Overlay
 from mhfu_ai_script import ir
 
 from ..p3species import IDS, Species
-from .p3ops import CASE, CLOSE, ENDS, LISTS, OPEN, OPS, P3Op
+from .p3ops import CASE, CLOSE, ELSE, ENDS, LISTS, OPEN, OPS, P3Op
 
 __all__ = [
     "Arm",
@@ -47,14 +47,19 @@ __all__ = [
     "Report",
     "Routine",
     "Totals",
+    "TRANSFERS",
     "UNKNOWN",
+    "branches",
+    "called",
     "check",
     "count",
     "decode",
     "encode",
     "encode_nodes",
     "lift",
+    "reached",
     "render",
+    "taken",
     "walk",
 ]
 
@@ -69,6 +74,8 @@ Each slot of those ids has one."""
 UNKNOWN = "unknown opcode"
 CUT = "runs into the next item"
 NESTING = "marker outside its block"
+TRANSFERS = ("call", "call_base")
+"""The ops that go on in another routine."""
 
 
 @dataclass(frozen=True)
@@ -181,6 +188,39 @@ class Brain:
 def walk(nodes: Iterable[Node]) -> Iterator[Located]:
     """Every node and arm under `nodes`, in source order."""
     return ir.walk_tree(nodes)
+
+
+def branches(block: Block) -> tuple[list[Node], list[Node]]:
+    """An if's then and else bodies."""
+    return block.head, next((arm.body for arm in block.arms if arm.sub == ELSE), [])
+
+
+def taken(block: Block, value: int) -> Arm | None:
+    """The arm a switch takes for `value`: the case with it, else the default."""
+    arms = [arm for arm in block.arms if arm.sub == CASE and arm.value == value]
+    return next(iter(arms or [arm for arm in block.arms if arm.sub != CASE]), None)
+
+
+def called(brain: Brain, node: Located) -> str | None:
+    """The routine a call names; None for any other node, and for a slot that holds none."""
+    if not isinstance(node, Insn) or node.opcode.name not in TRANSFERS:
+        return None
+    slot = node.opcode.entry(node.args)
+    return brain.entry(*slot) if slot else None
+
+
+def reached(brain: Brain, name: str) -> Iterator[Routine]:
+    """The routine `name` and all it calls, each once."""
+    seen: set[str] = set()
+    todo = [name]
+    while todo:
+        current = todo.pop()
+        routine = brain.routines.get(current)
+        if current in seen or routine is None:
+            continue
+        seen.add(current)
+        yield routine
+        todo += filter(None, (called(brain, node) for node in walk(routine.body)))
 
 
 def count(nodes: Iterable[Node]) -> int:

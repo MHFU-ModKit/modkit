@@ -336,13 +336,13 @@ static void pace(uint32_t ent, uint16_t percent)
     g_state->steer.paced = percent != 100;
 }
 
-/* FROM as the monster stands now; a walk that KEEPS the way of the move before it keeps that */
+/* FROM as the monster stands now; a walk that KEEPS the way of the move before it adds to that */
 static void measure(uint32_t ent)
 {
     const uint32_t walks = g_state->move.near_how & MHFU_MOVE_NEAR_WALKS;
     float *from = const_cast<float *>(g_state->from);
     if (walks != MHFU_MOVE_NEAR_WALKS) from[2] = target_gap(ent);
-    if (walks == MHFU_MOVE_NEAR_COVERS)
+    if (walks & MHFU_MOVE_NEAR_COVERS)
         from[2] += (float)(int16_t)g_state->move.near * mhfu_mem_read_f32(ent + MHFU_ENTITY_SIZE_SCALE);
     if (const float *position = (const float *)direct(ent + MHFU_ENTITY_POSITION)) {
         from[0] = position[0];

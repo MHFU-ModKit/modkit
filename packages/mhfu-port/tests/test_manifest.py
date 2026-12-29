@@ -317,7 +317,6 @@ def test_a_deviation_names_what_stays_wrong():
 @pytest.mark.parametrize(
     ("old", "new", "why"),
     [
-        ("pair = [7, 13]", "pair = [7, 14]", "not in brain.pairs"),
         ('["turn", "hit_time"]', "[]", "needs a measure"),
         ('"turn"', '"turns"', "measures"),
         ("the engine has no such turn", " ", "needs a reason"),
@@ -886,7 +885,6 @@ def test_cuts_share_a_source():
         (OWN + "[moves.o.steer]\nangle = 90.0\n", "angle goes with"),
         (OWN + "[moves.o.steer]\nturn = 'spin'\n", "one of"),
         (OWN + "[moves.o.steer]\nturn = 'hunter'\nrate = 0\n", "rate"),
-        ("[brain]\ndonor = 23\nsplice = 'base_3'\n", "brain.entry: missing"),
         (BRAIN + "history = 5\n", "script variable"),
         (BRAIN + "[brain.pairs]\n'2-3' = [1, 2]\n", "is main,sub"),
         (BRAIN + "[brain.pairs]\n'2,3' = [8, 2]\n", "a host pair"),

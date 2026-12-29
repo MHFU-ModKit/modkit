@@ -296,6 +296,17 @@ def test_a_turn_is_charged_on_what_follows_it():
     assert fat.own == {"p3_7_13_c1": 27, "p3_7_1": 5, "p3_2_10": 15}
 
 
+def test_a_move_of_another_stance_is_charged_as_the_pair():
+    text = TURNS + "[moves.p3_7_1_s1]\nanim = 9\n"
+    port_manifest = manifest.loads(text)
+    port_manifest.brain.pairs = {"7,1": "own"}
+    port_manifest.brain.posture = manifest.Posture(0, [1, 0], {"p3_7_1": ["p3_7_1_s1"]})
+    charged = fatigue.charges(port_manifest)
+    assert charged["p3_7_1"] == {"p3_7_1", "p3_7_1_s1"}
+    fat, _ = fatigue.derive(DONOR, {}, port_manifest.brain, (), charged)
+    assert fat.own == {"p3_7_1": 5, "p3_7_1_s1": 5}
+
+
 def test_no_reactions_warns(monkeypatch):
     port_manifest, data = flagged(
         monkeypatch,

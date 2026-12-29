@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from mhfu import addresses, checkout
 from mhfu_ai_script.source import render_nodes
-from mhfu_port import manifest, moves
+from mhfu_port import behaviour, manifest, moves
 from mhfu_port.brain import own
 from mhfu_port.cli.splice import splice_report
 from mhfu_port.data import Data
@@ -40,16 +40,30 @@ def test_its_posture_is_kept_and_asked(lagombi):
     assert {f"set_var {number} {rest}" for number in stance for rest in (0, 1)} >= kept and kept
 
 
+def test_its_moves_go_by_how_it_stands(lagombi):
+    """(7,153) goes down on all fours first only where it stands upright."""
+    posture, port_moves = lagombi.manifest.brain.posture, lagombi.manifest.moves
+    (instead,) = posture.instead["p3_7_153"]
+    clips = [port_moves[name].clip for name in ("p3_7_153", "p3_7_153_2", instead)]
+    assert posture.answers == [1, 0] and clips[0] != clips[1] == clips[2]
+
+
 def test_its_spin_goes_all_the_way_round(lagombi):
     """(7,153): the curve is held mod a turn and comes back to where it began."""
-    curve = lagombi.manifest.moves["p3_7_153"].code_turn
+    curve = lagombi.manifest.moves["p3_7_153_2"].code_turn
     assert max(curve) > 0x7000 and min(curve) < -0x7000 and abs(curve[-1]) < 0x100
 
 
 def test_its_walk_ends_as_it_is_there(lagombi):
-    walks = [
-        near
-        for move in lagombi.manifest.moves.values()
-        if (near := move.near) is not None and near.covers
-    ]
-    assert len(walks) > 10
+    """500 short of the target for a monster of his size, 1.1."""
+    nears = {name: move.near for name, move in lagombi.manifest.moves.items()}
+    walks = {name for name, near in nears.items() if near and near.covers and near.distance == 455}
+    assert walks == {"p3_2_21", "p3_2_33", "p3_2_41"}
+
+
+def test_it_flinches_with_its_own_clip(lagombi):
+    port_manifest = lagombi.manifest
+    assert port_manifest.clips[port_manifest.moves["flinch"].clip].source == 101
+    assert ("flinch", "flinch") in {
+        (rule.event, rule.play) for rule in behaviour.compile(port_manifest)
+    }

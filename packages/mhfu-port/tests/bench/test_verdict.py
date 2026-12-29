@@ -80,6 +80,16 @@ def test_a_job_picks_by_the_bearing(port_manifest):
     assert [left.enter, right.enter] == [(OWN, slot) for slot in slots]
 
 
+def test_a_job_plays_the_move_of_the_stance(bench):
+    brain = bench.expanded.brain
+    brain.posture = manifest.Posture(0, [1, 0], {"p3_7_1": ["p3_7_2"]})
+    planned = jobs(bench.expanded, (7, 1), bench._situations((7, 1)))
+    names = ("p3_7_1", "p3_7_1", "p3_7_2_left", "p3_7_2_right")
+    assert [job.enter[1] for job in planned] == [SLOTS[name] for name in names]
+    assert [job.situation.stance for job in planned] == [0, 0, 1, 1]
+    assert bench._situations((7, 2)) == RULES.situations
+
+
 def test_a_turn_first_is_a_combo(port_manifest):
     left, _ = jobs(port_manifest, (7, 3), RULES.situations)
     number = moves.combo_id(port_manifest, "p3_7_2_left", "p3_7_1")
@@ -134,10 +144,11 @@ class Sided(Played):
         return [self.shown(job.situation.bearing) for job in planned]
 
 
+@pytest.mark.parametrize("beyond", [{"clips": ((5, 40), (7, 40))}, {"side": 300.0}])
 @pytest.mark.parametrize(("flips", "level"), [(90.5, Level.SAME), (92.0, Level.WRONG)])
-def test_a_side_the_donor_picks_by_rounding_is_no_fault(track, port_manifest, flips, level):
-    """The donor's second clip changes at a bearing, the port plays the one beyond it."""
-    other = track(clips=((5, 40), (7, 40)))
+def test_a_side_the_donor_picks_by_rounding_is_no_fault(track, port_manifest, flips, level, beyond):
+    """The donor plays another way from a bearing on, the port as beyond it."""
+    other = track(**beyond)
     donor = Sided(lambda bearing: other if bearing > flips else track())
     aside = Bench(donor, Sided(lambda _: other), port_manifest, replace(RULES, bearings=(90.0,)))
     [verdict] = aside.run([(7, 1)])

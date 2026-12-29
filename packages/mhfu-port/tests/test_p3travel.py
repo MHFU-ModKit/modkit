@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+from dataclasses import replace
+
 import pytest
 from mhfu.steering import ALONG, LungePath
 from mhfu_port import p3travel
@@ -52,7 +54,9 @@ def test_what_a_near_target_adds_is_a_lunge_that_ends_where_it_adds_nothing():
     extra = {
         distance: ramp(-370.0 * (1 - distance / 350.0), 3, 13) for distance in (0.0, 150.0, 250.0)
     }
-    assert p3travel.lunge_of(extra, 2.0) == LungePath((8.0, 28.0), 0.0, 350.0, -370.0, 370.0)
+    back = LungePath((8.0, 28.0), 0.0, 350.0, -370.0, 370.0)
+    assert p3travel.lunge_of(extra, "target", 0, 2.0) == back
+    assert p3travel.lunge_of(extra, "start", 0x2000, 2.0) == replace(back, sight="ahead")
 
 
 @pytest.mark.parametrize(
@@ -62,13 +66,13 @@ def test_what_a_near_target_adds_is_a_lunge_that_ends_where_it_adds_nothing():
 )
 def test_what_no_lunge_says_is_none(totals):
     extra = dict(zip((0.0, 150.0, 250.0), (ramp(total, 3, 13) for total in totals), strict=True))
-    assert p3travel.lunge_of(extra, 0.0) is None
+    assert p3travel.lunge_of(extra, "target", 0, 0.0) is None
 
 
 def test_a_path_that_is_no_ramp_is_no_lunge():
     bent = tuple((0.0, -370.0 * (index / 19) ** 3) for index in range(20))
     extra = {0.0: bent, 150.0: tuple((x, z * 0.5) for x, z in bent), 250.0: ((0.0, 0.0),)}
-    assert p3travel.lunge_of(extra, 0.0) is None
+    assert p3travel.lunge_of(extra, "target", 0, 0.0) is None
 
 
 def test_nearer_is_what_a_path_has_more_than_from_afar():

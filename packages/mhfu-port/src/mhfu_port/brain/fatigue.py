@@ -432,16 +432,21 @@ def derive(
 
 
 def charges(port_manifest: Manifest) -> dict[str, set[str]]:
-    """The moves that take the cost of each picker: what follows it, else its variants."""
-    return {
+    """The moves that take the cost of each picker (what follows it, else its variants) and of each
+    move another plays instead of (its own and theirs)."""
+    out = {
         name: set(moves.follows(port_manifest, move.after))
         if move.after is not None
         else {variant for _, _, variant in move.pick or ()}
         for name, move in moves.picks(port_manifest).items()
     }
+    posture = port_manifest.brain and port_manifest.brain.posture
+    for name, others in posture.instead.items() if posture else ():
+        out[name] = set().union(*(out.get(one, {one}) for one in (name, *others)))
+    return out
 
 
-_HEAD = re.compile(r"p3_\d+_\d+(_c\d)?(_a\d+)?")
+_HEAD = re.compile(r"p3_\d+_\d+(_c\d)?(_s\d)?(_a\d+)?")
 
 
 def followers(port_manifest: Manifest) -> dict[str, Pair]:
@@ -452,9 +457,10 @@ def followers(port_manifest: Manifest) -> dict[str, Pair]:
     for key in [] if brain_spec is None else brain_spec.pairs:
         assert brain_spec is not None
         for target in brain_spec.targets(_pair(key)):
-            played.add(target)
-            if isinstance(target, str) and target in pickers:
-                played.update(variant for _, _, variant in pickers[target].pick or ())
+            names = brain_spec.variants(target) if isinstance(target, str) else [target]
+            played.update(names)
+            for name in pickers.keys() & set(names):
+                played.update(variant for _, _, variant in pickers[name].pick or ())
     return {
         name: pair
         for move in port_manifest.moves.values()

@@ -961,7 +961,7 @@ NEAR = { offset = "next", type = "f32", doc = "no lunge while the target's XZ di
 SPAN = { offset = "next", type = "f32", doc = "distance past NEAR over which the length grows to BASE + RANGE, times the size" }
 BASE = { offset = "next", type = "f32", doc = "world units along the bearing to the target at NEAR, negative away from it, times the size" }
 RANGE = { offset = "next", type = "f32", doc = "units added by the time the distance is NEAR + SPAN, times the size" }
-SIGHT = { offset = "next", type = "u16", doc = "the bearing to the target it goes along: 0 as the clip starts or at AT, 1 as the step before left it (STEER_STATE.SIGHT_X), 2 anew each AI frame" }
+SIGHT = { offset = "next", type = "u16", doc = "the bearing to the target it goes along: 0 as the clip starts or at AT, 1 as the step before left it (STEER_STATE.SIGHT_X), 2 anew each AI frame; 3 none, the monster's own facing (STEER_STATE.BASE) as then" }
 AT = { offset = "next", type = "u16", doc = "clip frame its distance and bearing are taken at, as the cursor comes to it; 0: as the clip starts" }
 
 [struct.STEER_SPEED]

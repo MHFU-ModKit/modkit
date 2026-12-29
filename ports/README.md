@@ -131,14 +131,14 @@ port file never holds it:
 | `travel` | Cumulative x, z, a sample every 2 clip frames; an AI frame the clip stands blending in counts 2. The AI frame that starts the clip moves by the first |
 | `along` | The frame `travel` is in: `start`, `facing`, `faced` (as it stood before the AI frame's turns), `target` or `target_z` |
 | `code_turn` | The yaw the code adds, cumulative YAW units (65536 a turn, past half a turn as the negative rest) on the same clock; the clip's facing rides on top. With `steer.turn = "aim"` it is scaled to turn exactly the angle to the target at the move's first frame; with a `steer.window` that angle is spread across the window, at most `steer.angle` degrees (360 or -360: always round to that side) |
-| `lunge` | Travel toward the target by its distance; `sight` says which bearing it goes along (`start`, `kept` from the move before, `now`), `at` the clip frame the distance is taken at |
+| `lunge` | Travel toward the target by its distance; `sight` says which bearing it goes along (`start`, `kept` from the move before, `now`, or `ahead`, the monster's own facing), `at` the clip frame the distance is taken at |
 | `blend` | AI frames the clip blends in, 1 a cut, negative where the monster does not move by its clips meanwhile |
 | `lead` | What it moves by while the clip blends in |
 | `speeds` | (clip frame, percent) from which the clip plays at that speed |
 | `hand` | How long the move after it blends in, by the angle to the target still left: 16 hex digits |
 | `steer.settles` | The least `hand` n from which the move turns out that angle while it blends in; `travel` and `code_turn` then begin after the blend. 16: they do, and the angle stays |
 | `steer.slides` | What each AI frame of that moves the monster by, along the world's axes |
-| `near` | Clip frames it ends at early with the target nearer than `distance`, or, `past`, once it went further than the target stood; `once`: near at any time before is enough; `ends`: the moves after it do not play. With `covers` it is a walk: it ends in any frame, from the one in `frames` on, once the monster has gone `distance`, signed, further than the target stood at that frame (none: at the start; `keeps`: what the move before it had left of its way) |
+| `near` | Clip frames it ends at early with the target nearer than `distance`, or, `past`, once it went further than the target stood; `once`: near at any time before is enough; `ends`: the moves after it do not play. With `covers` it is a walk: it ends in any frame, from the one in `frames` on, once the monster has gone `distance`, signed, further than the target stood at that frame (none: at the start; `keeps`: `distance` more than what the move before it had left of its way) |
 
 A picker, `pick`, is a move with no clip and no slot of its own:
 
@@ -269,6 +269,22 @@ does not compile fails the build. `mhfu_port.lua`'s `P.define` takes it when a m
 studio's play in game; each writes only a module that changed) is the port's from the next tick;
 its `build` lets `mhfu_live.moves.play_own(..., build=)` wait for that. `mhfu move ride NAME --brain` boots a
 port with them; `mhfu move play --own NAME [--force]` plays one of its own moves.
+
+## A new port of an MHP3rd monster
+
+The model's file number, the donor's number and the joints of its parts are what a file has to say;
+the build reads the rest from the two games:
+
+```toml
+[brain]
+donor = 42          # its emNNN number: its own script picks the moves, its own moves are derived
+fatigue = true      # it tires as it does there
+flinch = true       # its own flinch in place of the host's
+```
+
+`mhfu-port own ports/<name>.toml` lists each move with what could not be carried over. What it
+gets wrong can be said in `[brain]` (`splice`, `entry`, `pairs`, `when`, `queries`, `attacks`:
+docs/formats/p3rd_ai_script.md).
 
 ## Exceptions
 

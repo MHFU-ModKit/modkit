@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import struct
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Literal, NamedTuple
@@ -58,6 +58,7 @@ __all__ = [
     "RECORDS",
     "SPECIES",
     "SUB",
+    "Stance",
 ]
 
 SPECIES = 0x62
@@ -70,6 +71,10 @@ VT_TICK = 0x84
 """The species vtable slot of the action tick: a switch on MAIN."""
 VT_TRANSLATE = 0x88
 """The slot of the translator, `f(entity, u8 *main, u8 *sub)`; ACT_SET repeats it until stable."""
+VT_QUERY = 0x9C
+"""The slot of what the AI script's `switch_query` asks, `f(entity, arg)`."""
+PLAIN = (0x09C9C290,)  # noaddr: (entity) 1 where bit 0x80 of the ground's flags is set
+"""The engine's tests a `switch_query` goes by that hold 0 in a plain fight."""
 VT_SLOTS = range(0, 0x130, 4)
 """The vtable slots whose calls a dispatch walk records."""
 
@@ -181,6 +186,14 @@ class Attack(NamedTuple):
     record: int | None
     """The row of the species' attack table (28 bytes each)."""
     flags: int | None
+
+
+class Stance(NamedTuple):
+    """The entity byte that says how a species stands, as its script asks (`Moveset.stance`)."""
+
+    cell: Cell
+    values: dict[int, int]
+    """The byte for each answer, a new monster's 0 first."""
 
 
 @dataclass(frozen=True)
@@ -343,6 +356,21 @@ class Moveset:
                 if (into := run(main, sub)) - {(main, sub)}:
                     out[main, sub] = into
         return out
+
+    def stance(self, arg: int) -> Stance | None:
+        """What the script's `switch_query arg` goes by; None where that is not one byte."""
+        return self._query(arg) if self._query else None
+
+    def usual(self, arg: int) -> int | None:
+        """What `switch_query arg` answers in a plain fight; None where that is not one answer."""
+        return self._query.usual(arg) if self._query else None
+
+    @cached_property
+    def _query(self) -> _Query | None:
+        vtable = self.vtable
+        if vtable is None or (function := self.ovl.u32(vtable + VT_QUERY)) not in self.ovl.text:
+            return None
+        return _Query(self.code, function, self.facts)
 
     # --- the pairs ---
 
@@ -611,6 +639,8 @@ class _Sym:
 _Value = int | _Sym
 _AT_MAIN, _AT_SUB, _AT_ENTITY = 0x1000, 0x1004, 0x2000
 """Where the run puts the two bytes the translator gets pointers to, and the entity."""
+_ENTITY = range(_AT_ENTITY, 2 * _AT_ENTITY)
+"""The addresses of the entity's own cells there."""
 
 
 @dataclass
@@ -636,35 +666,26 @@ class _State:
             self.cells[cell_address] = value
 
 
-class _Translator:
-    """The species translator, `f(entity, u8 *main, u8 *sub)`, interpreted on one pair.
+class _Interpreter:
+    """A species function `f(entity, ...)` interpreted along every path.
 
-    It knows the two bytes, the entity's bytes in `facts` and what it computes from literals; other
-    entity cells and call results are unknown, a branch on one forks, and the equal side learns its
-    value. A pc runs once per path."""
+    It knows the entity's bytes in `facts` and what it computes from literals; other entity cells
+    and call results are unknown, a branch on one forks, and the equal side learns its value. A pc
+    runs once per path."""
 
     def __init__(self, code: Code, function: int, facts: Mapping[Cell, int] | None = None) -> None:
         self.code, self.function = code, function
         self.cells = {_AT_ENTITY + offset: value for (offset, _), value in (facts or {}).items()}
 
-    def __call__(self, main: int, sub: int) -> frozenset[Pairs]:
-        """The (main, sub) pairs the translator can end with for this input."""
-        out: set[Pairs] = set()
-        start = _State(
-            self.function,
-            {Gpr.a0: _AT_ENTITY, Gpr.a1: _AT_MAIN, Gpr.a2: _AT_SUB},
-            {**self.cells, _AT_MAIN: main, _AT_SUB: sub},
-        )
+    def _ends(self, args: dict[Register, _Value], cells: dict[int, _Value]) -> Iterator[_State]:
+        """Where each path ends."""
+        start = _State(self.function, {Gpr.a0: _AT_ENTITY, **args}, {**self.cells, **cells})
         work, paths = [start], 0
         while work and paths < MAX_PATHS:
             paths += 1
             state = work.pop()
             self._walk(state, work)
-            if isinstance(main_value := state.cells[_AT_MAIN], int) and isinstance(
-                sub_value := state.cells[_AT_SUB], int
-            ):
-                out.add((main_value, sub_value))
-        return frozenset(out)
+            yield state
 
     def _walk(self, state: _State, work: list[_State]) -> None:
         text = self.code.text
@@ -685,7 +706,7 @@ class _Translator:
                 target = ins.getInstrIndexAsVram()
                 self._exec(slot, state)
                 if ins.doesLink():
-                    self._call(state)
+                    self._call(state, target)
                     state.pc += 8
                 elif target in self.code.function(self.function):
                     state.pc = target
@@ -695,14 +716,14 @@ class _Translator:
                 where = state.get(ins.rs)
                 self._exec(slot, state)
                 if ins.doesLink():
-                    self._call(state)
+                    self._call(state, where)
                     state.pc += 8
                 elif isinstance(where, int):
                     state.pc = where
                 else:
                     return
 
-    def _call(self, state: _State) -> None:
+    def _call(self, state: _State, function: _Value) -> None:
         for reg in CALL_CLOBBERS:
             state.regs.pop(reg, None)
 
@@ -745,8 +766,7 @@ class _Translator:
             sym, lit = (x, y) if isinstance(x, _Sym) else (y, x)
             fact = (sym, lit) if isinstance(sym, _Sym) and isinstance(lit, int) else None
             return (None, fact, None) if EQUALITY_BRANCHES[unique_id] else (None, None, fact)
-        x = state.get(ins.rs)
-        if unique_id in SIGN_BRANCHES and isinstance(x, int):
+        if unique_id in SIGN_BRANCHES and isinstance(x := state.get(ins.rs), int):
             return SIGN_BRANCHES[unique_id][0](signed(x)), None, None
         return None, None, None
 
@@ -793,3 +813,61 @@ class _Translator:
         if unique_id in SHIFT_OPS and isinstance(x := state.get(ins.rt), int):
             return SHIFT_OPS[unique_id](x, ins.sa) & WORD_MASK
         return _Sym()
+
+
+class _Translator(_Interpreter):
+    """The species translator, `f(entity, u8 *main, u8 *sub)`, run on one pair."""
+
+    def __call__(self, main: int, sub: int) -> frozenset[Pairs]:
+        """The (main, sub) pairs the translator can end with for this input."""
+        out: set[Pairs] = set()
+        ends = self._ends({Gpr.a1: _AT_MAIN, Gpr.a2: _AT_SUB}, {_AT_MAIN: main, _AT_SUB: sub})
+        for state in ends:
+            if isinstance(main_value := state.cells[_AT_MAIN], int) and isinstance(
+                sub_value := state.cells[_AT_SUB], int
+            ):
+                out.add((main_value, sub_value))
+        return frozenset(out)
+
+
+class _Query(_Interpreter):
+    """What the script's `switch_query` asks, `f(entity, arg)`; it tells the entity's bytes it
+    reads apart."""
+
+    def __call__(self, arg: int) -> Stance | None:
+        """The one byte the answer goes by, and its value for each; None for any other question."""
+        told = {}
+        for state in self._ends({Gpr.a1: arg}, {}):
+            read = {cell: value for cell, value in state.cells.items() if cell not in self.cells}
+            answer = state.regs.get(Gpr.v0)
+            if len(read) != 1 or not isinstance(answer, int) or answer in told:
+                return None
+            ((cell, value),) = read.items()
+            told[answer] = cell - _AT_ENTITY, value if isinstance(value, int) else None
+        known_values = [value for _, value in told.values()]
+        if len(told) < 2 or len({cell for cell, _ in told.values()}) > 1 or 0 in known_values:
+            return None
+        values = {answer: value or 0 for answer, (_, value) in told.items()}
+        if len(set(values.values())) < len(values):
+            return None
+        ((offset, _), *_) = told.values()
+        return Stance((offset, 1), dict(sorted(values.items(), key=lambda one: one[1])))
+
+    def usual(self, arg: int) -> int | None:
+        """The answer in a plain fight; None where it goes by the monster's own state."""
+        answers = {state.regs.get(Gpr.v0) for state in self._ends({Gpr.a1: arg}, {})}
+        answer = answers.pop() if len(answers) == 1 else None
+        return answer if isinstance(answer, int) else None
+
+    def _call(self, state: _State, function: _Value) -> None:
+        super()._call(state, function)
+        if function in PLAIN:
+            state.regs[Gpr.v0] = 0
+
+    def _value(self, ins: Instruction, state: _State) -> _Value:
+        reads = ins.uniqueId in (InstrId.cpu_lbu, InstrId.cpu_lb)
+        if reads and isinstance(base := state.get(ins.rs), int):
+            address = (base + ins.getProcessedImmediate()) & WORD_MASK
+            if address in _ENTITY:
+                return state.cells.setdefault(address, _Sym())
+        return super()._value(ins, state)

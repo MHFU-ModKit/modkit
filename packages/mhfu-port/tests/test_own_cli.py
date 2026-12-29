@@ -40,11 +40,11 @@ def brute() -> manifest.Manifest:
     return manifest.load(PORTS / "brute_tigrex.toml")
 
 
-def test_the_cli_needs_an_own_pair(tmp_path, capsys):
+def test_the_cli_needs_a_brain(tmp_path, capsys):
     path = tmp_path / "x.toml"
-    path.write_text(TEXT.replace('"7,13" = "own"', '"7,13" = [2, 8]'))
+    path.write_text(TEXT[: TEXT.index("[brain]")])
     assert main(["own", str(path)]) == 1
-    assert "no [brain.pairs] entry" in capsys.readouterr().err
+    assert "no [brain] table" in capsys.readouterr().err
 
 
 def test_the_list_shows_the_frames_a_move_plays():

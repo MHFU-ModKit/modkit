@@ -79,7 +79,7 @@ def describe(verdict: Verdict, rules: Rules) -> str:
         text = f"{measure} {gap.value:.3g} {rules.limits[measure].unit}"
         if gap.clip is not None:
             text += f" in clip {gap.clip}"
-        text += f" at {situation.bearing:g}"
+        text += f" at {situation.bearing:g}" + (" the other way up" if situation.stance else "")
         if measure in verdict.wrong:
             text += " (named)" if measure in verdict.named else " WRONG"
         out.append(text)
@@ -107,6 +107,7 @@ def as_data(verdict: Verdict) -> dict[str, Any]:
         "situations": [
             {
                 "bearing": situation.bearing,
+                "stance": situation.stance,
                 "distance": situation.distance,
                 "gaps": {gap.measure: {"value": gap.value, "clip": gap.clip} for gap in gaps},
             }

@@ -1100,6 +1100,15 @@ def test_a_kept_lunge_goes_where_the_target_stood_a_step_before(
     assert entity_position(game) == pytest.approx((0, total) if kept else (total, 0), abs=0.02)
 
 
+def test_a_lunge_ahead_goes_by_the_facing_as_far_as_the_target_is(game: Game) -> None:
+    steer(game, lunge=(*LUNGE, steering.SIGHTS.index("ahead")))
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    struct.pack_into("<fff", game.hunter, addresses.ENTITY.POSITION, 2000.0, 0.0, 0.0)
+    game.play(46, length=40)
+    settle(game, 40)
+    assert entity_position(game) == pytest.approx((0, lunge_total(2000.0)), abs=0.02)
+
+
 def test_a_lunge_along_the_bearing_of_now_follows_the_target(game: Game) -> None:
     """Its length stays the one its clip started with."""
     steer(game, lunge=(*LUNGE, steering.SIGHTS.index("now")))

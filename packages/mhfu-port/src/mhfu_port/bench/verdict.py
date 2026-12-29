@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from mhfu import addresses
 from mhp_formats.pac import Pac
@@ -88,17 +88,22 @@ def judge(
 
 def jobs(expanded: Manifest, pair: Pair, situations: Iterable[Situation]) -> list[Job]:
     """What the port plays for `pair` in each situation; ValueError where that is no own move."""
-    targets = expanded.brain.targets(pair) if expanded.brain else []
+    brain = expanded.brain
+    targets = brain.targets(pair) if brain else []
     names = [target for target in targets if isinstance(target, str)]
     if not names or len(names) != len(targets):
         raise ValueError("a host pair")
+    assert brain is not None
     slots, combos, picks = moves.slots(expanded), moves.combo_ids(expanded), moves.picks(expanded)
-    if len(names) == 1 and names[0] in picks and (after := picks[names[0]].after) is not None:
-        names.append(after)
     out = []
     for situation in situations:
         turn = round(situation.bearing / 360 * ARCS) % ARCS
         first, *rest = names
+        if not rest:
+            variants = brain.variants(first)
+            first = variants[min(situation.stance, len(variants) - 1)]
+            if first in picks and (after := picks[first].after) is not None:
+                rest = [after]
         if first in picks:
             arcs = picks[first].pick or ()
             first = next(variant for low, high, variant in arcs if low <= turn <= high)
@@ -149,7 +154,16 @@ class Bench:
         images = verify.correspondence(skeleton, rig).tree
         # joint 0 carries the model on one side only
         bones = sorted(set(images) - {0})
-        donor_side = Original(original, port_manifest.brain.donor, bones, len(skeleton.bones))
+        assert expanded.brain is not None
+        posture = expanded.brain.posture
+        moveset = own.donor_walk(port_manifest, games).moveset
+        donor_side = Original(
+            original,
+            port_manifest.brain.donor,
+            bones,
+            len(skeleton.bones),
+            moveset.stance(posture.query) if posture else None,
+        )
         port_side = Port(
             port,
             port_manifest.port.host_species,
@@ -173,11 +187,19 @@ class Bench:
         planned = {}
         for pair in pairs:
             try:
-                planned[pair] = jobs(self.expanded, pair, self.rules.situations)
+                planned[pair] = jobs(self.expanded, pair, self._situations(pair))
             except ValueError as error:
                 self.skipped[pair] = str(error)
         with ThreadPoolExecutor(workers) as pool:
             yield from pool.map(self._judged, planned.values())
+
+    def _situations(self, pair: Pair) -> list[Situation]:
+        """The rules', in each stance the port has a move of its own for."""
+        assert self.expanded.brain is not None
+        (name, *_) = self.expanded.brain.targets(pair) or [""]
+        stances = len(self.expanded.brain.variants(name)) if isinstance(name, str) else 1
+        found = self.rules.situations
+        return [replace(one, stance=stance) for stance in range(stances) for one in found]
 
     def _judged(self, planned: list[Job]) -> Verdict:
         ours, theirs = (one.tracks(planned, self.rules.frames) for one in (self.donor, self.port))
@@ -186,7 +208,7 @@ class Bench:
             for job, donor_track, port_track in zip(planned, ours, theirs, strict=True)
         }
         for situation, found in gaps.items():
-            if any(gap.measure == "missing_clip" and gap.value for gap in found):
+            if any(self.rules.level(gap.measure, gap.value) is Level.WRONG for gap in found):
                 gaps[situation] = self._closest(planned[0].pair, situation)
         return judge(planned[0].pair, gaps, self.rules, self.expanded.deviations)
 

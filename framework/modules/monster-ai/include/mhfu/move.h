@@ -122,7 +122,7 @@ typedef struct {
                                   * gone `near`, signed, further along its YAW than the target was at
                                   * that frame, or as the clip started */
 #define MHFU_MOVE_NEAR_WALKS (MHFU_MOVE_NEAR_COVERS | 1 << MHFU_MOVE_NEAR_PASS)
-/* the same, going on with what the move before it had left of that way */
+/* the same, going on with what the move before it had left of its way, `near` more */
 
 /* MOVE_STATE.STATE */
 enum { MHFU_MOVE_IDLE, MHFU_MOVE_ENTERING, MHFU_MOVE_PLAYING, MHFU_MOVE_AFTER, MHFU_MOVE_DONE };

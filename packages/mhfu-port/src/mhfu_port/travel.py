@@ -19,7 +19,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from mhfu import addresses
 from mhfu.entries import PART_STREAMS
 from mhp_formats import fu
 from mhp_formats.anim import (
@@ -36,7 +35,7 @@ from mhp_formats.skeleton import Skeleton
 from numpy.typing import ArrayLike
 
 from . import fk, motion
-from .motion import s16, slope_at, value_at
+from .motion import KEY_STEP, s16, slope_at, value_at
 
 __all__ = [
     "KEY_STEP",
@@ -71,9 +70,6 @@ TURN_MIN = math.radians(2.0)
 FAST_TURN = math.radians(10.0)
 """A turn between two keys past which joint 0's sway is baked on every frame: turned back
 fast, it bends between keys."""
-KEY_STEP = int(addresses.STEER_KEY_STEP)
-"""Clip frames between the keys `carry` bakes and `Turn` holds, and between travel samples: the
-engine's clip speed, so its cursor lands on them; the framework's constant."""
 FLIP = 0.7
 """The length of the children's summed (w, y), per child, under which `body_turn` takes the body
 for near upside down (tipped past vertical is 1/sqrt 2) and its twist about y for ill-defined.
@@ -302,7 +298,7 @@ def body_turn(rig: fk.Rig, clip: Clip, skeleton: Skeleton, frames: ArrayLike) ->
     its rotation, from within half a turn at the first, ending within half a turn of the
     turn between its first and last pose. Where the body is near upside down (`FLIP`) its twist
     is ill-defined: those frames take the facing interpolated between the nearest frames that
-    are not, held beyond the first and last; a clip with no such frame keeps its raw twist."""
+    are not, held beyond the first and last; a clip with no such frame takes `_rolled`."""
     sampled = np.asarray(frames, dtype=np.float64)
     root_joint = root(skeleton)
     kids = [
@@ -313,13 +309,16 @@ def body_turn(rig: fk.Rig, clip: Clip, skeleton: Skeleton, frames: ArrayLike) ->
     ]
     if not kids or len(sampled) < 2:
         return np.zeros(len(sampled))
-    quaternions = _quat(rig.world(*fk.Curves(clip, rig).pose(sampled))[:, kids, :3, :3])
+    rotations = rig.world(*fk.Curves(clip, rig).pose(sampled))[:, kids, :3, :3]
+    quaternions = _quat(rotations)
     flip = np.cumprod(
         np.where(np.einsum("tkq,tkq->tk", quaternions[1:], quaternions[:-1]) < 0, -1.0, 1.0), axis=0
     )
     quaternions[1:] *= flip[..., None]
     scalar_sum, y = quaternions[..., 0].sum(axis=1), quaternions[..., 2].sum(axis=1)
     twist = _twist(scalar_sum, y, len(kids))
+    if (np.hypot(scalar_sum, y) < FLIP * len(kids)).all():
+        twist = _rolled(rotations[..., 0].mean(axis=1), twist)
     net = _wrap(twist[-1] - twist[0])
     out: fk.Floats = twist - (twist[-1] - twist[0] - net) * (sampled - sampled[0]) / (
         sampled[-1] - sampled[0]
@@ -336,6 +335,17 @@ def _twist(scalar_sum: fk.Floats, y: fk.Floats, kids: int) -> fk.Floats:
         out: fk.Floats = np.unwrap(_wrap(raw))
         return out
     out = np.interp(np.arange(len(raw)), sure, np.unwrap(_wrap(raw[sure])))
+    return out
+
+
+def _rolled(side: fk.Floats, twist: fk.Floats) -> fk.Floats:
+    """The facing of a body rolled up all clip long: the heading of `side`, its left-right axis
+    (`(n, 3)`), which stays level while it rolls, on the side nearest `twist` at the first frame;
+    `twist` where the axis tips more than `FLIP` off level."""
+    if np.hypot(side[:, X], side[:, Z]).min() < FLIP:
+        return twist
+    heading = np.unwrap(np.arctan2(-side[:, Z], side[:, X]))
+    out: fk.Floats = heading - math.pi * np.round((heading[0] - twist[0]) / math.pi)
     return out
 
 

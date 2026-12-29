@@ -96,6 +96,7 @@ __all__ = [
     "module_name",
     "pair_move",
     "picks",
+    "stands",
     "pools",
     "problems",
     "records",
@@ -193,6 +194,13 @@ def slots(port_manifest: Manifest) -> dict[str, int]:
     names the rest)."""
     own = sorted(name for name, move in port_manifest.moves.items() if move.played)
     return {name: slot for slot, name in enumerate(own[:SLOTS])}
+
+
+def stands(port_manifest: Manifest) -> dict[str, int]:
+    """How each own move that says so leaves the monster standing (`Move.stands`)."""
+    return {
+        name: move.stands for name, move in port_manifest.moves.items() if move.stands is not None
+    }
 
 
 def picks(port_manifest: Manifest) -> dict[str, Move]:

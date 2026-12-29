@@ -1,0 +1,51 @@
+schema = 2
+
+[port]
+name = "arzuros"
+host_species = 75
+pac = "arzuros.bin"
+replace = [
+    77,
+]
+
+[source]
+model = 5349
+
+[build]
+source_skeleton = true
+skin = "source"
+
+[parts.head]
+index = 0
+source = [
+    0,
+]
+
+[parts.chest]
+index = 1
+source = [
+    1,
+]
+
+[parts.rump]
+index = 2
+source = [
+    3,
+]
+
+[parts.forepaws]
+index = 4
+source = [
+    2,
+]
+
+[parts.hind_legs]
+index = 5
+source = [
+    4,
+]
+
+[brain]
+donor = 42
+fatigue = true
+flinch = true

@@ -79,9 +79,10 @@ starts, its own as it turns, or with z along the bearing to the target then; `ta
 the world z of that and of the lunge; `faced` is its own before the AI frame's turns, which come
 after the travel."""
 ALONG: tuple[Along, ...] = get_args(Along)
-Sight = Literal["start", "kept", "now"]
-"""The bearing to its target a lunge goes along (`STEER_LUNGE.SIGHT`): as its clip starts or at
-`Lunge.at`, as the clip before it in the chain started, or anew each AI frame."""
+Sight = Literal["start", "kept", "now", "ahead"]
+"""The bearing a lunge goes along (`STEER_LUNGE.SIGHT`): to its target as its clip starts or at
+`Lunge.at`, as the clip before it in the chain started, or anew each AI frame; or `ahead`, the
+monster's own facing as its clip starts or at `Lunge.at`."""
 SIGHTS: tuple[Sight, ...] = get_args(Sight)
 """Each by its number."""
 
