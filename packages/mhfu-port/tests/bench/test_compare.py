@@ -129,8 +129,3 @@ def test_balls_thrown_at_once_pair_up_by_their_way(track):
     left, right = (25, -30.0), (25, 30.0)
     got = values(track(thrown=(left, right)), track(thrown=(right, left)))
     assert max(got.values()) == pytest.approx(0, abs=1e-6)
-
-
-def test_what_is_thrown_after_the_move_is_not_its_own(track):
-    after = track(thrown=((95, 0.0),))
-    assert values(track(), after)["extra_launch"] == values(after, track())["missing_launch"] == 0

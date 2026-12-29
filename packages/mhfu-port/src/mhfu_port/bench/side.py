@@ -151,12 +151,16 @@ class Side(ABC):
         commands.read(self.head, 4)
         commands.chain(self.head, self.node[0], NODES, self.row["nodes"].base.itemsize)
 
-    def _attacks(self, rows: Rows, size: float) -> tuple[tuple[Floats, ...], tuple[Launch, ...]]:
-        """The volumes of the monster's active attacks, from where it stood: per frame those on
-        it, and by itself each that flies."""
+    def _attacks(
+        self, rows: Rows, size: float, end: int
+    ) -> tuple[tuple[Floats, ...], tuple[Launch, ...]]:
+        """The volumes of the active attacks the monster begins before the frame `end`, from where
+        it stood: per frame those on it, and by itself each that flies."""
         hits = [np.empty((0, 7)) for _ in rows]
         launches = []
         for life in self._lives(rows):
+            if life[0][0] >= end:  # the next move's, on bones a port may not have
+                continue
             nodes = np.array([rows["nodes"][frame, spot] for frame, spot in life])
             volumes = {
                 frame: self._hit(rows[frame], node, size)

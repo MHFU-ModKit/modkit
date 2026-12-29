@@ -229,13 +229,13 @@ def test_only_the_monster_s_active_attacks_hit(host, tmp_path):
     rows["nodes"]["state"][:, :3] = [[ACTIVE, ACTIVE, 1], [1, ACTIVE, 0], [0, 0, 0]]
     rows["nodes"]["places"][:, 0, 0, :3] = np.array(PLACE) + (0, 0, 40)
     rows["first"], rows["nodes"]["next"][:, :2] = 0x10, [0x20, 0x30]
-    got, launches = side._attacks(rows, 1.5)
+    got, launches = side._attacks(rows, 1.5, len(rows))
     assert not launches
     assert [len(volumes) for volumes in got] == [2, 0, 0]
     assert got[0].tolist() == [[0, 200, 0, 0, 200, 0, 150], [0, 0, 40, 0, 0, 40, 100]]
     rows["nodes"]["owner"][0, NODES - 1] = OTHER
     with pytest.raises(ValueError, match="more attacks"):
-        side._attacks(rows, 1.5)
+        side._attacks(rows, 1.5, len(rows))
 
 
 def played(side, *frames):
@@ -269,10 +269,21 @@ def test_what_flies_is_a_launch(host, tmp_path, behind):
         [ball[2], tongue[2]],
         [(0x10, ENDED, way[3], way[3 - behind])],
     )
-    hits, [launch] = side._attacks(rows, 1.5)
+    hits, [launch] = side._attacks(rows, 1.5, len(rows))
     assert [len(volumes) for volumes in hits] == [0, 0, 2, 1, 0]
     assert launch.start == 1 and launch.path.tolist() == [list(at) for at in way[:3]]
     assert [volumes[0, :3].tolist() for volumes in launch.hits] == [list(at) for at in way[1:3]]
+
+
+def test_the_next_move_s_attacks_are_not_read(host, tmp_path):
+    """They can hang on a bone of the host's that the port lacks."""
+    volume_set(host, 999)
+    side = port_side(host, tmp_path)
+    rows = played(side, [], [], [(0x10, ACTIVE, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))])
+    hits, launches = side._attacks(rows, 1.5, 2)
+    assert not launches and [len(volumes) for volumes in hits] == [0, 0, 0]
+    with pytest.raises(IndexError):
+        side._attacks(rows, 1.5, 3)
 
 
 def test_two_in_a_row_are_two(host, tmp_path):
@@ -280,7 +291,7 @@ def test_two_in_a_row_are_two(host, tmp_path):
     side = port_side(host, tmp_path)
     ball = [(0x10, ACTIVE, (0, 0, 90 * step), (0, 0, 90 * (step - 1))) for step in range(3)]
     rows = played(side, *([one] for one in ball), [], *([one] for one in ball))
-    assert [one.start for one in side._attacks(rows, 1.5)[1]] == [0, 4]
+    assert [one.start for one in side._attacks(rows, 1.5, len(rows))[1]] == [0, 4]
 
 
 def flat_code(*then):

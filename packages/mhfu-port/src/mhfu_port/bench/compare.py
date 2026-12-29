@@ -339,7 +339,7 @@ def _launches(
 ) -> list[Gap]:
     """What the monster sends off during the move. Where it goes is seen from the monster as it
     stands when the donor's launches, on both sides."""
-    free = [one for one in port.launches if one.start < port.end]
+    free = list(port.launches)
     missing: list[int] = []
     found: dict[Measure, list[tuple[float, int | None]]] = {
         "launch_time": [(0.0, None)],
@@ -347,7 +347,7 @@ def _launches(
         "launch_reach": [(0.0, None)],
     }
     matches = [match for piece in pieces for match in piece.matches]
-    for launch in (one for one in donor.launches if one.start < donor.end):
+    for launch in donor.launches:
         clip = int(donor.clip[launch.start])
         near = [one for one in free if abs(clock[one.start] - launch.start) < _near(limit)]
         if not near:

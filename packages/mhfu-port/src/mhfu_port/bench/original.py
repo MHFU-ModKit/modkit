@@ -144,13 +144,14 @@ class Original(Side):
     def _track(self, rows: Rows, job: Job) -> Track:
         pairs = [(int(main), int(sub)) for main, sub in rows["pair"]]
         left = (frame for frame, pair in enumerate(pairs) if frame and pair in RESTS)
-        hits, launches = self._attacks(rows, self.size)
+        end = next(left, len(rows))
+        hits, launches = self._attacks(rows, self.size, end)
         return Track(
             clip=rows["clip"].astype(int),
             phase=rows["cursor"].astype(float),
             joints=self._moved(rows, self.compared),
             hits=hits,
-            end=next(left, len(rows)),
+            end=end,
             launches=launches,
         )
 

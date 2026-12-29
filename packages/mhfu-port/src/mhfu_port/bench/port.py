@@ -154,13 +154,14 @@ class Port(Side):
         entries = [input_action(int(value), 0) for value in rows["input"]]
         cuts = [self.placed.cuts.get(entry, (0, 0))[0] for entry in entries]
         ends = [self.placed.frames.get(entry, np.inf) for entry in entries]
-        hits, launches = self._attacks(rows, self.size)
+        end = int(stops[0]) if len(stops) else len(rows)
+        hits, launches = self._attacks(rows, self.size, end)
         return Track(
             clip=np.array([self.placed.entries.get(entry, -1) for entry in entries]),
             phase=np.minimum(_drawn(rows), ends) + cuts,
             joints=self._moved(rows, self.compared),
             hits=hits,
-            end=int(stops[0]) if len(stops) else len(rows),
+            end=end,
             launches=launches,
         )
 
