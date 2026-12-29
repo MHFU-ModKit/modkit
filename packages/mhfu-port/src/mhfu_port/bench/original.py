@@ -14,7 +14,7 @@ from .. import p3hits
 from ..p3moveset import RESTS, SPECIES, Stance
 from ..p3species import GLOBAL_540
 from ..volumes import ALONG, AROUND, Bound
-from .side import RETURN, Job, Rows, Side, floats
+from .side import NODES, RETURN, Job, Rows, Side, flat, floats
 from .track import Track
 
 __all__ = ["Original"]
@@ -44,13 +44,29 @@ MOVE = 0x0889F99C  # noaddr: MHP3rd, a frame of the monster's handler
 POSE = 0x0889FA48  # noaddr: MHP3rd, then its travel and pose
 ATTACKS = 0x09D2FA28  # noaddr: MHP3rd, (world, pass) runs that pass's attacks
 SWEEP = 0x09D2FBEC  # noaddr: MHP3rd, (world) deletes the ended ones
-NODES = 16
+STAGE_HIT = 0x09C18630  # noaddr: MHP3rd, (stage, from, to, out, ...) what of it is between them
+ON_FLOOR = (
+    0x448A_0000,  # mtc1 t2, f0
+    0xC4C1_0004,  # lwc1 f1, 4(a2)
+    0x4600_083E,  # c.le.s f1, f0
+    0x8CC8_0000,  # lw t0, 0(a2)
+    0x4500_0008,  # bc1f to the end
+    0x0000_1021,  # move v0, zero
+    0x8CC9_0008,  # lw t1, 8(a2)
+    0xACE8_0000,  # sw t0, 0(a3)
+    0xACEA_0004,  # sw t2, 4(a3)
+    0xACE9_0008,  # sw t1, 8(a3)
+    0x8FAB_0000,  # lw t3, 0(sp)
+    0x2402_0001,  # li v0, 1
+    0xA160_0000,  # sb zero, 0(t3): the floor, no wall
+)
+"""`STAGE_HIT` for a floor at $t2 and nothing else."""
 NODE_NEXT = 0x04
 NODE = np.dtype(
     {
-        "names": ["owner", "state", "volumes", "places"],
-        "formats": ["<u4", "u1", "<u4", ("<f4", (2, 4))],
-        "offsets": [0x14, 0x18, 0x58, 0x60],
+        "names": ["next", "owner", "state", "volumes", "places"],
+        "formats": ["<u4", "<u4", "u1", "<u4", ("<f4", (2, 4))],
+        "offsets": [NODE_NEXT, 0x14, 0x18, 0x58, 0x60],
         "itemsize": 0x80,
     }
 )
@@ -81,6 +97,7 @@ class Original(Side):
                 ("clip", "<u2"),
                 ("cursor", "<f4"),
                 ("joints", "<f4", (rig, 4, 4)),
+                ("first", "<u4"),
                 ("nodes", NODE, NODES),
             ]
         )
@@ -100,6 +117,7 @@ class Original(Side):
     def _ready(self, commands: Commands) -> Commands:
         for function in (WALL_STEP, FLOOR_QUERY, BRAIN):
             commands.write(function, RETURN)
+        commands.write(STAGE_HIT, flat(self.place[1], *ON_FLOOR))
         word = self.memory.u32(p3hits.GLOBALS) + p3hits.GLOBAL_WORD
         return commands.write(word, struct.pack("<H", GLOBAL_540))
 
@@ -120,18 +138,21 @@ class Original(Side):
         commands.call(POSE, self.entity).call(ATTACKS, self.world, 0)
         commands.read(self.entity + PAIR, 4).read(self.entity + CURSOR, 4)
         self._joints(commands)
-        commands.chain(self.head, NODE_NEXT, NODES, NODE.itemsize)
+        self._nodes(commands)
         commands.call(SWEEP, self.world)
 
     def _track(self, rows: Rows, job: Job) -> Track:
         pairs = [(int(main), int(sub)) for main, sub in rows["pair"]]
         left = (frame for frame, pair in enumerate(pairs) if frame and pair in RESTS)
+        end = next(left, len(rows))
+        hits, launches = self._attacks(rows, self.size, end)
         return Track(
             clip=rows["clip"].astype(int),
             phase=rows["cursor"].astype(float),
             joints=self._moved(rows, self.compared),
-            hits=self._hits(rows, self.size),
-            end=next(left, len(rows)),
+            hits=hits,
+            end=end,
+            launches=launches,
         )
 
     def _volumes(self, address: int) -> tuple[Bound, ...]:

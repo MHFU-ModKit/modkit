@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+from dataclasses import replace
+
 import pytest
 from mhfu_port.bench import Level, default_rules
 from mhfu_port.bench.compare import compare
@@ -18,7 +20,13 @@ def wrong(donor, port):
 
 
 def test_a_move_equals_itself(track):
-    for one in (track(), track(halt=6, turn=90), track(hits=()), track(clips=((5, 120),))):
+    for one in (
+        track(),
+        track(halt=6, turn=90),
+        track(hits=()),
+        track(clips=((5, 120),)),
+        track(turn=40, thrown=((25, 0), (25, 30))),
+    ):
         assert values(one, one) == pytest.approx(dict.fromkeys(MEASURES, 0), abs=1e-6)
 
 
@@ -86,3 +94,38 @@ def test_a_short_pause_does_not_split_a_hit(track):
     halves = track(hits=(*range(20, 24), *range(26, 30)))
     assert values(track(), halves)["extra_hit"] == 0
     assert values(track(), track(hits=(20, 21, 28, 29)))["hit_time"] == 6
+
+
+THROWN = ((25, 0.0), (50, 20.0))
+
+
+@pytest.mark.parametrize(
+    ("planted", "found"),
+    [
+        ({"thrown": THROWN[:1]}, {"missing_launch"}),
+        ({"thrown": (*THROWN, (70, 0.0))}, {"extra_launch"}),
+        ({"thrown": ((25, 0.0), (60, 20.0))}, {"missing_launch", "extra_launch"}),
+        ({"thrown": ((25, 0.0), (50, -20.0))}, {"launch_path", "launch_reach"}),
+        ({"speed": 60.0}, {"launch_path", "launch_reach"}),
+        ({"wide": 250.0}, {"launch_reach"}),
+        ({"turn": 30.0}, {"turn"}),
+        ({"side": 250.0}, {"path"}),
+    ],
+)
+def test_a_throw_goes_wrong_as_what_it_is(track, planted, found):
+    assert wrong(track(thrown=THROWN), track(**{"thrown": THROWN, **planted})) == found
+
+
+def test_a_late_throw_is_late_alone(track):
+    """Though the monster swings round as it throws."""
+    whole = track(turn=90, thrown=THROWN)
+    late = replace(whole, launches=(whole.launches[0], replace(whole.launches[1], start=55)))
+    launches = {gap.measure: gap for gap in compare(whole, late, LIMITS) if "launch" in gap.measure}
+    assert launches.pop("launch_time")[1:] == (5, 6)
+    assert max(gap.value for gap in launches.values()) < 1e-6
+
+
+def test_balls_thrown_at_once_pair_up_by_their_way(track):
+    left, right = (25, -30.0), (25, 30.0)
+    got = values(track(thrown=(left, right)), track(thrown=(right, left)))
+    assert max(got.values()) == pytest.approx(0, abs=1e-6)

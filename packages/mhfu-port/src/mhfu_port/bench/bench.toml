@@ -72,3 +72,31 @@ wrong = 8
 unit = "units"
 same = 30
 wrong = 100
+
+# What the monster sends off, a snowball or a spit, is a launch and none of its hits.
+[limits.missing_launch]
+unit = "launches"
+same = 0
+wrong = 1
+
+[limits.extra_launch]
+unit = "launches"
+same = 0
+wrong = 1
+
+[limits.launch_time]
+unit = "frames"
+same = 3
+wrong = 8
+
+# The most the two are apart as long after their starts, seen from the monster.
+[limits.launch_path]
+unit = "units"
+same = 60
+wrong = 200
+
+# As hit_reach, over the whole flight.
+[limits.launch_reach]
+unit = "units"
+same = 30
+wrong = 100

@@ -11,7 +11,19 @@ from numpy.typing import NDArray
 
 from ..volumes import Floats
 
-__all__ = ["Track"]
+__all__ = ["Launch", "Track"]
+
+
+@dataclass(frozen=True, eq=False)
+class Launch:
+    """Something the monster sent off that hits on its own way, in the terms of its `Track`."""
+
+    start: int
+    """The frame it is first there."""
+    path: Floats
+    """(frames, 3): where it is from then on."""
+    hits: tuple[Floats, ...]
+    """Its volumes, `Track.hits` rows, in each frame it can hit."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -25,9 +37,11 @@ class Track:
     joints: Floats
     """(frames, joints, 3): the donor's bones in one order for both games, the root first."""
     hits: tuple[Floats, ...]
-    """Per frame, the volumes that hit, as `mhfu_port.volumes` rows."""
+    """Per frame, the volumes on the monster that hit, as `mhfu_port.volumes` rows."""
     end: int
     """The first frame that is no longer the move."""
+    launches: tuple[Launch, ...] = ()
+    """In the order they start."""
 
     def __len__(self) -> int:
         """The frames watched."""

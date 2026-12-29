@@ -1203,9 +1203,9 @@ pair = [
     66,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+reason = "the port does not send off its orbs of lightning yet"
 
 [[deviation]]
 pair = [
@@ -1213,9 +1213,9 @@ pair = [
     87,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+reason = "the port does not send off its orbs of lightning yet"
 
 [[deviation]]
 pair = [
@@ -1225,7 +1225,7 @@ pair = [
 measures = [
     "missing_hit",
 ]
-reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+reason = "its hits are bolts that strike round it, objects of their own MHFU has nothing like"
 
 [[deviation]]
 pair = [
@@ -1266,9 +1266,9 @@ pair = [
     107,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+reason = "the port does not send off its orbs of lightning yet"
 
 [[deviation]]
 pair = [
@@ -1276,9 +1276,9 @@ pair = [
     108,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+reason = "the port does not send off its orbs of lightning yet"
 
 [[deviation]]
 pair = [
@@ -1288,7 +1288,7 @@ pair = [
 measures = [
     "missing_hit",
 ]
-reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+reason = "its hits are bolts that strike round it, objects of their own MHFU has nothing like"
 
 [[deviation]]
 pair = [
@@ -1298,7 +1298,7 @@ pair = [
 measures = [
     "missing_hit",
 ]
-reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+reason = "its hits are bolts that strike round it, objects of their own MHFU has nothing like"
 
 [[deviation]]
 pair = [
@@ -1308,4 +1308,4 @@ pair = [
 measures = [
     "missing_hit",
 ]
-reason = "its hits are orbs of lightning the monster lets fly, objects of their own MHFU has nothing like"
+reason = "its hits are bolts that strike round it, objects of their own MHFU has nothing like"

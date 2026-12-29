@@ -18,7 +18,7 @@ import numpy as np
 from ..manifest import Measure
 from ..volumes import Floats, reach
 from .rules import MEASURES, Limit
-from .track import Track
+from .track import Launch, Track
 
 __all__ = ["Gap", "compare"]
 
@@ -108,8 +108,14 @@ def compare(donor: Track, port: Track, limits: dict[str, Limit]) -> tuple[Gap, .
         "turn": _worst("turn", pieces, lambda piece: max(piece.turns)),
         "time": _time(donor, port, pieces),
     }
-    for gap in _hits(donor, port, pieces, limits["hit_time"]):
-        gaps[gap.measure] = gap
+    clock = _clock(port, pieces)
+    gaps |= {
+        gap.measure: gap
+        for gap in (
+            *_hits(donor, port, pieces, clock, limits["hit_time"]),
+            *_launches(donor, port, pieces, clock, limits["launch_time"]),
+        )
+    }
     return tuple(gaps[measure] for measure in MEASURES)
 
 
@@ -251,17 +257,21 @@ def _apart(left: Window, right: Window) -> float:
     return float(np.maximum(0, np.maximum(right.start - left.end, left.start - right.end)))
 
 
-def _hits(donor: Track, port: Track, pieces: list[Piece], limit: Limit) -> list[Gap]:
-    near = np.inf if limit.wrong is None else limit.wrong
+def _near(limit: Limit) -> float:
+    """How many frames apart two are no longer the same one."""
+    return np.inf if limit.wrong is None else limit.wrong
+
+
+def _hits(donor: Track, port: Track, pieces: list[Piece], clock: Floats, limit: Limit) -> list[Gap]:
     ours = _windows(donor, np.arange(donor.end, dtype=float), limit.same)
-    theirs = _windows(port, _clock(port, pieces), limit.same)
+    theirs = _windows(port, clock, limit.same)
     answers: dict[Window, list[Window]] = {
         window: [one for one in theirs if _apart(window, one) == 0] for window in ours
     }
     extra = 0
     for window in theirs:
         closest = min(ours, key=lambda one: _apart(one, window), default=None)
-        if closest is None or not _apart(closest, window) < near:
+        if closest is None or not _apart(closest, window) < _near(limit):
             extra += 1
         elif window not in answers[closest]:
             answers[closest].append(window)
@@ -319,3 +329,55 @@ def _seen(volumes: Floats, root: Floats, angle: float) -> Floats:
     under = root * (1, 0, 1)
     start, end = (_spun(volumes[:, low : low + 3] - under, angle) for low in (0, 3))
     return np.hstack([start, end, volumes[:, 6:]])
+
+
+# launches
+
+
+def _launches(
+    donor: Track, port: Track, pieces: list[Piece], clock: Floats, limit: Limit
+) -> list[Gap]:
+    """What the monster sends off during the move. Where it goes is seen from the monster as it
+    stands when the donor's launches, on both sides."""
+    free = list(port.launches)
+    missing: list[int] = []
+    found: dict[Measure, list[tuple[float, int | None]]] = {
+        "launch_time": [(0.0, None)],
+        "launch_path": [(0.0, None)],
+        "launch_reach": [(0.0, None)],
+    }
+    matches = [match for piece in pieces for match in piece.matches]
+    for launch in donor.launches:
+        clip = int(donor.clip[launch.start])
+        near = [one for one in free if abs(clock[one.start] - launch.start) < _near(limit)]
+        if not near:
+            missing.append(clip)
+            continue
+        moment = min(matches, key=lambda match: abs(match.frame - launch.start))
+        pose, image = donor.joints[moment.frame], _between(port.joints, moment)
+        angle = _angle(pose - pose[0], image - image[0])
+        sent = _sent(launch, pose[0], 0.0)
+        paths = [(_sent(one, image[0], angle), one) for one in near]
+        seen, answer = min(paths, key=lambda pair: _parted(sent, pair[0]))
+        free.remove(answer)
+        found["launch_time"].append((abs(float(clock[answer.start]) - launch.start), clip))
+        found["launch_path"].append((_parted(sent, seen), clip))
+        found["launch_reach"].append((reach(sent.hits, seen.hits), clip))
+    extra = [int(port.clip[one.start]) for one in free]
+    return [
+        Gap("missing_launch", len(missing), missing[0] if missing else None),
+        Gap("extra_launch", len(extra), extra[0] if extra else None),
+        *(Gap(name, *max(values, key=lambda one: one[0])) for name, values in found.items()),
+    ]
+
+
+def _sent(launch: Launch, root: Floats, angle: float) -> Launch:
+    """`launch` from over the monster's `root`, turned by `angle`."""
+    path = _spun(launch.path - root * (1, 0, 1), angle)
+    return Launch(launch.start, path, tuple(_seen(hit, root, angle) for hit in launch.hits))
+
+
+def _parted(left: Launch, right: Launch) -> float:
+    """The most two are apart as long after their starts, while both fly."""
+    both = min(len(left.path), len(right.path))
+    return float(np.linalg.norm(left.path[:both] - right.path[:both], axis=1).max())
