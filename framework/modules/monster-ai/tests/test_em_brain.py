@@ -664,6 +664,21 @@ def test_a_walk_that_is_over_skips_what_goes_on_with_it(
     assert [call[2] for call in flat if call[0] == "X"] == plays
 
 
+@pytest.mark.parametrize(("further", "frames"), [(-300, 1), (0, clip_steps(CLIP_END, SPEED))])
+def test_a_walk_goes_on_from_a_move_that_covers_none(game: Game, further: int, frames: int) -> None:
+    """`near` counts from where the target was as that move started."""
+    covers, keeps = 8, 16
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.own(0, 46, after=2)
+    game.own(2, 59, after=1, near_how=covers | keeps, near=further & 0xFFFF)
+    game.own(1, 53)
+    aim_at(game, 0.0, 300.0)
+    assert game.lib.mhfu_em_play(ENT, 0, 1)
+    calls = game.frames_calls(2 + 3 * (clip_steps(CLIP_END, SPEED) + 1))
+    began = {call[2]: at for at, frame in enumerate(calls) for call in frame if call[0] == "X"}
+    assert began[53] - began[59] == frames
+
+
 def test_a_combos_then_has_its_own_after_chain(game: Game) -> None:
     game.own(0, 46)
     game.own(1, 53, after=2)

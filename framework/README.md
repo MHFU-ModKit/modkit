@@ -192,8 +192,9 @@ lo, hi }, near, span, base, range, sight, at }` travels toward the target across
 the target's XZ distance `d` when the move began, nothing under `near`, else `base + range *
 min((d - near) / span, 1)` units along the bearing to the target then, in world axes, with `near`,
 `span`, `base` and `range` times the monster's size. `sight = "kept"` goes along the bearing as
-the clip before it began, `"now"` along the one of each AI frame, and one with an `at` takes `d` and
-the bearing as the cursor comes to that clip frame. The target is what `ENTITY.TARGET` points at,
+the clip before it began, `"now"` along the one of each AI frame, `"ahead"` along the monster's own
+facing, and one with an `at` takes `d` and the bearing as the cursor comes to that clip frame.
+The target is what `ENTITY.TARGET` points at,
 the player when it is 0 or not RAM: the turn reads it every frame, the lunge at the move's first,
 the brain's distance and side gates too. A turn's `rate` is YAW units a frame at clip speed 1 (times
 the clip's speed / 2 in play) and turns the entity's own YAW, which the clip's turn rides on. An

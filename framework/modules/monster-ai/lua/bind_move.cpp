@@ -137,7 +137,7 @@ static void spec_of(lua_State *L, int table, mhfu_move_t *move)
 static const char *const TURNS[] = {"still", "hunter", "away", "fixed", "aim", NULL};
 static const char *const HOLDS[] = {"turns", "stands", "only", NULL};
 static const char *const ALONGS[] = {"start", "facing", "target", "target_z", "faced", NULL};
-static const char *const SIGHTS[] = {"start", "kept", "now", NULL};
+static const char *const SIGHTS[] = {"start", "kept", "now", "ahead", NULL};
 
 /* A turn of t.steer or of its `extras`: turn = "still" | "hunter" | "away" | "fixed" | "aim", rate
  * (YAW units a frame), window = { from, to } (clip frames the hunter and away turns apply in, a

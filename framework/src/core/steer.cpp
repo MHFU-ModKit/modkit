@@ -318,14 +318,14 @@ static float weight(int32_t left, uint16_t blend)
 static void turned(uint16_t heading, float *x, float *z)
 {
     float sin_yaw, cos_yaw;
-    yaw_sincos(heading, &sin_yaw, &cos_yaw);
+    mhfu_steer_sincos(heading, &sin_yaw, &cos_yaw);
     const float world_x = *x * cos_yaw + *z * sin_yaw;
     *z = *z * cos_yaw - *x * sin_yaw;
     *x = world_x;
 }
 
-/* where the target stands now: the bearing the lunge goes along unless it keeps an older one, and
- * its length, the one it has if `turns` */
+/* where the target stands now: the bearing the lunge goes along unless it keeps an older one or
+ * goes ahead, and its length, the one it has if `turns` */
 static void sight(volatile mhfu_steer_state_t *state, const volatile float *pos,
                   const mhfu_vec3_t *target, float size, bool turns)
 {
@@ -334,9 +334,11 @@ static void sight(volatile mhfu_steer_state_t *state, const volatile float *pos,
     const float distance = __builtin_sqrtf(delta_x * delta_x + delta_z * delta_z);
     if (!(distance > 0)) return;
     float length = state->lunge_x * state->sight_x + state->lunge_z * state->sight_z;
+    float way_x = delta_x / distance, way_z = delta_z / distance;
+    if (lunge->sight == MHFU_LUNGE_AHEAD) mhfu_steer_sincos(state->base, &way_x, &way_z);
     if (!(lunge->hi && lunge->sight == MHFU_LUNGE_KEPT)) {
-        state->sight_x = delta_x / distance;
-        state->sight_z = delta_z / distance;
+        state->sight_x = way_x;
+        state->sight_z = way_z;
     }
     const float near = lunge->near * size, span = lunge->span * size;
     if (!turns) length = 0;
