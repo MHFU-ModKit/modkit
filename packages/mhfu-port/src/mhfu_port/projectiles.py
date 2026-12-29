@@ -49,7 +49,7 @@ LOOKS: dict[Look, Drawn] = {
     "still": Drawn(PLAIN, (1.0, 1.0, 1.0)),
     "tumbling": Drawn(34, (3.0, 3.0, 3.0)),
 }
-IMPACTS: dict[Impact, int] = {"none": PLAIN, "snow": 34}
+IMPACTS: dict[Impact, int] = {"none": PLAIN, "snow": 41}
 MESHES = 3
 """The meshes of the effect model an own kind and its impact draw at most, but for its own."""
 

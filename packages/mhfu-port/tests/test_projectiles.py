@@ -4,6 +4,7 @@ import struct
 from typing import get_args
 
 import pytest
+import rabbitizer
 from mhfu import addresses
 from mhfu.files import GAME_TASK
 from mhfu_port import manifest, p3projectiles, projectiles
@@ -91,6 +92,19 @@ def test_a_variant_reads_a_record_the_game_has(game):
     for place in projectiles.PLACES:
         for index in range(place.record + 1, place.record + most + 1):
             assert any(game_task.read(addresses.PROJECTILE_RECORDS + size * index, size))
+
+
+def test_snow_ends_before_the_splinters(game):
+    game_task = game.overlay(GAME_TASK)
+    snow, none = (
+        game_task.u32(addresses.PROJECTILE_IMPACT_CASES + 4 * projectiles.IMPACTS[name])
+        for name in ("snow", "none")
+    )
+    code = [rabbitizer.Instruction(game_task.u32(at), at) for at in range(snow, none, 4)]
+    text = [" ".join(one.disassemble().split()) for one in code]
+    ours = text.index(f"addiu $v1, $zero, 0x{projectiles.IMPACTS['snow']:X}")
+    assert code[ours + 1].getBranchVramGeneric() == none
+    assert not any("func_9B73670" in line for line in text[:ours])  # noaddr: throws a splinter
 
 
 def test_the_places_are_apart_from_the_games_kinds(game):

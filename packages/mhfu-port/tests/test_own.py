@@ -740,8 +740,18 @@ def test_a_launch_is_what_the_port_says():
     shots = {"5,49": Shot(15, variant=1, pitch=2, yaw=-5, mesh="ball")}
     (fired,), found = launched(BALL, shots=shots, off=30)
     assert found == [] and fired == Projectile(
-        60, 13, 15, 1, -20, 40, "MHP3rd projectile 5,49", "ball"
+        62, 13, 15, 1, -20, 40, "MHP3rd projectile 5,49", "ball"
     )
+
+
+@pytest.mark.parametrize(("speeds", "frame"), [((), 92), (((0.0, 0.5),), 91), (((91.0, 3.0),), 92)])
+def test_a_launch_waits_an_ai_frame(speeds, frame):
+    derivation, _ = fresh()
+    derivation.manifest.brain.projectiles = {"5,49": Shot(15)}
+    derivation.matcher().binding.joint_of[12] = 13
+    launching = dataclasses.replace(step(61), launches=(BALL,), speeds=speeds)
+    (fired,) = derivation._projectiles(launching, 0, (0, 200), 4)
+    assert fired.frame == frame
 
 
 SPHERE = p3hits.Volume(1001, 0, "sphere", 0, 130.0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
@@ -855,7 +865,7 @@ def test_a_launch_left_out_is_said(launch, shots, why):
     assert LEFT_OUT.format(launch.key, why) in text
 
 
-@pytest.mark.parametrize(("played", "frame"), [((95, 200), 95), ((0, 60), 60), ((0, 200), 90)])
+@pytest.mark.parametrize(("played", "frame"), [((95, 200), 95), ((0, 60), 60), ((0, 200), 92)])
 def test_a_launch_is_in_the_frames_the_move_plays(played, frame):
     (fired,), _ = launched(BALL, shots={"5,49": Shot(15)}, played=played)
     assert fired.frame == frame

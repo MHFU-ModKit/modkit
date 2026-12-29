@@ -51,16 +51,16 @@ fatigue = true
 flinch = true
 
 [brain.projectiles."5,49"]
-kind = 34
-pitch = -22
 mesh = "snowball"
 label = "the snowball"
+look = "tumbling"
+impact = "snow"
 
 [brain.projectiles."5,63"]
-kind = 15
-pitch = -30
 mesh = "snowball"
 label = "the high one"
+look = "tumbling"
+impact = "snow"
 
 [[deviation]]
 pair = [
@@ -124,102 +124,13 @@ measures = [
 ]
 reason = "it never sets a speed of its own: in the original it slides on with what an earlier slide left, which no move of a port keeps"
 
-[[deviation]]
-pair = [
-    2,
-    80,
-]
-measures = [
-    "launch_path",
-    "launch_reach",
-]
-reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
-
-[[deviation]]
-pair = [
-    2,
-    81,
-]
-measures = [
-    "launch_path",
-    "launch_reach",
-]
-reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
-
-[[deviation]]
-pair = [
-    7,
-    70,
-]
-measures = [
-    "launch_path",
-    "launch_reach",
-]
-reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
-
-[[deviation]]
-pair = [
-    7,
-    73,
-]
-measures = [
-    "launch_path",
-    "launch_reach",
-]
-reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
-
-[[deviation]]
-pair = [
-    7,
-    77,
-]
-measures = [
-    "launch_path",
-    "launch_reach",
-]
-reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
-
-[[deviation]]
-pair = [
-    7,
-    78,
-]
-measures = [
-    "launch_path",
-    "launch_reach",
-]
-reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
-
-[[deviation]]
-pair = [
-    7,
-    79,
-]
-measures = [
-    "launch_path",
-    "launch_reach",
-]
-reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
-
-[[deviation]]
-pair = [
-    7,
-    150,
-]
-measures = [
-    "launch_path",
-    "launch_reach",
-]
-reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
-
 [effect_meshes.snowball]
 source = 1
-size = 0.32
 
 [effect_meshes.splash]
 source = 6
 slot = 1
 
-[effect_meshes.shards]
-source = 5
+[effect_meshes.flakes]
+source = 3
 slot = 2

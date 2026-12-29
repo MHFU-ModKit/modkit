@@ -971,7 +971,8 @@ class Derivation:
         self, step: Step, off: int, played: tuple[int, int], room: int
     ) -> list[Projectile]:
         """What the step launches, `room` of them at most, counted from clip frame `off` and kept
-        in the first and last frame `played`."""
+        in the first and last frame `played`. Each an AI frame late: MHP3rd takes the place from
+        the frame's own pose, MHFU from the one before."""
         shots = {} if self.manifest.brain is None else self.manifest.brain.projectiles
         out: list[Projectile] = []
         for launch in step.launches:
@@ -1002,9 +1003,10 @@ class Derivation:
                 kind = self._own_kind(launch, shot, flight)
                 pitch -= flight.leaves()
                 yaw += flight.yaw * 360 / p3motion.TURN
+            frame = round(launch.frame + KEY_STEP * step.speed_at(launch.frame)) - off
             out.append(
                 Projectile(
-                    frame=min(max(played[0], round(launch.frame) - off), played[1]),
+                    frame=min(max(played[0], frame), played[1]),
                     bone=bone,
                     kind=kind,
                     variant=shot.variant,
