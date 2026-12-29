@@ -440,8 +440,6 @@ class Move:
     hold_max: int | None = None
     claim: Claim | None = None
     attacks: list[AttackWindow] = field(default_factory=list, metadata=keyed("attack"))
-    projectiles: list[Projectile] = field(default_factory=list, metadata=keyed("projectile"))
-    flames: list[Flame] = field(default_factory=list, metadata=keyed("flame"))
     steer: Steer = field(default_factory=Steer)
     length: int | None = None
     """AI frames from the clip's dispatch, the blend's among them; None: until the clip ends."""
@@ -491,6 +489,8 @@ class Move:
     do; with a `blend` below 0 whole in its last AI frame. None: MHFU's root motion."""
     near: steering.Near | None = None
     """An own move that ends early with the target near."""
+    projectiles: list[Projectile] = field(default_factory=list, metadata=keyed("projectile"))
+    flames: list[Flame] = field(default_factory=list, metadata=keyed("flame"))
 
     @property
     def ways(self) -> Ways[str] | None:

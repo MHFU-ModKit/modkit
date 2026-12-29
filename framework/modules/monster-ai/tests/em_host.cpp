@@ -100,6 +100,11 @@ uint32_t mhfu_host_spawn(uint32_t spawner, uint32_t entity, uint32_t id)
     memcpy(to_host(node + MHFU_ATTACK_NODE_STATE, 1), &active, 1);
     return node;
 }
+void mhfu_host_project(uint32_t entity, uint32_t bone, uint32_t kind, uint32_t variant, uint32_t, uint32_t)
+{
+    record('P', entity, bone, kind, variant);
+}
+void mhfu_host_flame(uint32_t entity, uint32_t bone, uint32_t kind) { record('F', entity, bone, kind, 0); }
 void mhfu_host_end(uint32_t node, uint32_t vtable)
 {
     record('K', node, vtable, 0, 0);
