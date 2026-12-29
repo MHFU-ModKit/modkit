@@ -16,6 +16,7 @@ LOAD = 0x0012_0180
 CODE = LOAD + TEXT + 0x40
 BELOW = LOAD - 0x5080  # the em overlays' neighbour: game_sub's bss ends at their load address
 DELTAS = (0x10000, -0x30000, 0xB00000)
+DIRTY, GUARD = 0xA5A5_A5A5, 16
 
 
 class Stats(ctypes.Structure):
@@ -32,14 +33,26 @@ class Stats(ctypes.Structure):
 
 @pytest.fixture(scope="module")
 def relocate(host_lib):
-    """relocate(image, delta) -> (moved bytes or None, Stats), from the C."""
-    relocate_func = host_lib("src/core/ovl_reloc.cpp").mhfu_ovl_relocate
+    """relocate(image, delta, room) -> (moved bytes or None, Stats), from the C with room bytes of
+    scratch (default: what it asks for), dirty before and guarded behind."""
+    lib = host_lib("src/core/ovl_reloc.cpp")
+    relocate_func = lib.mhfu_ovl_relocate
     relocate_func.restype = Stats
-    relocate_func.argtypes = [ctypes.c_char_p, ctypes.c_uint32, ctypes.c_int32]
+    relocate_func.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_uint32,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+    ]
+    lib.mhfu_ovl_scratch_size.restype = ctypes.c_uint32
 
-    def run(image: bytes, delta: int) -> tuple[bytes | None, Stats]:
+    def run(image: bytes, delta: int, room: int | None = None) -> tuple[bytes | None, Stats]:
         buffer = ctypes.create_string_buffer(image, len(image))
-        status = relocate_func(buffer, len(image), delta)
+        size = lib.mhfu_ovl_scratch_size(len(Overlay(image).text)) if room is None else room
+        scratch = (ctypes.c_uint32 * (size // 4 + GUARD))(*[DIRTY] * (size // 4 + GUARD))
+        status = relocate_func(buffer, len(image), delta, scratch, size)
+        assert scratch[-GUARD + 1 :] == [DIRTY] * (GUARD - 1)
         return (buffer.raw[: len(image)] if status.ok else None), status
 
     return run
@@ -97,6 +110,14 @@ def test_rules(relocate):
     there = Overlay(moved)
     assert there.ctors == range(overlay.ctors.start + delta, overlay.ctors.stop + delta)
     assert there.bss.stop == stop + delta
+
+
+def test_scratch(relocate):
+    image, _ = rules()
+    marks = len(Overlay(image).text) // 4 + 1
+    assert relocate(image, 0x20000, marks - 1)[0] is None
+    assert relocate(image, 0x20000, marks)[0] is None  # room for no branch
+    assert relocate(image, 0x20000, marks + 2048)[0] == python(Overlay(image), 0x20000)
 
 
 def test_rejects(relocate):
