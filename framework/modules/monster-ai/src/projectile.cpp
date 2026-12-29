@@ -114,7 +114,7 @@ uint32_t mhfu_projectile_land(node_t *node)
         if (hover == 0) return case_of(MHFU_PROJECTILE_LAND_CASES, PLAIN);
         const float floor = mhfu_call_f32(MHFU_FLOOR_HEIGHT, mhfu_mem_read_u32(MHFU_HIT_MANAGER),
                                           (uint32_t)(uintptr_t)&node->position);
-        if (node->position.y <= floor) return case_of(MHFU_PROJECTILE_LAND_CASES, PLAIN); /* a rise */
+        if (node->before.y <= floor) return case_of(MHFU_PROJECTILE_LAND_CASES, PLAIN); /* a rise */
         if (node->position.y < floor + hover) node->position.y = floor + hover;
     }
     return MHFU_PROJECTILE_LAND_END;

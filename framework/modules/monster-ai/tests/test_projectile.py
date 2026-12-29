@@ -158,16 +158,19 @@ def test_a_swings_record_is_the_kinds_own(lib):
 
 
 @pytest.mark.parametrize(
-    ("height", "after"), [(500.0, 500.0), (150.0, 220.0), (100.0, 100.0), (50.0, 50.0)]
+    ("before", "height", "after"),
+    [(530.0, 500.0, 500.0), (220.0, 150.0, 220.0), (220.0, -40.0, 220.0), (100.0, 170.0, 170.0)],
 )
-def test_a_hover_holds_it_over_the_floor(lib, height, after):
+def test_a_hover_holds_it_over_the_floor(lib, before, height, after):
+    """It lands only where the floor rises over the place it had before."""
     orb = Flying(lib, variant=SWING, hover=120.0)
     orb.floor(100.0)
+    orb.put(NODE.BEFORE, "3f", 0.0, before, 0.0)
     orb.put(NODE.POSITION, "3f", 0.0, height, 0.0)
     goes_on = lib.mhfu_projectile_land(orb.node)
     assert orb.place()[1] == after
     lands = case(addresses.PROJECTILE_LAND_CASES, PLAIN)
-    assert goes_on == (addresses.PROJECTILE_LAND_END if height > 100 else lands)
+    assert goes_on == (addresses.PROJECTILE_LAND_END if before > 100 else lands)
 
 
 def test_a_life_ends_it_faded(lib):
