@@ -1,0 +1,112 @@
+schema = 2
+
+[port]
+name = "volvidon"
+host_species = 75
+pac = "volvidon.bin"
+replace = [
+    77,
+]
+
+[source]
+model = 5359
+
+[build]
+source_skeleton = true
+skin = "source"
+
+[parts.head]
+index = 0
+source = [
+    0,
+]
+
+[parts.chest]
+index = 1
+source = [
+    1,
+]
+
+[parts.rump]
+index = 2
+source = [
+    3,
+]
+
+[parts.forepaws]
+index = 4
+source = [
+    2,
+]
+
+[parts.hind_legs]
+index = 5
+source = [
+    4,
+]
+
+[brain]
+donor = 44
+fatigue = true
+flinch = true
+
+[[deviation]]
+pair = [
+    7,
+    58,
+]
+measures = [
+    "path",
+    "turn",
+]
+reason = "after three swipes the target is straight behind it: the few units between the two sides pick the way it turns round"
+
+[[deviation]]
+pair = [
+    7,
+    80,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is the tongue, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    86,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a ball of spit the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    87,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a ball of spit the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    101,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is a ball of spit the monster lets fly, an object of its own MHFU has nothing like"
+
+[[deviation]]
+pair = [
+    7,
+    103,
+]
+measures = [
+    "missing_hit",
+]
+reason = "its hit is the tongue, an object of its own MHFU has nothing like"
