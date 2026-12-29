@@ -125,8 +125,9 @@ class Overflow(NamedTuple):
 
 
 def donor(model: bytes, geometry: bytes | None = None) -> p3rd.Pmo:
-    """The donor's model from a PMO or a model PAC: of a PAC's PMOs the one with the most meshes
-    (the other is the low-detail one). `geometry` is the companion file (the next file)."""
+    """The donor's model from a PMO or a model PAC: of a PAC's PMOs the one with its geometry in
+    `geometry`, the companion file (the next file), else the one with the most meshes. The other
+    is the low-detail one, in some PACs of more meshes."""
     if p3rd.Pmo.sniff(model):
         return p3rd.Pmo.from_bytes(model, geometry)
     pmos = [entry for entry in Pac.from_bytes(model).entries if p3rd.Pmo.sniff(entry)]
@@ -136,7 +137,7 @@ def donor(model: bytes, geometry: bytes | None = None) -> p3rd.Pmo:
         p3rd.Pmo.from_bytes(entry, geometry if p3rd.Pmo.needs_geometry(entry) else None)
         for entry in pmos
     ]
-    return max(read, key=lambda model_pmo: len(model_pmo.meshes))
+    return max(read, key=lambda model_pmo: (model_pmo.external, len(model_pmo.meshes)))
 
 
 def parts(model: p3rd.Pmo) -> list[Part]:
