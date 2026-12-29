@@ -50,7 +50,7 @@ from mhfu.em import attacks
 from mhfu.files import Extracted
 from mhfu.mips import Code
 
-from . import behaviour
+from . import behaviour, projectiles
 from .behaviour import Rule
 from .layout import Layout, action
 from .manifest import (
@@ -59,6 +59,7 @@ from .manifest import (
     Manifest,
     ManifestError,
     Move,
+    Projectile,
     Swing,
     launches,
     pair_of,
@@ -484,6 +485,8 @@ def problems(
                     f"{frames}"
                 )
         for index, projectile in enumerate(move.projectiles):
+            if isinstance(projectile.kind, str):
+                continue
             if (needed := PROJECTILE_MESHES.get(projectile.kind)) is None:
                 out.append(
                     f"{where}.projectile[{index}]: kind {projectile.kind} is not one a port can "
@@ -507,6 +510,14 @@ def problems(
         keys = len(keys_of(curve(port_manifest, name, layout)))
         if keys > KEYS:
             out.append(f"{where}: the clip's turn has {keys} keys, a move holds {KEYS}")
+    if (own := len(port_manifest.projectile_kinds)) > len(projectiles.PLACES):
+        most = len(projectiles.PLACES)
+        out.append(f"projectile_kinds: {own} of the port's own, the game has room for {most}")
+    if own and effect_meshes is not None and effect_meshes < projectiles.MESHES:
+        out.append(
+            f"projectile_kinds: they draw {projectiles.MESHES} meshes of the PAC's effect model, "
+            f"which has {effect_meshes}"
+        )
     held = pools(port_manifest, layout)
     if len(held.keys) > POOL:
         out.append(
@@ -674,8 +685,9 @@ def _own_move(
         if spawns is not None:
             out["spawner"] = spawns
     if move.projectiles:
+        own = projectiles.numbers(port_manifest)
         out["projectiles"] = [
-            [shot.frame, shot.kind, shot.bone, shot.variant, shot.pitch, shot.yaw]
+            [shot.frame, _kind(shot, own), shot.bone, shot.variant, shot.pitch, shot.yaw]
             for shot in move.projectiles
         ]
     if move.flames:
@@ -790,6 +802,10 @@ def packed(value: object, shared: dict[str, int]) -> str:
     return lua_value(value)
 
 
+def _kind(shot: Projectile, own: Mapping[str, int]) -> int:
+    return shot.kind if isinstance(shot.kind, int) else own[shot.kind]
+
+
 def _projectile_meshes(
     port_manifest: Manifest, effect_slots: Mapping[str, int]
 ) -> list[tuple[int, int]]:
@@ -799,7 +815,7 @@ def _projectile_meshes(
             (projectile.kind, effect_slots[projectile.mesh])
             for move in port_manifest.moves.values()
             for projectile in move.projectiles
-            if projectile.mesh is not None
+            if projectile.mesh is not None and isinstance(projectile.kind, int)
         }
     )
 
@@ -816,10 +832,12 @@ def lua(
     enraged: Mapping[str, Any] | None = None,
     effect_meshes: int | None = None,
     effect_slots: Mapping[str, int] | None = None,
+    own_projectiles: Mapping[str, Any] | None = None,
 ) -> str:
     """The module; `check`s first, `effect_meshes` as `problems` takes it. `spawns` is the host's
     attack spawner (`spawner`), `enraged` what rage changes (`mhfu_port.lua`'s `enraged`),
-    `effect_slots` where the manifest's effect meshes went (`effects.Placed`)."""
+    `effect_slots` where the manifest's effect meshes went (`effects.Placed`), `own_projectiles`
+    the port's own kinds (`projectiles.module`)."""
     check(port_manifest, layout, known, effect_meshes)
     src = (
         f"ports/{port_manifest.path.name}"
@@ -880,6 +898,8 @@ def lua(
         out.append(f"  enraged = {lua_value(enraged)},")
     if flies := _projectile_meshes(port_manifest, effect_slots or {}):
         out.append(f"  projectile_meshes = {lua_value(flies)},")
+    if own_projectiles is not None:
+        out.append(f"  own_projectiles = {lua_value(own_projectiles)},")
     out += ["}", ""]
     text = "\n".join(out)
     build = zlib.crc32(text.encode("utf-8")) & 0x7FFF_FFFF or 1

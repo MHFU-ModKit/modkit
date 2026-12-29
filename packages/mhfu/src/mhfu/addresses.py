@@ -106,6 +106,9 @@ class _Named(int):
 class Address(_Named):
     """An absolute game address."""
 
+    tools: bool = False
+    """Python alone reads it: it costs the framework's image nothing."""
+
     def __repr__(self) -> str:
         return f"<{self.name} 0x{int(self):08X} {self.type}>"
 
@@ -185,6 +188,11 @@ class Table:
     sets: dict[str, AddressSet] = field(default_factory=dict)
     consts: dict[str, Const] = field(default_factory=dict)
 
+    @property
+    def in_game(self) -> list[Address]:
+        """The addresses C and Lua get: all but the `tools` ones."""
+        return [address for address in self.addresses.values() if not address.tools]
+
 
 def load(path: Path | None = None) -> Table:
     """Read and check a table; the packaged addresses.toml by default."""
@@ -246,6 +254,11 @@ def parse(data: dict[str, Any]) -> Table:
     by_value: dict[int, str] = {}
     for name, entry in data.get("address", {}).items():
         where = f"address.{name}"
+        tools = isinstance(entry, dict) and entry.get("tools", False)
+        if tools:
+            entry = {key: value for key, value in entry.items() if key != "tools"}
+        if tools not in (False, True):
+            problems.append(f"{where}: tools is true or left out")
         if _entry_ok(where, name, entry, "eu", problems):
             value = entry["eu"]
             if value not in RAM and value != RAM.stop:  # the window's end bound may be named
@@ -255,6 +268,7 @@ def parse(data: dict[str, Any]) -> Table:
             by_value.setdefault(value, name)
             type_ = _counted(where, entry["type"], capacities, problems)
             addresses[name] = Address(value, name, type_, entry["doc"])
+            addresses[name].tools = bool(tools)
 
     raw: dict[str, dict[str, Any]] = {}
     raw_fields: dict[str, dict[str, dict[str, Any]]] = {}
@@ -333,7 +347,9 @@ def parse(data: dict[str, Any]) -> Table:
         ):
             problems.append(f"{where}: of is a list of distinct address names")
             continue
-        missing = [member for member in member_names if member not in addresses]
+        missing = [
+            member for member in member_names if member not in addresses or addresses[member].tools
+        ]
         if missing:
             problems.append(f"{where}: {', '.join(missing)} is not an address")
         elif _doc_ok(where, entry["doc"], problems):
@@ -513,7 +529,7 @@ def render_c(table: Table) -> str:
         "#define MHFU_ADDRESSES_GEN_H",
         "",
     ]
-    for address in table.addresses.values():
+    for address in table.in_game:
         out += [
             f"/* {address.type}: {address.doc} */",
             f"#define MHFU_{address.name} 0x{int(address):08X}u",
@@ -571,7 +587,7 @@ def render_lua(table: Table) -> str:
         "---@class mhfu.addr",
         "local addr = {",
     ]
-    for address in table.addresses.values():
+    for address in table.in_game:
         out += [
             f"    ---{address.type}: {address.doc}",
             f"    {address.name} = 0x{int(address):08X},",
@@ -640,7 +656,7 @@ def render_c_table(table: Table) -> str:
         "",
     ]
     rows = []
-    for address in table.addresses.values():
+    for address in table.in_game:
         rows.append(f'    {{ "{address.name}", MHFU_{address.name}, 0, 0 }},')
         if address.count:
             rows.append(f'    {{ "{address.name}_COUNT", MHFU_{address.name}_COUNT, 0, 0 }},')

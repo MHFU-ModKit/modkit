@@ -19,7 +19,7 @@ from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
 from mhp_formats.tmh import Tmh
 
-from . import constraints, effects, mesh, motion, records, retarget, travel
+from . import constraints, effects, mesh, motion, projectiles, records, retarget, travel
 from . import layout as layouts
 from . import rig as rigs
 from . import skin as skins
@@ -350,7 +350,12 @@ def build(port_manifest: Manifest, data: Data) -> Built:
     )
     turned = travel.turns(anim, bind.rig.skeleton, authored(port_manifest, placed))
     placed = dataclasses.replace(placed, turns=turned)
-    framed = effects.put(host_source.pac, port_manifest.effect_meshes, donor_source.effects)
+    framed = effects.put(
+        host_source.pac,
+        port_manifest.effect_meshes,
+        donor_source.effects,
+        projectiles.drawn(port_manifest),
+    )
     frame = dataclasses.replace(host_source, pac=framed.pac)
     out = pac(frame, bind.rig, model, donor_source.textures, anim)
     summary = Summary(

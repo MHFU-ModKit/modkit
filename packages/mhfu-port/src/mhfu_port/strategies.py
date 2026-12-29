@@ -36,11 +36,14 @@ from .manifest import (
     Hitbox,
     HitzoneState,
     Hurtbox,
+    Impact,
+    Look,
     Manifest,
     Move,
     Part,
     Plays,
     Port,
+    ProjectileKind,
     Shot,
     Source,
     Steer,
@@ -59,13 +62,27 @@ _ID = st.integers(0, 0xFFFF)
 _VEC3 = st.lists(_NUMBER, min_size=3, max_size=3)
 _MAIN = st.sampled_from(MAIN_STATES)
 _PAIR = st.tuples(_MAIN, _BYTE)
+_BONE = st.none() | st.integers(1, 0xFF)
+_LOOK, _IMPACT = (st.sampled_from(get_args(names)) for names in (Look, Impact))
 _SHOT = st.builds(
     Shot,
     _BYTE,
     st.integers(0, 254),
-    st.none() | st.integers(1, 0xFF),
+    _BONE,
     st.integers(-90, 90),
     st.integers(-179, 179),
+) | st.builds(Shot, bone=_BONE, look=_LOOK, impact=_IMPACT)
+_PROJECTILE_KIND = st.builds(
+    ProjectileKind,
+    st.integers(1, 400).map(float),
+    st.integers(-40, 0).map(float),
+    st.integers(1, 400).map(float),
+    _BYTE,
+    st.sampled_from(["hit", "weak"]),
+    st.integers(1, 0xFF),
+    st.none() | st.lists(st.integers(-200, 200).map(float), min_size=3, max_size=3),
+    look=_LOOK,
+    impact=_IMPACT,
 )
 _BREAK = 3
 
@@ -436,4 +453,5 @@ def manifests(draw: st.DrawFn) -> Manifest:
         ],
         Behaviour(natural_rage=draw(st.booleans())),
         draw(st.none() | _brain(moves)),
+        projectile_kinds=draw(st.dictionaries(_NAME, _PROJECTILE_KIND, max_size=2)),
     )
