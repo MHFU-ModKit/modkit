@@ -699,3 +699,12 @@ def test_the_cli_splices_the_port(data, capsys):
     assert "  charge: p3_1_15 25/35/40/55, p3_1_16 40/55/65/100, " in out
     for pair, name in [("2,12", "p3_2_12"), ("7,23", "p3_7_23_a0"), ("2,26", "p3_2_26_a3")]:
         assert f"  pair {pair} -> own {name} (slot " in out
+
+
+def test_its_strikes_are_found(data):
+    """(7,94) calls twelve down round him; the walk tells where and when."""
+    walk = own.donor_walk(manifest.load(PORT), data)
+    steps = walk.plan(walk.moveset.pairs[7, 94]).steps
+    strikes = [one for step in steps for one in step.launches if one.key == "40,15"]
+    assert len(strikes) == 12 and None not in {one.distance for one in strikes}
+    assert (strikes[0].frame, strikes[0].yaw, strikes[0].distance) == (66.0, 9102, 1300.0)

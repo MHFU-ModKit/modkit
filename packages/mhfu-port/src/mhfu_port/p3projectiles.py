@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """How MHP3rd's projectiles fly and hit: what its game_task holds of object class 5, by kind, and
-of the thunder orbs of class 40.
+of the thunder of class 40, the orbs and the strikes.
 
 from mhfu_port import p3projectiles
 
@@ -20,6 +20,7 @@ from typing import NamedTuple
 from mhfu.files import Extracted
 from mhfu.overlay import Overlay
 
+from .manifest import Hits
 from .p3hits import RECORD, RECORD_SET, RECORD_SIZE, Record, Volume, volume_set
 from .p3species import GAME_TASK
 
@@ -32,12 +33,24 @@ RECORDS = 0x09D84810  # noaddr: MHP3rd game_task, an attack record per kind
 SETS = 0x09D84F10  # noaddr: the volume sets the records index
 VELOCITIES = 0x09D85C60  # noaddr: per kind, what its node leaves with (x, y up, z ahead, 0)
 GRAVITIES = 0x09D86060  # noaddr: per kind, what each frame adds to it
+STANDING = 3
+"""The object class that stands where it is made and only pushes: wind and tremors."""
+STANDING_KINDS = 21
+STANDING_RECORDS = 0x09D83CB8  # noaddr: an attack record per kind
+STANDING_SETS = 0x09D83F04  # noaddr: the volume sets those index
 ORB = 40
 """The object class of the Zinogre's thunder: some of its kinds circle out over the ground."""
 ORB_KINDS = 17
 ORB_BEHAVIOURS = 0x09D87F00  # noaddr: a byte per kind, what its node does
 CIRCLES = 2
 """The behaviour of a kind that has an `ORB_ROW`."""
+STRIKES = 5
+"""The behaviour of a kind that stands on the ground and goes off."""
+STRIKE_FUSE = 0x09D52198  # noaddr: the low half of the instruction that holds the frame it goes off
+HALVES = 2
+"""An attack record counts half frames."""
+HURTS: dict[int, Hits] = {1: "weak", 2: "hit", 5: "wind", 6: "gale", 18: "tremor", 19: "quake"}
+"""By a record's KIND what it does to a hunter; the last four for 41, 66, 35 and 75 frames."""
 ORB_RECORDS = 0x09D87E00  # noaddr: an attack record per behaviour
 ORB_SETS = 0x09D87C08  # noaddr: the volume sets those index
 ORB_ROWS = 0x09D87BA8  # noaddr: per kind, how far out and ahead it goes and its yaw
@@ -81,6 +94,8 @@ class Flight:
     """How high over the ground it stays; 0: it lands."""
     life: int = 0
     """The frames after which it fades; 0: it flies until it hits."""
+    fuse: int = 0
+    """The frame it goes off where it stands; 0: it flies."""
 
     def leaves(self) -> float:
         """The degrees above the launch's own angle it starts at."""
@@ -104,8 +119,17 @@ def _straight(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
         yield kind, Flight(ahead, rise, push[1], *_hits(ovl, RECORDS, SETS, kind))
 
 
-def _orbs(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
+def _standing(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
+    for kind in range(STANDING_KINDS):
+        hits = _hits(ovl, STANDING_RECORDS, STANDING_SETS, kind)
+        yield kind, Flight(0.0, 0.0, 0.0, *hits, fuse=max(1, hits.record.start // HALVES))
+
+
+def _thunder(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
     for kind, behaviour in enumerate(ovl.read(ORB_BEHAVIOURS, ORB_KINDS)):
+        if behaviour == STRIKES:
+            hits = _hits(ovl, ORB_RECORDS, ORB_SETS, behaviour)
+            yield kind, Flight(0.0, 0.0, 0.0, *hits, fuse=ovl.u16(STRIKE_FUSE))
         if behaviour != CIRCLES:
             continue
         side, ahead, yaw = ovl.unpack(ORB_ROW, ORB_ROWS + ORB_ROW.size * kind)
@@ -127,10 +151,14 @@ def _orbs(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
 
 
 def read(extracted: Extracted) -> Mapping[str, Flight]:
-    """Every kind that flies straight ahead or circles, by its key in `[brain.projectiles]`."""
+    """Every kind that flies ahead, circles or strikes, by its key in `[brain.projectiles]`."""
     ovl = extracted.overlay(GAME_TASK)
     return {
         f"{object_class},{kind}": flight
-        for object_class, kinds in ((FLYING, _straight(ovl)), (ORB, _orbs(ovl)))
+        for object_class, kinds in (
+            (STANDING, _standing(ovl)),
+            (FLYING, _straight(ovl)),
+            (ORB, _thunder(ovl)),
+        )
         for kind, flight in kinds
     }

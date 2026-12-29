@@ -105,6 +105,7 @@ SHAPES: tuple[Shape, ...] = typing.get_args(Shape)
 Turn = Literal["clip", "still", "hunter", "away", "fixed", "aim"]
 Look = Literal["still", "tumbling"]
 """How an own projectile kind is drawn on its way."""
+Hits = Literal["hit", "weak", "wind", "gale", "tremor", "quake"]
 Impact = Literal["none", "snow"]
 """What an own projectile kind does where it ends."""
 DERIVED_TURNS: tuple[Turn, ...] = ("aim",)
@@ -133,6 +134,7 @@ HANDS = 2 * (addresses.EM_OWN.HAND.count or 0)
 """Steps of the angle to the target a move's `hand` tells apart, up to half a turn."""
 SPLASHES: int = addresses.OWN_PROJECTILE.SPLASHES.count or 0
 SWINGS: int = addresses.OWN_PROJECTILE.SWINGS.count or 0
+PATTERNS: int = addresses.OWN_PROJECTILE.PATTERNS.count or 0
 """What an own projectile kind holds of each."""
 FRAMES = range(0x8000)
 """An own projectile kind's frames: the game counts a projectile's in 15 bits."""
@@ -304,6 +306,19 @@ class AttackWindow:
 
 
 @dataclass
+class Strike:
+    """One strike of a `Projectile.strikes`."""
+
+    frame: int
+    """The clip frame it starts at."""
+    distance: float
+    """How far from the monster's own place."""
+    angle: float = 0.0
+    """Which way, in degrees to its left: to the world, or with `ProjectileKind.turns` to the
+    projectile's yaw."""
+
+
+@dataclass
 class Projectile:
     """A projectile of the game's `kind` that leaves `bone` when the clip reaches `frame`; degrees,
     `pitch` down, `yaw` to the move's heading, without the clip's own turn."""
@@ -322,6 +337,9 @@ class Projectile:
     swing: float = 0.0
     """How many units out to the left an own kind's goes in the first half of its `swing_frames`,
     and back in the second."""
+    strikes: list[Strike] = field(default_factory=list)
+    """An own kind's with a `fuse`: where it strikes instead, one after the other as long as the
+    clip plays, all as the one projectile."""
 
 
 @dataclass
@@ -346,8 +364,9 @@ class ProjectileKind:
     """What each frame adds to its speed upward."""
     radius: float = 100.0
     power: int = 30
-    hits: Literal["hit", "weak"] = "hit"
-    """`weak` staggers, `hit` throws the hunter over."""
+    hits: Hits = "hit"
+    """`weak` staggers, `hit` throws the hunter over; the others hold it in place and take no
+    `power`: `wind` or the longer `gale`, `tremor` or the longer `quake`."""
     lasts: int = 99
     """How many frames it can hit."""
     offset: list[float] | None = None
@@ -367,6 +386,13 @@ class ProjectileKind:
     """How high over the floor it stays; 0: it lands."""
     swing_frames: int = 0
     """How long a `Projectile.swing` takes; then it goes straight on."""
+    fuse: int = 0
+    """A strike: how long it stands on the floor, its mesh the warning, until the splashes show;
+    0: it flies. Only one without `power` goes without a mesh."""
+    waits: int = 0
+    """How long after that a strike hits, for `lasts` frames."""
+    turns: bool = False
+    """The angles of its `Projectile.strikes` go with the yaw it is launched at."""
 
 
 @dataclass
@@ -928,6 +954,10 @@ class EffectMesh:
     glow: bool = False
     """Drawn additively, as fire: black adds nothing."""
     label: str = ""
+    tint: str = "FFFFFF"
+    """The colour its texture is multiplied by, RRGGBB."""
+    shift: list[float] = field(default_factory=lambda: [0.0, 0.0])
+    """What is added to its texture coordinates: a donor's effect moves them as it plays."""
 
 
 @dataclass
@@ -1071,6 +1101,16 @@ def swings(port_manifest: Manifest, kind: str) -> list[float]:
     return sorted({shot.swing for shot in fired if shot.kind == kind and shot.swing})
 
 
+def patterns(port_manifest: Manifest, kind: str) -> list[list[Strike]]:
+    """Every `Projectile.strikes` of an own kind, an equal one once."""
+    out: list[list[Strike]] = []
+    for move in port_manifest.moves.values():
+        for shot in move.projectiles:
+            if shot.kind == kind and shot.strikes and shot.strikes not in out:
+                out.append(shot.strikes)
+    return out
+
+
 def _projectile(projectile: Projectile | Shot, where: str) -> None:
     if isinstance(projectile.kind, int):
         _need(0 <= projectile.kind <= 0xFF, where, "kind is 0..255")
@@ -1078,6 +1118,14 @@ def _projectile(projectile: Projectile | Shot, where: str) -> None:
         _need(projectile.variant == 0, where, "variant is one of the game's kinds'")
     _need(0 <= projectile.variant < addresses.MOVE_FLAME, where, "variant is 0..254")
     _need(abs(projectile.pitch) <= 90, where, "pitch is -90..90 degrees")
+    strikes = projectile.strikes if isinstance(projectile, Projectile) else []
+    _need(
+        [strike.frame for strike in strikes] == sorted(strike.frame for strike in strikes)
+        and all(0 <= strike.frame < MAX_FRAME for strike in strikes),
+        where,
+        "its strikes' frames rise",
+    )
+    _need(all(0 <= strike.distance <= 0xFFFF for strike in strikes), where, "distance is 0 or more")
     _need(abs(projectile.yaw) < 180, where, "yaw is -179..179 degrees")
 
 
@@ -1288,9 +1336,16 @@ def _deviations(port_manifest: Manifest) -> None:
 
 
 def _projectile_kind(kind: ProjectileKind, where: str) -> None:
-    _need(kind.speed > 0, where, "speed is over 0")
+    _need(kind.speed > 0 or kind.fuse > 0, where, "speed is over 0")
+    _need(0 <= kind.fuse <= 0xFF and kind.waits in FRAMES, where, "fuse is 0..255, waits 0 on")
+    _need(kind.fuse > 0 or not kind.waits, where, "waits needs a fuse")
+    if kind.fuse:
+        _need(kind.mesh is not None or not kind.power, where, "a strike needs a mesh, its warning")
+        flies = kind.offset or kind.life or kind.height or kind.hover or kind.swing_frames
+        _need(not flies, where, "offset, life, height, hover and swing_frames are not a strike's")
     _need(kind.radius > 0, where, "radius is over 0")
     _need(0 <= kind.power <= 0xFF, where, "power is 0..255")
+    _need(kind.hits in ("hit", "weak") or not kind.power, where, f"{kind.hits} has no power")
     _need(0 < kind.lasts <= 0xFF, where, "lasts is 1..255 frames")
     _need(kind.offset is None or len(kind.offset) == 3, where, "offset is x, y, z")
     _need(
@@ -1304,8 +1359,8 @@ def _splashes(splashes: list[Splash], port_manifest: Manifest, where: str) -> No
     for index, splash in enumerate(splashes):
         at = f"{where}.splash[{index}]"
         _need(splash.mesh in port_manifest.effect_meshes, at, f"no effect_meshes.{splash.mesh}")
-        _need(0 < splash.frames <= FRAMES[-1], at, "frames is 1 or more")
-        _need(splash.start >= 0 and splash.end >= 0, at, "start and end are 0 or more")
+        _need(0 < splash.frames <= 0xFF, at, "frames is 1..255")
+        _need(0 <= min(splash.start, splash.end), at, "start and end are 0 or more")
 
 
 def _effect_meshes(port_manifest: Manifest) -> None:
@@ -1314,6 +1369,8 @@ def _effect_meshes(port_manifest: Manifest) -> None:
         where = f"effect_meshes.{name}"
         _need(effect.source >= 0, where, "source is 0 or more")
         _need(effect.size > 0, where, "size is over 0")
+        _need(re.fullmatch("[0-9A-Fa-f]{6}", effect.tint) is not None, where, "tint is RRGGBB")
+        _need(len(effect.shift) == 2, where, "shift is u, v")
         if effect.slot is not None:
             _need(effect.slot in BYTE, where, f"slot is 0..{BYTE[-1]}")
             _need(
@@ -1330,6 +1387,9 @@ def _effect_meshes(port_manifest: Manifest) -> None:
         ways = len(swings(port_manifest, name))
         _need(not ways or kind.swing_frames > 0, where, "its projectiles' swing needs swing_frames")
         _need(ways <= SWINGS, where, f"its projectiles have {ways} swings, a kind {SWINGS}")
+        ways = len(patterns(port_manifest, name))
+        _need(not ways or kind.fuse > 0, where, "its projectiles' strikes need a fuse")
+        _need(ways <= PATTERNS, where, f"its projectiles have {ways} patterns, a kind {PATTERNS}")
         if kind.mesh is None:
             continue
         _need(kind.mesh in port_manifest.effect_meshes, where, f"no effect_meshes.{kind.mesh}")
@@ -1365,8 +1425,8 @@ def _effect_meshes(port_manifest: Manifest) -> None:
             _need(worn is None, where, "the mesh of an own kind is said there")
         if not isinstance(projectile.kind, int):
             continue
-        swung = isinstance(projectile, Projectile) and projectile.swing
-        _need(not swung, where, "swing is an own kind's")
+        own = isinstance(projectile, Projectile) and (projectile.swing or projectile.strikes)
+        _need(not own, where, "swing and strikes are an own kind's")
         _need(
             flies.setdefault(projectile.kind, worn) == worn,
             where,

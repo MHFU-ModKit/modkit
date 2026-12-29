@@ -263,16 +263,24 @@ class Launcher(NamedTuple):
     """a1 points to a `LAUNCH_*` block; else the walk does not work out where it starts."""
     heading: int | None = None
     """Where `ARGS` holds the yaw it leaves at, in the world."""
+    around: int | None = None
+    """Where `ARGS` holds the angle it stands at from the monster's place, in the world, `F12`
+    away."""
+    stands: bool = False
+    """a1 points to the place it stands at."""
 
 
 LAUNCHERS = {
-    0x09D357E8: Launcher(3, p3motion.A2),  # noaddr: (entity, place, kind) stands where it is made
+    0x09D357E8: Launcher(3, p3motion.A2, stands=True),  # noaddr: (entity, place, kind)
     0x09D38D50: Launcher(5, p3motion.A2, True),  # noaddr: (entity, block, kind) flies
     0x09D47658: Launcher(16, p3motion.A1),  # noaddr: (entity, kind, record, ...) a tongue's joint
-    0x09D519C4: Launcher(40, p3motion.A2),  # noaddr: (entity, yaw, kind, group, $f12) strikes
+    # (entity, yaw, kind, group, $f12) stands round the monster
+    0x09D519C4: Launcher(40, p3motion.A2, around=p3motion.A1),  # noaddr
     # (entity, place, yaw, kind, group) circles
     0x09D51A78: Launcher(40, p3motion.A3, heading=p3motion.A2),  # noaddr
 }
+OWN_PLACE = Place(p3motion.X)
+"""The address of the monster's own place."""
 LAUNCH_BONE, LAUNCH_OFFSET, LAUNCH_PITCH, LAUNCH_YAW = 0x00, 0x10, 0x22, 0x24
 """A launch block: the bone (word), the place on its axes (3 floats) and the angles added to the
 monster's own (u16)."""
@@ -303,7 +311,9 @@ HANDLED = p3motion.TARGETS | {
 }
 """The calls whose effect or answer the walk's motion supplies."""
 SEEKS = p3seek.TURNS | p3seek.WALKS
-TAILED = HANDLED | SEEKS
+PLACED = frozenset(address for address, launcher in LAUNCHERS.items() if launcher.stands)
+"""The launchers whose place is an address."""
+TAILED = HANDLED | SEEKS | PLACED
 """Those a handler's tail call counts of too."""
 STARTERS = frozenset(["play", "record", "react"])
 """The kinds of call that start a clip."""
@@ -562,6 +572,8 @@ class Launch:
     pitch: int | None = None
     yaw: int | None = None
     """YAW units to the monster's own."""
+    distance: float | None = None
+    """How far from the monster's place it stands, at `yaw` in the world."""
 
     @property
     def key(self) -> str:
@@ -892,6 +904,8 @@ class _Run:
     """Where the monster was at each clip start of this tick, by call site."""
     events: list[tuple[int, p3motion.Event]] = field(default_factory=list)
     """What the helpers asked for this tick, with the clip starts that came before it."""
+    own_places: set[int] = field(default_factory=set)
+    """The calls that launched at the monster's own place."""
     bearing: int | None = None
     """Where the target is, YAW units to the left of the facing the run began with; None: not
     known."""
@@ -1770,7 +1784,7 @@ class Walk:
                 return self._branch(run, pc)
             if target not in TAILED and pc not in self._linking:
                 return None  # a tail call: only the motion is told of those
-            places = args if target in (DISTANCE, REACH) else _numbers(args)
+            places = args if target in PLACED | {DISTANCE, REACH} else _numbers(args)
             return ANSWERS[target](self, run, _Asked(pc, target, places))
 
         return decide
@@ -1861,6 +1875,11 @@ class Walk:
             return run.bearing & 0xFFFF
         return int(not (run.bearing - run.kin.yaw) & HALF)
 
+    def _placed(self, run: _Run, asked: _Asked) -> None:
+        """Keeps whether a launch is at the monster's own place, which its site does not tell."""
+        if asked.args[p3motion.A1] == OWN_PLACE:
+            run.own_places.add(asked.pc)
+
     def _distance(self, run: _Run, asked: _Asked) -> float | None:
         """How far the monster is from the target, or from a place it saved."""
         place = asked.args[p3motion.A1]
@@ -1882,7 +1901,7 @@ class Walk:
 
     def _reach(self, run: _Run, asked: _Asked) -> float | None:
         """How far the target is; a handler that turns the sign puts its aim as far behind it."""
-        if asked.args[p3motion.A1] != Place(p3motion.X):
+        if asked.args[p3motion.A1] != OWN_PLACE:
             return None
         if self.moveset.code.instruction_at(asked.pc + 8).uniqueId == InstrId.cpu_neg_s:
             run.kin.behind = True
@@ -2242,6 +2261,10 @@ class Walk:
             heading = site.args[launcher.heading]
             if heading is not None:  # to the yaw this AI frame ends at: a port launches in the next
                 launch = replace(launch, yaw=signed16(heading - run.kin.yaw))
+        if launcher.around is not None and (away := site.args[F12]) is not None:
+            launch = replace(launch, yaw=site.args[launcher.around], distance=float_of(away))
+        if launcher.stands and site.site in run.own_places:
+            launch = replace(launch, yaw=0, distance=0.0)
         step.launches.append(launch)
 
     def _kill(self, run: _Run, slot: int | None) -> None:
@@ -2418,6 +2441,7 @@ ANSWERS: dict[int, Callable[[Walk, _Run, _Asked], float | None]] = {
     FREE_AT: Walk._here,
     **dict.fromkeys((ANGLE, SIDE), Walk._bearing),
     DISTANCE: Walk._distance,
+    **dict.fromkeys(PLACED, Walk._placed),
     REACH: Walk._reach,
     BANDS: Walk._bands,
     **dict.fromkeys(CURSOR_GATES, Walk._gate),

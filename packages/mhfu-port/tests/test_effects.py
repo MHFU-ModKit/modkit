@@ -81,6 +81,12 @@ def test_replace_and_fill_the_gap():
     assert len(bank.images) == 2
 
 
+def test_a_tint_multiplies_the_texture():
+    wanted = {"ball": EffectMesh(4), "blue": EffectMesh(4, tint="0A8CFF")}
+    model, _ = built(effects.put(host(), wanted, donated()))
+    assert [model.material(index).shadow for index in (2, 3)] == [0xFFFFFF, 0xFF8C0A]
+
+
 def test_a_bigger_mesh_leaves_the_hosts_as_it_was():
     model, _ = built(effects.put(host(), {"ball": EffectMesh(4, size=30.0)}, donated()))
     assert model.scale == pytest.approx((300.03, 20.0, 300.03)) and model.clip >= 300
@@ -94,6 +100,15 @@ def test_texture_coordinates_past_the_range():
     mesh = model.meshes[2]
     shown = np.array(mesh.groups[0].block.vertices.uvs()) * mesh.uv_scale
     assert np.allclose(shown - wide, [(2.0, 0.0)] * 3, atol=0.001)
+
+
+def test_a_shift_moves_the_texture():
+    wide = [(-0.5, 0.25), (0.25, 0.25), (0.0, 1.0)]
+    wanted = {"bolt": EffectMesh(4, shift=[0.0, 0.5])}
+    model, _ = built(effects.put(host(), wanted, donated(part(uvs=wide))))
+    mesh = model.meshes[2]
+    shown = np.array(mesh.groups[0].block.vertices.uvs()) * mesh.uv_scale
+    assert np.allclose(shown - wide, [(1.0, 0.5)] * 3, atol=0.001)
 
 
 def test_two_textures():

@@ -23,6 +23,7 @@ from mhfu_port.manifest import (
     Shot,
     Splash,
     Steer,
+    Strike,
     Swing,
 )
 from mhfu_port.mesh import Part
@@ -784,6 +785,43 @@ def test_a_launch_flies_as_the_donors():
     assert kind.power > 0
 
 
+def struck(*launches, power=80, kind=2, mesh="bolt"):
+    """`flown` for a donor whose 40,15 strikes 20 frames on and hits 5 later."""
+    derivation, said = fresh()
+    derivation.manifest.brain.projectiles = {"40,15": Shot(mesh=mesh)}
+    record = p3hits.Record(5, 50, 10, power, kind, 0, 31)
+    derivation.flights = lambda: {"40,15": Flight(0.0, 0.0, 0.0, record, (SPHERE,), 0, fuse=20)}
+    launching = dataclasses.replace(step(61), launches=launches)
+    fired = derivation._projectiles(launching, 0, (0, 100), 4)
+    return fired, derivation.manifest.projectile_kinds, said()
+
+
+STRIKE = p3hits.Launch(40, 15, 66.0, yaw=0x4000, distance=1300.0)
+
+
+def test_strikes_of_a_step_are_one_projectile():
+    left = dataclasses.replace(STRIKE, frame=60.0, yaw=0xC000)
+    past = dataclasses.replace(STRIKE, frame=120.0)
+    (fired,), kinds, found = struck(STRIKE, left, past)
+    assert found == [] and fired.frame < 60 and fired.bone == 1
+    assert fired.strikes == [Strike(60, 1300.0, -90.0), Strike(66, 1300.0, 90.0)]
+    (kind,) = kinds.values()
+    assert (kind.fuse, kind.waits, kind.lasts, kind.hits) == (20, 5, 5, "hit")
+
+
+def test_a_strike_with_no_place_is_said():
+    fired, _, ((*_, text),) = struck(dataclasses.replace(STRIKE, distance=None))
+    assert fired == [] and "cannot tell where" in text
+
+
+def test_only_a_strike_without_power_needs_no_mesh():
+    fired, _, ((*_, text),) = struck(STRIKE, mesh=None)
+    assert fired == [] and "has no mesh" in text
+    (fired,), kinds, found = struck(STRIKE, mesh=None, power=0, kind=19)
+    assert found == [] and fired.strikes
+    assert (kinds["p3_40_15"].hits, kinds["p3_40_15"].power) == ("quake", 0)
+
+
 def test_orbs_that_swing_apart_are_one_kind():
     derivation, _ = fresh()
     keys = [dataclasses.replace(ORB, kind=kind, yaw=yaw) for kind, yaw in ((2, 0), (7, 0x4000))]
@@ -813,7 +851,7 @@ def test_orbs_that_swing_apart_are_one_kind():
 
 
 @pytest.mark.parametrize(
-    ("donor", "power", "hits"), [(flight(kind=1), 1, "weak"), (flight(power=0), 0, "weak")]
+    ("donor", "power", "hits"), [(flight(kind=1), 1, "weak"), (flight(power=0, kind=5), 0, "wind")]
 )
 def test_how_a_launch_hits(donor, power, hits):
     _, kinds, _ = flown(donor)
