@@ -364,7 +364,21 @@ def build(skinned: Sequence[Skinned], scale: Vec3, *, tip: Tip | None) -> pmo.Pm
 
 def group(skinned: Skinned, scale: Vec3, material: int = 0) -> pmo.Group:
     """One group of `build`: the part quantised against `scale`, its palette patched from slot 0."""
-    return pmo.Group(_block(skinned.part, scale, _weights(skinned)), material, _bones(skinned))
+    part = skinned.part
+    weights = _weights(skinned)
+    bones = _bones(skinned)
+    vtype = VertexType(
+        texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=len(bones)
+    )
+    vertices = quantize_vertices(
+        vtype,
+        part.positions,
+        scale,
+        normals=part.normals or [NO_NORMAL] * len(part.positions),
+        uvs=part.uvs,
+        weights=weights,
+    )
+    return pmo.Group(pmo.Block.build(vertices, part.triangles), material, bones)
 
 
 def rigid_group(part: Part, scale: Vec3, material: int = 0) -> pmo.Group:
@@ -405,18 +419,3 @@ def _weights(skinned: Skinned) -> list[list[float]]:
                 row_weights[slot_of[joint]] += weight
         weights.append(row_weights)
     return weights
-
-
-def _block(part: Part, scale: Vec3, weights: list[list[float]]) -> pmo.Block:
-    vtype = VertexType(
-        texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=len(weights[0])
-    )
-    vertices = quantize_vertices(
-        vtype,
-        part.positions,
-        scale,
-        normals=part.normals or [NO_NORMAL] * len(part.positions),
-        uvs=part.uvs,
-        weights=weights,
-    )
-    return pmo.Block.build(vertices, part.triangles)

@@ -39,6 +39,8 @@ class Effects:
 
 
 class Placed(NamedTuple):
+    """A host's PAC with the donor's meshes in its effect model."""
+
     pac: Pac
     slots: dict[str, int]
     """The manifest's effect meshes by name -> their mesh of the PAC's effect model."""

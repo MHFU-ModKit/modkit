@@ -248,7 +248,7 @@ def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
     seen: list = []
     write(
         port_manifest,
-        SimpleNamespace(layout=placed, rig=rig, pac=host),
+        SimpleNamespace(layout=placed, rig=rig, pac=host, effect_slots={}),
         tmp_path,
         data,
         seen.append,
