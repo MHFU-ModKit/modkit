@@ -16,14 +16,28 @@ def test_every_name_has_a_kind_of_the_game():
     assert set(projectiles.IMPACTS) == {*get_args(Impact)}
 
 
-def test_the_stub_renames_the_node_and_goes_on():
-    words = struct.unpack("<4I", projectiles._stub(34, 0x09B8012C))  # noaddr
+def _code(stub):
+    words = struct.unpack(f"<{len(stub) // 4}I", stub)
     text = [rabbitizer.Instruction(word, 0x09000000).disassemble() for word in words]  # noaddr
-    assert [" ".join(line.split()) for line in text] == [
+    return [" ".join(line.split()) for line in text]
+
+
+def test_a_burst_renames_the_node_and_goes_on():
+    assert _code(projectiles._burst(34, 0x09B8012C)) == [  # noaddr
         "addiu $t0, $zero, 0x22",
         "sb $t0, 0xD($s1)",
         "j func_9B8012C",
         "nop",
+    ]
+
+
+def test_a_drawing_leaves_out_the_shadow_and_goes_on():
+    assert _code(projectiles._draw(0x09B76BA4)) == [  # noaddr
+        "lw $v0, 0x10($s3)",
+        "sltu $v0, $zero, $v0",
+        "sll $v0, $v0, 1",
+        "j func_9B76BA4",
+        "sw $v0, 0x10($s3)",
     ]
 
 

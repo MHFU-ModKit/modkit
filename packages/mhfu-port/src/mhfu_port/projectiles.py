@@ -28,6 +28,8 @@ __all__ = ["IMPACTS", "LOOKS", "MESHES", "PLACES", "drawn", "module", "numbers"]
 
 PLAIN = 17
 """The game's kind an own one behaves as: gravity, ends on floor, wall and hunter."""
+BURSTS = 0
+"""The kind whose hit on a hunter plays the impact too, where PLAIN's only ends."""
 RECORD_LIKE = 34
 """The kind whose attack record it starts from: a blow without element or status."""
 
@@ -44,7 +46,7 @@ LOOKS: dict[Look, Drawn] = {
     "still": Drawn(PLAIN, (1.0, 1.0, 1.0)),
     "tumbling": Drawn(34, (3.0, 3.0, 3.0)),
 }
-IMPACTS: dict[Impact, int] = {"none": PLAIN, "snow": 34, "frost": 2}
+IMPACTS: dict[Impact, int] = {"none": PLAIN, "snow": 34}
 MESHES = 3
 """The meshes of the effect model an own kind and its impact draw at most, but for its own."""
 
@@ -62,13 +64,18 @@ _FIRST_SET = (addresses.PROJECTILE_RECORDS - addresses.PROJECTILE_SETS) // 4
 """The records start where the sets' pointers end, and the first is unused: room for six more."""
 PLACES = tuple(
     Place(kind, record, _FIRST_SET + index)
-    for index, (kind, record) in enumerate(((10, 43), (14, 47), (20, 54), (29, 68)))
+    for index, (kind, record) in enumerate(((14, 47), (29, 68)))
 )
+"""The kinds no monster fires that are drawn: code of the game that no table steers never shows
+kind 10, and draws 20 and 35 without the shooter's model and 37 in part."""
 
 _VOLUMES = 2 * hitzone.STRIDE
 """A place's part of the block: one sphere and the sentinel."""
-_STUB = struct.Struct("<4I")
-_BLOCK = _VOLUMES * len(PLACES) + _STUB.size * len(IMPACTS)
+_STUBS = _VOLUMES * len(PLACES)
+"""Where the code starts: a burst each of IMPACTS, then a drawing each of LOOKS."""
+_BURST = struct.Struct("<4I")
+_DRAW = struct.Struct("<5I")
+_BLOCK = _STUBS + _BURST.size * len(IMPACTS) + _DRAW.size * len(LOOKS)
 _AT_NODE = 126
 """The bone of a volume at the node's own position."""
 _DRAWN = (
@@ -78,7 +85,6 @@ _DRAWN = (
     addresses.PROJECTILE_KIND_HALF_3,
     addresses.PROJECTILE_KIND_HALF_4,
     addresses.PROJECTILE_KIND_MESH,
-    addresses.PROJECTILE_DRAW_CASES,
     addresses.PROJECTILE_INIT_CASES,
     addresses.PROJECTILE_SPIN_CASES,
 )
@@ -86,7 +92,6 @@ _PLAYED = (
     addresses.PROJECTILE_MOTION_CASES,
     addresses.PROJECTILE_FRAME_CASES,
     addresses.PROJECTILE_LAND_CASES,
-    addresses.PROJECTILE_HIT_CASES,
 )
 _STEP = {"s16": 2, "ptr": 4, "f32": 4, "vec3": 12}
 _HOST_KIND = {"hit": 2, "weak": 1}
@@ -110,10 +115,21 @@ def _step(table: Address) -> int:
     return _STEP[table.type.partition("[")[0]]
 
 
-def _stub(number: int, case: int) -> bytes:
+def _jump(case: int) -> int:
+    return 0x08000000 | (case >> 2 & 0x03FF_FFFF)  # noaddr: code
+
+
+def _burst(number: int, case: int) -> bytes:
     """Code that makes the node ($s1) one of the game's kind `number` and goes on at its `case`."""
-    set_number, store, jump, slot = 0x24080000 | number, 0xA228000D, 0x08000000, 0  # noaddr: code
-    return _STUB.pack(set_number, store, jump | (case >> 2 & 0x03FF_FFFF), slot)
+    set_number, store = 0x24080000 | number, 0xA228000D  # noaddr: code
+    return _BURST.pack(set_number, store, _jump(case), 0)
+
+
+def _draw(case: int) -> bytes:
+    """Code that draws by the game's `case` without the shadow: job ($s3) 1, which only some kinds
+    keep on the ground, becomes 2, for which the case draws nothing."""
+    number, is_set, double, store = 0x8E620010, 0x0002102B, 0x00021040, 0xAE620010  # noaddr: code
+    return _DRAW.pack(number, is_set, double, _jump(case), store)
 
 
 def _record(kind: ProjectileKind, like: bytes) -> bytes:
@@ -133,6 +149,7 @@ def _cells(kind: ProjectileKind, game_task: Memory, effect_slots: Mapping[str, i
 
     row = {table: like(table, LOOKS[kind.look].kind) for table in _DRAWN}
     row |= {table: like(table, PLAIN) for table in _PLAYED}
+    row[addresses.PROJECTILE_HIT_CASES] = like(addresses.PROJECTILE_HIT_CASES, BURSTS)
     if kind.mesh is not None:
         row[addresses.PROJECTILE_KIND_MESH] = struct.pack("<h", effect_slots[kind.mesh])
     row[addresses.PROJECTILE_KIND_SPEED] = struct.pack("<f", kind.speed)
@@ -153,6 +170,9 @@ def module(
         "<h", game_task.read(addresses.PROJECTILE_KIND_RECORD + 2 * RECORD_LIKE, 2)
     )
     like = game_task.read(records + step * number, step)
+    impacts = int(addresses.PROJECTILE_IMPACT_CASES)
+    draws = int(addresses.PROJECTILE_DRAW_CASES)
+    drawings = _STUBS + _BURST.size * len(IMPACTS)
     kinds = []
     for name, kind in port_manifest.projectile_kinds.items():
         sphere = hitzone.pack(_AT_NODE, 0, 1, 0, 0, kind.radius, (0.0, 0.0, 0.0))
@@ -162,19 +182,19 @@ def module(
                 "cells": _cells(kind, game_task, effect_slots),
                 "record": _record(kind, like).hex(),
                 "volumes": (sphere + hitzone.SENTINEL).hex(),
-                "impact": list(IMPACTS).index(kind.impact),
+                "code": [
+                    [impacts, _STUBS + _BURST.size * list(IMPACTS).index(kind.impact)],
+                    [draws, drawings + _DRAW.size * list(LOOKS).index(kind.look)],
+                ],
             }
         )
-    cases = addresses.PROJECTILE_IMPACT_CASES
-    stubs = b"".join(
-        _stub(native, game_task.u32(cases + 4 * native)) for native in IMPACTS.values()
-    )
+    code = [_burst(native, game_task.u32(impacts + 4 * native)) for native in IMPACTS.values()]
+    code += [_draw(game_task.u32(draws + 4 * look.kind)) for look in LOOKS.values()]
     return {
         "size": _BLOCK,
         "places": [list(place) for place in PLACES],
         "records": [records, step, int(addresses.ATTACK_RECORD.VOLUME_SET)],
         "sets": int(addresses.PROJECTILE_SETS),
-        "impacts": [int(cases), _VOLUMES * len(PLACES), _STUB.size],
-        "stubs": stubs.hex(),
+        "code": [_STUBS, b"".join(code).hex()],
         "kinds": kinds,
     }

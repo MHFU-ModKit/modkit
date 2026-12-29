@@ -104,7 +104,7 @@ SHAPES: tuple[Shape, ...] = typing.get_args(Shape)
 Turn = Literal["clip", "still", "hunter", "away", "fixed", "aim"]
 Look = Literal["still", "tumbling"]
 """How an own projectile kind is drawn on its way."""
-Impact = Literal["none", "snow", "frost"]
+Impact = Literal["none", "snow"]
 """What an own projectile kind does where it ends."""
 DERIVED_TURNS: tuple[Turn, ...] = ("aim",)
 """Turn modes only a derivation makes: they need a `code_turn`, so an editor does not offer them."""

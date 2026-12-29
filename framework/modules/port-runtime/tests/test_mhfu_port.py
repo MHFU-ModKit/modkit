@@ -961,37 +961,36 @@ def test_own_projectile_kinds_are_written_beside_the_games(world: World) -> None
     before = {kind: row_of(world, kind) for kind in range(42)}
     world.lua.execute(OWN_PROJECTILES)
     world.lua.execute(f'z = thrower("z", {own_kinds(2)}) ticks(1)')
-    assert [world.lua.eval(f"SEAM[0].projectiles[{index}][2]") for index in (1, 2)] == [10, 14]
+    assert [world.lua.eval(f"SEAM[0].projectiles[{index}][2]") for index in (1, 2)] == [14, 29]
     changed = [kind for kind in range(42) if row_of(world, kind) != before[kind]]
-    assert changed == [10, 14]
-    row = row_of(world, 10)
+    assert changed == [14, 29]
+    row = row_of(world, 14)
     assert row["PROJECTILE_KIND_SPEED"] == struct.pack("<f", 90.0)
     assert row["PROJECTILE_KIND_MESH"] == struct.pack("<h", 7)
-    assert row["PROJECTILE_DRAW_CASES"] == before[17]["PROJECTILE_DRAW_CASES"]
-    stub = world.memory.u32(addresses.PROJECTILE_IMPACT_CASES + 4 * 10)
+    draw = world.memory.u32(addresses.PROJECTILE_DRAW_CASES + 4 * 14)
+    case = int.from_bytes(before[17]["PROJECTILE_DRAW_CASES"], "little")
+    assert world.memory.u32(draw + 12) == projectiles._jump(case)
+    stub = world.memory.u32(addresses.PROJECTILE_IMPACT_CASES + 4 * 14)
     assert world.memory.u32(stub) == 0x24080000 | 17
     volumes = world.memory.u32(addresses.PROJECTILE_SETS + 4 * 22)
     walked = hitzone.walk_set(world.memory, volumes)
     assert walked is not None and [each.radius for each in walked.volumes] == [130.0]
-    record = addresses.PROJECTILE_RECORDS + 0x18 * 43
+    record = addresses.PROJECTILE_RECORDS + 0x18 * 47
     assert world.memory.u8(record + addresses.ATTACK_RECORD.VOLUME_SET) == 22
 
 
 def test_two_ports_of_a_quest_throw_kinds_of_their_own(world: World) -> None:
     prepare(world)
     world.lua.execute(OWN_PROJECTILES)
-    world.lua.execute(f'z = thrower("z", {own_kinds(2)}) ticks(1)')
-    world.lua.execute(f'y = thrower("y", {own_kinds(3)}) ticks(1)')
-    assert [list(world.lua.eval(f"{name}._kinds").values()) for name in "zy"] == [
-        [10, 14],
-        [20, 29],
-    ]
-    assert world.lua.eval("count(\"'kind_2' does not fly\")") == 1
-    assert world.lua.eval("#SEAM[0].projectiles") == 2
-    # a new quest without z: y takes over its places
-    world.lua.execute("z.ent = 0; y.ent = 0; ticks(1); y.ent = ENT; y._native_armed = false")
+    world.lua.execute(f'z = thrower("z", {own_kinds(1)}) ticks(1)')
+    world.lua.execute(f'y = thrower("y", {own_kinds(2)}) ticks(1)')
+    assert [list(world.lua.eval(f"{name}._kinds").values()) for name in "zy"] == [[14], [29]]
+    assert world.lua.eval("count(\"'kind_1' does not fly\")") == 1
+    assert world.lua.eval("#SEAM[0].projectiles") == 1
+    # a new quest without z: y takes over its place
+    world.lua.execute("require('mhfu_port').ports.z = nil; y._native_armed = false")
     world.lua.execute("ticks(1)")
-    assert list(world.lua.eval("y._kinds").values()) == [10, 14, 20]
+    assert list(world.lua.eval("y._kinds").values()) == [14, 29]
 
 
 FATIGUE_SPEC = """

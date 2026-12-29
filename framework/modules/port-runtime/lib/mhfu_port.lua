@@ -1019,7 +1019,7 @@ function Port:_own_kinds()
     if holder == nil or holder == self or holder.ent == 0 then places[place] = nil end
   end
   local base = mhfu.reserve("projectiles", own.size)
-  if base then put(base + own.impacts[2], unhex(own.stubs)) end
+  if base then put(base + own.code[1], unhex(own.code[2])) end
   for index, kind in ipairs(own.kinds) do
     local at = 1
     while places[at] ~= nil do at = at + 1 end
@@ -1036,8 +1036,7 @@ function Port:_own_kinds()
       for cell, step, data in kind.cells:gmatch("(%x+) (%d+) (%x+)") do
         put(tonumber(cell, 16) + tonumber(step) * number, unhex(data))
       end
-      mhfu.write_u32(own.impacts[1] + 4 * number,
-                     base + own.impacts[2] + own.impacts[3] * kind.impact)
+      for _, code in ipairs(kind.code) do mhfu.write_u32(code[1] + 4 * number, base + code[2]) end
       self._kinds[index] = number
       log("[port:%s] projectile '%s' is the game's kind %d", self.name, kind.name, number)
     else

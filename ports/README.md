@@ -139,6 +139,25 @@ mesh = "snowball"
 what flies changes: the trail and the burst stay the kind's own meshes (a chunk's burst is 1 and 2), so give
 those a `slot` to change them. The fireballs always draw 0 and 1, so a `slot` is their way too.
 
+`[projectile_kinds]` makes a kind of the port's own, which a projectile's `kind` names. It flies and hits as
+the file says, and no native monster's changes:
+
+```toml
+[projectile_kinds.ball]
+speed = 90.0        # units a frame along its pitch
+gravity = -2.0      # what a frame adds upward
+radius = 130.0
+power = 40
+hits = "hit"        # knocks the hunter down; "weak" staggers
+offset = [0.0, 20.0, 0.0]   # from the bone, on the bone's axes
+mesh = "snowball"
+look = "tumbling"   # or still
+impact = "snow"     # or none: what the game shows where it ends
+```
+
+Two own kinds fly in a quest, all its ports together; one that finds no place is logged and does not fly. The
+bursts draw meshes 1 and 2 of the effect model, as above.
+
 `start` and `stop` are clip frames, so they hold at any blend and cursor rate; a `stop` past the end
 of a clip that does not loop holds its last pose until then. `length` is AI frames from the dispatch,
 which the blend and the rate change. An attack must lie inside `[start, stop]`. A move derived from a donor pair gets its `start` and `stop` from the donor's own
@@ -307,17 +326,20 @@ flinch = true       # its own flinch in place of the host's
 gets wrong can be said in `[brain]` (`splice`, `entry`, `pairs`, `when`, `queries`, `attacks`:
 docs/formats/p3rd_ai_script.md).
 
-What the donor throws or spits is read from its moves too: when, from which bone, at which angle. Which
-projectile of the game flies for it is yours to say, by the donor's `class,kind` as `mhfu-port own` lists it;
-one that is not named here is left out:
+What the donor throws or spits is read from its moves too: when, from which bone, at which angle, how fast it
+flies and falls, its reach and its power. What it looks like is yours to say, by the donor's `class,kind` as
+`mhfu-port own` lists it; one that is not named here is left out:
 
 ```toml
 [brain.projectiles."5,49"]
-kind = 34
-mesh = "snowball"   # as in a move's projectile
-pitch = -22         # degrees added to the donor's own; so is yaw
+mesh = "snowball"
+look = "tumbling"   # as in an own kind
+impact = "snow"
 bone = 7            # only where the donor's bone is not known
 ```
+
+With `kind` a projectile of the game flies instead, at its own speed, and `pitch` (degrees added to the
+donor's; so is `yaw`) is there to make it land where the donor's does. A class other than 5 needs it.
 
 ## Exceptions
 
