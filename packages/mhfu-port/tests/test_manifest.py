@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import dataclasses
 import typing
 
 import pytest
@@ -268,6 +269,10 @@ def test_brain_projectiles():
             "it is one for the kind",
         ),
         (SHOT + "impact = 'snow'\n", "are an own kind's: leave out kind"),
+        (
+            SHOT.replace("kind = 15\n", "[[brain.projectiles.'5,49'.splash]]\nmesh = 'ring'\n"),
+            "no effect_meshes.ring",
+        ),
         (SHOT.replace("kind = 15", "look = 'odd'"), "look"),
     ],
 )
@@ -278,6 +283,7 @@ def test_brain_projectile_refused(text, why):
 
 FLYING = "[projectile_kinds.ball]\nspeed = 90.0\nmesh = 'snow'\n"
 SNOW = "[effect_meshes.snow]\nsource = 1\n"
+SPLASH = "[[projectile_kinds.ball.splash]]\nmesh = 'snow'\n"
 THROW = (
     "[clips.a]\nslot = 7\n[moves.throw]\nclip = 'a'\n"
     "[[moves.throw.projectile]]\nframe = 5\nbone = 3\nkind = 'ball'\n"
@@ -285,8 +291,11 @@ THROW = (
 
 
 def test_own_projectile_kinds():
-    port_manifest = manifest.loads(_with(THROW + FLYING + SNOW))
+    swinging = THROW + "swing = 9.5\n" + FLYING + "swing_frames = 30\n" + SPLASH + SNOW
+    port_manifest = manifest.loads(_with(swinging))
     assert port_manifest.moves["throw"].projectiles[0].kind == "ball"
+    assert manifest.swings(port_manifest, "ball") == [9.5]
+    assert port_manifest.projectile_kinds["ball"].splashes == [manifest.Splash("snow")]
     assert port_manifest.projectile_kinds["ball"].impact == "none"
     assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
 
@@ -303,6 +312,14 @@ def test_own_projectile_kinds():
         (FLYING + "power = 256\n", "power is 0..255"),
         (FLYING + "lasts = 0\n", "lasts is 1..255"),
         (FLYING + "offset = [1.0]\n", "offset is x, y, z"),
+        (FLYING + "life = -1\n", "life and swing_frames are 0 on"),
+        (FLYING + "hover = -1\n", "height and hover are 0 or more"),
+        (FLYING + SPLASH.replace("snow", "ring") + SNOW, "no effect_meshes.ring"),
+        (FLYING + SPLASH + "frames = 0\n" + SNOW, "frames is 1 or more"),
+        (FLYING + SPLASH + "end = -1\n" + SNOW, "start and end are 0 or more"),
+        (FLYING + SPLASH * 4 + SNOW, "shows 3 splashes"),
+        (THROW + "swing = 9\n" + FLYING + SNOW, "swing needs swing_frames"),
+        (THROW.replace("'ball'", "15") + "swing = 9\n", "swing is an own kind's"),
         (
             FLYING + SNOW + FLYING.replace("ball", "two") + "look = 'tumbling'\n",
             "is drawn still by another kind",
@@ -312,6 +329,19 @@ def test_own_projectile_kinds():
 def test_own_projectile_kind_refused(text, why):
     with pytest.raises(manifest.ManifestError, match=why):
         manifest.loads(_with(text))
+
+
+def test_an_own_kinds_swings_have_an_end():
+    port_manifest = manifest.loads(_with(THROW + FLYING + "swing_frames = 30\n" + SNOW))
+    (shot,) = port_manifest.moves["throw"].projectiles
+    swinging = [dataclasses.replace(shot, swing=float(swing)) for swing in range(1, 6)]
+    port_manifest.moves["throw"].projectiles = swinging[:4]
+    manifest.loads(manifest.dumps(port_manifest))
+    port_manifest.moves["bite"] = dataclasses.replace(
+        port_manifest.moves["throw"], projectiles=swinging[4:]
+    )
+    with pytest.raises(manifest.ManifestError, match="have 5 swings, a kind 4"):
+        manifest.check(port_manifest)
 
 
 def test_brain_pairs_may_be_lists():

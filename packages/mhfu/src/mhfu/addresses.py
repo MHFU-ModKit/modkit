@@ -107,7 +107,7 @@ class Address(_Named):
     """An absolute game address."""
 
     tools: bool = False
-    """Python alone reads it: it costs the framework's image nothing."""
+    """Lua does not get it: a name in `mhfu.addr` costs the framework's image."""
 
     def __repr__(self) -> str:
         return f"<{self.name} 0x{int(self):08X} {self.type}>"
@@ -129,6 +129,8 @@ class Struct:
     fields: dict[str, Field]
     size: int | None = None
     stride: int | None = None
+    tools: bool = False
+    """As an address's."""
 
     @property
     def step(self) -> int:
@@ -189,9 +191,12 @@ class Table:
     consts: dict[str, Const] = field(default_factory=dict)
 
     @property
-    def in_game(self) -> list[Address]:
-        """The addresses C and Lua get: all but the `tools` ones."""
-        return [address for address in self.addresses.values() if not address.tools]
+    def in_lua(self) -> tuple[list[Address], list[Struct]]:
+        """The addresses and structs Lua gets: all but the `tools` ones."""
+        return (
+            [address for address in self.addresses.values() if not address.tools],
+            [struct for struct in self.structs.values() if not struct.tools],
+        )
 
 
 def load(path: Path | None = None) -> Table:
@@ -204,6 +209,15 @@ def load(path: Path | None = None) -> Table:
 def table() -> Table:
     """The packaged table, read once."""
     return load()
+
+
+def _tools(where: str, entry: Any, problems: list[str]) -> tuple[Any, bool]:
+    """An entry without its `tools`, and that."""
+    if not isinstance(entry, dict) or "tools" not in entry:
+        return entry, False
+    if entry["tools"] is not True:
+        problems.append(f"{where}: tools is true or left out")
+    return {key: value for key, value in entry.items() if key != "tools"}, True
 
 
 def parse(data: dict[str, Any]) -> Table:
@@ -254,11 +268,7 @@ def parse(data: dict[str, Any]) -> Table:
     by_value: dict[int, str] = {}
     for name, entry in data.get("address", {}).items():
         where = f"address.{name}"
-        tools = isinstance(entry, dict) and entry.get("tools", False)
-        if tools:
-            entry = {key: value for key, value in entry.items() if key != "tools"}
-        if tools not in (False, True):
-            problems.append(f"{where}: tools is true or left out")
+        entry, tools = _tools(where, entry, problems)
         if _entry_ok(where, name, entry, "eu", problems):
             value = entry["eu"]
             if value not in RAM and value != RAM.stop:  # the window's end bound may be named
@@ -268,14 +278,16 @@ def parse(data: dict[str, Any]) -> Table:
             by_value.setdefault(value, name)
             type_ = _counted(where, entry["type"], capacities, problems)
             addresses[name] = Address(value, name, type_, entry["doc"])
-            addresses[name].tools = bool(tools)
+            addresses[name].tools = tools
 
+    tool_structs: set[str] = set()
     raw: dict[str, dict[str, Any]] = {}
     raw_fields: dict[str, dict[str, dict[str, Any]]] = {}
     for name, entry in data.get("struct", {}).items():
         where = f"struct.{name}"
         if not _NAME.match(name):
             problems.append(f"{where}: names are UPPER_SNAKE_CASE")
+        entry, for_tools = _tools(where, entry, problems)
         if not isinstance(entry, dict) or set(entry) - {"doc", "size", "stride", "fields"}:
             problems.append(f"{where}: expects doc, fields and an optional size or stride")
             continue
@@ -288,6 +300,8 @@ def parse(data: dict[str, Any]) -> Table:
             entry = {**entry, "stride": None}
         _doc_ok(where, entry.get("doc"), problems)
         raw[name] = entry
+        if for_tools:
+            tool_structs.add(name)
         raw_fields[name] = {}
         for fname, fentry in entry.get("fields", {}).items():
             fwhere = f"{where}.{fname}"
@@ -315,7 +329,9 @@ def parse(data: dict[str, Any]) -> Table:
             fields[fname] = Field(offset, fname, fentry["type"], fentry["doc"])
         if not fields:
             problems.append(f"{where}: has no fields")
-        structs[name] = Struct(name, entry.get("doc", ""), fields, size, entry.get("stride"))
+        structs[name] = Struct(
+            name, entry.get("doc", ""), fields, size, entry.get("stride"), name in tool_structs
+        )
 
     typed: list[tuple[str, _Named]] = [
         (f"address.{name}", address) for name, address in addresses.items()
@@ -529,7 +545,7 @@ def render_c(table: Table) -> str:
         "#define MHFU_ADDRESSES_GEN_H",
         "",
     ]
-    for address in table.in_game:
+    for address in table.addresses.values():
         out += [
             f"/* {address.type}: {address.doc} */",
             f"#define MHFU_{address.name} 0x{int(address):08X}u",
@@ -587,7 +603,8 @@ def render_lua(table: Table) -> str:
         "---@class mhfu.addr",
         "local addr = {",
     ]
-    for address in table.in_game:
+    named, structs = table.in_lua
+    for address in named:
         out += [
             f"    ---{address.type}: {address.doc}",
             f"    {address.name} = 0x{int(address):08X},",
@@ -597,7 +614,7 @@ def render_lua(table: Table) -> str:
                 f"    ---elements in {address.name}",
                 f"    {address.name}_COUNT = {address.count},",
             ]
-    for struct in table.structs.values():
+    for struct in structs:
         out += [f"    ---struct: {struct.doc}", f"    {struct.name} = {{"]
         if struct.size:
             out += ["        ---the struct's size in bytes", f"        SIZE = 0x{struct.size:X},"]
@@ -656,11 +673,12 @@ def render_c_table(table: Table) -> str:
         "",
     ]
     rows = []
-    for address in table.in_game:
+    named, structs = table.in_lua
+    for address in named:
         rows.append(f'    {{ "{address.name}", MHFU_{address.name}, 0, 0 }},')
         if address.count:
             rows.append(f'    {{ "{address.name}_COUNT", MHFU_{address.name}_COUNT, 0, 0 }},')
-    for struct in table.structs.values():
+    for struct in structs:
         names = ["SIZE"] * bool(struct.size) + ["STRIDE"] * bool(struct.stride)
         for struct_field in struct.fields.values():
             names += [struct_field.name] + [f"{struct_field.name}_COUNT"] * bool(struct_field.count)

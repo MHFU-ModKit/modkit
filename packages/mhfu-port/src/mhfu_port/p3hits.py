@@ -256,6 +256,8 @@ class Launcher(NamedTuple):
     """Where `ARGS` holds the kind."""
     aimed: bool = False
     """a1 points to a `LAUNCH_*` block; else the walk does not work out where it starts."""
+    heading: int | None = None
+    """Where `ARGS` holds the yaw it leaves at, in the world."""
 
 
 LAUNCHERS = {
@@ -263,7 +265,8 @@ LAUNCHERS = {
     0x09D38D50: Launcher(5, p3motion.A2, True),  # noaddr: (entity, block, kind) flies
     0x09D47658: Launcher(16, p3motion.A1),  # noaddr: (entity, kind, record, ...) a tongue's joint
     0x09D519C4: Launcher(40, p3motion.A2),  # noaddr: (entity, yaw, kind, group, $f12) strikes
-    0x09D51A78: Launcher(40, p3motion.A3),  # noaddr: (entity, place, yaw, kind, group) circles
+    # (entity, place, yaw, kind, group) circles
+    0x09D51A78: Launcher(40, p3motion.A3, heading=p3motion.A2),  # noaddr
 }
 LAUNCH_BONE, LAUNCH_OFFSET, LAUNCH_PITCH, LAUNCH_YAW = 0x00, 0x10, 0x22, 0x24
 """A launch block: the bone (word), the place on its axes (3 floats) and the angles added to the
@@ -2198,6 +2201,10 @@ class Walk:
                 pitch=None if pitch is None else signed16(pitch),
                 yaw=None if yaw is None else signed16(yaw),
             )
+        if launcher.heading is not None:
+            heading, faced = site.args[launcher.heading], cell_value(dict(site.facts), *YAW)
+            if heading is not None and faced is not None:
+                launch = replace(launch, yaw=signed16(heading - faced))
         step.launches.append(launch)
 
     def _kill(self, run: _Run, slot: int | None) -> None:

@@ -491,7 +491,7 @@ CIRCLES = launcher(object_class=40, kind=p3motion.A3)
     [
         (FLIES, True, Launch(5, 49, 40.0, 12, (0.0, 20.0, 0.0), -0x1000, 0x2000)),
         (FLIES, False, Launch(5, 49, 40.0)),
-        (CIRCLES, True, Launch(40, 49, 40.0)),
+        (CIRCLES, True, Launch(40, 49, 40.0, yaw=49)),
     ],
 )
 def test_a_launch(target, block, found):

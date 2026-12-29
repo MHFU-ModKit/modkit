@@ -65,6 +65,7 @@ __all__ = [
     "Part",
     "Plays",
     "Projectile",
+    "Splash",
     "ROWS",
     "SEAM_RULES",
     "SHAPES",
@@ -130,6 +131,11 @@ MOST_BLEND = 0x3F
 """AI frames a move can blend in: twice that is the signed byte the executor takes."""
 HANDS = 2 * (addresses.EM_OWN.HAND.count or 0)
 """Steps of the angle to the target a move's `hand` tells apart, up to half a turn."""
+SPLASHES: int = addresses.OWN_PROJECTILE.SPLASHES.count or 0
+SWINGS: int = addresses.OWN_PROJECTILE.SWINGS.count or 0
+"""What an own projectile kind holds of each."""
+FRAMES = range(0x8000)
+"""An own projectile kind's frames: the game counts a projectile's in 15 bits."""
 MAX_FRAME = 0xFFFF
 """The clip frame a move's `start` or `stop` can name: the executor stores it in 16 bits."""
 LIFT_RANGE = 2048
@@ -313,6 +319,21 @@ class Projectile:
     mesh: str | None = None
     """What flies, one of `Manifest.effect_meshes`, the same for every projectile of the kind.
     None: the mesh the kind draws in the game, or the own kind's."""
+    swing: float = 0.0
+    """How many units out to the left an own kind's goes in the first half of its `swing_frames`,
+    and back in the second."""
+
+
+@dataclass
+class Splash:
+    """A mesh that grows and fades where an own projectile kind ends."""
+
+    mesh: str
+    """One of `Manifest.effect_meshes`."""
+    frames: int = 10
+    start: float = 0.0
+    end: float = 1.0
+    """Its size, times the mesh's own, at first and at last."""
 
 
 @dataclass
@@ -335,6 +356,16 @@ class ProjectileKind:
     """What flies, one of `Manifest.effect_meshes`; None: what the look draws in the game."""
     look: Look = "still"
     impact: Impact = "none"
+    splashes: list[Splash] = field(default_factory=list, metadata=keyed("splash"))
+    """Shown beside the impact."""
+    life: int = 0
+    """The frames after which it is gone, faded out; 0: it flies until it hits."""
+    height: float = 0.0
+    """Where it starts over the monster's own place, times its size, in place of the bone's."""
+    hover: float = 0.0
+    """How high over the floor it stays; 0: it lands."""
+    swing_frames: int = 0
+    """How long a `Projectile.swing` takes; then it goes straight on."""
     label: str = ""
 
 
@@ -354,6 +385,7 @@ class Shot:
     label: str = ""
     look: Look = "still"
     impact: Impact = "none"
+    splashes: list[Splash] = field(default_factory=list, metadata=keyed("splash"))
     """As in `ProjectileKind`, for an own kind."""
 
 
@@ -1033,6 +1065,12 @@ def span_problems(move: Move, frames: int | None = None) -> list[tuple[str, str]
     return out
 
 
+def swings(port_manifest: Manifest, kind: str) -> list[float]:
+    """Every swing the moves' projectiles of an own kind have, but for none."""
+    fired = [shot for move in port_manifest.moves.values() for shot in move.projectiles]
+    return sorted({shot.swing for shot in fired if shot.kind == kind and shot.swing})
+
+
 def _projectile(projectile: Projectile | Shot, where: str) -> None:
     if isinstance(projectile.kind, int):
         _need(0 <= projectile.kind <= 0xFF, where, "kind is 0..255")
@@ -1222,9 +1260,9 @@ def _brain(brain: Brain) -> None:
         _need(_PAIR.fullmatch(key) is not None, where, "is class,kind")
         _projectile(shot, where)
         _need(
-            shot.kind is None or (shot.look, shot.impact) == ("still", "none"),
+            shot.kind is None or (shot.look, shot.impact, shot.splashes) == ("still", "none", []),
             where,
-            "look and impact are an own kind's: leave out kind",
+            "look, impact and splash are an own kind's: leave out kind",
         )
         _need(shot.bone is None or 0 < shot.bone <= 0xFF, where, "bone is 1..255")
 
@@ -1255,6 +1293,19 @@ def _projectile_kind(kind: ProjectileKind, where: str) -> None:
     _need(0 <= kind.power <= 0xFF, where, "power is 0..255")
     _need(0 < kind.lasts <= 0xFF, where, "lasts is 1..255 frames")
     _need(kind.offset is None or len(kind.offset) == 3, where, "offset is x, y, z")
+    _need(
+        kind.life in FRAMES and kind.swing_frames in FRAMES, where, "life and swing_frames are 0 on"
+    )
+    _need(kind.height >= 0 and kind.hover >= 0, where, "height and hover are 0 or more")
+
+
+def _splashes(splashes: list[Splash], port_manifest: Manifest, where: str) -> None:
+    _need(len(splashes) <= SPLASHES, where, f"the framework shows {SPLASHES} splashes")
+    for index, splash in enumerate(splashes):
+        at = f"{where}.splash[{index}]"
+        _need(splash.mesh in port_manifest.effect_meshes, at, f"no effect_meshes.{splash.mesh}")
+        _need(0 < splash.frames <= FRAMES[-1], at, "frames is 1 or more")
+        _need(splash.start >= 0 and splash.end >= 0, at, "start and end are 0 or more")
 
 
 def _effect_meshes(port_manifest: Manifest) -> None:
@@ -1275,6 +1326,10 @@ def _effect_meshes(port_manifest: Manifest) -> None:
     for name, kind in port_manifest.projectile_kinds.items():
         where = f"projectile_kinds.{name}"
         _projectile_kind(kind, where)
+        _splashes(kind.splashes, port_manifest, where)
+        ways = len(swings(port_manifest, name))
+        _need(not ways or kind.swing_frames > 0, where, "its projectiles' swing needs swing_frames")
+        _need(ways <= SWINGS, where, f"its projectiles have {ways} swings, a kind {SWINGS}")
         if kind.mesh is None:
             continue
         _need(kind.mesh in port_manifest.effect_meshes, where, f"no effect_meshes.{kind.mesh}")
@@ -1291,6 +1346,8 @@ def _effect_meshes(port_manifest: Manifest) -> None:
     ]
     if port_manifest.brain is not None:
         shots = port_manifest.brain.projectiles
+        for key, shot in shots.items():
+            _splashes(shot.splashes, port_manifest, f"brain.projectiles.{key}")
         fired += [(f"brain.projectiles.{key}", shot) for key, shot in shots.items()]
     for where, projectile in fired:
         worn = projectile.mesh
@@ -1308,6 +1365,8 @@ def _effect_meshes(port_manifest: Manifest) -> None:
             _need(worn is None, where, "the mesh of an own kind is said there")
         if not isinstance(projectile.kind, int):
             continue
+        swung = isinstance(projectile, Projectile) and projectile.swing
+        _need(not swung, where, "swing is an own kind's")
         _need(
             flies.setdefault(projectile.kind, worn) == worn,
             where,

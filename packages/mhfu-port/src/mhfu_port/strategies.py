@@ -72,6 +72,7 @@ _SHOT = st.builds(
     st.integers(-90, 90),
     st.integers(-179, 179),
 ) | st.builds(Shot, bone=_BONE, look=_LOOK, impact=_IMPACT)
+_FLIGHT_FRAMES = st.integers(0, 0x7FFF)
 _PROJECTILE_KIND = st.builds(
     ProjectileKind,
     st.integers(1, 400).map(float),
@@ -83,6 +84,10 @@ _PROJECTILE_KIND = st.builds(
     st.none() | st.lists(st.integers(-200, 200).map(float), min_size=3, max_size=3),
     look=_LOOK,
     impact=_IMPACT,
+    life=_FLIGHT_FRAMES,
+    height=st.integers(0, 400).map(float),
+    hover=st.integers(0, 400).map(float),
+    swing_frames=_FLIGHT_FRAMES,
 )
 _BREAK = 3
 

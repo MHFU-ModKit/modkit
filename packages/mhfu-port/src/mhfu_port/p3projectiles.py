@@ -1,20 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""How MHP3rd's projectiles fly and hit: the tables its game_task holds for object class 5, by kind.
+"""How MHP3rd's projectiles fly and hit: what its game_task holds of object class 5, by kind, and
+of the thunder orbs of class 40.
 
 from mhfu_port import p3projectiles
 
 p3projectiles.read(extracted)["5,49"].ahead     # Lagombi's snowball: 90 units a frame
+p3projectiles.read(extracted)["40,2"].swing     # a Zinogre orb: 600 units out to its right
 """
 
 from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from mhfu.files import Extracted
+from mhfu.overlay import Overlay
 
 from .p3hits import RECORD, RECORD_SET, RECORD_SIZE, Record, Volume, volume_set
 from .p3species import GAME_TASK
@@ -28,9 +32,30 @@ RECORDS = 0x09D84810  # noaddr: MHP3rd game_task, an attack record per kind
 SETS = 0x09D84F10  # noaddr: the volume sets the records index
 VELOCITIES = 0x09D85C60  # noaddr: per kind, what its node leaves with (x, y up, z ahead, 0)
 GRAVITIES = 0x09D86060  # noaddr: per kind, what each frame adds to it
+ORB = 40
+"""The object class of the Zinogre's thunder: some of its kinds circle out over the ground."""
+ORB_KINDS = 17
+ORB_BEHAVIOURS = 0x09D87F00  # noaddr: a byte per kind, what its node does
+CIRCLES = 2
+"""The behaviour of a kind that has an `ORB_ROW`."""
+ORB_RECORDS = 0x09D87E00  # noaddr: an attack record per behaviour
+ORB_SETS = 0x09D87C08  # noaddr: the volume sets those index
+ORB_ROWS = 0x09D87BA8  # noaddr: per kind, how far out and ahead it goes and its yaw
+ORB_ROW = struct.Struct("<2fH2x")
+ORB_HEIGHT = 0x09DA8FD8  # noaddr: where it starts over the monster's place, times the size
+ORB_HOVER = 0x09DA9024  # noaddr: how high over the ground it stays
+ORB_FALL = 0x09DA9010  # noaddr: what it sinks a frame until then
+ORB_SWING_FRAMES = 0x09DA8FFC  # noaddr: how long it goes out and back
+ORB_LIFE = 0x09D520E0  # noaddr: the low half of the instruction that holds its last frame
 VECTOR = struct.Struct("<4f")
 STATUS = 0x0C
 """A record's element or status (u32) and its amount (f32)."""
+
+
+class _Hits(NamedTuple):
+    record: Record
+    volumes: tuple[Volume, ...]
+    status: int
 
 
 @dataclass(frozen=True)
@@ -45,25 +70,67 @@ class Flight:
     volumes: tuple[Volume, ...]
     status: int
     """The element or status it leaves on the hunter, 0 for none."""
+    yaw: int = 0
+    """YAW units to the angle it is launched at."""
+    swing: float = 0.0
+    """How far to the left of its way it goes within `swing_frames`, and back."""
+    swing_frames: int = 0
+    height: float = 0.0
+    """Where it starts over the monster's own place, times its size; 0: at the bone it leaves."""
+    hover: float = 0.0
+    """How high over the ground it stays; 0: it lands."""
+    life: int = 0
+    """The frames after which it fades; 0: it flies until it hits."""
 
     def leaves(self) -> float:
         """The degrees above the launch's own angle it starts at."""
         return math.degrees(math.atan2(self.rise, self.ahead))
 
 
-def read(extracted: Extracted) -> Mapping[str, Flight]:
-    """Every kind that flies straight ahead, by its key in `[brain.projectiles]`."""
-    ovl = extracted.overlay(GAME_TASK)
-    out = {}
+def _hits(ovl: Overlay, records: int, sets: int, index: int) -> _Hits:
+    raw = ovl.read(records + RECORD_SIZE * index, RECORD_SIZE)
+    start, length, power, hurts = RECORD.unpack_from(raw)
+    record = Record(index, start, length, power, hurts, 0, raw[RECORD_SET])
+    (status,) = struct.unpack_from("<I", raw, STATUS)
+    return _Hits(record, volume_set(ovl, ovl.u32(sets + 4 * record.volumes)), status)
+
+
+def _straight(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
     for kind in range(KINDS):
         side, rise, ahead, _ = ovl.unpack(VECTOR, VELOCITIES + VECTOR.size * kind)
         push = ovl.unpack(VECTOR, GRAVITIES + VECTOR.size * kind)
         if side or ahead <= 0 or push[0] or push[2]:
             continue
-        raw = ovl.read(RECORDS + RECORD_SIZE * kind, RECORD_SIZE)
-        start, length, power, hurts = RECORD.unpack_from(raw)
-        record = Record(kind, start, length, power, hurts, 0, raw[RECORD_SET])
-        volumes = volume_set(ovl, ovl.u32(SETS + 4 * record.volumes))
-        (status,) = struct.unpack_from("<I", raw, STATUS)
-        out[f"{FLYING},{kind}"] = Flight(ahead, rise, push[1], record, volumes, status)
-    return out
+        yield kind, Flight(ahead, rise, push[1], *_hits(ovl, RECORDS, SETS, kind))
+
+
+def _orbs(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
+    for kind, behaviour in enumerate(ovl.read(ORB_BEHAVIOURS, ORB_KINDS)):
+        if behaviour != CIRCLES:
+            continue
+        side, ahead, yaw = ovl.unpack(ORB_ROW, ORB_ROWS + ORB_ROW.size * kind)
+        yield (
+            kind,
+            Flight(
+                ahead,
+                ovl.f32(ORB_FALL),
+                0.0,
+                *_hits(ovl, ORB_RECORDS, ORB_SETS, behaviour),
+                yaw=yaw,
+                swing=side,
+                swing_frames=round(ovl.f32(ORB_SWING_FRAMES)),
+                height=ovl.f32(ORB_HEIGHT),
+                hover=ovl.f32(ORB_HOVER),
+                life=ovl.u16(ORB_LIFE),
+            ),
+        )
+
+
+def read(extracted: Extracted) -> Mapping[str, Flight]:
+    """Every kind that flies straight ahead or circles, by its key in `[brain.projectiles]`."""
+    ovl = extracted.overlay(GAME_TASK)
+    return {
+        f"{object_class},{kind}": flight
+        for object_class, kinds in ((FLYING, _straight(ovl)), (ORB, _orbs(ovl)))
+        for kind, flight in kinds
+    }

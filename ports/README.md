@@ -155,6 +155,30 @@ look = "tumbling"   # or still
 impact = "snow"     # or none: what the game shows where it ends
 ```
 
+How it flies and what it leaves behind can be said too:
+
+```toml
+[projectile_kinds.orb]
+speed = 76.0
+mesh = "orb"
+life = 56           # frames until it is gone, faded out over the last 12; left out: until it hits
+height = 350.0      # starts this high over the monster's own place, times its size, not at the bone
+hover = 120.0       # glides this high over the floor instead of landing
+swing_frames = 30   # a projectile's own `swing` is how far out to the left it goes in that time, and back
+
+[[projectile_kinds.orb.splash]]   # a mesh that grows and fades where it ends, three at most
+mesh = "ring"
+frames = 10
+start = 0.2         # its size, times the mesh's own, at first and at last
+end = 1.5
+
+[[moves.throw.projectile]]
+frame = 58
+bone = 1
+kind = "orb"
+swing = -600.0      # four different ones to a kind
+```
+
 Two own kinds fly in a quest, all its ports together; one that finds no place is logged and does not fly. The
 bursts draw meshes 1 and 2 of the effect model, as above.
 
@@ -343,8 +367,12 @@ is the first. At its byte 0x68 it holds the species << 8 with the mesh (a u16), 
 `[effect_meshes]`, and at 0x78 a scale (3 f32), of which about 0.43 is the `size`: measured on film for these
 two only, 1.0 and 0.77.
 
+Donor kinds that differ only in their yaw and swing, as the Zinogre's orbs (class 40), share one own kind.
+`[[brain.projectiles."5,50".splash]]` adds splashes as an own kind has them.
+
 With `kind` a projectile of the game flies instead, at its own speed, and `pitch` (degrees added to the
-donor's; so is `yaw`) is there to make it land where the donor's does. A class other than 5 needs it.
+donor's; so is `yaw`) is there to make it land where the donor's does. One `mhfu-port own` cannot read the
+flight of needs it.
 
 ## Exceptions
 

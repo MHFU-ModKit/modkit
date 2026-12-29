@@ -5,6 +5,7 @@
 #include "mhfu/em_vhook.h"
 #include "mhfu/memory.h"
 #include "mhfu/move.h"
+#include "mhfu/projectile.h"
 #include "mhfu/steer.h"
 #include "addresses.gen.h"
 #include "lua_host.h"
@@ -466,4 +467,11 @@ int lb_move_status(lua_State *L)
     lua_setfield(L, -2, "spawns");
 #undef SF_INT
     return 1;
+}
+
+int lb_projectile_own(lua_State *L)
+{
+    const uintptr_t own = (uint32_t)luaL_checkinteger(L, 1);
+    mhfu_projectile_own((const mhfu_own_projectile_t *)own, (uint32_t)luaL_checkinteger(L, 2));
+    return 0;
 }
