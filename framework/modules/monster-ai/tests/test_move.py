@@ -187,6 +187,16 @@ def test_projectiles_and_flames_leave_their_bones(game: Game) -> None:
     assert game.state("ENDED_FRAME", "II") == (NEVER, NEVER), "the pitch is no end frame"
 
 
+def test_a_projectile_leaves_without_the_clips_own_turn(game: Game) -> None:
+    game.poke(addresses.ENTITY.YAW, "H", 0xF000)
+    steer(game, keys=tuple(100 * index for index in range(int(CLIP_END) // 2 + 1)))
+    game.play(46, attacks=[(56, 11, 0, 34, 8)])  # type: ignore[arg-type]
+    while game.state("STATE", "B")[0] != DONE:
+        game.frame()
+    (shot,) = [call for call in game.calls() if call[0] == "P"]
+    assert shot[4] == 0xF800 and yaw(game) != 0xF000
+
+
 def test_a_reaction_ends_the_move(game: Game) -> None:
     game.play(46)
     for _ in range(10):

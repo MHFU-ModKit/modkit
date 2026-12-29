@@ -104,7 +104,7 @@ move together:
 frame = 26
 bone = 34
 kind = 0            # Rathian's fireball, the default
-pitch = 40          # degrees down; yaw = degrees to the monster's facing
+pitch = 40          # degrees down; yaw = degrees to where he heads, without the clip's own turn
 
 [[moves.fire_low.flame]]
 frame = 20

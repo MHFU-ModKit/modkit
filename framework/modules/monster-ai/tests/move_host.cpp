@@ -149,7 +149,9 @@ uint32_t mhfu_host_spawn(uint32_t spawner, uint32_t entity, uint32_t id)
 void mhfu_host_project(uint32_t entity, uint32_t bone, uint32_t kind, uint32_t variant, uint32_t pitch,
                        uint32_t yaw)
 {
-    record('P', entity, bone, kind | variant << 8, pitch << 16 | (yaw & 0xFFFF));
+    uint16_t facing;
+    memcpy(&facing, to_host(entity + MHFU_ENTITY_YAW, 2), 2);
+    record('P', entity, bone, kind | variant << 8, pitch << 16 | ((facing + yaw) & 0xFFFF));
 }
 void mhfu_host_flame(uint32_t entity, uint32_t bone, uint32_t kind) { record('F', entity, bone, kind, 0); }
 void mhfu_host_end(uint32_t node, uint32_t vtable)

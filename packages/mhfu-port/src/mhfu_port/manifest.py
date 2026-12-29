@@ -293,7 +293,7 @@ class AttackWindow:
 @dataclass
 class Projectile:
     """A projectile of the game's `kind` that leaves `bone` when the clip reaches `frame`; degrees,
-    `pitch` down, `yaw` to the monster's facing."""
+    `pitch` down, `yaw` to the move's heading, without the clip's own turn."""
 
     frame: int
     bone: int

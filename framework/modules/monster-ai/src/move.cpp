@@ -369,7 +369,10 @@ static uint32_t launch(uint32_t ent, const mhfu_move_attack_t *attack)
     if (variant == MHFU_MOVE_FLAME)
         flame(ent, attack->bone, kind);
     else
-        project(ent, attack->bone, kind, variant, attack->end, (uint32_t)(attack->yaw * 0x100));
+        /* the spawner adds YAW, which holds the clip's own turn: a projectile leaves along `base` */
+        project(ent, attack->bone, kind, variant, attack->end,
+                (uint32_t)(int16_t)(attack->yaw * 0x100 + mhfu_move_yaw(ent)
+                                    - mhfu_mem_read_u16(ent + MHFU_ENTITY_YAW)));
     return 0;
 }
 

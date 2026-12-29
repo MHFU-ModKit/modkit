@@ -108,7 +108,7 @@ class Attack:
 @dataclass(frozen=True)
 class Projectile:
     """A projectile of `kind` leaving `bone` at clip frame `frame` (PROJECTILE_SPAWN); degrees,
-    `pitch` down, `yaw` to the monster's facing."""
+    `pitch` down, `yaw` to the move's heading, without the clip's own turn."""
 
     kind: int
     frame: int
