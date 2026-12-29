@@ -637,7 +637,11 @@ class Step:
     @property
     def speed(self) -> float:
         """The clip's speed against normal as the step starts."""
-        return next((speed for frame, speed in reversed(self.speeds) if frame <= self.start), 1.0)
+        return self.speed_at(self.start)
+
+    def speed_at(self, frame: float) -> float:
+        """The clip's speed against normal at its `frame`."""
+        return next((speed for since, speed in reversed(self.speeds) if since <= frame), 1.0)
 
 
 @dataclass(frozen=True)

@@ -31,6 +31,19 @@ def test_a_burst_renames_the_node_and_goes_on():
     ]
 
 
+def test_snow_ends_before_the_splinters(game):
+    game_task = game.overlay(GAME_TASK)
+    snow, none = (
+        game_task.u32(addresses.PROJECTILE_IMPACT_CASES + 4 * projectiles.IMPACTS[name])
+        for name in ("snow", "none")
+    )
+    code = [rabbitizer.Instruction(game_task.u32(at), at) for at in range(snow, none, 4)]
+    text = [" ".join(one.disassemble().split()) for one in code]
+    ours = text.index(f"addiu $v1, $zero, 0x{projectiles.IMPACTS['snow']:X}")
+    assert code[ours + 1].getBranchVramGeneric() == none
+    assert not any("func_9B73670" in line for line in text[:ours])  # noaddr: throws a splinter
+
+
 def test_a_drawing_leaves_out_the_shadow_and_goes_on():
     assert _code(projectiles._draw(0x09B76BA4)) == [  # noaddr
         "lw $v0, 0x10($s3)",
