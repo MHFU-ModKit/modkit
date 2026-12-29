@@ -16,7 +16,7 @@ from mhfu.mips import Code
 from mhfu.testing import overlay_image
 from mhfu_port import p3hits, p3motion, p3moveset, p3seek
 from mhfu_port.manifest import Source
-from mhfu_port.p3hits import Hit, Hits, Length, Record, Walk, window
+from mhfu_port.p3hits import Hit, Hits, Launch, Length, Record, Walk, window
 from modkit_testing import mips as asm
 
 BASE = 0x0010_0000
@@ -456,6 +456,73 @@ def test_spawned_hits(case):
     first, tick, ticks, hits = SPAWNED[case]
     step = one_step(plan_of_ticks(first, tick))
     assert (step.ticks, step.hits) == (ticks, hits)
+
+
+def launch(assembler: Asm, target: int, block: bool = True) -> None:
+    """`target` on kind 49 and, on the stack, a launch block: bone 12, 20 up, two angles."""
+    assembler(asm.addiu("a1", "sp", -0x40), asm.li("a2", 49), asm.li("a3", 49))
+    if block:
+        assembler(asm.li("v0", 12), asm.sw("v0", p3hits.LAUNCH_BONE - 0x40, "sp"))
+        for axis, word in enumerate((0, 0x41A0, 0)):
+            assembler(asm.lui("v0", word))
+            assembler(asm.sw("v0", p3hits.LAUNCH_OFFSET + 4 * axis - 0x40, "sp"))
+        assembler(asm.li("v0", -0x1000), asm.sh("v0", p3hits.LAUNCH_PITCH - 0x40, "sp"))
+        assembler(asm.li("v0", 0x2000), asm.sh("v0", p3hits.LAUNCH_YAW - 0x40, "sp"))
+    assembler(asm.addu("a0", "s0", "zero"))
+    assembler.call(target)
+
+
+def launcher(**fields: object) -> int:
+    """The address of the launcher with these `fields`."""
+    (found,) = (
+        address
+        for address, one in p3hits.LAUNCHERS.items()
+        if fields.items() <= one._asdict().items()
+    )
+    return found
+
+
+FLIES = launcher(object_class=5)
+CIRCLES = launcher(object_class=40, kind=p3motion.A3)
+
+
+@pytest.mark.parametrize(
+    ("target", "block", "found"),
+    [
+        (FLIES, True, Launch(5, 49, 40.0, 12, (0.0, 20.0, 0.0), -0x1000, 0x2000)),
+        (FLIES, False, Launch(5, 49, 40.0)),
+        (CIRCLES, True, Launch(40, 49, 40.0)),
+    ],
+)
+def test_a_launch(target, block, found):
+    tick = at_frame_40(lambda assembler: launch(assembler, target, block))
+    step = one_step(plan_of_ticks(first_phase, tick))
+    assert step.launches == (found,) and found.key == f"{found.object_class},49"
+
+
+def test_a_launch_of_a_computed_kind_is_said():
+    def tick(assembler: Asm) -> None:
+        assembler(asm.lw("a2", 0x700, "s0"), asm.addu("a0", "s0", "zero"))
+        assembler.call(FLIES)
+        leave(assembler)
+
+    plan = plan_of_ticks(first_phase, tick)
+    assert one_step(plan).launches == () and "computed" in plan.notes[0].text
+
+
+def test_the_way_that_launches_is_the_plan():
+    """A branch on what the walk cannot know, one way of which launches."""
+
+    def tick(assembler: Asm) -> None:
+        assembler.call(UNKNOWN)
+        assembler.branch("beq", "v0", "zero", "launches")
+        leave(assembler)
+        assembler.jump("done")
+        assembler.label("launches")
+        launch(assembler, FLIES)
+        leave(assembler)
+
+    assert len(one_step(plan_of_ticks(first_phase, tick)).launches) == 1
 
 
 def test_node_outlives_clip():

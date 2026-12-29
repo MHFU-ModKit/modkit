@@ -65,6 +65,7 @@ __all__ = [
     "ROWS",
     "SEAM_RULES",
     "SHAPES",
+    "Shot",
     "Skin",
     "Source",
     "Steer",
@@ -304,6 +305,21 @@ class Projectile:
     mesh: str | None = None
     """What flies, one of `Manifest.effect_meshes`, the same for every projectile of the kind.
     None: the mesh the kind draws in the game."""
+
+
+@dataclass
+class Shot:
+    """What a donor's projectile is in the port, as in `Projectile`."""
+
+    kind: int
+    variant: int = 0
+    bone: int | None = None
+    """The port's bone it leaves; None: the donor's own."""
+    pitch: int = 0
+    yaw: int = 0
+    """Added to the donor's own."""
+    mesh: str | None = None
+    label: str = ""
 
 
 @dataclass
@@ -696,6 +712,10 @@ class Brain:
     by the donor's record id; it overrides the match by volumes. The port may define the host
     record with `[[attack]]` and `[[hitbox]]`; a donor record with neither a match nor an entry here
     gets a spare host record (`brain.spare`)."""
+    projectiles: dict[str, Shot] = field(default_factory=dict)
+    """What an own move derived from the donor fires for an object the donor launches, keyed
+    `"class,kind"` by the donor's bytes for it (`p3hits.Launch`); one that is not here is left out,
+    and the build says so."""
     fatigue: bool = False
     """The donor's stamina runs in the game (`mhfu.em_fatigue`): the build derives the helper's
     table from the donor into the moves module (`brain.fatigue`), and the splice turns the
@@ -972,6 +992,13 @@ def span_problems(move: Move, frames: int | None = None) -> list[tuple[str, str]
     return out
 
 
+def _projectile(projectile: Projectile | Shot, where: str) -> None:
+    _need(0 <= projectile.kind <= 0xFF, where, "kind is 0..255")
+    _need(0 <= projectile.variant < addresses.MOVE_FLAME, where, "variant is 0..254")
+    _need(abs(projectile.pitch) <= 90, where, "pitch is -90..90 degrees")
+    _need(abs(projectile.yaw) < 180, where, "yaw is -179..179 degrees")
+
+
 def _own_move(move: Move, where: str) -> None:
     _need(
         move.claim is None and move.hold_max is None, where, "an own move has no claim or hold_max"
@@ -987,10 +1014,7 @@ def _own_move(move: Move, where: str) -> None:
         if isinstance(launch, Flame):
             _need(launch.kind in (1, 2), at, "kind is 1 or 2")
             continue
-        _need(0 <= launch.kind <= 0xFF, at, "kind is 0..255")
-        _need(0 <= launch.variant < addresses.MOVE_FLAME, at, "variant is 0..254")
-        _need(abs(launch.pitch) <= 90, at, "pitch is -90..90 degrees")
-        _need(abs(launch.yaw) < 180, at, "yaw is -179..179 degrees")
+        _projectile(launch, at)
     for attack_index, attack in enumerate(move.attacks):
         _need(
             attack.id >= 0 and attack.frame >= 0,
@@ -1149,6 +1173,11 @@ def _brain(brain: Brain) -> None:
     for key, record in brain.attacks.items():
         _need(key.isdecimal(), f"brain.attacks.{key}", "is a donor record id")
         _need(record >= 0, f"brain.attacks.{key}", "a host record id is 0 or more")
+    for key, shot in brain.projectiles.items():
+        where = f"brain.projectiles.{key}"
+        _need(_PAIR.fullmatch(key) is not None, where, "is class,kind")
+        _projectile(shot, where)
+        _need(shot.bone is None or 0 < shot.bone <= 0xFF, where, "bone is 1..255")
 
 
 def _frontier_brain(brain: Brain) -> None:
@@ -1186,20 +1215,27 @@ def _effect_meshes(port_manifest: Manifest) -> None:
             )
             held[effect.slot] = name
     flies: dict[int, str | None] = {}
-    for move_name, move in port_manifest.moves.items():
-        for index, projectile in enumerate(move.projectiles):
-            where, worn = f"moves.{move_name}.projectile[{index}]", projectile.mesh
-            _need(
-                worn is None or worn in port_manifest.effect_meshes,
-                where,
-                f"no effect_meshes.{worn}",
-            )
-            _need(
-                flies.setdefault(projectile.kind, worn) == worn,
-                where,
-                f"kind {projectile.kind} has mesh {flies[projectile.kind]!r} in another projectile:"
-                " it is one for the kind",
-            )
+    fired: list[tuple[str, Projectile | Shot]] = [
+        (f"moves.{name}.projectile[{index}]", projectile)
+        for name, move in port_manifest.moves.items()
+        for index, projectile in enumerate(move.projectiles)
+    ]
+    if port_manifest.brain is not None:
+        shots = port_manifest.brain.projectiles
+        fired += [(f"brain.projectiles.{key}", shot) for key, shot in shots.items()]
+    for where, projectile in fired:
+        worn = projectile.mesh
+        _need(
+            worn is None or worn in port_manifest.effect_meshes,
+            where,
+            f"no effect_meshes.{worn}",
+        )
+        _need(
+            flies.setdefault(projectile.kind, worn) == worn,
+            where,
+            f"kind {projectile.kind} has mesh {flies[projectile.kind]!r} in another projectile:"
+            " it is one for the kind",
+        )
 
 
 def _validate(port_manifest: Manifest) -> None:

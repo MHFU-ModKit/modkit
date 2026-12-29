@@ -61,6 +61,7 @@ __all__ = [
     "Pointed",
     "Site",
     "Walker",
+    "cell_value",
     "known",
     "loads",
     "pair_facts",
@@ -799,7 +800,7 @@ class Walker:
         for register, offset in self.args:
             value = walk_path.env.get(register)
             if offset is not None and isinstance(value, int):
-                value = _held(walk_path.facts, value + offset, 4)
+                value = cell_value(walk_path.facts, value + offset, 4)
             found.append(value if isinstance(value, int) else None)
         return tuple(found)
 
@@ -1026,7 +1027,7 @@ class Walker:
 
     def _word(self, walk_path: _Path, address: int, size: int, extends: bool = False) -> int | None:
         """What the path stored at `address`, else what the code's memory holds there."""
-        fact = _held(walk_path.facts, address, size)
+        fact = cell_value(walk_path.facts, address, size)
         try:
             raw = (
                 self.code.mem.read(address, size) if fact is None else fact.to_bytes(size, "little")
@@ -1079,7 +1080,7 @@ class Walker:
             if is_float or is_word:
                 if (word := self._entity_word(walk_path, at)) is not None:
                     return word
-            fact = _held(walk_path.facts, at, width)
+            fact = cell_value(walk_path.facts, at, width)
             if fact is not None:
                 return _extend(fact, width) & WORD_MASK if extends else fact
             return cell if at == offset else Tag("cell", at, size=width)
@@ -1151,7 +1152,7 @@ def _put(facts: dict[Cell, Known], offset: int, width: int, value: Value | None)
     return got
 
 
-def _held(facts: Facts, offset: int, width: int) -> int | None:
+def cell_value(facts: Facts, offset: int, width: int) -> int | None:
     """The value of a cell: a fact, part of a wider one or put together from narrower ones."""
     fact = facts.get((offset, width))
     if fact is not None or not width:
@@ -1163,7 +1164,7 @@ def _held(facts: Facts, offset: int, width: int) -> int | None:
     half = width // 2
     if not half:
         return None
-    low, high = _held(facts, offset, half), _held(facts, offset + half, half)
+    low, high = cell_value(facts, offset, half), cell_value(facts, offset + half, half)
     return None if low is None or high is None else low | high << 8 * half
 
 

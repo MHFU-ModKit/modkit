@@ -47,7 +47,7 @@ from itertools import zip_longest
 from typing import Any, Literal, NamedTuple, cast
 
 import rabbitizer
-from mhfu.em.moveset import Cell, Decide, Place, Site, Walker, known, seed_of
+from mhfu.em.moveset import Cell, Decide, Place, Site, Walker, cell_value, known, seed_of
 from mhfu.files import Extracted
 from mhfu.memory import Memory, Unmapped
 from mhfu.mips import Code, Register, float_of
@@ -75,7 +75,9 @@ __all__ = [
     "HIT_SETS",
     "Hit",
     "Hits",
+    "LAUNCHERS",
     "LOOK",
+    "Launch",
     "Length",
     "Note",
     "PHASE",
@@ -188,6 +190,7 @@ SIDE = 0x09DB41B8  # noaddr: (entity) 1 when the target's bearing minus the yaw 
 RUN_HERE = (
     0x09C94940  # noaddr: (entity) 1 where this console runs the monster: a quest played alone
 )
+FREE_AT = 0x09CA4DB8  # noaddr: (entity, bone, offset, $f12) 1 where no wall is before that bone
 CLIP_FRAMES = 0x08880678  # noaddr: (clip) $f0 the frames it is long
 BLEND_IN = 0x09CA67D8  # noaddr: (entity) 1 while the playing clip is blending in
 QUARTER = 0x4000
@@ -242,6 +245,30 @@ FLAG_OUTLIVES, FLAG_REFRESH, FLAG_OPENS, FLAG_JOINS = 1, 2, 8, 16
 """A node's spawn flags: it outlives a clip change; its life is refreshed until it is killed; it
 opens a hit group; it joins one (a hit lands once between the nodes of a group)."""
 
+
+class Launcher(NamedTuple):
+    """A function of the donor's engine that adds an object of a class of its own, which hits by
+    itself, to the list the attacks are in."""
+
+    object_class: int
+    """The object's class byte: with its kind, what it is."""
+    kind: int
+    """Where `ARGS` holds the kind."""
+    aimed: bool = False
+    """a1 points to a `LAUNCH_*` block; else the walk does not work out where it starts."""
+
+
+LAUNCHERS = {
+    0x09D357E8: Launcher(3, p3motion.A2),  # noaddr: (entity, place, kind) stands where it is made
+    0x09D38D50: Launcher(5, p3motion.A2, True),  # noaddr: (entity, block, kind) flies
+    0x09D47658: Launcher(16, p3motion.A1),  # noaddr: (entity, kind, record, ...) a tongue's joint
+    0x09D519C4: Launcher(40, p3motion.A2),  # noaddr: (entity, yaw, kind, group, $f12) strikes
+    0x09D51A78: Launcher(40, p3motion.A3),  # noaddr: (entity, place, yaw, kind, group) circles
+}
+LAUNCH_BONE, LAUNCH_OFFSET, LAUNCH_PITCH, LAUNCH_YAW = 0x00, 0x10, 0x22, 0x24
+"""A launch block: the bone (word), the place on its axes (3 floats) and the angles added to the
+monster's own (u16)."""
+
 WATCH = {
     **dict.fromkeys(p3moveset.PLAYERS, "play"),
     **{address: f"record:{address:x}" for address in p3moveset.RECORDS},
@@ -252,6 +279,7 @@ WATCH = {
     p3moveset.ATTACK: "spawn",
     p3moveset.ATTACK0: "spawn0",
     KILL: "kill",
+    **{address: f"launch:{address:x}" for address in LAUNCHERS},
     SIDE: "side",
     **dict.fromkeys(MOTION, "motion"),
 }
@@ -507,6 +535,27 @@ class Hit:
 
 
 @dataclass(frozen=True)
+class Launch:
+    """An object a step sends off (`Launcher`)."""
+
+    object_class: int
+    kind: int
+    frame: float
+    bone: int | None = None
+    """The donor's bone it leaves; None, as the rest: not worked out."""
+    offset: tuple[float, float, float] | None = None
+    """Where, on the bone's axes."""
+    pitch: int | None = None
+    yaw: int | None = None
+    """YAW units to the monster's own."""
+
+    @property
+    def key(self) -> str:
+        """What `[brain.projectiles]` calls it."""
+        return f"{self.object_class},{self.kind}"
+
+
+@dataclass(frozen=True)
 class Turn:
     """A stretch of AI frames the handler turned the monster toward its target."""
 
@@ -583,6 +632,7 @@ class Step:
     look: float = 0.0
     """The share of each joint's reach the neck turns toward the target by in an AI frame
     (`brain.look`); 0: it does not."""
+    launches: tuple[Launch, ...] = ()
 
     @property
     def speed(self) -> float:
@@ -707,6 +757,7 @@ class _Step:
     start: float
     ticks: int = 0
     hits: list[Hit] = field(default_factory=list)
+    launches: list[Launch] = field(default_factory=list)
     turns: list[tuple[Toward, float, float, bool]] = field(default_factory=list)
     """The turns toward the target, with the cursor before and after their AI frame, and whether
     the clip stood still in it, blending in."""
@@ -2033,6 +2084,8 @@ class Walk:
                 )
             elif kind in ("spawn", "spawn0"):
                 self._spawn(run, site, kind == "spawn")
+            elif kind == "launch":
+                self._launch(run, site, LAUNCHERS[int(target, 16)])
             elif kind == "kill":
                 self._kill(run, site.args[0])
             elif kind == "motion":
@@ -2122,6 +2175,30 @@ class Walk:
         hit = Hit(slot, record, flags, when[0], when[1])
         step.hits.append(hit)
         run.nodes[slot] = _Node(hit, None if when[1] is None else when[1] - frame)
+
+    def _launch(self, run: _Run, site: Site, launcher: Launcher) -> None:
+        kind, step = site.args[launcher.kind], run.current
+        if kind is None or step is None:
+            text = f"the object launched at 0x{site.site:08X} is computed"
+            run.notes.append(Note("unresolved", text))
+            return
+        launch = Launch(launcher.object_class, kind & 0xFF, self._event_frame(run))
+        block = site.args[p3motion.A1]
+        if launcher.aimed and block is not None:
+            facts = dict(site.facts)
+            place = [cell_value(facts, block + LAUNCH_OFFSET + 4 * axis, 4) for axis in range(3)]
+            pitch, yaw = (
+                cell_value(facts, block + angle, 2) for angle in (LAUNCH_PITCH, LAUNCH_YAW)
+            )
+            x, y, z = (None if word is None else round(float_of(word), 2) for word in place)
+            launch = replace(
+                launch,
+                bone=cell_value(facts, block + LAUNCH_BONE, 4),
+                offset=None if x is None or y is None or z is None else (x, y, z),
+                pitch=None if pitch is None else signed16(pitch),
+                yaw=None if yaw is None else signed16(yaw),
+            )
+        step.launches.append(launch)
 
     def _kill(self, run: _Run, slot: int | None) -> None:
         node = run.nodes.pop(slot, None) if slot is not None else None
@@ -2247,6 +2324,7 @@ class Walk:
                 waits=step.stood,
                 look=look,
                 near=self._walked(run, step),
+                launches=tuple(step.launches),
             )
         )
         run.steps.pop()
@@ -2269,7 +2347,8 @@ class Walk:
 
 
 def _spawns(run: _Run) -> int:
-    return sum(not hit.carried for step in run.done for hit in step.hits)
+    hits = sum(not hit.carried for step in run.done for hit in step.hits)
+    return hits + sum(len(step.launches) for step in run.done)
 
 
 @lru_cache(maxsize=1)
@@ -2292,6 +2371,7 @@ ANSWERS: dict[int, Callable[[Walk, _Run, _Asked], float | None]] = {
     HOLDS: Walk._nobody,
     CLIP_FRAMES: Walk._long,
     RUN_HERE: Walk._here,
+    FREE_AT: Walk._here,
     **dict.fromkeys((ANGLE, SIDE), Walk._bearing),
     DISTANCE: Walk._distance,
     REACH: Walk._reach,
