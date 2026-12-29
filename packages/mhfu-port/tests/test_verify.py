@@ -234,7 +234,7 @@ def test_tip_check(data, tmp_path, capsys):
     assert "PASS  the host's dropped tail" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("name", ["brute_tigrex", "lagombi", "zinogre"])
+@pytest.mark.parametrize("name", sorted(path.stem for path in PORTS.glob("*.toml")))
 def test_ports(data, tmp_path, name):
     """Every port, as built, passes verify against its donor."""
     port_manifest = manifest.load(PORTS / f"{name}.toml")

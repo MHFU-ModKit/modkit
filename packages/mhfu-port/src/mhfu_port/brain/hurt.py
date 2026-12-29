@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import math
 import struct
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from functools import reduce
+from operator import or_
 from typing import NamedTuple
 
 from mhfu import hitzone
@@ -73,14 +76,19 @@ class Hurt(NamedTuple):
     far: Point
 
     @property
+    def reach(self) -> bool:
+        """Whether it is the sphere about the body, which no weapon meets."""
+        return self.kind & REACH == REACH
+
+    @property
     def carried(self) -> bool:
         """Whether the host has a use for it: what a weapon meets, and the sphere about the body."""
-        return not self.kind & UNMET or self.kind & REACH == REACH
+        return self.reach or not self.kind & UNMET
 
     @property
     def records(self) -> int:
         """How many the host's table takes for each volume of it."""
-        return 2 if self.flags & SEVERED or self.kind & REACH == REACH else 1
+        return 2 if self.flags & SEVERED or self.reach else 1
 
 
 def read(ovl: Overlay, descriptor: int) -> tuple[tuple[Hurt, ...], tuple[Grid, ...]]:
@@ -142,7 +150,10 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
         return port_manifest, found
     slot = Species.read(data.p3rd).slots[brain.donor][brain.slot]
     volumes, grids = read(data.p3rd.overlay(slot.file), slot.addr)
-    hurts = [volume for volume in volumes if volume.carried]
+    hurts, other = one_shape([volume for volume in volumes if volume.carried])
+    if other:
+        text = f"{len(other)} volumes of its other shape are left out: the host's never change"
+        say("info", "P3_HURT_SHAPE", text)
     if lost := sorted({hurt.part for hurt in hurts} - part_of.keys()):
         say("error", "P3_HURT_PART", f"donor part {', '.join(map(str, lost))}: no part's source")
         return port_manifest, found
@@ -169,6 +180,17 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
         say("info", "P3_HURT_ROW", f"donor grid row {said}: the host has {len(ROWS)}")
     zones = port_manifest.hitzones or states(space, species, grids)
     return replace(port_manifest, hurtboxes=hurtboxes, hitzones=zones), found
+
+
+def one_shape(hurts: Sequence[Hurt]) -> tuple[list[Hurt], list[Hurt]]:
+    """The volumes a donor of two shapes is hit in most of the time, then the rest: one that rolls
+    up flags each volume with the shape it is for. Any other donor's are all of the first."""
+    shapes = Counter(hurt.flags & ~SEVERED for hurt in hurts if not hurt.reach)
+    if len(shapes) < 2 or sum(shapes) != reduce(or_, shapes) or 0 in shapes:
+        return list(hurts), []
+    main = max(shapes, key=shapes.__getitem__)
+    rest = [hurt for hurt in hurts if not hurt.reach and hurt.flags & ~SEVERED != main]
+    return [hurt for hurt in hurts if hurt not in rest], rest
 
 
 def heads_of(host: hitzone.VolumeSet) -> set[int]:
@@ -201,8 +223,7 @@ def lay(
 
 def boxes(hurt: Hurt, row: Ridden, part: int, zone: int, heads: set[int]) -> list[Hurtbox]:
     """The host's records for one volume, with the mark before one that goes with the tail."""
-    reach = hurt.kind & REACH == REACH
-    flags = HOST_REACH if reach else (HOST_LEGS if hurt.kind & LEGS == LEGS else 0,)
+    flags = HOST_REACH if hurt.reach else (HOST_LEGS if hurt.kind & LEGS == LEGS else 0,)
     label = f"donor part {hurt.part}"
     out = [
         Hurtbox(
@@ -213,7 +234,7 @@ def boxes(hurt: Hurt, row: Ridden, part: int, zone: int, heads: set[int]) -> lis
             row.shape,
             row.offset,
             row.far,
-            flag | (HOST_HEAD if part in heads and not reach else 0),
+            flag | (HOST_HEAD if part in heads and not hurt.reach else 0),
             label,
         )
         for flag in flags

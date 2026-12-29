@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
+from mhfu import addresses
 from mhfu.entries import PART_STREAMS
 from mhp_formats import fu, p3rd
 from mhp_formats.anim import (
@@ -30,6 +31,7 @@ from mhp_formats.skeleton import Skeleton
 from .fk import entry_of, entry_slot, part_clip, part_joints, rig_clip, spline
 
 __all__ = [
+    "KEY_STEP",
     "SOURCE_BANK",
     "build",
     "clip_id",
@@ -49,12 +51,16 @@ __all__ = [
 
 _BIT = {kind: bit for bit, kind in CHANNEL_BITS.items()}
 _ROTATION = tuple(_BIT["rot", axis] for axis in range(3))
+_LOCATION = {_BIT["loc", axis] for axis in range(3)}
 _LOC_Y = _BIT["loc", 1]
 _PLAYABLE = 0x1FF
 """Size, rotation and location. The engine looks a channel up in a table indexed by its bit and
 crashes on the scale bits."""
 _MIN_SPAN = 2
 """Frames a rest track spans on a clip without keyframes, so the interpolator has a span."""
+KEY_STEP = int(addresses.STEER_KEY_STEP)
+"""Clip frames between the keys `travel.carry` bakes and `travel.Turn` holds, and between travel
+samples: the engine's clip speed, so its cursor lands on them; the framework's constant."""
 SOURCE_BANK = 100
 """MHP3rd motion ids per stream: a clip's id is `stream * SOURCE_BANK + slot`."""
 
@@ -108,34 +114,53 @@ def cut(clip: Clip, start: int, length: int) -> Clip:
 
     Each keyed channel gets a key at both ends on the source's curve, its keys between them
     kept, so two cuts that meet share the pose there. It loops only where it runs to the
-    clip's end, from the source's loop start."""
+    clip's end, from the source's loop start; past the end of a looping clip it goes on round
+    the loop, as the engine's cursor does, a location from where the last round left it, and
+    plays once."""
     end = start + length
     have = frames(clip)
-    if start < 0 or length < 1 or end > have:
+    around = clip.loop and 0 <= clip.loop_start < have
+    if start < 0 or length < 1 or start >= have or (end > have and not around):
         raise ValueError(f"frames {start}..{end} are not within the clip's {have}")
-    tracks = [
-        Track([_cut(channel, start, end) for channel in track.channels]) for track in clip.tracks
-    ]
+    pieces = _pieces(start, end, have, round(clip.loop_start))
+    tracks = [Track([_cut(channel, pieces) for channel in track.channels]) for track in clip.tracks]
     if clip.loop and end == have:
         return Clip(tracks, clip.loop, max(0.0, clip.loop_start - start))
     return Clip(tracks)
 
 
-def _cut(channel: Channel, start: int, end: int) -> Channel:
+def _pieces(start: int, end: int, have: int, loop_start: int) -> list[tuple[int, int, int]]:
+    """Frames `start` to `end` as (first, last, how far to move them) of a clip `have` long; a
+    loop's start shows one step after its end."""
+    out = [(start, min(end, have), -start)]
+    around = have + KEY_STEP - loop_start
+    for shown in range(around, end - loop_start + 1, around):
+        out.append((loop_start, min(end - shown, have), shown - start))
+    last, moved = out[-1][1:]
+    return out if last + moved == end - start else [*out, (last, last, end - start - last)]
+
+
+def _cut(channel: Channel, pieces: Sequence[tuple[int, int, int]]) -> Channel:
     keys = channel.keyframes
     if not keys:
         return Channel(channel.bit, [])
 
-    def edge(frame: int) -> Keyframe:
+    def edge(frame: int, moved: int) -> Keyframe:
         ease = (slope_at(keys, frame, left=True), slope_at(keys, frame, left=False))
-        return Keyframe(*(s16(x) for x in (value_at(keys, frame), frame - start, *ease)))
+        return Keyframe(*(s16(x) for x in (value_at(keys, frame), frame + moved, *ease)))
 
-    inner = [
-        keyframe._replace(frame=keyframe.frame - start)
-        for keyframe in keys
-        if start < keyframe.frame < end
-    ]
-    return Channel(channel.bit, [edge(start), *sorted(inner, key=_frame), edge(end)])
+    out = list[Keyframe]()
+    for first, last, moved in pieces:
+        inner = [
+            keyframe._replace(frame=keyframe.frame + moved)
+            for keyframe in keys
+            if first < keyframe.frame < last
+        ]
+        piece = [edge(first, moved), *sorted(inner, key=_frame)]
+        piece += [edge(last, moved)] if last > first else []
+        carried = out[-1].value - piece[0].value if out and channel.bit in _LOCATION else 0
+        out += [keyframe._replace(value=s16(keyframe.value + carried)) for keyframe in piece]
+    return Channel(channel.bit, out)
 
 
 def _frame(keyframe: Keyframe) -> int:

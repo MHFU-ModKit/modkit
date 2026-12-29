@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import dataclasses
+import math
 from collections.abc import Sequence
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -286,6 +287,14 @@ def test_a_jump_ends_by_no_wall_and_a_run_does():
     )
 
 
+def test_a_jump_goes_on_round_its_clips_loop():
+    port_manifest, _ = derive(plan(moving(clip=59, start=120.0, lift=JUMP)), spare=[90])
+    move = port_manifest.moves["p3_7_13"]
+    assert (move.clip, move.start, move.stop, move.length) == ("p3_59_air", 0, 44, None)
+    air = port_manifest.clips["p3_59_air"]
+    assert (air.start, air.frames) == (120, 44)
+
+
 def test_a_copy_counts_its_frames_from_where_the_step_starts():
     hits = (Hit(0, 21, 0, 110.0, 130.0),)
     got = moving(
@@ -329,6 +338,36 @@ def test_a_jump_with_no_free_entry_is_an_error_and_plays_the_clip_plain():
     )
     (finding,) = [finding for finding in found if finding.code == "P3_OWN_AIR"]
     assert finding.level == "error" and "no free executor entry" in finding.message
+
+
+def long_step(rise: float = 10.0) -> Step:
+    """191 AI frames that go straight and turn, `rise` a frame past what one move holds."""
+    ways = [(0.0, min(tick, 131) * 10.0 + max(tick - 131, 0) * rise) for tick in range(192)]
+    turning = tuple(0x100 * min(tick, 131) for tick in range(192))
+    hits = (Hit(0, 21, 0, 100.0, 130.0), Hit(0, 21, 0, 250.0, 280.0))
+    return moving(ticks=191, travel=tuple(ways), code=turning, hits=hits)
+
+
+def test_a_step_longer_than_a_move_holds_is_two():
+    whole = long_step()
+    port_manifest, _ = derive(plan(whole))
+    first, rest = port_manifest.moves["p3_7_13"], port_manifest.moves["p3_7_13_2"]
+    assert (first.after, first.stop, rest.start, rest.blend) == ("p3_7_13_2", 250, 250, 0)
+    assert [[attack.frame for attack in move.attacks] for move in (first, rest)] == [[100], [250]]
+    assert first.travel and rest.travel and first.code_turn and rest.code_turn
+    assert first.code_turn[-1] + rest.code_turn[-1] == whole.code[-1]
+    turned = first.code_turn[-1] * math.tau / 0x10000  # the way it faces as the second starts
+    for (x, z), was in zip(rest.travel, whole.travel[125:], strict=True):
+        there = (
+            x * math.cos(turned) + z * math.sin(turned),
+            z * math.cos(turned) - x * math.sin(turned),
+        )
+        assert (there[0], first.travel[-1][1] + there[1]) == pytest.approx(was, abs=0.01)
+
+
+def test_a_step_that_only_stands_past_that_is_one():
+    port_manifest, _ = derive(plan(long_step(rise=0.01)))
+    assert [name for name in port_manifest.moves if name.startswith("p3_7_13")] == ["p3_7_13"]
 
 
 def test_a_jump_that_outruns_its_clip_keeps_no_height():
@@ -717,11 +756,6 @@ def test_a_pair_with_no_clips_is_an_error():
     assert found[-1].code == "P3_OWN_NOCLIPS"
 
 
-def test_the_manifests_own_move_wins():
-    port_manifest = manifest.loads(TEXT + '[moves.p3_7_13]\nclip = "charge"\n')
-    assert own.expand(port_manifest, None)[0] is port_manifest  # type: ignore[arg-type]  # nothing to derive: no data read
-
-
 def test_pairs():
     port_manifest = manifest.loads(TEXT)
     assert port_manifest.brain is not None and own.pairs(port_manifest.brain) == [(7, 13)]
@@ -749,6 +783,55 @@ def chained(plans: Sequence[Plan], pairs: str = "", heads=((7, 13),), tables: st
         derivation.run(own.Entry(head))
     derivation.finish()
     return port_manifest, found, derivation
+
+
+UP, DOWN = 0, 1
+
+
+def stood(plans: dict[int, Sequence[Plan]], heads=((7, 13),)):
+    """The heads derived for a donor that stands two ways, from the plans of each."""
+    port_manifest = manifest.loads(TEXT)
+    walks = [(value, Fake(plans[value])) for value in (UP, DOWN)]
+    fake = walks[0][1]
+    derivation = own.Derivation(
+        port_manifest, fake, lambda: fake, lambda _: None, heads, walks=walks
+    )  # type: ignore[arg-type]
+    instead = derivation.stances()
+    for entry in derivation.entries:
+        derivation.run(entry)
+    return port_manifest.moves, instead
+
+
+def left(plan: Plan, stands: int) -> Plan:
+    return dataclasses.replace(plan, stands=stands)
+
+
+def test_a_pair_that_plays_another_way_in_another_stance_has_a_move_for_each():
+    get_up = hand((7, 13), step(62), step(61))
+    got, instead = stood({UP: [left(plan(step(61)), UP)], DOWN: [left(get_up, UP)]})
+    assert instead == {"p3_7_13": ["p3_7_13_s1"]}
+    assert [got[name].clip for name in ("p3_7_13", "p3_7_13_s1", "p3_7_13_s1_2")] == [
+        "charge",
+        "p3_62",
+        "charge",
+    ]
+    assert got["p3_7_13"].stands == got["p3_7_13_s1"].stands == 0
+
+
+@pytest.mark.parametrize(("ends", "noted"), [((UP, DOWN), None), ((DOWN, DOWN), 1), ((UP, UP), 0)])
+def test_one_move_for_both_notes_where_it_leaves_them(ends, noted):
+    got, instead = stood(
+        {start: [left(plan(step(61)), end)] for start, end in zip((UP, DOWN), ends, strict=True)}
+    )
+    assert not instead and "p3_7_13_s1" not in got and got["p3_7_13"].stands == noted
+
+
+def test_what_follows_goes_on_in_the_stance_it_is_left_in():
+    lies = left(hand((7, 13), step(61), to=(7, 14)), DOWN)
+    after = {UP: hand((7, 14), step(59)), DOWN: hand((7, 14), step(62))}
+    got, _ = stood({start: [lies, left(after[start], UP)] for start in (UP, DOWN)})
+    assert got["p3_7_13"].after == "p3_7_14_s1" and got["p3_7_14_s1"].clip == "p3_62"
+    assert "p3_7_14" not in got and got["p3_7_13"].stands == 0
 
 
 def next_findings(found) -> list:
@@ -1257,6 +1340,23 @@ def brute() -> manifest.Manifest:
 @pytest.fixture(scope="module")
 def derived(data):
     return own.expand(brute(), data)
+
+
+def test_a_brain_needs_its_donor_alone(derived, data):
+    port_manifest = brute()
+    port_manifest.brain = manifest.Brain(23, fatigue=True)
+    own_move = port_manifest.moves["p3_7_13"] = manifest.Move(clip=next(iter(port_manifest.clips)))
+    port_manifest.deviations = [
+        manifest.Deviation(pair, ["turn"], "why") for pair in ((7, 13), (9, 9))
+    ]
+    out, found = own.expand(port_manifest, data)
+    assert out.brain is not None and derived[0].brain is not None
+    assert (out.brain.splice, out.brain.entry) == ("base_3", derived[0].brain.entry)
+    mapped = set(map(manifest.pair_of, derived[0].brain.pairs))
+    assert {(7, 13), (1, 1)} <= set(own.pairs(out.brain)) <= mapped
+    assert out.moves["p3_7_13"] == own_move, "the port's own move wins"
+    errors = [finding for finding in found if finding.level == "error"]
+    assert [finding.code for finding in errors] == ["P3_DEVIATION"] and "(9, 9)" in str(errors[0])
 
 
 def windows(port_manifest: manifest.Manifest, name: str) -> list[tuple[int, int, int | None]]:

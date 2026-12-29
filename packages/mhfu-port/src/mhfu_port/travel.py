@@ -19,7 +19,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from mhfu import addresses
 from mhfu.entries import PART_STREAMS
 from mhp_formats import fu
 from mhp_formats.anim import (
@@ -36,7 +35,7 @@ from mhp_formats.skeleton import Skeleton
 from numpy.typing import ArrayLike
 
 from . import fk, motion
-from .motion import s16, slope_at, value_at
+from .motion import KEY_STEP, s16, slope_at, value_at
 
 __all__ = [
     "KEY_STEP",
@@ -71,9 +70,6 @@ TURN_MIN = math.radians(2.0)
 FAST_TURN = math.radians(10.0)
 """A turn between two keys past which joint 0's sway is baked on every frame: turned back
 fast, it bends between keys."""
-KEY_STEP = int(addresses.STEER_KEY_STEP)
-"""Clip frames between the keys `carry` bakes and `Turn` holds, and between travel samples: the
-engine's clip speed, so its cursor lands on them; the framework's constant."""
 FLIP = 0.7
 """The length of the children's summed (w, y), per child, under which `body_turn` takes the body
 for near upside down (tipped past vertical is 1/sqrt 2) and its twist about y for ill-defined.

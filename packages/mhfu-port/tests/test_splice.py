@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 from mhfu import addresses
-from mhfu_ai_script import brainfile, budget, build, edit, ir, opcodes, source
+from mhfu_ai_script import brainfile, budget, build, edit, ir, opcodes, source, walk
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.editset import Anchor
 from mhfu_port import manifest
-from mhfu_port.brain import p3, p3ops, splice
+from mhfu_port.brain import defaults, p3, p3ops, splice
 from mhfu_port.cli import main
 from mhfu_port.data import Data
 from mhfu_port.testing import entered_pairs
@@ -519,7 +519,7 @@ def test_the_splice_builds_a_query():
 @pytest.mark.parametrize(
     ("name", "args"),
     [
-        ("if_target_state", (7, 0)),
+        ("if_target_state", (3, 0)),
         ("if_tired", ()),
         ("if_stamina_low", (3,)),
         ("if_target_set", ()),
@@ -533,6 +533,13 @@ def test_when_picks_the_arm(name, args):
     assert got == ["enter 1 3 0"] and found(translator) == [("warning", "P3_FOLDED")]
     got, translator = translate(base_0=code)
     assert got == [] and found(translator) == [("error", "P3_UNDECIDED")]
+
+
+@pytest.mark.parametrize(("sel", "sub"), [(7, 2), (9, 3)])
+def test_a_fights_target_is_in_the_area_and_fit(sel, sub):
+    code = blk("if_target_state", sel, 0, head=enter(2, 3), arms=[other(enter(2, 4))])
+    got, translator = translate(base_0=code)
+    assert got == [f"enter 1 {sub} 0"] and found(translator) == [("warning", "P3_FOLDED")]
 
 
 def test_when_is_not_asked_of_empty_arms():
@@ -905,7 +912,7 @@ def test_a_picker_with_a_variant_that_has_no_slot_is_an_error():
 # ---- the posture
 
 FREE = {number: script_vars.Var(number, script_vars.Kind.FREE, 0, ()) for number in (4, 5)}
-STANDING = manifest.Posture(query=0, rests=[(1, 1), (0, 12)])
+STANDING = manifest.Posture(query=0, answers=[1, 0])
 ASKS = blk("switch_query", 0, arms=[case(0, enter(2, 3)), case(1, enter(2, 4))])
 
 
@@ -926,6 +933,25 @@ def test_the_posture_is_a_variable_each_own_move_notes():
         "  enter 1 3 0",
     ]
     assert found(translator) == [("info", "P3_POSTURE")]
+
+
+def test_a_move_of_each_stance_is_a_test_of_it():
+    posture = manifest.Posture(query=0, answers=[1, 0], instead={"slam": ["a"]})
+    got, _ = translate(
+        spec(posture=posture, pairs=PAIRS | {"7,13": "slam"}),
+        survey=FREE,
+        slots=VARIANTS,
+        stands={"a": 1},
+        base_0=f"{enter(7, 13)} {ASKS}",
+    )
+    assert got[:6] == [
+        "if_var 4 1",
+        "  set_var 4 1",
+        f"  enter {OWN} {VARIANTS['a']} 0",
+        "else",
+        f"  enter {OWN} {VARIANTS['slam']} 0",
+        "if_var 4 1",
+    ]
 
 
 def test_a_script_that_never_asks_notes_nothing():
@@ -1337,7 +1363,43 @@ def test_tables_name_real_ops():
     assert set(splice.OPS) <= set(p3ops.BY_NAME)
     assert set(splice.WHEN) <= set(splice.OPS)
     assert set(splice.MODES.values()) <= set(opcodes.BY_NAME)
-    assert set(splice.TRANSFERS) <= set(splice.OPS)
+    assert set(p3.TRANSFERS) <= set(splice.OPS)
+
+
+def test_a_routine_too_long_for_the_games_scan_is_pasted():
+    long = " ".join([enter(2, 3)] * walk.GUARD)
+    routines = {"call_1": blk("if_enraged", head=opcode_hex("call", 2)), "call_2": long}
+    got, translator = translate(base_0=opcode_hex("call", 1), **routines)
+    assert translator.wide == {"call_1"} and list(translator.sources.values()) == ["call_2"]
+    assert got == ["if_enraged", "  call @p3_call_2"]
+    got, translator = translate(base_0=opcode_hex("call", 1), **routines | {"call_2": enter(2, 3)})
+    assert not translator.wide and list(translator.sources.values()) == ["call_1"]
+
+
+COMBAT = blk("switch_combat_mode", arms=[case(0, enter(2, 3)), case(1, opcode_hex("call_base", 2))])
+
+
+@pytest.mark.parametrize(
+    ("base_0", "want"),
+    [
+        (COMBAT, "base_2"),
+        (blk("if_target_set", head=enter(2, 3), arms=[other(COMBAT)]), None),
+        (blk("switch_species", arms=[case(22, enter(2, 3)), case(23, COMBAT)]), "base_2"),
+        (blk("switch_species", arms=[case(22, COMBAT)]), None),
+        (enter(2, 3), None),
+    ],
+)
+def test_the_combat_routine(base_0, want):
+    script = donor(base_0=base_0, base_2=enter(2, 4))
+    assert defaults.combat_routine(script) == want
+
+
+def test_the_pairs_a_translation_plays():
+    code = blk("switch_query", 7, arms=[case(0, enter(2, 3)), case(1, enter(2, 4))])
+    script = donor(base_0=f"{enter(7, 13)} {code}")
+    asked = spec(pairs={}, queries={"7": 1})
+    assert splice.played(script, asked, None) == {(7, 13), (2, 4)}
+    assert splice.played(script, spec(entry="base_4"), None) == set()
 
 
 def test_empty_blocks_are_dropped():
@@ -1679,10 +1741,10 @@ def test_brute_cli(brute, data, tmp_path, capsys):
     assert "info base_3: the call history is script variable 2, the first free one" in text
     assert brainfile.load(out).edits(75) is not None
     bad = tmp_path / "bad.toml"
-    bad.write_text(path.read_text().replace('"2,3" = [1, 2]\n', ""))
+    bad.write_text(path.read_text().partition("[brain.when]")[0])
     out.unlink()
     assert main(["splice", str(bad), "-o", str(out), *games]) == 1
-    assert "P3_PAIR_UNMAPPED" in capsys.readouterr().out and not Path(out).exists()
+    assert "P3_UNDECIDED" in capsys.readouterr().out and not Path(out).exists()
 
 
 def test_brute_cli_fatigue(brute, data, tmp_path, capsys):

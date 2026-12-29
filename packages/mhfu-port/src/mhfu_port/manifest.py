@@ -460,6 +460,9 @@ class Move:
     do; with a `blend` below 0 whole in its last AI frame. None: MHFU's root motion."""
     near: steering.Near | None = None
     """An own move that ends early with the target near."""
+    stands: int | None = None
+    """How an own move, and what follows it, leaves the monster standing: the place of the answer in
+    `Posture.answers`. None: as it stood."""
 
     @property
     def ways(self) -> Ways[str] | None:
@@ -613,13 +616,15 @@ _OWN_NAME = re.compile(r"p3_(\d+)_(\d+)(?:_|$)")
 @dataclass
 class Posture:
     """How the donor stands, which its script asks with `switch_query`: a port has no such state, so
-    the splice notes it before each own move, by the rest its last clip ends nearest
-    (`brain.posture`)."""
+    the splice notes `Move.stands` before each own move."""
 
     query: int
     """The `switch_query` arg that asks."""
-    rests: list[tuple[int, int]]
-    """Each answer and the donor clip it rests in then; the first is how it starts."""
+    answers: list[int]
+    """What it answers for each way to stand; the first is how a new monster does."""
+    instead: dict[str, list[str]] = field(default_factory=dict)
+    """The own moves that play another way out of another stance: what plays for each of the
+    `answers` after the first."""
 
 
 @dataclass
@@ -630,10 +635,11 @@ class Brain:
 
     donor: int
     """The MHP3rd monster id, or the Frontier `emNNN` number, whose script it is."""
-    splice: str
-    """The host routine whose body is replaced, on every map type that has its own."""
-    entry: str
-    """The donor routine pasted there."""
+    splice: str = ""
+    """The host routine whose body is replaced, on every map type that has its own; empty: its
+    routine for combat (`brain.defaults`)."""
+    entry: str = ""
+    """The donor routine pasted there; empty: the one its script calls in combat."""
     slot: int = 0
     """The donor's overlay slot (m0, m1, ...)."""
     history: int | None = None
@@ -643,7 +649,8 @@ class Brain:
     """What each donor pair, keyed `"main,sub"`, plays: a host pair, the name of an own move in
     `[moves]`, or `OWN`, or the name `OWN` gives another pair (`derived`); or a list of those, each
     entered in turn (`["own", "p3_7_0"]`: the pair's own move, here a picker of turns by the
-    target's bearing, then the move). The splice enters an own move as `enter OWN_MOVE_MAIN k 0`,
+    target's bearing, then the move). A pair `entry` reaches that is not here plays `OWN`
+    (`brain.defaults`). The splice enters an own move as `enter OWN_MOVE_MAIN k 0`,
     `k` its `moves.slots` slot; a picker as `if_target_in_arc` over its variants, with an own move
     after it in the list as one combo per variant (`moves.combos`); a host pair as `enter main sub
     0`."""
@@ -665,7 +672,16 @@ class Brain:
     `CHARGE_QUERY_COOLDOWN`), and the build writes the donor's charge table into the moves module
     (`brain.charge`); without it every `switch_query` is taken as answer 0 (never charged)."""
     posture: Posture | None = None
-    """The one `switch_query` that asks how the donor stands."""
+    """How the donor stands, where its script asks: the build fills it in (`brain.own`)."""
+    flinch: bool = False
+    """The donor flinches with a clip of its own in place of the host's (4,x)."""
+    queries: dict[str, int] = field(default_factory=dict)
+    """The answer taken for a `switch_query`, by its arg; for one that is not here, the donor's own
+    in a plain fight (`brain.defaults`)."""
+
+    def variants(self, name: str) -> list[str]:
+        """The own move `name` and what plays instead of it as the donor stands otherwise."""
+        return [name, *(self.posture.instead.get(name, []) if self.posture else [])]
 
     def targets(self, pair: Pair) -> list[Target]:
         """What the donor's `pair` plays, in order: host pairs and own moves' names (`OWN`
@@ -1031,11 +1047,11 @@ def _brain(brain: Brain) -> None:
         brain.history in (None, *script_vars.BYTE), "brain.history", "is a script variable, 1 to 4"
     )
     if brain.posture is not None:
-        answers = [answer for answer, _ in brain.posture.rests]
+        answers = brain.posture.answers
         _need(
             len(answers) > 1 and len(set(answers)) == len(answers),
             "brain.posture",
-            "needs two rests or more, each with its own answer",
+            "needs two answers or more, each once",
         )
     for key, plays in brain.pairs.items():
         match = _PAIR.fullmatch(key)
@@ -1061,17 +1077,18 @@ def _brain(brain: Brain) -> None:
 
 def _frontier_brain(brain: Brain) -> None:
     """What of `[brain]` is derived from MHP3rd's files, and so is not to be had from Frontier's."""
-    for name in ("slot", "history", "when", "attacks", "fatigue", "charge"):
+    derived = ("slot", "history", "when", "attacks", "fatigue", "charge", "flinch", "queries")
+    for name in derived:
         _need(not getattr(brain, name), f"brain.{name}", "is for an MHP3rd donor")
     _need(not brain.derived(), "brain.pairs", f"{OWN!r} is for an MHP3rd donor")
+    _need(bool(brain.splice), "brain.splice", "is read from an MHP3rd donor only")
+    _need(bool(brain.entry), "brain.entry", "is read from an MHP3rd donor only")
 
 
 def _deviations(port_manifest: Manifest) -> None:
-    pairs = {pair_of(key) for key in port_manifest.brain.pairs} if port_manifest.brain else set()
     seen: set[Pair] = set()
     for index, deviation in enumerate(port_manifest.deviations):
         where = f"deviation[{index}]"
-        _need(deviation.pair in pairs, where, f"{deviation.pair} is not in brain.pairs")
         _need(deviation.pair not in seen, where, f"{deviation.pair} has one already")
         _need(bool(deviation.measures), where, "needs a measure")
         _need(bool(deviation.reason.strip()), where, "needs a reason")

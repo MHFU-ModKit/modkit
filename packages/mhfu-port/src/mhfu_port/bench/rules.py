@@ -45,12 +45,14 @@ class Limit:
 
 @dataclass(frozen=True)
 class Situation:
-    """Where the target stands when a move starts."""
+    """Where the target stands when a move starts, and how the monster does."""
 
     bearing: float
     """Degrees from the monster's facing, toward its left."""
     distance: float
     """World units."""
+    stance: int = 0
+    """The place in `Posture.answers`."""
 
 
 @dataclass(frozen=True)

@@ -370,6 +370,8 @@ def _brain(draw: st.DrawFn, moves: dict[str, Move]) -> Brain:
         draw(st.dictionaries(st.integers(0, 99).map(str), st.integers(0, 99), max_size=2)),
         draw(st.booleans()),
         draw(st.booleans()),
+        flinch=draw(st.booleans()),
+        queries=draw(st.dictionaries(st.integers(0, 7).map(str), st.integers(0, 3), max_size=2)),
     )
 
 

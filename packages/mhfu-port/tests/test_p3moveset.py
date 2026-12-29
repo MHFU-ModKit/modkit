@@ -4,6 +4,7 @@ import csv
 import io
 import struct
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +16,7 @@ from mhfu.testing import overlay_image
 from mhfu_port import p3moveset
 from mhfu_port.cli import main
 from mhfu_port.cli.p3moveset import COLUMNS
-from mhfu_port.p3moveset import SPECIES, Attack, Moveset
+from mhfu_port.p3moveset import SPECIES, Attack, Moveset, Stance
 from mhp_formats import p3rd
 from modkit_testing import mips as asm
 
@@ -337,12 +338,13 @@ def virtual_address(index):
     return BASE + 4 * index
 
 
-def translator(*words, data=(), facts=None):
-    """The translator whose code is `words` at BASE, followed by the data words."""
+def interpreter(kind, *words, data=(), facts=None):
+    """The `kind` of interpreter whose code is `words` at BASE, followed by the data words."""
     blob = struct.pack(f"<{len(words) + len(data)}I", *words, *data)
-    return p3moveset._Translator(
-        Code(Image(blob, BASE), range(BASE, virtual_address(len(words)))), BASE, facts
-    )
+    return kind(Code(Image(blob, BASE), range(BASE, virtual_address(len(words)))), BASE, facts)
+
+
+translator = partial(interpreter, p3moveset._Translator)
 
 
 def test_translator_learns_equality():
@@ -421,6 +423,62 @@ def test_translator_forks_on_a_call():
         *asm.LEAF,  # 12: the callee
     )
     assert run(2, 0) == {(2, 0), (2, 5)}
+
+
+@pytest.mark.parametrize(
+    ("answers", "stance"),
+    [((0, 1), Stance((0xF50, 1), {1: 0, 0: 1})), ((3, 4), Stance((0xF50, 1), {4: 0, 3: 1}))],
+)
+def test_a_question_that_goes_by_one_byte_is_the_stance(answers, stance):
+    query = interpreter(
+        p3moveset._Query,
+        asm.addiu("a3", "a0", 0xF50),
+        asm.lbu("v1", 0, "a3"),
+        asm.li("v0", 1),
+        asm.beq("v1", "v0", virtual_address(8), virtual_address(3)),
+        asm.NOP,
+        asm.li("v0", answers[1]),
+        asm.RET,
+        asm.NOP,
+        asm.li("v0", answers[0]),
+        asm.RET,
+        asm.NOP,
+    )
+    assert query(0) == stance and list(query(0).values.values()) == [0, 1]
+
+
+ELSEWHERE = 0x09C00000  # noaddr: a function the reader does not know
+
+
+@pytest.mark.parametrize(
+    ("function", "answer"), [(p3moveset.PLAIN[0], 1), (ELSEWHERE, None)], ids=["plain", "other"]
+)
+def test_what_a_question_answers_in_a_plain_fight(function, answer):
+    query = interpreter(
+        p3moveset._Query,
+        PROLOGUE,
+        asm.jal(function),
+        asm.NOP,
+        asm.sltiu("v0", "v0", 1),
+        *asm.EPILOGUE,
+        asm.NOP,
+    )
+    assert query.usual(7) == answer
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        (asm.li("v0", 0), asm.NOP),
+        (asm.lbu("v0", 0xF50, "a0"), asm.NOP),
+        (asm.lbu("v1", 0xF50, "a0"), asm.lbu("v0", 0xF51, "a0")),
+    ],
+    ids=["always the same", "a number", "two bytes"],
+)
+def test_any_other_question_is_none(asked):
+    code = (*asked, asm.beq("v0", "zero", virtual_address(6), virtual_address(2)), asm.NOP)
+    query = interpreter(p3moveset._Query, *code, asm.NOP, asm.NOP, asm.RET, asm.NOP)
+    assert query(0) is None
 
 
 @pytest.fixture
