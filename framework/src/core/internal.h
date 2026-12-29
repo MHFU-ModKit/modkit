@@ -18,6 +18,10 @@ typedef unsigned int SceSize;   /* host tests compile the core's pure parts */
 extern "C" {
 #endif
 
+/* Stack bytes of every thread that runs Lua. Nesting too deep for it is a Lua error
+ * (mods/lua_host/stack.cpp); a port's fight uses 5 KB. */
+#define MHFU_LUA_STACK 0x8000
+
 /* --- events (events.cpp; the world events in world_events.cpp) --- */
 typedef struct {
     mhfu_event_fn_t callback;

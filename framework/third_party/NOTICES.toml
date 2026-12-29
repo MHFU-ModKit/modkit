@@ -7,10 +7,10 @@
 
 [[component]]
 name = "Lua 5.4.6"
-source = "https://www.lua.org/ (pspdev package lua54 builds it)"
+source = "https://www.lua.org/ftp/lua-5.4.6.tar.gz, framework/third_party/lua"
 spdx = "MIT"
 text = true
-libs = ["lua"]
+dirs = ["lua"]
 copyright = ["Copyright (C) 1994-2023 Lua.org, PUC-Rio."]
 
 [[component]]

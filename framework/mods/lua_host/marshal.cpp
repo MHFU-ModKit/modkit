@@ -73,7 +73,8 @@ int mhfu_lua_exec_start(mhfu_lua_serve_fn serve)
     if (g_producer_sema < 0 || g_request_sema < 0 || g_response_sema < 0) {
         mhfu_log("[lua_host] marshal sema create FAILED"); return -1;
     }
-    SceUID thread_id = sceKernelCreateThread("mhfu_lua_exec", exec_thread, 0x11, 0x10000, 0, 0);
+    SceUID thread_id = sceKernelCreateThread("mhfu_lua_exec", exec_thread, 0x11,
+                                             MHFU_LUA_STACK, 0, 0);
     if (thread_id < 0) { mhfu_log("[lua_host] exec CreateThread FAILED"); return -1; }
     g_exec_tid = thread_id;
     sceKernelStartThread(thread_id, 0, 0);

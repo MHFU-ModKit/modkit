@@ -100,7 +100,9 @@ may be busy, `require` refuses to read a new library. A mod that needs a newer A
 lines logged while the Memory Stick may be busy (a quest load) follow within half a second of play.
 
 Mods share one 448 KB Lua heap. `framework.log` gives `live=` after each mod and library loads,
-and `VM ready` the largest free block, which bounds what a hot reload can compile.
+and `VM ready` the largest free block, which bounds what a hot reload can compile. A Lua thread's
+stack is 32 KB: C calls nested too deep for it (`gsub` inside its own callback, some 30 levels) are
+the error `C stack overflow`. `print` writes nowhere; log with `mhfu.log`.
 
 An editor with the Lua language server (VS Code's Lua extension) gets completion and hover docs
 from `.luarc.json` at the repo root; `mhfu.addr` needs `make -C framework

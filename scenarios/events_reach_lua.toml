@@ -1,6 +1,6 @@
 schema = 1
 name = "events_reach_lua"
-doc = "Two area changes: MAP_SECTION_ENTERED counts, the probe logs each section; a summoned Giadrome's actions reach Lua."
+doc = "Two area changes: MAP_SECTION_ENTERED counts, the probe logs each section; a summoned Giadrome's actions reach Lua; calls nested too deep are an error on every thread."
 suites = [
     "smoke",
 ]
@@ -15,6 +15,7 @@ metric = [
 [build]
 mods = [
     "scenarios/mods/probe_core.lua",
+    "scenarios/mods/probe_deep.lua",
     "scenarios/mods/probe_events.lua",
 ]
 libs = [
@@ -77,3 +78,17 @@ min = 1
 
 [expect.count]
 log = "\\[probe_events\\] action"
+
+[[expect]]
+name = "too deep is an error"
+min = 1
+
+[expect.count]
+log = "\\[probe_deep\\] event: .*C stack overflow"
+
+[[expect]]
+name = "on the tick too"
+min = 1
+
+[expect.count]
+log = "\\[probe_deep\\] tick: .*C stack overflow"

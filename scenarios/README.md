@@ -8,7 +8,7 @@ The format is read and checked by `mhfu.scenario`; `example.toml` is a short one
 |---|---|
 | [`example.toml`](example.toml) | a Giadrome notices a pinned hunter; the framework ticks at about 2 Hz |
 | `boot_core` | the PRX loads, every thread beats, `TICKS` at 2 Hz, the quest anchors fired |
-| `events_reach_lua` | area changes count `MAP_SECTION_ENTERED`; section and big-monster events reach Lua |
+| `events_reach_lua` | area changes count `MAP_SECTION_ENTERED`; section and big-monster events reach Lua; calls nested too deep are an error on every thread |
 | `em_vhook_rule` | two Tigrexes run `brains/em75.toml` and a brain rule fires within 60 s |
 | `port_rides` | the Brute port is drawn, enters moves and hits the hunter |
 | `port_fights` | a port (`--port`) or the native Tigrex fights a pinned hunter for 5 minutes; the series and the hit census are recorded |

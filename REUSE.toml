@@ -25,7 +25,7 @@ path = [
 SPDX-FileCopyrightText = "2026 sp00ktober"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
-# PSPSDK's linkfile.prx, three lines changed
+# PSPSDK's linkfile.prx, changed as framework/Makefile.psp says
 [[annotations]]
 path = "framework/prx.lds"
 SPDX-FileCopyrightText = [
@@ -43,6 +43,14 @@ SPDX-License-Identifier = "BSD-3-Clause"
 path = "framework/third_party/tlsf/**"
 SPDX-FileCopyrightText = "2006-2016 Matthew Conte"
 SPDX-License-Identifier = "BSD-3-Clause"
+
+# Lua 5.4.6, lua.org/ftp/lua-5.4.6.tar.gz (sha256
+# 7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88): the sources the framework
+# uses, unchanged but for LUA_32BITS in luaconf.h
+[[annotations]]
+path = "framework/third_party/lua/**"
+SPDX-FileCopyrightText = "1994-2023 Lua.org, PUC-Rio"
+SPDX-License-Identifier = "MIT"
 
 # iframe-worker 1.0.4 shim (npm), vendored so the offline docs load no third-party script
 [[annotations]]

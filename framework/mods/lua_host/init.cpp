@@ -143,7 +143,7 @@ static int lua_host_init(void)
 
     SceUID thread = sceKernelCreateThread("mhfu_lua_host",
                                       (SceKernelThreadEntry)worker,
-                                      0x18, 0x10000, 0, 0);
+                                      0x18, MHFU_LUA_STACK, 0, 0);
     if (thread < 0) { mhfu_log("[lua_host] CreateThread FAILED"); return -1; }
     sceKernelStartThread(thread, 0, 0);
     mhfu_log("[lua_host] init OK, exec + poll threads started");

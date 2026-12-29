@@ -12,6 +12,7 @@ PROBES = sorted(MODS.glob("probe_*.lua"))
 def test_there_are_probes() -> None:
     assert [path.stem for path in PROBES] == [
         "probe_core",
+        "probe_deep",
         "probe_events",
         "probe_hot",
         "probe_rule",

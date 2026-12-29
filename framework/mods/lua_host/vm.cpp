@@ -7,6 +7,7 @@
 #include "internal.h"
 #include "mhfu/log.h"
 #include "lua_host.h"
+#include "stack.h"
 #include "tlsf.h"
 
 /* ------------------------------------------------------------------ slab
@@ -60,6 +61,11 @@ volatile int         mhfu_lua_ready;
 static SceUID        g_lua_sema = -1;
 static volatile int  g_holder = -1;   /* the thread inside the VM */
 
+static void note_stack(void)
+{
+    mhfu_lua_stack_floor((uintptr_t)__builtin_frame_address(0) - (uintptr_t)sceKernelCheckThreadStack());
+}
+
 /* The VM is not reentrant: the exec, poll and worker threads all take this lock. */
 int mhfu_lua_enter(void)
 {
@@ -67,6 +73,7 @@ int mhfu_lua_enter(void)
     sceKernelWaitSema(g_lua_sema, 1, 0);
     if (g_paniced) { sceKernelSignalSema(g_lua_sema, 1); return 0; }
     g_holder = sceKernelGetThreadId();
+    note_stack();
     return 1;
 }
 void mhfu_lua_leave(void)
@@ -119,6 +126,7 @@ int mhfu_lua_vm_open(void)
     mhfu_lua_vm = lua_newstate(lua_slab_alloc, 0);
     if (!mhfu_lua_vm) { mhfu_log("[lua_host] lua_newstate FAILED (slab OOM?)"); return -1; }
     lua_atpanic(mhfu_lua_vm, lua_host_panic);
+    note_stack();   /* setup runs scripts before anything can enter */
     return 0;
 }
 
