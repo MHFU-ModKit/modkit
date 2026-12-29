@@ -13,8 +13,17 @@ from mhfu.files import em_overlay
 from mhfu_port import manifest, moves, p3hits, p3motion, sequence
 from mhfu_port.behaviour import Block, MoveNode
 from mhfu_port.brain import own, spare
-from mhfu_port.manifest import AttackWindow, Effect, Projectile, Shot, Steer, Swing
+from mhfu_port.manifest import (
+    AttackWindow,
+    Effect,
+    Projectile,
+    ProjectileKind,
+    Shot,
+    Steer,
+    Swing,
+)
 from mhfu_port.p3hits import Hit, Length, Note, Plan, Step, Turn
+from mhfu_port.p3projectiles import Flight
 from mhfu_port.testing import brain_text, manifest_head, table_text
 
 PORTS = checkout.ports()
@@ -730,6 +739,55 @@ def test_a_launch_is_what_the_port_says():
     )
 
 
+SPHERE = p3hits.Volume(1001, 0, "sphere", 0, 130.0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+
+
+def flight(power: int = 40, kind: int = 2, status: int = 0) -> Flight:
+    return Flight(90.0, 20.0, -2.0, p3hits.Record(49, 0, 99, power, kind, 0, 31), (SPHERE,), status)
+
+
+def flown(flight: Flight, **kinds):
+    """`launched` for a donor whose 5,49 flies so: what it fires, its kind and the findings."""
+    derivation, said = fresh()
+    derivation.manifest.brain.projectiles = {"5,49": Shot(mesh="ball", impact="snow")}
+    derivation.manifest.projectile_kinds = kinds
+    derivation.matcher().binding.joint_of[12] = 13
+    derivation.flights = lambda: {"5,49": flight}
+    launching = dataclasses.replace(step(61), launches=(BALL, BALL))
+    fired = derivation._projectiles(launching, 0, (0, 200), 4)
+    return fired, derivation.manifest.projectile_kinds, said()
+
+
+def test_a_launch_flies_as_the_donors():
+    (fired, again), kinds, found = flown(flight())
+    assert found == [] and fired == again
+    assert (fired.kind, fired.pitch, fired.mesh) == ("p3_5_49", -35, None)
+    (kind,) = kinds.values()
+    assert (kind.speed, kind.gravity, kind.radius) == (92.195, -2.0, 130.0)
+    assert (kind.hits, kind.lasts, kind.offset) == ("hit", 99, [0.0, 20.0, 0.0])
+    assert (kind.mesh, kind.look, kind.impact) == ("ball", "still", "snow")
+    assert kind.power > 0
+
+
+@pytest.mark.parametrize(
+    ("donor", "power", "hits"), [(flight(kind=1), 1, "weak"), (flight(power=0), 0, "weak")]
+)
+def test_how_a_launch_hits(donor, power, hits):
+    _, kinds, _ = flown(donor)
+    assert kinds["p3_5_49"].hits == hits and (kinds["p3_5_49"].power >= 1) == bool(power)
+
+
+def test_a_status_is_left_out_and_said():
+    _, _, ((level, code, text),) = flown(flight(status=4))
+    assert (level, code) == ("info", "P3_OWN_LAUNCH") and "status" in text
+
+
+def test_a_kind_of_the_file_is_kept():
+    mine = ProjectileKind(50.0)
+    (fired, _), kinds, _ = flown(flight(), p3_5_49=mine)
+    assert fired.kind == "p3_5_49" and kinds == {"p3_5_49": mine}
+
+
 def test_a_launch_the_walk_cannot_place_takes_the_ports_bone():
     (fired,), found = launched(ORB, shots={"40,2": Shot(12, bone=4)})
     assert found == [] and (fired.bone, fired.pitch, fired.yaw) == (4, 0, 0)
@@ -740,13 +798,14 @@ def test_a_launch_the_walk_cannot_place_takes_the_ports_bone():
     [
         (BALL, {}, "is not in [brain.projectiles]: left out"),
         (ORB, {"40,2": Shot(12)}, "leaves no bone of the port"),
+        (ORB, {"40,2": Shot(bone=4)}, "flies is not read"),
         (dataclasses.replace(BALL, bone=99), {"5,49": Shot(12)}, "leaves no bone of the port"),
     ],
 )
 def test_a_launch_left_out_is_said(launch, shots, why):
     fired, ((level, code, text),) = launched(launch, shots=shots)
     assert fired == [] and (level, code) == ("warning", "P3_OWN_LAUNCH")
-    assert text.startswith(LEFT_OUT.format(launch.key, why))
+    assert LEFT_OUT.format(launch.key, why) in text
 
 
 @pytest.mark.parametrize(("played", "frame"), [((95, 200), 95), ((0, 60), 60), ((0, 200), 90)])

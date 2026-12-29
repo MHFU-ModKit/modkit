@@ -290,6 +290,7 @@ end
 --           drops (mhfu.em_tip); default: the manifest's
 --   enraged { hitzones, meshes }: while enraged he is hit by his second damage grid and these
 --           meshes are drawn, else by the first and they are not; default: the module's, none
+--   own_projectiles    the port's own projectile kinds (mhfu_port.projectiles.module)
 --   projectile_meshes  { {kind, mesh}, ... }: the mesh of the effect model each projectile kind
 --           flies as, for every monster of the quest; default: the manifest's, none
 --   look    { joints, clips }: the neck turns toward the target in those clips (mhfu.em_look);
@@ -318,6 +319,7 @@ function port.define(spec)
     look    = spec.look or made.look,
     enraged = spec.enraged or made.enraged,
     projectile_meshes = spec.projectile_meshes or made.projectile_meshes or {},
+    own_projectiles = spec.own_projectiles or made.own_projectiles,
     fatigue = spec.fatigue or made.fatigue,
     charge  = spec.charge or made.charge,
     _vars   = spec.vars or made.vars or {},          -- board counter name -> index
@@ -699,6 +701,13 @@ function Port:_seam_move(name)
   local seam = move.body and unpacked(move.body, self._shared) or {} --[[@as table]]
   for key, value in pairs(move) do seam[key] = value end
   seam.after, seam.after_right, seam.after_ahead, seam.slot, seam.body = nil, nil, nil, nil, nil
+  for index = #(seam.projectiles or {}), 1, -1 do
+    local row = seam.projectiles[index]
+    if row[2] < 0 then
+      row[2] = self._kinds[-row[2]]
+      if row[2] == nil then table.remove(seam.projectiles, index) end
+    end
+  end
   local next_move = move.after and self.moves[move.after]
   if is_own(next_move) then
     seam.after, seam.after_right = self._slot[move.after], self._slot[move.after_right]
@@ -790,6 +799,7 @@ function Port:_arm_native()
     slot = slot + 1
   end
   for index = slot, MAX_SUBS - 1 do mhfu.em_substitute(index, 0, EM_ANY, 0, 0, 0) end
+  self:_own_kinds()
   if mhfu.em_move ~= nil then
     mhfu.em_moves_clear()
     local made = 0
@@ -991,6 +1001,47 @@ local function put(address, bin)
       mhfu.write_u32(cell, word(bin, index)); index = index + 4
     else
       mhfu.write_u8(cell, bin:byte(index)); index = index + 1
+    end
+  end
+end
+
+local places = {}   -- place of an own projectile kind -> the port that has it
+
+--- Writes the port's own projectile kinds (mhfu_port.projectiles) into the quest's tables, each in a
+--- place no other port with a live monster holds; `_kinds` has the game's number for each. One
+--- without a place does not fly.
+function Port:_own_kinds()
+  self._kinds = {}
+  local own = self.own_projectiles
+  if own == nil then return end
+  for place, name in pairs(places) do
+    local holder = port.ports[name]
+    if holder == nil or holder == self or holder.ent == 0 then places[place] = nil end
+  end
+  local base = mhfu.reserve("projectiles", own.size)
+  if base then put(base + own.impacts[2], unhex(own.stubs)) end
+  for index, kind in ipairs(own.kinds) do
+    local at = 1
+    while places[at] ~= nil do at = at + 1 end
+    local place = base and own.places[at]
+    if place then
+      places[at] = self.name
+      local number, record, set = place[1], place[2], place[3]
+      local volumes = base + (at - 1) * (#kind.volumes // 2)
+      put(volumes, unhex(kind.volumes))
+      mhfu.write_u32(own.sets + 4 * set, volumes)
+      record = own.records[1] + own.records[2] * record
+      put(record, unhex(kind.record))
+      mhfu.write_u8(record + own.records[3], set)
+      for cell, step, data in kind.cells:gmatch("(%x+) (%d+) (%x+)") do
+        put(tonumber(cell, 16) + tonumber(step) * number, unhex(data))
+      end
+      mhfu.write_u32(own.impacts[1] + 4 * number,
+                     base + own.impacts[2] + own.impacts[3] * kind.impact)
+      self._kinds[index] = number
+      log("[port:%s] projectile '%s' is the game's kind %d", self.name, kind.name, number)
+    else
+      log("[port:%s] projectile '%s' does not fly: no kind left for it", self.name, kind.name)
     end
   end
 end

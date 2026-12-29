@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from mhfu.files import Extracted, monster_pac
 from mhp_formats.pac import Pac
 
-from .. import frontier, frontier_port, lua_modules, manifest
+from .. import frontier, frontier_port, lua_modules, manifest, projectiles
 from ..brain.frontier import find
 
 if TYPE_CHECKING:
@@ -70,7 +70,8 @@ def run(args: argparse.Namespace) -> int:
     frame = Pac.from_bytes(game.read(monster_pac(host)))
     glow = args.glow if port is None else port.build.glow or []
     effect_meshes = {} if port is None else port.effect_meshes
-    converted = frontier.convert(monster, frame, glow, effect_meshes)
+    sizes = {} if port is None else projectiles.drawn(port)
+    converted = frontier.convert(monster, frame, glow, effect_meshes, sizes)
     made: dict[str, str] = {}
     if port is not None:
         if args.enemies is None:

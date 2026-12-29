@@ -80,10 +80,18 @@ def slots(wanted: Mapping[str, EffectMesh], host_meshes: int) -> dict[str, int]:
     return out
 
 
-def put(host: Pac, wanted: Mapping[str, EffectMesh], donated: Effects | None) -> Placed:
+Size = tuple[float, float, float]
+
+
+def put(
+    host: Pac,
+    wanted: Mapping[str, EffectMesh],
+    donated: Effects | None,
+    drawn: Mapping[str, Size] | None = None,
+) -> Placed:
     """`host` with the donor's meshes in its effect model, and an empty mesh in every place left
-    open: the game hangs on a missing one. Raises where the host or the donor lacks the model or
-    the donor the mesh."""
+    open: the game hangs on a missing one. `drawn` is what the game multiplies a mesh by. Raises
+    where the host or the donor lacks the model or the donor the mesh."""
     if not wanted:
         return Placed(host, {})
     if not (count := effect_meshes(host)):
@@ -98,7 +106,10 @@ def put(host: Pac, wanted: Mapping[str, EffectMesh], donated: Effects | None) ->
     places = slots(wanted, count)
     model = pmo.Pmo.from_bytes(host.entries[EFFECT_MODEL])
     bank = Tmh.from_bytes(host.entries[EFFECT_TEXTURES])
-    ready = {name: _ready(donated.meshes[effect.source], effect) for name, effect in wanted.items()}
+    ready = {
+        name: _ready(donated.meshes[effect.source], effect, (drawn or {}).get(name, (1, 1, 1)))
+        for name, effect in wanted.items()
+    }
     _widen(model, [part for made in ready.values() for part in made.parts])
     image_at: dict[int, int] = {}
     for name, made in ready.items():
@@ -113,7 +124,7 @@ def put(host: Pac, wanted: Mapping[str, EffectMesh], donated: Effects | None) ->
     return Placed(Pac(entries, host.align, host.tail), places)
 
 
-def _ready(parts: Sequence[Part], effect: EffectMesh) -> _Mesh:
+def _ready(parts: Sequence[Part], effect: EffectMesh, drawn: Size) -> _Mesh:
     """The texture repeats, so a coordinate moves by whole numbers and stays what it shows."""
     out = _Mesh()
     farthest = [1.0, 1.0]
@@ -124,11 +135,11 @@ def _ready(parts: Sequence[Part], effect: EffectMesh) -> _Mesh:
             max(so_far, *axis)
             for so_far, axis in zip(farthest, zip(*uvs, strict=True), strict=True)
         ]
-        size = effect.size
+        wide, high, deep = (effect.size / axis for axis in drawn)
         out.parts.append(
             replace(
                 part,
-                positions=[(x * size, y * size, z * size) for x, y, z in part.positions],
+                positions=[(x * wide, y * high, z * deep) for x, y, z in part.positions],
                 uvs=uvs,
             )
         )

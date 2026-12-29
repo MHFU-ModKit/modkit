@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 from lupa.lua54 import LuaError, lua_type
-from mhfu import addresses
-from mhfu_port import hit_tables, layout, manifest, moves, travel
+from mhfu import addresses, hitzone
+from mhfu.memory import Image
+from mhfu_port import hit_tables, layout, manifest, moves, projectiles, travel
 from mhfu_port.testing import manifest_head
 from mhfu_sim.world import World
 
@@ -898,6 +899,99 @@ assert(mhfu.read_u16(TABLE + 30) == 3)
 def test_what_projectiles_fly_as_is_written_each_quest(world: World) -> None:
     prepare(world)
     world.lua.execute(PROJECTILE_MESHES)
+
+
+TABLES = range(int(addresses.PROJECTILE_SETS), int(addresses.PROJECTILE_IMPACT_CASES) + 4 * 44)
+
+
+def game_tables() -> Image:
+    """game_task's projectile tables, every word its own address, but for the record numbers."""
+    words = struct.pack(f"<{len(TABLES) // 4}I", *TABLES[::4])
+    tables = Image(words, TABLES.start)
+    for kind in range(44):
+        tables.write_u16(addresses.PROJECTILE_KIND_RECORD + 2 * kind, kind)
+    return tables
+
+
+def own_kinds(count: int) -> str:
+    """What the moves module of a port with `count` own kinds, the first the fastest, carries."""
+    port_manifest = manifest.loads(manifest_head())
+    port_manifest.projectile_kinds = {
+        f"kind_{index}": manifest.ProjectileKind(90.0 - index, -2.0, 130.0, mesh="ball")
+        for index in range(count)
+    }
+    made = projectiles.module(port_manifest, {"ball": 7}, game_tables())
+    return moves.lua_value(made)
+
+
+OWN_PROJECTILES = """
+SEAM = {}
+function mhfu.em_installed() return true end
+function mhfu.entities_of_type() return { ENT } end
+function mhfu.em_move(slot, t) SEAM[slot] = t; return true end
+function mhfu.em_moves_clear() return true end
+port = require("mhfu_port")
+function thrower(name, own)
+  local rows = {}
+  for index = 1, #own.kinds do rows[index] = { 5, -index, 3, 0, -13, 0 } end
+  package.loaded[name .. "_moves"] = { rules = {}, own_projectiles = own,
+    moves = { throw = { entry = 1, slot = 0, projectiles = rows } } }
+  local made = port.define{ name = name, species = 75 }
+  made.ent = ENT
+  return made
+end
+"""
+
+
+def row_of(world: World, kind: int) -> dict[str, bytes]:
+    """What each of the game's tables has for `kind`."""
+    steps = {"s16": 2, "ptr": 4, "f32": 4, "vec3": 12}
+    return {
+        name: world.memory.read(table + step * kind, step)
+        for name, table in vars(addresses.table())["addresses"].items()
+        if name.startswith("PROJECTILE_") and (step := steps.get(table.type.partition("[")[0]))
+        if table.count and table.count > 40
+    }
+
+
+def test_own_projectile_kinds_are_written_beside_the_games(world: World) -> None:
+    prepare(world)
+    game = game_tables()
+    world.memory.write(TABLES.start, bytes(game.data))
+    before = {kind: row_of(world, kind) for kind in range(42)}
+    world.lua.execute(OWN_PROJECTILES)
+    world.lua.execute(f'z = thrower("z", {own_kinds(2)}) ticks(1)')
+    assert [world.lua.eval(f"SEAM[0].projectiles[{index}][2]") for index in (1, 2)] == [10, 14]
+    changed = [kind for kind in range(42) if row_of(world, kind) != before[kind]]
+    assert changed == [10, 14]
+    row = row_of(world, 10)
+    assert row["PROJECTILE_KIND_SPEED"] == struct.pack("<f", 90.0)
+    assert row["PROJECTILE_KIND_MESH"] == struct.pack("<h", 7)
+    assert row["PROJECTILE_DRAW_CASES"] == before[17]["PROJECTILE_DRAW_CASES"]
+    stub = world.memory.u32(addresses.PROJECTILE_IMPACT_CASES + 4 * 10)
+    assert world.memory.u32(stub) == 0x24080000 | 17
+    volumes = world.memory.u32(addresses.PROJECTILE_SETS + 4 * 22)
+    walked = hitzone.walk_set(world.memory, volumes)
+    assert walked is not None and [each.radius for each in walked.volumes] == [130.0]
+    record = addresses.PROJECTILE_RECORDS + 0x18 * 43
+    assert world.memory.u8(record + addresses.ATTACK_RECORD.VOLUME_SET) == 22
+
+
+def test_two_ports_of_a_quest_throw_kinds_of_their_own(world: World) -> None:
+    prepare(world)
+    world.lua.execute(OWN_PROJECTILES)
+    world.lua.execute(f'z = thrower("z", {own_kinds(2)}) ticks(1)')
+    world.lua.execute(f'y = thrower("y", {own_kinds(3)}) ticks(1)')
+    assert [list(world.lua.eval(f"{name}._kinds").values()) for name in "zy"] == [
+        [10, 14],
+        [20, 29],
+    ]
+    assert world.lua.eval("count(\"'kind_2' does not fly\")") == 1
+    assert world.lua.eval("#SEAM[0].projectiles") == 2
+    # a new quest without z: y takes over its places
+    world.lua.execute("z.ent = 0; y.ent = 0; ticks(1); y.ent = ENT; y._native_armed = false")
+    world.lua.execute("ticks(1)")
+    assert list(world.lua.eval("y._kinds").values()) == [10, 14, 20]
 
 
 FATIGUE_SPEC = """

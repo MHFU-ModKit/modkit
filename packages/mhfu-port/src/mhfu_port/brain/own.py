@@ -38,6 +38,7 @@ says which, and is left out, with a warning, where it does not (`P3_OWN_LAUNCH`)
 from __future__ import annotations
 
 import dataclasses
+import functools
 import math
 import statistics
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -53,7 +54,7 @@ from mhfu.steering import MOST_EXTRAS, MOST_SPEEDS, Lunge
 from mhfu_ai_script.check import finding_at
 from mhp_formats import fu
 
-from .. import build, fk, layout, moves, p3charge, p3hits, p3motion, sequence
+from .. import build, fk, layout, moves, p3charge, p3hits, p3motion, p3projectiles, sequence
 from ..behaviour import Block
 from ..data import Data
 from ..manifest import (
@@ -67,15 +68,18 @@ from ..manifest import (
     Manifest,
     Move,
     Projectile,
+    ProjectileKind,
+    Shot,
     Steer,
     Swing,
     own_name,
     pair_of,
     ways_of,
 )
-from ..p3hits import Arm, Length, Plan, Step, Turn, Walk
+from ..p3hits import Arm, Launch, Length, Plan, Step, Turn, Walk
 from ..p3motion import Spread
 from ..p3moveset import RESTS
+from ..p3projectiles import Flight
 from ..travel import KEY_STEP
 from ..volumes import Point, Prim, distance, rows
 from . import defaults, hurt
@@ -349,6 +353,7 @@ class Derivation:
         pairs: Sequence[Pair] = (),
         spare: Callable[[], list[int]] = list,
         walks: Sequence[tuple[int, Walk]] = (),
+        flights: Callable[[], Mapping[str, Flight]] = dict,
     ) -> None:
         self.manifest, self.walk, self.matcher, self.say, self.spare = (
             port_manifest,
@@ -357,6 +362,7 @@ class Derivation:
             say,
             spare,
         )
+        self.flights = flights
         self.walks = walks
         """For a donor whose script asks how it stands, the byte that says so and the walk of a
         monster that does, for each of `Posture.answers`."""
@@ -968,24 +974,59 @@ class Derivation:
                 self.find("warning", "P3_OWN_LAUNCH", f"{text} one")
                 continue
             pitch, yaw = (
-                round((angle or 0) * 360 / p3motion.TURN) for angle in (launch.pitch, launch.yaw)
+                (angle or 0) * 360 / p3motion.TURN for angle in (launch.pitch, launch.yaw)
             )
+            kind: int | str | None = shot.kind
+            if kind is None:
+                if (flight := self.flights().get(launch.key)) is None:
+                    text = f"how {what} flies is not read: left out, [brain.projectiles] can name"
+                    self.find("warning", "P3_OWN_LAUNCH", f"{text} one of the game's kinds")
+                    continue
+                kind = self._own_kind(launch, shot, flight)
+                pitch -= flight.leaves()
             out.append(
                 Projectile(
                     frame=min(max(played[0], round(launch.frame) - off), played[1]),
                     bone=bone,
-                    kind=shot.kind,
+                    kind=kind,
                     variant=shot.variant,
-                    pitch=pitch + shot.pitch,
-                    yaw=yaw + shot.yaw,
+                    pitch=round(pitch) + shot.pitch,
+                    yaw=round(yaw) + shot.yaw,
                     label=f"MHP3rd projectile {launch.key}",
-                    mesh=shot.mesh,
+                    mesh=shot.mesh if shot.kind is not None else None,
                 )
             )
         if len(out) > room:
             text = f"{len(out)} projectiles on one clip, the move player has room for {room}"
             self.find("warning", "P3_OWN_LAUNCH", f"{text}: the last are left out")
         return out[:room]
+
+    def _own_kind(self, launch: Launch, shot: Shot, flight: Flight) -> str:
+        """The name of the own kind that flies and hits as the donor's `launch` does; one of that
+        name in the port's file is kept."""
+        name = f"p3_{launch.object_class}_{launch.kind}"
+        kinds = self.manifest.projectile_kinds
+        if name in kinds:
+            return name
+        hits = family(flight.record)
+        power = 0 if hits == "roar" else max(1, round(flight.record.power * self._scale()))
+        if flight.status:
+            text = f"the donor's projectile {launch.key} leaves an element or a status: left out"
+            self.find("info", "P3_OWN_LAUNCH", text)
+        kinds[name] = ProjectileKind(
+            speed=round(math.hypot(flight.ahead, flight.rise), 3),
+            gravity=round(flight.gravity, 3),
+            radius=max(volume.radius for volume in flight.volumes),
+            power=min(power, 0xFF),
+            hits="hit" if hits == "hit" else "weak",
+            lasts=flight.record.length,
+            offset=None if launch.offset is None else list(launch.offset),
+            mesh=shot.mesh,
+            look=shot.look,
+            impact=shot.impact,
+            label=f"MHP3rd projectile {launch.key}",
+        )
+        return name
 
     def _node(
         self, record: int, frames: int, stands: Sequence[float]
@@ -1335,7 +1376,8 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
     stance = walk.moveset.stance(posture.query) if posture else None
     values = stance.values.values() if stance else ()
     walks = [(value, walk.standing(stance, value)) for value in values if stance]
-    derive = Derivation(out, walk, matcher, found.append, wanted, spare, walks)
+    flights = functools.cache(lambda: p3projectiles.read(data.p3rd))
+    derive = Derivation(out, walk, matcher, found.append, wanted, spare, walks, flights)
     instead = derive.stances()
     for entry in derive.entries:
         derive.run(entry)

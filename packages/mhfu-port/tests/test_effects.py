@@ -66,6 +66,13 @@ def test_append():
     assert bank.images[1].decode()[0] == 10
 
 
+def test_what_the_game_draws_bigger_is_made_smaller():
+    drawn = {"ball": (4.0, 4.0, 1.0)}
+    placed = effects.put(host(), {"ball": EffectMesh(4, size=2)}, donated(), drawn)
+    want = np.array(FLAT) * (0.5, 0.5, 2.0)
+    assert np.allclose(built(placed)[0].positions(2), want, atol=0.01)
+
+
 def test_replace_and_fill_the_gap():
     wanted = {"ball": EffectMesh(4, slot=0), "far": EffectMesh(4, slot=4, glow=True)}
     model, bank = built(effects.put(host(), wanted, donated()))
