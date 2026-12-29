@@ -21,9 +21,11 @@ typedef struct {
     uint8_t     _0E[MHFU_PROJECTILE_NODE_OWNER - 0x0E];
     uint32_t    owner;
     uint8_t     alive;
-    uint8_t     _15[MHFU_PROJECTILE_NODE_HURTS - 0x15];
-    uint8_t     hurts;
-    uint8_t     _1E[MHFU_PROJECTILE_NODE_POSITION - 0x1E];
+    uint8_t     _15[MHFU_PROJECTILE_NODE_SET_INDEX - 0x15];
+    uint8_t     set_index;
+    uint8_t     _27[MHFU_PROJECTILE_NODE_VOLUMES - 0x27];
+    uint32_t    volumes;
+    uint8_t     _38[MHFU_PROJECTILE_NODE_POSITION - 0x38];
     mhfu_vec3_t position;
     uint8_t     _4C[MHFU_PROJECTILE_NODE_BEFORE - 0x4C];
     mhfu_vec3_t before;

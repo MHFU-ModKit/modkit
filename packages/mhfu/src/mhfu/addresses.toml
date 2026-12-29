@@ -858,8 +858,9 @@ size = 0x250
 [struct.PROJECTILE_NODE.fields]
 KIND = { offset = 0x0D, type = "u8", doc = "its row in the tables by projectile kind" }
 OWNER = { offset = 0x10, type = "ptr", doc = "the entity that threw it" }
-ALIVE = { offset = 0x14, type = "u8", doc = "0: it is gone, without an impact, once STATE is PROJECTILE_ENDS" }
-HURTS = { offset = 0x1D, type = "u8", doc = "0: it hits nobody" }
+ALIVE = { offset = 0x14, type = "u8", doc = "ATTACK_NODE.STATE; 0: it hits nobody, and is gone, without an impact, once STATE is PROJECTILE_ENDS" }
+SET_INDEX = { offset = 0x26, type = "u8", doc = "its ATTACK_RECORD's VOLUME_SET, in PROJECTILE_SETS" }
+VOLUMES = { offset = 0x34, type = "ptr", doc = "the volume set it hits with; PROJECTILE_PICK_RECORD leaves it as it was" }
 POSITION = { offset = 0x40, type = "vec3", doc = "where it is" }
 BEFORE = { offset = 0x50, type = "vec3", doc = "POSITION a frame ago" }
 STATE = { offset = 0x7C, type = "u32", doc = "the offset in its vtable of what runs each frame: 0x24 it flies, PROJECTILE_ENDS" }

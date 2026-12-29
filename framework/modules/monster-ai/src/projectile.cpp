@@ -17,7 +17,8 @@ typedef mhfu_projectile_splash_t splash_t;
 AT(node_t, kind, PROJECTILE_NODE_KIND);
 AT(node_t, owner, PROJECTILE_NODE_OWNER);
 AT(node_t, alive, PROJECTILE_NODE_ALIVE);
-AT(node_t, hurts, PROJECTILE_NODE_HURTS);
+AT(node_t, set_index, PROJECTILE_NODE_SET_INDEX);
+AT(node_t, volumes, PROJECTILE_NODE_VOLUMES);
 AT(node_t, position, PROJECTILE_NODE_POSITION);
 AT(node_t, before, PROJECTILE_NODE_BEFORE);
 AT(node_t, state, PROJECTILE_NODE_STATE);
@@ -61,7 +62,7 @@ static const own_t *own_of(const node_t *node)
 
 static uint32_t gone(node_t *node)
 {
-    node->hurts = node->alive = 0;
+    node->alive = 0;
     node->state = MHFU_PROJECTILE_ENDS;
     return MHFU_PROJECTILE_MOTION_END;
 }
@@ -76,10 +77,10 @@ uint32_t mhfu_projectile_motion(node_t *node)
         if (clock >= splash->frames) return gone(node);
         const float size = splash->start + (splash->end - splash->start) * (float)clock / (float)splash->frames;
         node->scale.x = node->scale.y = node->scale.z = size;
-        node->hurts = 0;
+        node->alive = 0;
         return MHFU_PROJECTILE_MOTION_END;
     }
-    if (own->life && clock >= own->life) return gone(node);
+    if (own->life && clock > own->life) return gone(node);
     if (clock <= 1 && own->height != 0) {
         const mhfu_vec3_t *place = (const mhfu_vec3_t *)MEMORY(node->owner + MHFU_ENTITY_POSITION);
         const float *size = (const float *)MEMORY(node->owner + MHFU_ENTITY_RENDER_SCALE);
@@ -91,6 +92,7 @@ uint32_t mhfu_projectile_motion(node_t *node)
         const uint8_t alive = node->alive;
         node->variant = 0;
         mhfu_call(MHFU_PROJECTILE_PICK_RECORD, (uint32_t)(uintptr_t)node, node->owner);
+        node->volumes = mhfu_mem_read_u32(MHFU_PROJECTILE_SETS + 4 * node->set_index);
         node->variant = (uint8_t)variant;
         node->alive = alive;
     } else if (variant) {
