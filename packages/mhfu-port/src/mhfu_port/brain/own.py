@@ -712,6 +712,7 @@ class Derivation:
             "limit": ("info", "P3_OWN_BRANCH"),
             "motion": ("info", "P3_OWN_MOTION"),
             "look": ("info", "P3_OWN_LOOK"),
+            "launch": ("info", "P3_OWN_LAUNCH"),
             "unresolved": ("warning", "P3_OWN_PARTIAL"),
         }
         for note in plan.notes:

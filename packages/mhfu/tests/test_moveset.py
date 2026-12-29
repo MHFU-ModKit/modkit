@@ -45,22 +45,22 @@ def test_fork():
     assert guards == {46: ("species!=81",), 54: ("species==81",)}
 
 
-def test_counted_loop_falls_through():
+@pytest.mark.parametrize(("counts", "left"), [(False, 1), (True, 3)])
+def test_counted_loop(counts, left):
     loop = code(
         asm.li("s0", 0),
         asm.addiu("s0", "s0", 1),  # 1
         asm.li("v1", 3),
         asm.bne("s0", "v1", word_address(1), word_address(3)),
         asm.NOP,
-        asm.li("a1", 46),
+        asm.addu("a1", "s0", "zero"),
         asm.jal(addresses.ACTION_EXECUTOR),
         asm.NOP,
         asm.RET,
         asm.NOP,
     )
-    assert [
-        site.args[0] for site in Walker(loop, {addresses.ACTION_EXECUTOR: "anim"}).run(BASE)
-    ] == [46]
+    walker = Walker(loop, {addresses.ACTION_EXECUTOR: "anim"}, counts=counts)
+    assert [site.args[0] for site in walker.run(BASE)] == [left]
 
 
 def test_tail_call_through_vtable():

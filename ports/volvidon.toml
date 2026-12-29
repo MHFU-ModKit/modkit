@@ -53,6 +53,11 @@ flinch = true
 [brain.projectiles."5,50"]
 mesh = "spit"
 label = "the spit"
+splash = [
+    { mesh = "splash", frames = 16, start = 0.7, end = 2.3 },
+    { mesh = "ring", frames = 18, start = 0.5, end = 2.2 },
+    { mesh = "flash", frames = 8, start = 0.8, end = 2.0 },
+]
 
 [[deviation]]
 pair = [
@@ -118,3 +123,12 @@ reason = "its hit is the tongue, an object of its own MHFU has nothing like"
 [effect_meshes.spit]
 source = 1
 size = 0.77
+
+[effect_meshes.splash]
+source = 6
+
+[effect_meshes.ring]
+source = 2
+
+[effect_meshes.flash]
+source = 5

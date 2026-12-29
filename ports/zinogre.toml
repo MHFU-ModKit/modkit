@@ -1197,25 +1197,23 @@ charge = true
 if_target_set = true
 if_target_state = true
 
-[[deviation]]
-pair = [
-    7,
-    66,
-]
-measures = [
-    "missing_launch",
-]
-reason = "the port does not send off its orbs of lightning yet"
+[brain.projectiles."40,2"]
+mesh = "orb"
 
-[[deviation]]
-pair = [
-    7,
-    87,
-]
-measures = [
-    "missing_launch",
-]
-reason = "the port does not send off its orbs of lightning yet"
+[brain.projectiles."40,3"]
+mesh = "orb"
+
+[brain.projectiles."40,4"]
+mesh = "orb"
+
+[brain.projectiles."40,5"]
+mesh = "orb"
+
+[brain.projectiles."40,6"]
+mesh = "orb"
+
+[brain.projectiles."40,7"]
+mesh = "orb"
 
 [[deviation]]
 pair = [
@@ -1263,26 +1261,6 @@ reason = "it ends with its back exactly to the target, where the original's next
 [[deviation]]
 pair = [
     7,
-    107,
-]
-measures = [
-    "missing_launch",
-]
-reason = "the port does not send off its orbs of lightning yet"
-
-[[deviation]]
-pair = [
-    7,
-    108,
-]
-measures = [
-    "missing_launch",
-]
-reason = "the port does not send off its orbs of lightning yet"
-
-[[deviation]]
-pair = [
-    7,
     113,
 ]
 measures = [
@@ -1309,3 +1287,7 @@ measures = [
     "missing_hit",
 ]
 reason = "its hits are bolts that strike round it, objects of their own MHFU has nothing like"
+
+[effect_meshes.orb]
+source = 14
+glow = true

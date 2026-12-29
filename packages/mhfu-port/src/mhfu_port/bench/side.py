@@ -167,11 +167,11 @@ class Side(ABC):
                 for (frame, _), node in zip(life, nodes, strict=True)
                 if node["state"] == ACTIVE
             }
-            if volumes and _flies(nodes["places"][..., :3]):
+            if volumes and _flies(nodes[nodes["state"] == ACTIVE]["places"][..., :3]):
                 path = nodes[nodes["state"] != ENDED]["places"][:, 0, :3] - np.array(self.place)
-                launches.append(
-                    Launch(life[0][0], np.asarray(path, float), tuple(volumes.values()))
-                )
+                start, waits = life[0][0], min(volumes) - life[0][0]
+                sent = Launch(start, np.asarray(path, float), tuple(volumes.values()), waits=waits)
+                launches.append(sent)
                 continue
             for frame, found in volumes.items():
                 hits[frame] = np.concatenate([hits[frame], found])

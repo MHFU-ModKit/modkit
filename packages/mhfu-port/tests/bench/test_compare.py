@@ -116,6 +116,16 @@ def test_a_throw_goes_wrong_as_what_it_is(track, planted, found):
     assert wrong(track(thrown=THROWN), track(**{"thrown": THROWN, **planted})) == found
 
 
+def test_where_a_throw_waits_is_not_its_way(track):
+    whole = track(thrown=THROWN)
+    ball = whole.launches[0]
+    path = ball.path.copy()
+    path[0] += 500
+    for waits, found in ((0, {"launch_path"}), (1, set())):
+        waiting = replace(ball, path=path, waits=waits)
+        assert wrong(whole, replace(whole, launches=(waiting, whole.launches[1]))) == found
+
+
 def test_a_late_throw_is_late_alone(track):
     """Though the monster swings round as it throws."""
     whole = track(turn=90, thrown=THROWN)

@@ -9,7 +9,7 @@ same clip frame, whatever the time: a delay counts once, as time, and not again 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from typing import NamedTuple
 
@@ -374,10 +374,12 @@ def _launches(
 def _sent(launch: Launch, root: Floats, angle: float) -> Launch:
     """`launch` from over the monster's `root`, turned by `angle`."""
     path = _spun(launch.path - root * (1, 0, 1), angle)
-    return Launch(launch.start, path, tuple(_seen(hit, root, angle) for hit in launch.hits))
+    hits = tuple(_seen(hit, root, angle) for hit in launch.hits)
+    return replace(launch, path=path, hits=hits)
 
 
 def _parted(left: Launch, right: Launch) -> float:
     """The most two are apart as long after their starts, while both fly."""
-    both = min(len(left.path), len(right.path))
-    return float(np.linalg.norm(left.path[:both] - right.path[:both], axis=1).max())
+    waits, both = max(left.waits, right.waits), min(len(left.path), len(right.path))
+    apart = np.linalg.norm(left.path[waits:both] - right.path[waits:both], axis=1)
+    return float(apart.max(initial=0.0))

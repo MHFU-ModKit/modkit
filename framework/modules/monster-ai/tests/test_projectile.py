@@ -61,7 +61,6 @@ class Flying:
         self.put(NODE.VARIANT, "B", variant)
         self.put(NODE.OWNER, "I", OWNER)
         self.put(NODE.ALIVE, "B", 1)
-        self.put(NODE.HURTS, "B", 99)
         self.put(NODE.YAW, "I", yaw)
         self.floor(-1e6)
         lib.mhfu_projectile_own(self.records, KIND)
@@ -149,10 +148,12 @@ def test_a_swing_goes_with_the_yaw(lib):
 
 def test_a_swings_record_is_the_kinds_own(lib):
     orb = Flying(lib, variant=SWING + 1)
+    orb.put(NODE.SET_INDEX, "B", 22)
     orb.move(1)
     ((called, *_),) = orb.calls()
     assert called == addresses.PROJECTILE_PICK_RECORD
     assert orb.get(NODE.VARIANT, "B") == SWING + 1 and orb.get(NODE.ALIVE, "B") == 1
+    assert orb.get(NODE.VOLUMES, "I") == case(addresses.PROJECTILE_SETS, 22)
     orb.move(2)
     assert len(orb.calls()) == 1
 
@@ -179,9 +180,9 @@ def test_a_life_ends_it_faded(lib):
     assert orb.draw(LIFE - 13) == (KIND, kinds, 0, None)
     alphas = [orb.draw(clock)[3] for clock in range(LIFE - 12, LIFE + 1)]
     assert alphas[0] == 252 and alphas[-1] == 0 and alphas == sorted(alphas, reverse=True)
-    assert orb.move(LIFE - 1) == MOVES and orb.get(NODE.STATE, "I") == 0
-    assert orb.move(LIFE) == addresses.PROJECTILE_MOTION_END
-    assert (orb.get(NODE.ALIVE, "B"), orb.get(NODE.HURTS, "B")) == (0, 0)
+    assert orb.move(LIFE) == MOVES and orb.get(NODE.STATE, "I") == 0
+    assert orb.move(LIFE + 1) == addresses.PROJECTILE_MOTION_END
+    assert orb.get(NODE.ALIVE, "B") == 0
     assert orb.get(NODE.STATE, "I") == addresses.PROJECTILE_ENDS
 
 
@@ -207,7 +208,7 @@ def test_a_splash_grows_fades_and_hits_nobody(lib, index):
         assert splash.move(clock) == addresses.PROJECTILE_MOTION_END
         sizes.append(splash.get(NODE.SCALE, "f"))
     assert sizes == pytest.approx([1 + 2 * clock / FRAMES for clock in range(1, FRAMES)])
-    assert splash.get(NODE.HURTS, "B") == 0 and splash.place() == (0.0, 0.0, 0.0)
+    assert splash.get(NODE.ALIVE, "B") == 0 and splash.place() == (0.0, 0.0, 0.0)
     assert lib.mhfu_projectile_land(splash.node) == addresses.PROJECTILE_LAND_END
     mesh, _, _, alpha = splash.draw(1)
     assert mesh == MESH + index and alpha

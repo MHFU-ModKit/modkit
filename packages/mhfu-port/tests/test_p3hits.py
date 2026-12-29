@@ -156,7 +156,7 @@ HITS = Hits(RECORDS, ())
 LENGTHS = {61: Length(100.0)}
 
 
-def walk(code: Code, lengths=LENGTHS, translator=None, **options) -> Walk:
+def walk(code: Code, lengths=LENGTHS, translator=None, hits=HITS, **options) -> Walk:
     tick = BASE
     moveset = SimpleNamespace(
         code=code,
@@ -166,7 +166,7 @@ def walk(code: Code, lengths=LENGTHS, translator=None, **options) -> Walk:
         translator=translator or {},
         facts={},
     )
-    return Walk(moveset, HITS, lengths, **options)  # type: ignore[arg-type]
+    return Walk(moveset, hits, lengths, **options)  # type: ignore[arg-type]
 
 
 def pair() -> p3moveset.Pair:
@@ -209,6 +209,7 @@ def test_hit_block():
     struct.pack_into("<I", blob, descriptor - blob_address + p3hits.DESCRIPTOR_HITS, hits)
     struct.pack_into("<f", blob, descriptor - blob_address + p3hits.DESCRIPTOR_SIZE, 1.1)
     struct.pack_into("<II", blob, hits - blob_address + p3hits.HIT_SETS, sets_table, records)
+    struct.pack_into("<I", blob, hits - blob_address + p3hits.HIT_BANDS, volumes)
     struct.pack_into("<hhhB", blob, records - blob_address, 20, 30, 40, 2)
     blob[records - blob_address + p3hits.RECORD_TAG] = 7
     struct.pack_into("<hhhB", blob, records - blob_address + 28, -1, 10, 20, 1)
@@ -224,7 +225,8 @@ def test_hit_block():
         Record(1, -1, 10, 20, 1, 0, 0),
     )
     assert got.volumes(0)[0] == p3hits.Volume(9, -1, "capsule", 0, 150.0, (1, 2, 3), (4, 5, 6))
-    assert got.volumes(0)[1:] == () and got.volumes(99) == () and got.size == 1.1
+    assert got.volumes(0)[1:] == () and got.volumes(99) == ()
+    assert (got.size, got.bands) == (1.1, volumes)
     with pytest.raises(ValueError, match="no hit block"):
         Hits.read(ovl, descriptor + 4)
 
@@ -507,6 +509,38 @@ def test_a_heading_is_to_the_yaw_its_frame_ends_at():
 
     (found,) = one_step(plan_of_ticks(first_phase, at_frame_40(tick))).launches
     assert found.yaw == 40
+
+
+def test_a_launch_goes_by_the_band_the_target_is_in():
+    """The kind counts the distances it is not nearer than."""
+
+    def tick(assembler: Asm) -> None:
+        assembler(asm.addu("a0", "s0", "zero"))
+        assembler.call(p3hits.BANDS)
+        assembler(asm.addu("s1", "v0", "zero"))
+        assembler(asm.addiu("a0", "s0", 0x80), asm.addiu("a1", "s0", p3hits.TARGET))
+        assembler.call(p3hits.DISTANCE)
+        assembler(asm.li("a2", 0), asm.li("v1", 4))
+        assembler.label("next")
+        assembler(asm.lwc1(1, 0, "s1"), asm.addiu("s1", "s1", 4), asm.c_lt_s(0, 1), asm.NOP)
+        assembler.float_branch("t", "sends")
+        assembler(asm.addiu("a2", "a2", 1))
+        assembler.branch("bne", "a2", "v1", "next")
+        assembler.label("sends")
+        assembler(asm.addu("a0", "s0", "zero"), asm.addu("a1", "zero", "zero"))
+        assembler.call(FLIES)
+        leave(assembler)
+
+    pool = {"near": 600.0, "far": 1000.0, "farther": 1600.0, "farthest": 2400.0}
+    code = species(tick, first_phase, pool)
+    walker = walk(code, hits=Hits(RECORDS, (), bands=code.text.stop - 4 * len(pool)))
+    plan = walker.plan(pair())
+    assert [launch.kind for launch in one_step(plan).launches] == [1]
+    assert [note.text.partition(":")[0] for note in plan.notes if note.code == "launch"] == [
+        "it launches 5,2 from 1000 away on",
+        "it launches 5,3 from 1600 away on",
+        "it launches 5,4 from 2400 away on",
+    ]
 
 
 def test_a_launch_of_a_computed_kind_is_said():
@@ -1643,6 +1677,16 @@ def test_zinogre_walks_its_attack_pairs(zinogre):
     assert all(plan.complete for plan in plans)
     spawned = sum(any(hit for step in plan.steps for hit in step.hits) for plan in plans)
     assert spawned >= len(plans) * 3 // 4
+
+
+def test_zinogre_throws_its_second_orb_by_the_distance(zinogre):
+    walker, moveset = zinogre
+    plan = walker.plan(moveset.pairs[7, 87])
+    assert [launch.key for launch in plan.steps[-1].launches] == ["40,5"]
+    assert [note.text.split()[-5] for note in plan.notes if note.code == "launch"] == [
+        "1000",
+        "1600",
+    ]
 
 
 @pytest.fixture(scope="module")
