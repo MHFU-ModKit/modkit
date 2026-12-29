@@ -118,9 +118,10 @@ pair = [
     80,
 ]
 measures = [
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not throw the snowball yet"
+reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
 
 [[deviation]]
 pair = [
@@ -128,9 +129,10 @@ pair = [
     81,
 ]
 measures = [
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not throw the snowball yet"
+reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
 
 [[deviation]]
 pair = [
@@ -138,9 +140,10 @@ pair = [
     70,
 ]
 measures = [
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not throw the snowball yet"
+reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
 
 [[deviation]]
 pair = [
@@ -148,9 +151,10 @@ pair = [
     73,
 ]
 measures = [
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not throw the snowball yet"
+reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
 
 [[deviation]]
 pair = [
@@ -158,9 +162,10 @@ pair = [
     77,
 ]
 measures = [
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not throw the snowball yet"
+reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
 
 [[deviation]]
 pair = [
@@ -168,9 +173,10 @@ pair = [
     78,
 ]
 measures = [
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not throw the snowball yet"
+reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
 
 [[deviation]]
 pair = [
@@ -178,9 +184,10 @@ pair = [
     79,
 ]
 measures = [
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not throw the snowball yet"
+reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
 
 [[deviation]]
 pair = [
@@ -188,6 +195,31 @@ pair = [
     150,
 ]
 measures = [
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not throw the snowball yet"
+reason = "a projectile of MHFU's own flies for the snowball: faster, heavier and larger"
+
+[effect_meshes.snowball]
+source = 1
+size = 0.32
+
+[effect_meshes.splash]
+source = 6
+slot = 1
+
+[effect_meshes.shards]
+source = 5
+slot = 2
+
+[brain.projectiles."5,49"]
+kind = 34
+pitch = -22
+mesh = "snowball"
+label = "the snowball"
+
+[brain.projectiles."5,63"]
+kind = 15
+pitch = -30
+mesh = "snowball"
+label = "the high one"

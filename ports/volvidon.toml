@@ -78,9 +78,10 @@ pair = [
 ]
 measures = [
     "missing_hit",
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not spit yet; the hit is the puddle the ball leaves"
+reason = "a projectile of MHFU's own flies for the spit: faster, heavier and larger, and it leaves no puddle, the missing hit"
 
 [[deviation]]
 pair = [
@@ -89,9 +90,10 @@ pair = [
 ]
 measures = [
     "missing_hit",
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not spit yet; the hit is the puddle the ball leaves"
+reason = "a projectile of MHFU's own flies for the spit: faster, heavier and larger, and it leaves no puddle, the missing hit"
 
 [[deviation]]
 pair = [
@@ -100,9 +102,10 @@ pair = [
 ]
 measures = [
     "missing_hit",
-    "missing_launch",
+    "launch_path",
+    "launch_reach",
 ]
-reason = "the port does not spit yet; the hit is the puddle the ball leaves"
+reason = "a projectile of MHFU's own flies for the spit: faster, heavier and larger, and it leaves no puddle, the missing hit"
 
 [[deviation]]
 pair = [
@@ -113,3 +116,11 @@ measures = [
     "missing_hit",
 ]
 reason = "its hit is the tongue, an object of its own MHFU has nothing like"
+
+[effect_meshes.spit]
+source = 0
+
+[brain.projectiles."5,50"]
+kind = 34
+mesh = "spit"
+label = "the spit"
