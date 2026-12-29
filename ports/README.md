@@ -115,8 +115,29 @@ kind = 2            # the flash of a shot, the default; 1 = a flame that hangs t
 A projectile, its trail and its burst are drawn from the PAC's effect model (entries 5 and 6), which a
 port keeps from its host. The fireballs 0, 11 and 12 use its first three meshes, so they look like fire on
 Rathian (em01) and like whatever those meshes are on another host. The thrown 2, 3, 13, 25, 26 and 27 use
-seven. The game hangs on a missing mesh, so the build refuses a kind whose meshes the model lacks, and every
-kind that is not tested.
+seven, Blangonga's chunks 15, 30 and 34 three. The game hangs on a missing mesh, so the build refuses a kind
+whose meshes the model lacks, and every kind that is not tested.
+
+`[effect_meshes]` puts meshes of the donor's own effect model (MHP3rd or Frontier) into the port's, with
+their textures, and a projectile's `mesh` names the one that flies:
+
+```toml
+[effect_meshes.snowball]
+source = 1          # the donor's mesh
+slot = 0            # the host's mesh it replaces; left out: added behind them
+size = 0.5
+glow = true         # drawn additively, as fire
+
+[[moves.throw.projectile]]
+frame = 102
+bone = 13
+kind = 15
+mesh = "snowball"
+```
+
+`mesh` holds for the kind, also for another monster of the quest that fires it, until the quest ends. Only
+what flies changes: the trail and the burst stay the kind's own meshes (a chunk's burst is 1 and 2), so give
+those a `slot` to change them. The fireballs always draw 0 and 1, so a `slot` is their way too.
 
 `start` and `stop` are clip frames, so they hold at any blend and cursor rate; a `stop` past the end
 of a clip that does not loop holds its last pose until then. `length` is AI frames from the dispatch,

@@ -13,7 +13,7 @@ from mhp_formats import Vec3, p3rd, pmo
 from mhp_formats.pac import Pac
 from mhp_formats.pmo import Influence, Triangle
 from mhp_formats.psp.color import Rgba
-from mhp_formats.psp.vtype import BITS8, BITS16, VertexType, quantize_vertices
+from mhp_formats.psp.vtype import BITS8, BITS16, COLOR_8888, NONE, VertexType, quantize_vertices
 from numpy.typing import NDArray
 
 from .rig import OFFSET_TOL, Tip
@@ -23,6 +23,7 @@ __all__ = [
     "GLOW_BLEND",
     "GLOW_LIGHTING",
     "GLOW_SHADOW",
+    "HEADROOM",
     "LIGHTING",
     "NO_NORMAL",
     "PALETTE",
@@ -37,6 +38,7 @@ __all__ = [
     "overflow",
     "palette",
     "parts",
+    "rigid_group",
     "split",
     "tip_parts",
 ]
@@ -60,6 +62,9 @@ SHADOW = 0
 COLOR = 0xFFFFFFFF
 NO_NORMAL = (0.0, 0.0, 0.0)
 """Written for a donor vertex that carries no normal."""
+
+HEADROOM = 1.0001
+"""Over the farthest vertex, a scale that keeps it inside a 16-bit position's range."""
 
 CUT_WELD = 0.5
 """The share of a cut-face part's vertices that weld to the body."""
@@ -359,14 +364,49 @@ def build(skinned: Sequence[Skinned], scale: Vec3, *, tip: Tip | None) -> pmo.Pm
 
 def group(skinned: Skinned, scale: Vec3, material: int = 0) -> pmo.Group:
     """One group of `build`: the part quantised against `scale`, its palette patched from slot 0."""
-    return pmo.Group(_block(skinned, scale), material, _bones(skinned))
+    part = skinned.part
+    weights = _weights(skinned)
+    bones = _bones(skinned)
+    vtype = VertexType(
+        texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=len(bones)
+    )
+    vertices = quantize_vertices(
+        vtype,
+        part.positions,
+        scale,
+        normals=part.normals or [NO_NORMAL] * len(part.positions),
+        uvs=part.uvs,
+        weights=weights,
+    )
+    return pmo.Group(pmo.Block.build(vertices, part.triangles), material, bones)
+
+
+def rigid_group(part: Part, scale: Vec3, material: int = 0) -> pmo.Group:
+    """`part` as a group no bone moves, as in an effect model: with the normals and the colours it
+    has."""
+    vtype = VertexType(
+        texture=BITS16,
+        color=COLOR_8888 if part.colors else NONE,
+        normal=BITS8 if part.normals else NONE,
+        position=BITS16,
+    )
+    vertices = quantize_vertices(
+        vtype,
+        part.positions,
+        scale,
+        normals=part.normals or None,
+        uvs=part.uvs,
+        colors=part.colors or None,
+    )
+    return pmo.Group(pmo.Block.build(vertices, part.triangles), material)
 
 
 def _bones(skinned: Skinned) -> list[pmo.BoneSlot]:
     return [pmo.BoneSlot(slot, joint) for slot, joint in enumerate(palette(skinned))]
 
 
-def _block(skinned: Skinned, scale: Vec3) -> pmo.Block:
+def _weights(skinned: Skinned) -> list[list[float]]:
+    """Per vertex, a weight per joint of the palette."""
     joints = palette(skinned)
     if len(joints) > PALETTE:
         raise ValueError(f"a group blends {len(joints)} joints, more than the GE's {PALETTE}")
@@ -378,16 +418,4 @@ def _block(skinned: Skinned, scale: Vec3) -> pmo.Block:
             if weight and joint in slot_of:
                 row_weights[slot_of[joint]] += weight
         weights.append(row_weights)
-    part = skinned.part
-    vtype = VertexType(
-        texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=len(joints)
-    )
-    vertices = quantize_vertices(
-        vtype,
-        part.positions,
-        scale,
-        normals=part.normals or [NO_NORMAL] * len(part.positions),
-        uvs=part.uvs,
-        weights=weights,
-    )
-    return pmo.Block.build(vertices, part.triangles)
+    return weights

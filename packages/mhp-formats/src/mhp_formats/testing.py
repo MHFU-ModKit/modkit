@@ -23,7 +23,8 @@ def fmod_mesh(
     strip_materials: Sequence[int] | None = None,
     palette: Sequence[int] | None = None,
 ) -> Section:
-    """A mesh section: `strips` as (winding bit, vertices), `weights` as (slot, percent)."""
+    """A mesh section: `strips` as (winding bit, vertices), `weights` as (slot, percent), left out
+    where empty, as in an effect model."""
     packed = b"".join(
         struct.pack(f"<I{len(strip)}I", flipped << 31 | len(strip), *strip)
         for flipped, strip in strips
@@ -41,8 +42,9 @@ def fmod_mesh(
         Section(0x70000, count, b"".join(struct.pack("<3f", *row) for row in positions)),
         Section(0x80000, count, struct.pack("<3f", 0.0, 1.0, 0.0) * count),
         Section(0xA0000, count, struct.pack("<2f", 0.25, 0.5) * count),
-        Section(0xC0000, len(weights), rows),
     ]
+    if weights:
+        children.append(Section(0xC0000, len(weights), rows))
     if palette is not None:
         children.append(_words(0x100000, palette))
     return Section(0x4, len(children), children=children)

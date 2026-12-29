@@ -69,7 +69,8 @@ def run(args: argparse.Namespace) -> int:
     game = Extracted.find(args.data)
     frame = Pac.from_bytes(game.read(monster_pac(host)))
     glow = args.glow if port is None else port.build.glow or []
-    converted = frontier.convert(monster, frame, glow)
+    effect_meshes = {} if port is None else port.effect_meshes
+    converted = frontier.convert(monster, frame, glow, effect_meshes)
     made: dict[str, str] = {}
     if port is not None:
         if args.enemies is None:

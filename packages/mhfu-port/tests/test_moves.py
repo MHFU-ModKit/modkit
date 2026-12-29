@@ -150,12 +150,52 @@ def test_a_launch_the_game_cannot_carry(extra: str, why: str):
         moves.check(_manifest_with(extra), LAYOUT, {6})
 
 
-@pytest.mark.parametrize(("kind", "needed"), [(0, 3), (11, 3), (12, 3), (13, 7)])
+@pytest.mark.parametrize(("kind", "needed"), [(0, 3), (11, 3), (12, 3), (13, 7), (15, 3)])
 def test_a_projectile_needs_its_meshes(kind: int, needed: int):
     firing = _manifest_with(FIRE.replace("bone = 34", f"bone = 34\nkind = {kind}"))
     moves.check(firing, LAYOUT, {6}, needed)
     with pytest.raises(ManifestError, match=f"kind {kind} draws {needed} meshes"):
         moves.check(firing, LAYOUT, {6}, needed - 1)
+
+
+LOOK = FIRE.replace("bone = 34", 'bone = 34\nkind = 15\nmesh = "ball"') + (
+    "[effect_meshes.ball]\nsource = 1\n"
+)
+
+
+def test_what_a_projectile_flies_as_reaches_the_module():
+    text = moves.lua(_manifest_with(LOOK), LAYOUT, {6}, effect_slots={"ball": 3})
+    assert "projectile_meshes = { { 15, 3 } }," in text
+    assert "projectile_meshes" not in moves.lua(_manifest_with(FIRE), LAYOUT, {6})
+
+
+def test_a_fireball_takes_its_look_by_slot():
+    with pytest.raises(ManifestError, match="kind 0 always draws meshes 0 and 1"):
+        moves.check(_manifest_with(LOOK.replace("kind = 15", "kind = 0")), LAYOUT, {6})
+
+
+@pytest.mark.parametrize(
+    ("extra", "why"),
+    [
+        (LOOK.replace('mesh = "ball"', 'mesh = "bal"'), "no effect_meshes.bal"),
+        (LOOK.replace("source = 1", "source = -1"), "source is 0 or more"),
+        (LOOK.replace("source = 1", "source = 1\nsize = 0.0"), "size is over 0"),
+        (LOOK.replace("source = 1", "source = 1\nslot = 256"), "slot is 0..255"),
+        (
+            LOOK + "slot = 2\n[effect_meshes.other]\nsource = 1\nslot = 2\n",
+            "slot 2 is effect_meshes.ball",
+        ),
+        (
+            LOOK.replace(
+                FLAME, "[[moves.stamp.projectile]]\nframe = 61\nbone = 34\nkind = 15\n", 1
+            ),
+            "kind 15 has mesh 'ball' in another projectile",
+        ),
+    ],
+)
+def test_a_look_the_manifest_refuses(extra: str, why: str):
+    with pytest.raises(ManifestError, match=why):
+        _manifest_with(extra)
 
 
 @pytest.mark.parametrize(

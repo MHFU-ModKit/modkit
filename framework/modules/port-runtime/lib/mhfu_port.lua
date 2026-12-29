@@ -290,6 +290,8 @@ end
 --           drops (mhfu.em_tip); default: the manifest's
 --   enraged { hitzones, meshes }: while enraged he is hit by his second damage grid and these
 --           meshes are drawn, else by the first and they are not; default: the module's, none
+--   projectile_meshes  { {kind, mesh}, ... }: the mesh of the effect model each projectile kind
+--           flies as, for every monster of the quest; default: the manifest's, none
 --   look    { joints, clips }: the neck turns toward the target in those clips (mhfu.em_look);
 --           default: the manifest's, none
 --   fatigue a stamina for the monster, charged per pair it enters and own move it starts, shown to
@@ -314,6 +316,7 @@ function port.define(spec)
     tip     = spec.tip or made.tip,
     look    = spec.look or made.look,
     enraged = spec.enraged or made.enraged,
+    projectile_meshes = spec.projectile_meshes or made.projectile_meshes or {},
     fatigue = spec.fatigue or made.fatigue,
     charge  = spec.charge or made.charge,
     _vars   = spec.vars or made.vars or {},          -- board counter name -> index
@@ -875,6 +878,11 @@ function Port:_arm_native()
           mhfu.em_tip(self.tip) and "follow their carriers until the drop" or "refused")
     end
   end
+  -- the table is the quest's own copy, so nothing puts it back
+  for _, flies in ipairs(self.projectile_meshes) do
+    mhfu.write_u16(mhfu.addr.PROJECTILE_KIND_MESH + 2 * flies[1], flies[2])
+    log("[port:%s] projectile kind %d flies as mesh %d", self.name, flies[1], flies[2])
+  end
   if mhfu.em_look ~= nil then
     local ok = mhfu.em_look(self.look) == true   -- nil turns it off
     if self.look ~= nil then
@@ -1153,6 +1161,12 @@ local function hit_tick(handle)
       intact and ", already in place" or "", #plan._w, size, id)
 end
 
+-- The monster is the port's from here on. A new one is a new quest's: its seam starts empty.
+local function adopt(handle, ent)
+  handle.ent = ent
+  handle._native_armed = false
+end
+
 -- ------------------------------------------------------------- events
 -- Registered once per boot and dispatched to whatever ports exist, so a mod reload re-runs its
 -- setup, rebuilds its ports and never stacks a handler.
@@ -1192,8 +1206,7 @@ end)
 mhfu.on_bigmonster_spawn(function(ent, monster_type, slot, health)
   for name, handle in pairs(port.ports) do
     if monster_type == handle.species and handle.ent == 0 then
-      handle.ent = ent
-      handle._native_armed = false   -- a new quest's seam starts empty
+      adopt(handle, ent)
       log("[port:%s] SPAWN ent=0x%08X slot=%d hp=%d sec=%d pos=(%d,%d,%d)",
           name, ent, slot, health, mhfu.read_u16(ent + OFF_SECTION),
           math.floor(read_float(ent + OFF_POS)), math.floor(read_float(ent + OFF_POS + 4)),
@@ -1334,7 +1347,7 @@ function mhfu_tick()
     if handle.ent == 0 then
       local live_entities = mhfu.entities_of_type(handle.species)
       if live_entities and live_entities[1] and live_entities[1] ~= 0 then
-        handle.ent = live_entities[1]
+        adopt(handle, live_entities[1])
         log("[port:%s] adopted live_entities entity 0x%08X (no spawn event)", handle.name, handle.ent)
       end
     end
