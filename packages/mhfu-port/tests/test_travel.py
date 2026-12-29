@@ -317,6 +317,28 @@ def test_a_clip_with_no_frame_that_holds_a_twist_keeps_its_raw_one():
     assert travel._twist(scalar, y, 1) == pytest.approx(raw)
 
 
+def test_a_body_rolled_up_all_clip_faces_where_its_sides_do():
+    facing = np.radians([10.0, 12, 8, 175, 190])
+    level = np.stack([np.cos(facing), 0.1 * np.ones(5), -np.sin(facing)], axis=-1)
+    twist = np.radians([-20.0, 90, -170, 60, 0])
+    rolled = np.degrees(travel._rolled(level, twist))
+    assert rolled == pytest.approx([10, 12, 8, 175, 190], abs=0.5)
+    turned = np.degrees(travel._rolled(-level, twist))  # on its back: the sides swapped
+    assert turned == pytest.approx(rolled)
+    tipped = level.copy()
+    tipped[2] = (0.3, 0.9, 0.3)
+    assert travel._rolled(tipped, twist) is twist
+
+
+def test_a_rolling_body_turns_by_its_sides():
+    """Three quarters of a turn about x, all of it past vertical: no turn about y in it."""
+    roll = [rot(0, (0, 100.0), (4, 170.0), (8, 260.0))]
+    clip = dash([], [], 0.0)
+    clip = Clip([clip.tracks[0], clip.tracks[1], Track(roll), *clip.tracks[3:]], None)
+    got = travel.body_turn(fk.Rig.from_skeleton(rig()), clip, rig(), np.arange(9.0))
+    assert np.abs(got).max() < 0.02
+
+
 def test_the_zinogres_somersault_keeps_its_facing_through_the_flip(data):
     """Clip 225 rolls upside down for good from frame 32: its body's twist reads -69 degrees,
     then +171, which landed the monster facing backwards. Now it turns 16 degrees a key at most

@@ -91,6 +91,10 @@ def test_donor():
     pac = Pac([b"\0" * 16, low.to_bytes(), main.to_bytes()]).to_bytes()
     assert len(mesh.donor(pac).meshes) == 2
     assert len(mesh.donor(main.to_bytes()).meshes) == 2
+    main.external = True  # the low-detail one may have more meshes
+    low = p3rd.Pmo([p3rd.Mesh([Group(_list())], [0])] * 3, [Material()])
+    pac = Pac([main.to_bytes(), low.to_bytes()]).to_bytes()
+    assert len(mesh.donor(pac, main.geometry_bytes()).meshes) == 2
     with pytest.raises(ValueError):
         mesh.donor(Pac([b"\0" * 16]).to_bytes())
 
