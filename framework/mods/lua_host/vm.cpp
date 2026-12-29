@@ -12,11 +12,10 @@
 /* ------------------------------------------------------------------ slab
  * TLSF (third_party/tlsf) over one fixed slab, so Lua never competes with the game for heap.
  *
- * The size is a band: a bigger slab starves the section asset load and the game exits; a
- * smaller one fails to compile a mod at boot. The slab holds what the 96 KB script buffer held
- * before scripts streamed (scripts.cpp), so partition 2 holds what it did with a 256 KB slab.
- * Size it off the live and peak that `VM ready` logs. */
-#define LUA_SLAB_BYTES (350 * 1024)
+ * The size is a band: a smaller slab fails to compile a mod at boot, a bigger one takes what the
+ * game loads a section's assets into, and without that it exits. Size it off the live and peak
+ * that `VM ready` logs, and the partition's rest off `[framework] ready`. */
+#define LUA_SLAB_BYTES (448 * 1024)
 
 static tlsf_t    g_tlsf;
 static SceUID    g_slab_uid = -1;
@@ -95,10 +94,6 @@ static int lua_host_panic(lua_State *L)
 
 int mhfu_lua_vm_init(void)
 {
-    mhfu_log("[lua_host] free mem before slab: max=%u total=%u",
-             (unsigned)sceKernelMaxFreeMemSize(),
-             (unsigned)sceKernelTotalFreeMemSize());
-
     g_lua_sema = sceKernelCreateSema("mhfu_lua_lock", 0, 1, 1, 0);
     if (g_lua_sema < 0) { mhfu_log("[lua_host] CreateSema FAILED rc=0x%08X", g_lua_sema); return -1; }
 

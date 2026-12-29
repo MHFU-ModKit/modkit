@@ -8,7 +8,6 @@
  */
 #include "mhfu/ovl_reloc.h"
 #include <stddef.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define TEXT    ((uint32_t)sizeof(mhfu_ovl_header_t))   /* text follows the header */
@@ -172,7 +171,7 @@ typedef struct {
     uint8_t *mark;
     frame_t *stack;
     uint32_t depth, cap;
-    int      oom;
+    int      full;              /* the frames ran out */
     uint32_t fn_lo, fn_hi;
 } ctx_t;
 
@@ -266,19 +265,14 @@ static void process(ctx_t *ctx, regs_t *tracker, uint32_t address, uint32_t insn
     overwrite(tracker, address, insn, flags);
 }
 
-/* Frames live in one growable stack; outer is a frame index, or -1 for the walk's own. */
+/* outer is a frame index, or -1 for the walk's own. */
 static void enter(ctx_t *ctx, regs_t *own, int outer, uint32_t address, uint32_t insn, uint32_t flags,
                   uint32_t prev_address, uint32_t prev_insn, uint32_t prev_flags, int likely)
 {
     if (!(prev_flags & (I_BRANCH | I_UNCOND))) return;
     uint32_t destination = target(prev_insn, prev_address, prev_flags);
     if (destination < ctx->fn_lo) return;
-    if (ctx->depth == ctx->cap) {
-        uint32_t cap = ctx->cap ? ctx->cap * 2 : 16;
-        frame_t *grown = (frame_t *)realloc(ctx->stack, cap * sizeof(frame_t));
-        if (!grown) { ctx->oom = 1; return; }
-        ctx->stack = grown; ctx->cap = cap;
-    }
+    if (ctx->depth == ctx->cap) { ctx->full = 1; return; }
     frame_t *frame = &ctx->stack[ctx->depth];
     frame->tracker = outer < 0 ? *own : ctx->stack[outer].tracker;
     process(ctx, &frame->tracker, address, insn, flags, NONE);
@@ -294,7 +288,7 @@ static void look_ahead(ctx_t *ctx, regs_t *own, uint32_t address, uint32_t insn,
                        uint32_t prev_insn, uint32_t prev_flags)
 {
     enter(ctx, own, -1, address, insn, flags, address - 4, prev_insn, prev_flags, (prev_flags & I_LIKELY) != 0);
-    while (ctx->depth && !ctx->oom) {
+    while (ctx->depth && !ctx->full) {
         frame_t *frame = &ctx->stack[ctx->depth - 1];
         if (frame->resumed) {
             uint32_t came = cls(word(ctx, frame->address - 4));
@@ -319,7 +313,7 @@ static void walk(ctx_t *ctx)
     regs_t tracker;
     memset(&tracker, 0, sizeof(tracker));
     uint32_t prev_insn = 0, prev_flags = NONE;
-    for (uint32_t address = ctx->fn_lo; address < ctx->fn_hi && !ctx->oom; address += 4) {
+    for (uint32_t address = ctx->fn_lo; address < ctx->fn_hi && !ctx->full; address += 4) {
         uint32_t insn = word(ctx, address), flags = cls(insn);
         if (prev_flags == NONE || !(prev_flags & (I_LIKELY | I_UNCOND))) process(ctx, &tracker, address, insn, flags, prev_flags);
         if (prev_flags != NONE) {
@@ -389,8 +383,15 @@ static void entries(ctx_t *ctx)
     }
 }
 
+static uint32_t mark_bytes(uint32_t text_size) { return text_size / 4 + 1; }
+
+extern "C" uint32_t mhfu_ovl_scratch_size(uint32_t text_size)
+{
+    return 64 * (uint32_t)sizeof(frame_t) + mark_bytes(text_size);
+}
+
 extern "C" mhfu_ovl_reloc_stats_t
-mhfu_ovl_relocate(void *image, uint32_t image_size, int32_t delta)
+mhfu_ovl_relocate(void *image, uint32_t image_size, int32_t delta, void *scratch, uint32_t scratch_size)
 {
     mhfu_ovl_reloc_stats_t stats;
     memset(&stats, 0, sizeof(stats));
@@ -408,19 +409,21 @@ mhfu_ovl_relocate(void *image, uint32_t image_size, int32_t delta)
     memset(&ctx, 0, sizeof(ctx));
     ctx.text = bytes + TEXT; ctx.va0 = load + TEXT; ctx.end = ctx.va0 + text;
     ctx.foot_lo = load; ctx.foot_hi = (uint32_t)stop;
-    ctx.mark = (uint8_t *)calloc(text / 4 + 1, 1);
-    if (!ctx.mark) return stats;
+    if (!scratch || scratch_size < mark_bytes(text)) return stats;
+    ctx.stack = (frame_t *)scratch;
+    ctx.cap = (scratch_size - mark_bytes(text)) / (uint32_t)sizeof(frame_t);
+    ctx.mark = (uint8_t *)(ctx.stack + ctx.cap);
+    memset(ctx.mark, 0, mark_bytes(text));
 
     entries(&ctx);
-    for (ctx.fn_lo = ctx.va0; ctx.fn_lo < ctx.end && !ctx.oom; ctx.fn_lo = ctx.fn_hi) {
+    for (ctx.fn_lo = ctx.va0; ctx.fn_lo < ctx.end && !ctx.full; ctx.fn_lo = ctx.fn_hi) {
         ctx.fn_hi = ctx.fn_lo + 4;
         while (ctx.fn_hi < ctx.end && !(*mark_at(&ctx, ctx.fn_hi) & M_START)) ctx.fn_hi += 4;
         walk(&ctx);
     }
-    free(ctx.stack);
 
     /* a lui that forms addresses in and out of the footprint cannot move; a jump must reach */
-    int ok = !ctx.oom;
+    int ok = !ctx.full;
     uint32_t address;
     for (address = ctx.va0; ok && address < ctx.end; address += 4) {
         uint32_t insn = word(&ctx, address), flags = cls(insn), destination = target(insn, address, flags);
@@ -428,7 +431,7 @@ mhfu_ovl_relocate(void *image, uint32_t image_size, int32_t delta)
         if ((flags & I_JADDR) && destination >= ctx.foot_lo && destination < ctx.foot_hi &&
             ((destination + (uint32_t)delta) & 0xF0000000u) != (address & 0xF0000000u)) ok = 0;
     }
-    if (!ok) { free(ctx.mark); return stats; }
+    if (!ok) return stats;
 
     for (address = ctx.va0; address < ctx.end; address += 4) {
         uint8_t *insn_bytes = bytes + (address - load);
@@ -441,7 +444,6 @@ mhfu_ovl_relocate(void *image, uint32_t image_size, int32_t delta)
             stats.n_hi++;
         }
     }
-    free(ctx.mark);
     for (uint32_t offset = TEXT + text; offset < TEXT + text + data; offset += 4) {
         uint32_t value = rd32(bytes + offset);
         if (value >= ctx.foot_lo && value < ctx.foot_hi) { wr32(bytes + offset, value + (uint32_t)delta); stats.n_data++; }

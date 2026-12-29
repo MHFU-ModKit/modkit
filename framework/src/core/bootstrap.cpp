@@ -75,8 +75,9 @@ static void log_modules(void)
 
 MODULE_INFO(MOD_NAME, 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(0);
-/* Caps the newlib heap for incidental malloc; Lua runs on its own slab. */
-PSP_HEAP_SIZE_KB(256);
+/* newlib takes its whole heap at the first malloc. Only its number formatting asks for some (4 KB
+ * at most); Lua has its slab, and what needs more takes a partition block. */
+PSP_HEAP_SIZE_KB(16);
 
 static void start_thread(const char *name, int (*entry)(SceSize, void *))
 {
@@ -118,7 +119,8 @@ static int framework_main(SceSize args, void *argp)
     /* each mod registers its events and hooks and starts its threads in init() */
     mhfu_mod_init_all();
 
-    mhfu_log("[framework] ready");
+    mhfu_log("[framework] ready, user partition free: max=%u total=%u",
+             (unsigned)sceKernelMaxFreeMemSize(), (unsigned)sceKernelTotalFreeMemSize());
 
     /* installs the quest-event anchors, then watches them for good */
     mhfu_event_install_thread(0, NULL);

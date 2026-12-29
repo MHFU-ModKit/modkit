@@ -34,11 +34,15 @@ typedef struct {
 /* Moves image (header, text and data: image_size >= 64 + text + data) in place by delta, a
  * multiple of 64 KB, as mhfu.reloc does: every reference into the footprint [load, bss end),
  * and the header's load address and ctor list. References below the load address stay (under
- * an em overlay lies game_sub's bss). Takes about one byte per instruction and 1 KB per branch
- * depth from the heap. stats.ok is 0, the image untouched, on a bad header or delta, a lui that
- * forms addresses both in and out of the footprint, a jump the move puts out of reach, or no
- * memory. */
-mhfu_ovl_reloc_stats_t mhfu_ovl_relocate(void *image, uint32_t image_size, int32_t delta);
+ * an em overlay lies game_sub's bss). Works in scratch (4-byte aligned), which is free after the
+ * call. stats.ok is 0, the image untouched, on a bad header or delta, a lui that forms addresses
+ * both in and out of the footprint, a jump the move puts out of reach, or too little scratch. */
+mhfu_ovl_reloc_stats_t mhfu_ovl_relocate(void *image, uint32_t image_size, int32_t delta,
+                                         void *scratch, uint32_t scratch_size);
+
+/* Scratch bytes for an overlay with text_size bytes of text: one per instruction, and frames for
+ * branches nested 64 deep (the game's own overlays reach 24). */
+uint32_t mhfu_ovl_scratch_size(uint32_t text_size);
 
 #ifdef __cplusplus
 }

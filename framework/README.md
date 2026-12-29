@@ -99,7 +99,7 @@ may be busy, `require` refuses to read a new library. A mod that needs a newer A
 `mhfu.api_version`. Errors from the boot load are written to `framework.log` right after it;
 lines logged while the Memory Stick may be busy (a quest load) follow within half a second of play.
 
-Mods share one 350 KB Lua heap. `framework.log` gives `live=` after each mod and library loads,
+Mods share one 448 KB Lua heap. `framework.log` gives `live=` after each mod and library loads,
 and `VM ready` the largest free block, which bounds what a hot reload can compile.
 
 An editor with the Lua language server (VS Code's Lua extension) gets completion and hover docs
