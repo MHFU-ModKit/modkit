@@ -109,6 +109,10 @@ FLOAT = struct.Struct("<f")
 HIT_SETS, HIT_RECORDS = 0x5C, 0x60
 """The hit block's pointers to the table of volume sets and to the record array, which ends where
 that table starts."""
+HIT_BANDS = 0x24
+"""Its pointer to `BAND`, the distances, ascending, by which the species' code tells near from
+far."""
+BAND = struct.Struct("<4f")
 RECORD = struct.Struct("<hhhB")
 """A record's START, LEN, POWER and KIND."""
 RECORD_SIZE = 0x1C
@@ -182,6 +186,7 @@ GLOBAL_WORD = 0x540
 ANGLE = 0x08876E84  # noaddr: (from, to) the bearing of a point from another, in YAW units
 DISTANCE = 0x08876484  # noaddr: (from, to) $f0 how far a point is from another over the ground
 REACH = 0x088760F4  # noaddr: (from, to) $f0 how far a point is from another, height too
+BANDS = 0x09C953A0  # noaddr: (entity) the address of its species' `HIT_BANDS`
 USUAL = 700.0
 """How far off the target is where nothing says so: the reach of most attacks."""
 TARGET = 0x4C0
@@ -339,6 +344,8 @@ class Hits:
     sets: tuple[tuple[Volume, ...], ...]
     hover: float = 0.0
     size: float = 1.0
+    bands: int = 0
+    """The address of its `HIT_BANDS`; 0: it has none."""
 
     @classmethod
     def read(cls, ovl: Overlay, descriptor: int) -> Hits:
@@ -368,7 +375,11 @@ class Hits:
             sets.append(volume_set(ovl, address))
         (hover,) = ovl.unpack(FLOAT, descriptor + DESCRIPTOR_HOVER)
         (size,) = ovl.unpack(FLOAT, descriptor + DESCRIPTOR_SIZE)
-        return cls(tuple(records), tuple(sets), hover, round(size, 4) or 1.0)
+        bands = ovl.u32(hits + HIT_BANDS)
+        size = round(size, 4) or 1.0
+        return cls(
+            tuple(records), tuple(sets), hover, size, bands if bands in ovl.initialised else 0
+        )
 
     def volumes(self, record: int) -> tuple[Volume, ...]:
         """The volumes the record's node walks; none for a record or set the block lacks."""
@@ -651,7 +662,7 @@ class Step:
 class Note:
     """What a plan cannot say."""
 
-    code: Literal["branch", "motion", "unresolved", "limit", "record", "look"]
+    code: Literal["branch", "motion", "unresolved", "limit", "record", "look", "launch"]
     text: str
 
 
@@ -1025,6 +1036,7 @@ class Walk:
             pointers={GLOBALS: {GLOBAL_WORD: GLOBAL_540}},
             rotations={p3motion.ROT_Y: p3motion.rotated},
             asks=ANSWERS,
+            counts=True,
             max_paths=512,
         )
         self._linking = frozenset(
@@ -1166,6 +1178,7 @@ class Walk:
         ]
         if len(first.trail) * len(BRANCHES) >= MAX_RUNS:
             notes.append(Note("limit", f"only {len(tries)} runs of its branches were tried"))
+        notes += self._launched_elsewhere(pair, best, bearing, carried)
         reads = any(run.read for run in runs)
         plan = Plan(
             entry_pair,
@@ -1185,6 +1198,23 @@ class Walk:
             return plan
         probes = [self._probe(pair, bucket, carried, True) for bucket in SAMPLES] if reads else []
         return _spread_by(plan, probes)
+
+    def _launched_elsewhere(
+        self, pair: Pair, best: _Run, bearing: int | None, carried: int
+    ) -> list[Note]:
+        """What `best` launches instead for a target in another of the species' `BAND`."""
+        usual = _launched(best)
+        if not (usual and best.ranged and self.hits.bands):
+            return []
+        notes: list[Note] = []
+        for far in self.moveset.code.mem.unpack(BAND, self.hits.bands):
+            run = self._run(pair, best.vector, bearing=bearing, carried=carried, distance=far)
+            sent = _launched(run)
+            if sent != usual:
+                usual = sent
+                text = f"it launches {', '.join(sent) or 'nothing'} from {far:g} away on: left out"
+                notes.append(Note("launch", text))
+        return notes
 
     def _probe(
         self,
@@ -1847,6 +1877,9 @@ class Walk:
             return run.visit.distance
         return run.distance + run.ticks * run.drifts
 
+    def _bands(self, run: _Run, asked: _Asked) -> int | None:
+        return self.hits.bands or None
+
     def _reach(self, run: _Run, asked: _Asked) -> float | None:
         """How far the target is; a handler that turns the sign puts its aim as far behind it."""
         if asked.args[p3motion.A1] != Place(p3motion.X):
@@ -2386,6 +2419,7 @@ ANSWERS: dict[int, Callable[[Walk, _Run, _Asked], float | None]] = {
     **dict.fromkeys((ANGLE, SIDE), Walk._bearing),
     DISTANCE: Walk._distance,
     REACH: Walk._reach,
+    BANDS: Walk._bands,
     **dict.fromkeys(CURSOR_GATES, Walk._gate),
 }
 """What a call does to a run or answers, by target; the walkers ask about no other."""
@@ -2394,6 +2428,10 @@ ANSWERS: dict[int, Callable[[Walk, _Run, _Asked], float | None]] = {
 def _entering(pc: int, target: int | None, args: tuple[int | None, ...]) -> int:
     """What the code run as a pair is entered is told: calm, and every branch falls through."""
     return int(target == RUN_HERE)
+
+
+def _launched(run: _Run) -> list[str]:
+    return [launch.key for step in run.done for launch in step.launches]
 
 
 def _neutral(sites: Sequence[Site]) -> bool:

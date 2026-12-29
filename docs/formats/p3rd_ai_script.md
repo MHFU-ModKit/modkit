@@ -289,7 +289,7 @@ clip that hands to the next by `after`:
 |---|---|---|
 | `P3_OWN_NOCLIPS`, `P3_OWN_CARRIER`, `P3_OWN_SLOTS` | error | no clip for the pair; no carrier for the host; more own moves than the framework holds |
 | `P3_OWN_ATTACK` | warning | a donor record with no spare: on the closest host record, or left out where none matches; more attacks on a clip than the move player holds: left out |
-| `P3_OWN_LAUNCH` | warning | a projectile left out: not in `[brain.projectiles]`, from no known bone, or past what a move holds |
+| `P3_OWN_LAUNCH` | warning | a projectile left out: not in `[brain.projectiles]`, from no known bone, or past what a move holds; info: what the donor launches at another distance |
 | `P3_OWN_SPARE` | info | the spare host record a donor record plays on, and the closest of the host's own: its id, set, volumes, power, kind, active frames |
 | `P3_OWN_PARTIAL` | warning | the walk gave up, or a clip it could not resolve |
 | `P3_OWN_BRANCH`, `P3_OWN_MOTION` | info | a branch taken one way; code movement the walk could not follow, or a window cut or left out |
