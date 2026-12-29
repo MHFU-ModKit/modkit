@@ -307,6 +307,18 @@ flinch = true       # its own flinch in place of the host's
 gets wrong can be said in `[brain]` (`splice`, `entry`, `pairs`, `when`, `queries`, `attacks`:
 docs/formats/p3rd_ai_script.md).
 
+What the donor throws or spits is read from its moves too: when, from which bone, at which angle. Which
+projectile of the game flies for it is yours to say, by the donor's `class,kind` as `mhfu-port own` lists it;
+one that is not named here is left out:
+
+```toml
+[brain.projectiles."5,49"]
+kind = 34
+mesh = "snowball"   # as in a move's projectile
+pitch = -22         # degrees added to the donor's own; so is yaw
+bone = 7            # only where the donor's bone is not known
+```
+
 ## Exceptions
 
 `mhfu-port bench` holds a port's moves against the original's. A pair it finds wrong and that stays

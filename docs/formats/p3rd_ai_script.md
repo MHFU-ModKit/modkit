@@ -220,6 +220,10 @@ clip that hands to the next by `after`:
   whose volumes overlap it most on the port's rig (the same kind first, then power); below 0.25
   there is no match. `[brain.attacks] "26" = 40` names the host record for donor record 26; the port
   may define it with `[[attack]]` and `[[hitbox]]`.
+- **Launches.** The five functions that make an object of the donor's (`p3hits.LAUNCHERS`) are logged at
+  the cursor with its class and kind. Class 5, what flies, gets a block with the bone, an offset and two
+  angles; bones count from 0 in both games, so the port's bone is the match's. MHFU's spawner takes
+  no offset, so it is dropped (20 units on the snowball). The flight is the host kind's own.
 - **Turn.** A `hunter` steer toward the target (the AI target's position, as `TURN` aims at the
   target it refreshes each frame) with the donor's rate (`ent[0xAC4]` 1.0 in the walk; the move
   player scales it by the clip speed) and the cursor window it turned in (`steer.window`), the
@@ -285,6 +289,7 @@ clip that hands to the next by `after`:
 |---|---|---|
 | `P3_OWN_NOCLIPS`, `P3_OWN_CARRIER`, `P3_OWN_SLOTS` | error | no clip for the pair; no carrier for the host; more own moves than the framework holds |
 | `P3_OWN_ATTACK` | warning | a donor record with no spare: on the closest host record, or left out where none matches; more attacks on a clip than the move player holds: left out |
+| `P3_OWN_LAUNCH` | warning | a projectile left out: not in `[brain.projectiles]`, from no known bone, or past what a move holds |
 | `P3_OWN_SPARE` | info | the spare host record a donor record plays on, and the closest of the host's own: its id, set, volumes, power, kind, active frames |
 | `P3_OWN_PARTIAL` | warning | the walk gave up, or a clip it could not resolve |
 | `P3_OWN_BRANCH`, `P3_OWN_MOTION` | info | a branch taken one way; code movement the walk could not follow, or a window cut or left out |
