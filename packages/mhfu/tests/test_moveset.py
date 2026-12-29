@@ -282,6 +282,21 @@ def test_cells_are_read_and_written():
     assert [site.args[0] for site in walker.run(BASE)] == [None]
 
 
+def test_an_integer_cell_worked_out_as_a_float_stays_one():
+    turn = code(
+        asm.lwc1(1, 0x74, "a0"),
+        asm.cvt_s_w(1, 1),
+        asm.add_s(1, 1, 1),
+        asm.trunc_w_s(1, 1),
+        asm.swc1(1, 0x74, "a0"),
+        asm.RET,
+        asm.NOP,
+    )
+    cells, words = {0xB0: 3.0}, {(0x74, 4): 100}
+    Walker(turn, {}).run(BASE, facts=dict(words), cells=cells, persist=words)
+    assert (cells, words) == ({0xB0: 3.0}, {(0x74, 4): 200})
+
+
 def test_run_answered_alike_walks_once():
     getter, other, thing = 0x0020_0000, 0x0020_1000, addresses.ACTION_EXECUTOR
     program = code(
