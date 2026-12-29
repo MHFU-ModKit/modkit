@@ -137,6 +137,15 @@ def test_hit_tables_come_with_the_port(world: World, tmp_path: Path) -> None:
     assert "[port:y] hit tables FAILED" in lines[1] and "y_hit.lua" in lines[1]
 
 
+def test_the_moves_load_first(world: World, tmp_path: Path) -> None:
+    """The largest module compiles while the VM holds the least."""
+    for module in ("hit", "moves", "clips"):
+        text = f'loaded = (loaded or "") .. " {module}" return {{ id = "0", writes = {{}} }}'
+        (mods_lib(world, tmp_path) / f"z_{module}.lua").write_text(text)
+    world.lua.execute('require("mhfu_port").define{ name = "z", species = 75 }')
+    assert world.lua.eval("loaded") == " moves hit clips"
+
+
 def test_api_version(world: World) -> None:
     world.lua.execute("mhfu.api_version = 0")
     with pytest.raises(LuaError, match=r"api_version >= 18"):
