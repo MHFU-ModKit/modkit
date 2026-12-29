@@ -54,7 +54,18 @@ from mhfu.steering import MOST_EXTRAS, MOST_SPEEDS, Lunge
 from mhfu_ai_script.check import finding_at
 from mhp_formats import fu
 
-from .. import build, fk, layout, moves, p3charge, p3hits, p3motion, p3projectiles, sequence
+from .. import (
+    build,
+    effects,
+    fk,
+    layout,
+    moves,
+    p3charge,
+    p3hits,
+    p3motion,
+    p3projectiles,
+    sequence,
+)
 from ..behaviour import Block
 from ..data import Data
 from ..manifest import (
@@ -168,6 +179,7 @@ class Matcher:
             build.donor(port_manifest, data),
             build.host(port_manifest, data),
         )
+        self.effects = donor_source.effects
         rec = build.record_map(donor_source, port_manifest.build)
         self.binding = build.bound(port_manifest.build, donor_source, host_source, rec)
         self.bind = fk.Rig.from_skeleton(self.binding.rig.skeleton).bind_joints
@@ -1013,10 +1025,12 @@ class Derivation:
         if flight.status:
             text = f"the donor's projectile {launch.key} leaves an element or a status: left out"
             self.find("info", "P3_OWN_LAUNCH", text)
+        radius = max(volume.radius for volume in flight.volumes)
+        self._visible(launch, shot.mesh, radius)
         kinds[name] = ProjectileKind(
             speed=round(math.hypot(flight.ahead, flight.rise), 3),
             gravity=round(flight.gravity, 3),
-            radius=max(volume.radius for volume in flight.volumes),
+            radius=radius,
             power=min(power, 0xFF),
             hits="hit" if hits == "hit" else "weak",
             lasts=flight.record.length,
@@ -1027,6 +1041,17 @@ class Derivation:
             label=f"MHP3rd projectile {launch.key}",
         )
         return name
+
+    def _visible(self, launch: Launch, name: str | None, radius: float) -> None:
+        """Warn of a mesh far smaller than what it hits: a donor's model holds markers too."""
+        effect = self.manifest.effect_meshes.get(name or "")
+        donated = self.matcher().effects
+        if effect is None or donated is None or effect.source not in donated.meshes:
+            return
+        width = effects.widest(donated.meshes[effect.source]) * effect.size
+        if width < radius / 2:
+            text = f"the donor's projectile {launch.key} hits within {radius:g} but its mesh"
+            self.find("warning", "P3_OWN_LAUNCH", f"{text} {name!r} is only {width:.0f} wide")
 
     def _node(
         self, record: int, frames: int, stands: Sequence[float]

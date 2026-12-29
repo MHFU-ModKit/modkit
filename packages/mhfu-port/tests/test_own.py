@@ -13,15 +13,18 @@ from mhfu.files import em_overlay
 from mhfu_port import manifest, moves, p3hits, p3motion, sequence
 from mhfu_port.behaviour import Block, MoveNode
 from mhfu_port.brain import own, spare
+from mhfu_port.effects import Effects
 from mhfu_port.manifest import (
     AttackWindow,
     Effect,
+    EffectMesh,
     Projectile,
     ProjectileKind,
     Shot,
     Steer,
     Swing,
 )
+from mhfu_port.mesh import Part
 from mhfu_port.p3hits import Hit, Length, Note, Plan, Step, Turn
 from mhfu_port.p3projectiles import Flight
 from mhfu_port.testing import brain_text, manifest_head, table_text
@@ -76,6 +79,7 @@ class Fake:
         self.hits = SimpleNamespace(records=[])
         self.table = None  # no spare records to hand out
         self.binding = SimpleNamespace(joint_of={})
+        self.effects = None
         self.bind = np.zeros((0, 3))
         self.handed = tuple(hand)
 
@@ -780,6 +784,20 @@ def test_how_a_launch_hits(donor, power, hits):
 def test_a_status_is_left_out_and_said():
     _, _, ((level, code, text),) = flown(flight(status=4))
     assert (level, code) == ("info", "P3_OWN_LAUNCH") and "status" in text
+
+
+@pytest.mark.parametrize(
+    ("source", "size", "seen"), [(0, 1.0, False), (0, 30.0, True), (1, 1.0, True), (7, 1.0, True)]
+)
+def test_a_mesh_far_smaller_than_its_hit_is_said(source, size, seen):
+    def ball(width: float) -> Part:
+        return Part([(-width / 2, 0.0, 0.0), (width / 2, 1.0, 0.0)], [], [], [], [], [], 0)
+
+    derivation, said = fresh()
+    derivation.matcher().effects = Effects({0: [ball(6.0)], 1: [ball(200.0)]}, [])
+    derivation.manifest.effect_meshes = {"ball": EffectMesh(source, size=size)}
+    derivation._own_kind(BALL, Shot(mesh="ball"), flight())
+    assert [text[-14:] for *_, text in said()] == ([] if seen else ["is only 6 wide"])
 
 
 def test_a_kind_of_the_file_is_kept():

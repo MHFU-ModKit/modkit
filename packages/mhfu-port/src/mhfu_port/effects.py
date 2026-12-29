@@ -21,7 +21,7 @@ from .manifest import EffectMesh, ManifestError
 from .mesh import Part
 from .model import EFFECT_MODEL, EFFECT_TEXTURES, effect_meshes
 
-__all__ = ["Effects", "Placed", "from_p3rd", "put", "slots"]
+__all__ = ["Effects", "Placed", "from_p3rd", "put", "slots", "widest"]
 
 _BLEND = 0xDF000032
 """By the texture's and the vertices' alpha; a glowing mesh's is `mesh.GLOW_BLEND`."""
@@ -64,6 +64,11 @@ def from_p3rd(pac: Pac) -> Effects | None:
         index: [next(every) for _ in source.groups] for index, source in enumerate(model.meshes)
     }
     return Effects(meshes, Tmh.from_bytes(pac.entries[EFFECT_TEXTURES]).images)
+
+
+def widest(parts: Sequence[Part]) -> float:
+    """The longest side of the box around a mesh."""
+    return float(np.ptp(np.concatenate([part.positions for part in parts]), axis=0).max())
 
 
 def slots(wanted: Mapping[str, EffectMesh], host_meshes: int) -> dict[str, int]:
