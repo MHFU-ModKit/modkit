@@ -50,6 +50,11 @@ donor = 44
 fatigue = true
 flinch = true
 
+[brain.projectiles."5,50"]
+kind = 34
+mesh = "spit"
+label = "the spit"
+
 [[deviation]]
 pair = [
     7,
@@ -120,8 +125,3 @@ reason = "its hit is the tongue, an object of its own MHFU has nothing like"
 [effect_meshes.spit]
 source = 1
 size = 0.25
-
-[brain.projectiles."5,50"]
-kind = 34
-mesh = "spit"
-label = "the spit"

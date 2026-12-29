@@ -50,6 +50,18 @@ donor = 43
 fatigue = true
 flinch = true
 
+[brain.projectiles."5,49"]
+kind = 34
+pitch = -22
+mesh = "snowball"
+label = "the snowball"
+
+[brain.projectiles."5,63"]
+kind = 15
+pitch = -30
+mesh = "snowball"
+label = "the high one"
+
 [[deviation]]
 pair = [
     2,
@@ -211,15 +223,3 @@ slot = 1
 [effect_meshes.shards]
 source = 5
 slot = 2
-
-[brain.projectiles."5,49"]
-kind = 34
-pitch = -22
-mesh = "snowball"
-label = "the snowball"
-
-[brain.projectiles."5,63"]
-kind = 15
-pitch = -30
-mesh = "snowball"
-label = "the high one"
