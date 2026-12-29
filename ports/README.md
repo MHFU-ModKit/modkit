@@ -338,6 +338,11 @@ impact = "snow"
 bone = 7            # only where the donor's bone is not known
 ```
 
+The mesh and its size are in the donor's model PAC: entry 7 lists its effects, and the snowball's and the spit's
+is the first. At its byte 0x68 it holds the species << 8 with the mesh (a u16), the `source` of
+`[effect_meshes]`, and at 0x78 a scale (3 f32), of which about 0.43 is the `size`: measured on film for these
+two only, 1.0 and 0.77.
+
 With `kind` a projectile of the game flies instead, at its own speed, and `pitch` (degrees added to the
 donor's; so is `yaw`) is there to make it land where the donor's does. A class other than 5 needs it.
 
