@@ -712,10 +712,6 @@ class Brain:
     by the donor's record id; it overrides the match by volumes. The port may define the host
     record with `[[attack]]` and `[[hitbox]]`; a donor record with neither a match nor an entry here
     gets a spare host record (`brain.spare`)."""
-    projectiles: dict[str, Shot] = field(default_factory=dict)
-    """What an own move derived from the donor fires for an object the donor launches, keyed
-    `"class,kind"` by the donor's bytes for it (`p3hits.Launch`); one that is not here is left out,
-    and the build says so."""
     fatigue: bool = False
     """The donor's stamina runs in the game (`mhfu.em_fatigue`): the build derives the helper's
     table from the donor into the moves module (`brain.fatigue`), and the splice turns the
@@ -733,6 +729,10 @@ class Brain:
     queries: dict[str, int] = field(default_factory=dict)
     """The answer taken for a `switch_query`, by its arg; for one that is not here, the donor's own
     in a plain fight (`brain.defaults`)."""
+    projectiles: dict[str, Shot] = field(default_factory=dict)
+    """What an own move derived from the donor fires for an object the donor launches, keyed
+    `"class,kind"` by the donor's bytes for it (`p3hits.Launch`); one that is not here is left out,
+    and the build says so."""
 
     def variants(self, name: str) -> list[str]:
         """The own move `name` and what plays instead of it as the donor stands otherwise."""
