@@ -304,8 +304,9 @@ end
 -- Returns a port handle. Safe to call again (hot reload): the injector is armed once per boot.
 function port.define(spec)
   local previous = port.ports[spec.name]
-  port.hit_tables(spec.name)   -- before the moves: the VM's free memory stays in one piece
+  -- the moves first: compiling them takes the most of the VM's memory, and one piece of it
   local made = (spec.moves == nil or spec.rules == nil) and port.behaviour(spec.name) or {}
+  port.hit_tables(spec.name)
   local self = setmetatable({
     name    = spec.name,
     species = spec.species,
