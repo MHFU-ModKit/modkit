@@ -60,9 +60,13 @@ class Section:
         body = self.data + b"".join(child.to_bytes() for child in self.children)
         return _HEADER.pack(self.tag, self.count, _HEADER.size + len(body)) + body
 
+    def find(self, tag: int) -> "Section | None":
+        """The first child with `tag`."""
+        return next((child for child in self.children if child.tag == tag), None)
+
     def child(self, tag: int) -> "Section":
-        """The first child with `tag`; raises without one."""
-        found = next((child for child in self.children if child.tag == tag), None)
+        """`find`, raising without one."""
+        found = self.find(tag)
         if found is None:
             raise FormatError(f"FMOD section {self.tag:#x} has no {tag:#x}")
         return found
@@ -152,7 +156,8 @@ def _records(table: Section) -> list[bytes]:
 def _mesh(section: Section) -> Mesh:
     materials = section.child(_MESH_MATERIALS).words()
     strip_materials = section.child(_STRIP_MATERIALS).words()
-    palette = next((part.words() for part in section.children if part.tag == _PALETTE), None)
+    palette, weights = section.find(_PALETTE), section.find(_WEIGHTS)
+    positions = section.child(_POSITIONS).unpack("<3f")
     triangles: dict[int, list[Triangle]] = {}
     for strip_index, (flipped, strip) in enumerate(_strips(section.child(_STRIPS))):
         drawn = triangles.setdefault(materials[strip_materials[strip_index]], [])
@@ -163,10 +168,12 @@ def _mesh(section: Section) -> Mesh:
                 turned = (index + flipped) % 2
                 drawn.append((second, first, third) if turned else (first, second, third))
     return Mesh(
-        positions=[(x, y, z) for x, y, z in section.child(_POSITIONS).unpack("<3f")],
+        positions=[(x, y, z) for x, y, z in positions],
         normals=[(x, y, z) for x, y, z in section.child(_NORMALS).unpack("<3f")],
         uvs=[(across, down) for across, down in section.child(_UVS).unpack("<2f")],
-        influences=_influences(section.child(_WEIGHTS), palette),
+        influences=[[] for _ in positions]
+        if weights is None
+        else _influences(weights, None if palette is None else palette.words()),
         triangles={material: rows for material, rows in triangles.items() if rows},
     )
 

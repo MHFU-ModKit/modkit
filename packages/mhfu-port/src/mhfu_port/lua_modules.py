@@ -48,6 +48,7 @@ def texts(
             None if looking is None else looking.module(),
             moves.spawner(games.mhfu, species),
             effect_meshes=model.effect_meshes(Pac.from_bytes(built.pac)),
+            effect_slots=built.effect_slots,
         ),
         hit_tables.module_name(port_manifest): hit_tables.lua(
             port_manifest, hit_tables.host_in(games.mhfu, species)

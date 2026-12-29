@@ -10,14 +10,14 @@ Frontier's files.
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 from mhp_formats import Vec3, fu
 from mhp_formats.anim import Clip
-from mhp_formats.frontier import Anim, Fmod
+from mhp_formats.frontier import Anim, Fmod, fmod
 from mhp_formats.frontier.anim import narrow
 from mhp_formats.pac import Pac
 from mhp_formats.pmo import Triangle
@@ -25,18 +25,26 @@ from mhp_formats.skeleton import Skeleton
 from mhp_formats.tmh import Clut, Tmh, TmhImage
 from PIL import Image
 
-from . import constraints, mesh
+from . import constraints, effects, mesh
+from .manifest import EffectMesh
 from .mesh import Part, Skinned
 from .rig import Tip, tip_of
 
-__all__ = ["Converted", "Monster", "animation", "convert", "parts", "read", "texture"]
+__all__ = [
+    "Converted",
+    "Monster",
+    "animation",
+    "convert",
+    "effect_parts",
+    "parts",
+    "read",
+    "texture",
+]
 
 _TEXTURE_LIMIT = 512
 """The widest and tallest texture the GE samples."""
 _CLUT8, _RGBA8888 = 5, 3
 """The TMH pixel and palette formats written, a big monster's own."""
-_HEADROOM = 1.0001
-"""Keeps the farthest vertex inside a 16-bit position's range."""
 
 
 @dataclass
@@ -47,6 +55,9 @@ class Monster:
     skeleton: Skeleton
     textures: list[Image.Image]
     anim: Anim
+    effects: Fmod | None = None
+    """The model its projectiles and bursts are drawn from."""
+    effect_textures: list[Image.Image] = field(default_factory=list)
 
 
 @dataclass
@@ -65,18 +76,29 @@ class Converted:
     """The model's mesh that is drawn additively."""
     tip: Tip | None = None
     """How the tail's tip rides the tail."""
+    effect_slots: dict[str, int] = field(default_factory=dict)
+    """`effects.Placed.slots`."""
 
 
 def read(folder: Path) -> Monster:
     """The monster in `folder`, ReFrontier's output for one `emNNN.pac`."""
     body = _unpacked(_entry(folder, 1))
-    images = _unpacked(_entry(folder, 2))
+    effect_model = next(iter(sorted(folder.glob("0004_*.bin"))), None)
     return Monster(
         Fmod.from_bytes(_entry(body, 1).read_bytes()),
         Skeleton.from_bytes(_entry(body, 2).read_bytes()),
-        [Image.open(path).convert("RGBA") for path in sorted(images.glob("*.png"))],
+        _images(folder, 2),
         Anim.from_bytes(_entry(folder, 3).read_bytes()),
+        None
+        if effect_model is None
+        else Fmod.from_bytes(_entry(_unpacked(effect_model), 1).read_bytes()),
+        [] if effect_model is None else _images(folder, 5),
     )
+
+
+def _images(folder: Path, number: int) -> list[Image.Image]:
+    found = _unpacked(_entry(folder, number)).glob("*.png")
+    return [Image.open(path).convert("RGBA") for path in sorted(found)]
 
 
 def _entry(folder: Path, number: int) -> Path:
@@ -90,12 +112,20 @@ def _unpacked(path: Path) -> Path:
     return path.with_name(f"{path.name}.unpacked")
 
 
-def convert(monster: Monster, frame: Pac, glow: Collection[int] = ()) -> Converted:
+def convert(
+    monster: Monster,
+    frame: Pac,
+    glow: Collection[int] = (),
+    effect_meshes: Mapping[str, EffectMesh] | None = None,
+) -> Converted:
     """`frame`, a host's model PAC, with the monster's model in it, and the host's clip in a slot
-    the monster leaves empty where both share a rig. `glow` lists the meshes drawn additively;
-    raises where the engine's rules (`constraints`) do not hold."""
+    the monster leaves empty where both share a rig. `glow` lists the meshes drawn additively,
+    `effect_meshes` the ones its projectiles take (`effects.put`); raises where the engine's rules
+    (`constraints`) do not hold."""
     drawn = parts(monster, glow)
-    farthest = np.abs(np.concatenate([part.positions for part in drawn])).max(axis=0) * _HEADROOM
+    farthest = (
+        np.abs(np.concatenate([part.positions for part in drawn])).max(axis=0) * mesh.HEADROOM
+    )
     scale = (float(farthest[0]), float(farthest[1]), float(farthest[2]))
     tip = tip_of(monster.skeleton)
     model = mesh.build([Skinned(part, part.influences) for part in drawn], scale, tip=tip)
@@ -106,9 +136,13 @@ def convert(monster: Monster, frame: Pac, glow: Collection[int] = ()) -> Convert
     constraints.check(model, monster.skeleton, anim)
     bank = Tmh([texture(image) for image in monster.textures])
     encoded = [monster.skeleton.to_bytes(), model.to_bytes(), bank.to_bytes(), anim.to_bytes()]
-    pac = Pac([*encoded, *frame.entries[len(encoded) :]])
+    wanted = effect_meshes or {}
+    placed = effects.put(
+        frame, wanted, _effects(monster, {each.source for each in wanted.values()})
+    )
+    pac = Pac([*encoded, *placed.pac.entries[len(encoded) :]])
     glow_mesh = len(model.meshes) - 1 if any(part.glow for part in drawn) else None
-    return Converted(pac, clip_count, left_out, filled, not fits, glow_mesh, tip)
+    return Converted(pac, clip_count, left_out, filled, not fits, glow_mesh, tip, placed.slots)
 
 
 def _same_rig(first: Skeleton, second: Skeleton) -> bool:
@@ -140,32 +174,66 @@ def parts(monster: Monster, glow: Collection[int] = ()) -> list[Part]:
     unknown = sorted(set(glow) - set(range(len(meshes))))
     if unknown:
         raise ValueError(f"no mesh {unknown}: the model has {len(meshes)}")
+    if loose := [index for index, source in enumerate(meshes) if not any(source.influences)]:
+        raise ValueError(f"meshes {loose} ride no bone")
     materials, images = monster.model.materials(), monster.model.textures()
+    return [
+        part
+        for mesh_index, source in enumerate(meshes)
+        for part in _parts(source, mesh_index, materials, images, mesh_index in glow)
+    ]
+
+
+def effect_parts(monster: Monster, wanted: Collection[int]) -> dict[int, list[Part]]:
+    """The `wanted` meshes of its effect model as draw groups, those it has."""
+    if monster.effects is None:
+        return {}
+    materials, images = monster.effects.materials(), monster.effects.textures()
+    return {
+        mesh_index: _parts(source, mesh_index, materials, images)
+        for mesh_index, source in enumerate(monster.effects.meshes())
+        if mesh_index in wanted
+    }
+
+
+def _effects(monster: Monster, wanted: Collection[int]) -> effects.Effects | None:
+    if monster.effects is None:
+        return None
+    images = [texture(image) for image in monster.effect_textures] if wanted else []
+    return effects.Effects(effect_parts(monster, wanted), images)
+
+
+def _parts(
+    source: fmod.Mesh,
+    mesh_index: int,
+    materials: Sequence[int | None],
+    images: Sequence[int],
+    glow: bool = False,
+) -> list[Part]:
     out = []
-    for mesh_index, source in enumerate(meshes):
-        by_image: dict[int, list[Triangle]] = {}
-        for material, triangles in source.triangles.items():
-            slot = materials[material]
-            if slot is None:
-                raise ValueError(f"mesh {mesh_index} draws material {material}, untextured")
-            by_image.setdefault(images[slot], []).extend(triangles)
-        joints = [frozenset(joint for joint, _ in row) for row in source.influences]
-        for image, triangles in by_image.items():
-            for group in _groups(triangles, joints):
-                used = sorted({vertex for triangle in group for vertex in triangle})
-                at = {vertex: index for index, vertex in enumerate(used)}
-                out.append(
-                    Part(
-                        [source.positions[vertex] for vertex in used],
-                        [_finite(source.normals[vertex]) for vertex in used],
-                        [source.uvs[vertex] for vertex in used],
-                        [],
-                        [(at[first], at[second], at[third]) for first, second, third in group],
-                        [source.influences[vertex] for vertex in used],
-                        image,
-                        glow=mesh_index in glow,
-                    )
+    by_image: dict[int, list[Triangle]] = {}
+    for material, triangles in source.triangles.items():
+        slot = materials[material]
+        if slot is None:
+            raise ValueError(f"mesh {mesh_index} draws material {material}, untextured")
+        by_image.setdefault(images[slot], []).extend(triangles)
+    joints = [frozenset(joint for joint, _ in row) for row in source.influences]
+    for image, triangles in by_image.items():
+        for group in _groups(triangles, joints):
+            used = sorted({vertex for triangle in group for vertex in triangle})
+            at = {vertex: index for index, vertex in enumerate(used)}
+            out.append(
+                Part(
+                    [source.positions[vertex] for vertex in used],
+                    [_finite(source.normals[vertex]) for vertex in used],
+                    [source.uvs[vertex] for vertex in used],
+                    [],
+                    [(at[first], at[second], at[third]) for first, second, third in group],
+                    [source.influences[vertex] for vertex in used],
+                    image,
+                    glow=glow,
                 )
+            )
     return out
 
 

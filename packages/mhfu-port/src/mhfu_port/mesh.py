@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 import numpy as np
@@ -23,6 +23,7 @@ __all__ = [
     "GLOW_BLEND",
     "GLOW_LIGHTING",
     "GLOW_SHADOW",
+    "HEADROOM",
     "LIGHTING",
     "NO_NORMAL",
     "PALETTE",
@@ -37,6 +38,7 @@ __all__ = [
     "overflow",
     "palette",
     "parts",
+    "rigid_group",
     "split",
     "tip_parts",
 ]
@@ -60,6 +62,9 @@ SHADOW = 0
 COLOR = 0xFFFFFFFF
 NO_NORMAL = (0.0, 0.0, 0.0)
 """Written for a donor vertex that carries no normal."""
+
+HEADROOM = 1.0001
+"""Over the farthest vertex, a scale that keeps it inside a 16-bit position's range."""
 
 CUT_WELD = 0.5
 """The share of a cut-face part's vertices that weld to the body."""
@@ -359,14 +364,20 @@ def build(skinned: Sequence[Skinned], scale: Vec3, *, tip: Tip | None) -> pmo.Pm
 
 def group(skinned: Skinned, scale: Vec3, material: int = 0) -> pmo.Group:
     """One group of `build`: the part quantised against `scale`, its palette patched from slot 0."""
-    return pmo.Group(_block(skinned, scale), material, _bones(skinned))
+    return pmo.Group(_block(skinned.part, scale, _weights(skinned)), material, _bones(skinned))
+
+
+def rigid_group(part: Part, scale: Vec3, material: int = 0) -> pmo.Group:
+    """`part` as a group no bone moves, as in an effect model."""
+    return pmo.Group(_block(part, scale), material)
 
 
 def _bones(skinned: Skinned) -> list[pmo.BoneSlot]:
     return [pmo.BoneSlot(slot, joint) for slot, joint in enumerate(palette(skinned))]
 
 
-def _block(skinned: Skinned, scale: Vec3) -> pmo.Block:
+def _weights(skinned: Skinned) -> list[list[float]]:
+    """Per vertex, a weight per joint of the palette."""
     joints = palette(skinned)
     if len(joints) > PALETTE:
         raise ValueError(f"a group blends {len(joints)} joints, more than the GE's {PALETTE}")
@@ -378,10 +389,13 @@ def _block(skinned: Skinned, scale: Vec3) -> pmo.Block:
             if weight and joint in slot_of:
                 row_weights[slot_of[joint]] += weight
         weights.append(row_weights)
-    part = skinned.part
-    vtype = VertexType(
-        texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=len(joints)
-    )
+    return weights
+
+
+def _block(part: Part, scale: Vec3, weights: list[list[float]] | None = None) -> pmo.Block:
+    vtype = VertexType(texture=BITS16, normal=BITS8, position=BITS16)
+    if weights is not None:
+        vtype = replace(vtype, weight=BITS8, weight_count=len(weights[0]))
     vertices = quantize_vertices(
         vtype,
         part.positions,

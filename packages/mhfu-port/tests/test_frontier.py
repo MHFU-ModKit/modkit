@@ -8,8 +8,9 @@ import pytest
 from mhfu.files import monster_pac
 from mhfu_port import frontier, frontier_port, hit_tables, verify
 from mhfu_port.cli import main
-from mhfu_port.mesh import GLOW_BLEND, GLOW_LIGHTING, PALETTE
-from mhp_formats import Pac, Pmo, Tmh, fu
+from mhfu_port.manifest import EffectMesh
+from mhfu_port.mesh import GLOW_BLEND, GLOW_LIGHTING, PALETTE, rigid_group
+from mhp_formats import Pac, Pmo, Tmh, fu, pmo
 from mhp_formats.anim import Channel, Clip, Keyframe, Track
 from mhp_formats.frontier import Anim, Fmod, WideChannel
 from mhp_formats.skeleton import Bone, Skeleton
@@ -116,6 +117,34 @@ def test_glow(folder):
     assert [built.material(index).texture for index in (0, 1)] == [0, 1]
     with pytest.raises(ValueError, match=r"no mesh \[2\]"):
         frontier.parts(monster, [2])
+
+
+def test_effect_meshes(folder):
+    monster = frontier.read(folder)
+    assert monster.effects is None and frontier.effect_parts(monster, [0]) == {}
+    model, images = folder / "0004_90.bin.unpacked", folder / "0005_a0.bin.unpacked"
+    model.mkdir()
+    images.mkdir()
+    loose = [fmod_mesh(SQUARE, STRIP, []), fmod_mesh(SQUARE, STRIP, [])]
+    (model / "0001_00.jkr.bin").write_bytes(fmod(loose, [0], [0]))
+    Image.new("RGB", (16, 16), (0, 255, 0)).save(images / "0001_00.png")
+    for name in ("0004_90.bin", "0005_a0.bin"):
+        (folder / name).write_bytes(b"")
+    monster = frontier.read(folder)
+    (only,) = frontier.effect_parts(monster, [1])[1]
+    old = Pmo([pmo.Mesh([rigid_group(only, (20.0, 20.0, 20.0))], [0])], [pmo.Material()])
+    host = Pac([*frame().entries, old.to_bytes(), Tmh([]).to_bytes()])
+    converted = frontier.convert(monster, host, (), {"ball": EffectMesh(1)})
+    assert converted.effect_slots == {"ball": 1}
+    assert np.allclose(Pmo.from_bytes(converted.pac.entries[5]).positions(1), SQUARE, atol=0.01)
+    assert Tmh.from_bytes(converted.pac.entries[6]).images[0].decode()[:4] == b"\0\xff\0\xff"
+
+
+def test_a_body_mesh_without_weights(folder):
+    monster = frontier.read(folder)
+    monster.model = Fmod.from_bytes(fmod([fmod_mesh(SQUARE, STRIP, [])], [0], [0]))
+    with pytest.raises(ValueError, match=r"meshes \[0\] ride no bone"):
+        frontier.parts(monster)
 
 
 def test_untextured(folder):

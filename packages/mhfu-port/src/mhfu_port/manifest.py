@@ -43,6 +43,7 @@ __all__ = [
     "Deviation",
     "EVENTS",
     "Effect",
+    "EffectMesh",
     "Flame",
     "Hitbox",
     "HitzoneState",
@@ -300,6 +301,9 @@ class Projectile:
     pitch: int = 0
     yaw: int = 0
     label: str = ""
+    mesh: str | None = None
+    """What flies, one of `Manifest.effect_meshes`, the same for every projectile of the kind.
+    None: the mesh the kind draws in the game."""
 
 
 @dataclass
@@ -822,6 +826,19 @@ class Deviation:
 
 
 @dataclass
+class EffectMesh:
+    """Mesh `source` of the donor's effect model in the port's, `size` times as big: in place of
+    the host's mesh `slot`, None behind them."""
+
+    source: int
+    slot: int | None = None
+    size: float = 1.0
+    glow: bool = False
+    """Drawn additively, as fire: black adds nothing."""
+    label: str = ""
+
+
+@dataclass
 class Manifest:
     """One port. Clips, moves and parts are keyed by name."""
 
@@ -841,6 +858,7 @@ class Manifest:
     path: Path | None = field(default=None, compare=False, repr=False, metadata={"stored": False})
     """Where it was loaded from; not part of its identity."""
     deviations: list[Deviation] = field(default_factory=list, metadata=keyed("deviation"))
+    effect_meshes: dict[str, EffectMesh] = field(default_factory=dict)
 
     def rename_clip(self, old: str, new: str) -> None:
         """Rename a clip in place, and every move that plays it."""
@@ -1153,6 +1171,37 @@ def _deviations(port_manifest: Manifest) -> None:
         seen.add(deviation.pair)
 
 
+def _effect_meshes(port_manifest: Manifest) -> None:
+    held: dict[int, str] = {}
+    for name, effect in port_manifest.effect_meshes.items():
+        where = f"effect_meshes.{name}"
+        _need(effect.source >= 0, where, "source is 0 or more")
+        _need(effect.size > 0, where, "size is over 0")
+        if effect.slot is not None:
+            _need(effect.slot in BYTE, where, f"slot is 0..{BYTE[-1]}")
+            _need(
+                effect.slot not in held,
+                where,
+                f"slot {effect.slot} is effect_meshes.{held.get(effect.slot)}",
+            )
+            held[effect.slot] = name
+    flies: dict[int, str | None] = {}
+    for move_name, move in port_manifest.moves.items():
+        for index, projectile in enumerate(move.projectiles):
+            where, worn = f"moves.{move_name}.projectile[{index}]", projectile.mesh
+            _need(
+                worn is None or worn in port_manifest.effect_meshes,
+                where,
+                f"no effect_meshes.{worn}",
+            )
+            _need(
+                flies.setdefault(projectile.kind, worn) == worn,
+                where,
+                f"kind {projectile.kind} has mesh {flies[projectile.kind]!r} in another projectile:"
+                " it is one for the kind",
+            )
+
+
 def _validate(port_manifest: Manifest) -> None:
     """The rules the types cannot say: bounds and cross-references."""
     slots: dict[int, str] = {}
@@ -1278,6 +1327,7 @@ def _validate(port_manifest: Manifest) -> None:
                     f"claims main {main} as moves.{claimed.get(key)} does",
                 )
                 claimed[key] = name
+    _effect_meshes(port_manifest)
     glow, from_frontier = port_manifest.build.glow, port_manifest.source.game == FRONTIER
     _need(glow is None or from_frontier, "build.glow", "is for a Frontier model")
     _need(bool(glow) or not port_manifest.build.glow_enraged, "build.glow_enraged", "needs glow")

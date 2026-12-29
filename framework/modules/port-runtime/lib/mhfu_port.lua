@@ -290,6 +290,8 @@ end
 --           drops (mhfu.em_tip); default: the manifest's
 --   enraged { hitzones, meshes }: while enraged he is hit by his second damage grid and these
 --           meshes are drawn, else by the first and they are not; default: the module's, none
+--   projectile_meshes  { {kind, mesh}, ... }: the mesh of the effect model each projectile kind
+--           flies as, for every monster of the quest; default: the manifest's, none
 --   look    { joints, clips }: the neck turns toward the target in those clips (mhfu.em_look);
 --           default: the manifest's, none
 --   fatigue a stamina for the monster, charged per pair it enters and own move it starts, shown to
@@ -314,6 +316,7 @@ function port.define(spec)
     tip     = spec.tip or made.tip,
     look    = spec.look or made.look,
     enraged = spec.enraged or made.enraged,
+    projectile_meshes = spec.projectile_meshes or made.projectile_meshes or {},
     fatigue = spec.fatigue or made.fatigue,
     charge  = spec.charge or made.charge,
     _vars   = spec.vars or made.vars or {},          -- board counter name -> index
@@ -874,6 +877,11 @@ function Port:_arm_native()
       log("[port:%s] tail tip: %d joint(s) %s", self.name, #self.tip,
           mhfu.em_tip(self.tip) and "follow their carriers until the drop" or "refused")
     end
+  end
+  -- the table is the quest's own copy, so nothing puts it back
+  for _, flies in ipairs(self.projectile_meshes) do
+    mhfu.write_u16(mhfu.addr.PROJECTILE_KIND_MESH + 2 * flies[1], flies[2])
+    log("[port:%s] projectile kind %d flies as mesh %d", self.name, flies[1], flies[2])
   end
   if mhfu.em_look ~= nil then
     local ok = mhfu.em_look(self.look) == true   -- nil turns it off

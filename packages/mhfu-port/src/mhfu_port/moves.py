@@ -112,10 +112,15 @@ FLOAT_MAX = 3.4e38
 HUBS: dict[int, Pair] = {1: (0, 17), 75: (0, 2)}
 """Host species -> the pair an own move rides when it names no carrier: the alert hub, which takes
 one clip and hands back to the brain once it ends (em01's and em75's are the same code)."""
-PROJECTILE_MESHES = {0: 3, 11: 3, 12: 3, 2: 7, 3: 7, 13: 7, 25: 7, 26: 7, 27: 7}
+PROJECTILE_MESHES = {
+    **dict.fromkeys((0, 11, 12, 15, 30, 34), 3),
+    **dict.fromkeys((2, 3, 13, 25, 26, 27), 7),
+}
 """Projectile kinds a port can fire -> the meshes the PAC's effect model needs, for the projectile,
 its trail and its burst: the game hangs on a missing one. The other kinds are untested or, as 5 and
-28, stop the game."""
+28, stop the game. 0, 11 and 12 are fireballs, 15, 30 and 34 the chunks Blangonga throws."""
+_OWN_LOOK = frozenset({0, 11, 12})
+"""Kinds whose meshes, 0 and 1, the code names instead of `PROJECTILE_KIND_MESH`."""
 KEYS: int = addresses.STEER_SPEC.KEYS.count or 0
 """Turn keys the move player holds for one move."""
 POOL: int = addresses.EM_MOVES.KEYS.count or 0
@@ -489,6 +494,11 @@ def problems(
                     f"{where}.projectile[{index}]: kind {projectile.kind} draws {needed} meshes "
                     f"of the PAC's effect model, which has {effect_meshes}"
                 )
+            if projectile.mesh is not None and projectile.kind in _OWN_LOOK:
+                out.append(
+                    f"{where}.projectile[{index}]: kind {projectile.kind} always draws meshes 0 "
+                    f"and 1; give effect_meshes.{projectile.mesh} that slot and leave out the mesh"
+                )
         out += [
             f"{where}.{key}[{index}]: frame {launch.frame} is past the clip's {frames}"
             for key, index, launch in launches(move)
@@ -780,6 +790,20 @@ def packed(value: object, shared: dict[str, int]) -> str:
     return lua_value(value)
 
 
+def _projectile_meshes(
+    port_manifest: Manifest, effect_slots: Mapping[str, int]
+) -> list[tuple[int, int]]:
+    """(kind, mesh) of every projectile with a mesh of its own."""
+    return sorted(
+        {
+            (projectile.kind, effect_slots[projectile.mesh])
+            for move in port_manifest.moves.values()
+            for projectile in move.projectiles
+            if projectile.mesh is not None
+        }
+    )
+
+
 def lua(
     port_manifest: Manifest,
     layout: Layout,
@@ -791,9 +815,11 @@ def lua(
     spawns: int | None = None,
     enraged: Mapping[str, Any] | None = None,
     effect_meshes: int | None = None,
+    effect_slots: Mapping[str, int] | None = None,
 ) -> str:
     """The module; `check`s first, `effect_meshes` as `problems` takes it. `spawns` is the host's
-    attack spawner (`spawner`), `enraged` what rage changes (`mhfu_port.lua`'s `enraged`)."""
+    attack spawner (`spawner`), `enraged` what rage changes (`mhfu_port.lua`'s `enraged`),
+    `effect_slots` where the manifest's effect meshes went (`effects.Placed`)."""
     check(port_manifest, layout, known, effect_meshes)
     src = (
         f"ports/{port_manifest.path.name}"
@@ -852,6 +878,8 @@ def lua(
         out.append(f"  look = {lua_value(look)},")
     if enraged is not None:
         out.append(f"  enraged = {lua_value(enraged)},")
+    if flies := _projectile_meshes(port_manifest, effect_slots or {}):
+        out.append(f"  projectile_meshes = {lua_value(flies)},")
     out += ["}", ""]
     text = "\n".join(out)
     build = zlib.crc32(text.encode("utf-8")) & 0x7FFF_FFFF or 1

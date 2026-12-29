@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from mhp_formats import fu, p3rd, pmo
@@ -19,7 +19,7 @@ from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
 from mhp_formats.tmh import Tmh
 
-from . import constraints, mesh, motion, records, retarget, travel
+from . import constraints, effects, mesh, motion, records, retarget, travel
 from . import layout as layouts
 from . import rig as rigs
 from . import skin as skins
@@ -64,6 +64,8 @@ class Donor:
     """Its TMH as stored; None keeps the host's."""
     clips: dict[int, Clip]
     """Its moveset by MHP3rd id (`motion.clip_id`)."""
+    effects: effects.Effects | None = None
+    """What its projectiles are drawn from."""
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,8 @@ class Built:
     summary: Summary
     layout: Layout
     rig: Rig
+    effect_slots: Mapping[str, int] = field(default_factory=dict)
+    """`effects.Placed.slots`."""
 
 
 # 1. the inputs
@@ -135,7 +139,8 @@ class Built:
 def donor(port_manifest: Manifest, data: Data) -> Donor:
     """The donor's model PAC, geometry and moveset."""
     raw = data.p3rd.read(port_manifest.source.file)
-    entries = Pac.from_bytes(raw).entries
+    pac = Pac.from_bytes(raw)
+    entries = pac.entries
     skeleton = next(
         (Skeleton.from_bytes(entry) for entry in entries if Skeleton.sniff(entry)), None
     )
@@ -146,6 +151,7 @@ def donor(port_manifest: Manifest, data: Data) -> Donor:
         skeleton=skeleton,
         textures=next((entry for entry in entries if Tmh.sniff(entry)), None),
         clips=motion.moveset(data.p3rd.read(port_manifest.source.anim)),
+        effects=effects.from_p3rd(pac) if port_manifest.effect_meshes else None,
     )
 
 
@@ -344,7 +350,9 @@ def build(port_manifest: Manifest, data: Data) -> Built:
     )
     turned = travel.turns(anim, bind.rig.skeleton, authored(port_manifest, placed))
     placed = dataclasses.replace(placed, turns=turned)
-    out = pac(host_source, bind.rig, model, donor_source.textures, anim)
+    framed = effects.put(host_source.pac, port_manifest.effect_meshes, donor_source.effects)
+    frame = dataclasses.replace(host_source, pac=framed.pac)
+    out = pac(frame, bind.rig, model, donor_source.textures, anim)
     summary = Summary(
         mode=bind.mode,
         skin=skin_used,
@@ -358,4 +366,4 @@ def build(port_manifest: Manifest, data: Data) -> Built:
         size=len(out),
         host_size=len(host_source.pac.to_bytes()),
     )
-    return Built(out, summary, placed, bind.rig)
+    return Built(out, summary, placed, bind.rig, framed.slots)

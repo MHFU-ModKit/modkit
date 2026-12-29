@@ -862,6 +862,33 @@ def test_fatigue_is_armed_with_the_port(world: World) -> None:
     world.lua.execute(FATIGUE)
 
 
+PROJECTILE_MESHES = """
+function mhfu.em_installed() return true end
+function mhfu.em_move(slot, t) return true end
+function mhfu.em_moves_clear() return true end
+local TABLE = mhfu.addr.PROJECTILE_KIND_MESH
+local port = require("mhfu_port")
+
+-- every quest loads the table anew, so each spawn writes it again; a kind not named is left alone
+package.loaded.z_moves = { moves = {}, rules = {}, projectile_meshes = { { 15, 3 }, { 30, 4 } } }
+mhfu.write_u16(TABLE + 2 * 14, 77)
+local z = port.define{ name = "z", species = 75 }
+z.ent = ENT
+ticks(1)
+assert(mhfu.read_u16(TABLE + 30) == 3 and mhfu.read_u16(TABLE + 60) == 4)
+assert(mhfu.read_u16(TABLE + 28) == 77)
+mhfu.write_u16(TABLE + 30, 0)
+z._native_armed = false
+ticks(1)
+assert(mhfu.read_u16(TABLE + 30) == 3)
+"""
+
+
+def test_what_projectiles_fly_as_is_written_each_quest(world: World) -> None:
+    prepare(world)
+    world.lua.execute(PROJECTILE_MESHES)
+
+
 FATIGUE_SPEC = """
 local SEAM = { fatigue = "unset" }
 function mhfu.em_installed() return true end

@@ -116,7 +116,8 @@ def test_rejects_model():
     with pytest.raises(FormatError):
         Fmod.from_bytes(bytes(more))
     bare = fmod_mesh(SQUARE[:1], [], [])
-    bare.children = [child for child in bare.children if child.tag != 0xC0000]
+    assert Fmod.from_bytes(fmod([bare], [0], [0])).meshes()[0].influences == [[]]
+    bare.children = [child for child in bare.children if child.tag != 0x80000]
     bare.count -= 1
-    with pytest.raises(FormatError, match="has no 0xc0000"):
+    with pytest.raises(FormatError, match="has no 0x80000"):
         Fmod.from_bytes(fmod([bare], [0], [0])).meshes()
