@@ -104,7 +104,7 @@ move together:
 frame = 26
 bone = 34
 kind = 0            # Rathian's fireball, the default
-pitch = 40          # degrees down; yaw = degrees to the monster's facing
+pitch = 40          # degrees down; yaw = degrees to where he heads, without the clip's own turn
 
 [[moves.fire_low.flame]]
 frame = 20
@@ -306,6 +306,18 @@ flinch = true       # its own flinch in place of the host's
 `mhfu-port own ports/<name>.toml` lists each move with what could not be carried over. What it
 gets wrong can be said in `[brain]` (`splice`, `entry`, `pairs`, `when`, `queries`, `attacks`:
 docs/formats/p3rd_ai_script.md).
+
+What the donor throws or spits is read from its moves too: when, from which bone, at which angle. Which
+projectile of the game flies for it is yours to say, by the donor's `class,kind` as `mhfu-port own` lists it;
+one that is not named here is left out:
+
+```toml
+[brain.projectiles."5,49"]
+kind = 34
+mesh = "snowball"   # as in a move's projectile
+pitch = -22         # degrees added to the donor's own; so is yaw
+bone = 7            # only where the donor's bone is not known
+```
 
 ## Exceptions
 

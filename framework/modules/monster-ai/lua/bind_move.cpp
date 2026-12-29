@@ -26,7 +26,8 @@ static int list_at(lua_State *L, int table, int position, int fallback)
     return value;
 }
 
-static int in_turn(int degrees, int turn) { return degrees * turn / 360; }
+/* the nearest unit */
+static int in_turn(int degrees, int turn) { return (degrees * turn + (degrees < 0 ? -180 : 180)) / 360; }
 
 /* table[key]: attacks { frame, id, end }, projectiles { frame, kind, bone, variant, pitch, yaw }
  * (degrees, pitch down) or flames { frame, kind, bone }, in the move's one list */

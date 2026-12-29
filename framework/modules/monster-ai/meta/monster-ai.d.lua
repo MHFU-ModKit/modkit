@@ -204,7 +204,7 @@ function mhfu.move_block() end
 ---@field skip? boolean the host AI step skips while the clip plays, except on a hit
 ---@field part? integer body part whose cursor times the attacks, default 0
 ---@field attacks? integer[][] up to 4 { frame, id, end? }: attack id spawned at clip frame `frame`, its node ended at `end` (or when the move ends first); without `end` it lives as its record says; `attacks`, `projectiles` and `flames` together at most 4
----@field projectiles? integer[][] { frame, kind, bone, variant?, pitch?, yaw? }: a projectile of the game's `kind` leaving `bone` (1..255) at clip frame `frame`, degrees, `pitch` down, `yaw` to the monster's facing; kinds 0, 11 and 12 draw on any monster, the others need the second model of the firing monster's PAC and crash the game without it
+---@field projectiles? integer[][] { frame, kind, bone, variant?, pitch?, yaw? }: a projectile of the game's `kind` leaving `bone` (1..255) at clip frame `frame`, degrees, `pitch` down, `yaw` to the move's heading, without the clip's own turn; kinds 0, 11 and 12 draw on any monster, the others need the second model of the firing monster's PAC and crash the game without it
 ---@field flames? integer[][] { frame, kind, bone }: the flame at a fire breather's mouth, kind 1 or 2, at `bone` (1..255) at clip frame `frame`
 ---@field spawner? integer the species' attack spawner, default the Tigrex's
 ---@field host_attacks? boolean keep the host entry's own attacks and effects at its clip frames (MONSTER_VTABLE.ANIM_EVENTS); default off while the move plays

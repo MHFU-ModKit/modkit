@@ -73,7 +73,7 @@ typedef struct {
                        * flame's kind | MHFU_MOVE_FLAME << 8 */
     uint16_t end;     /* clip frame the node is ended at; 0 = its own life; a projectile's pitch */
     uint8_t  bone;    /* the bone a projectile or a flame leaves; 0 = an attack */
-    int8_t   yaw;     /* a projectile's, 0x100 a turn */
+    int8_t   yaw;     /* a projectile's, 0x100 a turn, to mhfu_move_yaw */
 } mhfu_move_attack_t;
 
 typedef struct {

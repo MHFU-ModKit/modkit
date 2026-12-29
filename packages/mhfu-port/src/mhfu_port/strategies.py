@@ -41,6 +41,7 @@ from .manifest import (
     Part,
     Plays,
     Port,
+    Shot,
     Source,
     Steer,
     Swing,
@@ -58,6 +59,14 @@ _ID = st.integers(0, 0xFFFF)
 _VEC3 = st.lists(_NUMBER, min_size=3, max_size=3)
 _MAIN = st.sampled_from(MAIN_STATES)
 _PAIR = st.tuples(_MAIN, _BYTE)
+_SHOT = st.builds(
+    Shot,
+    _BYTE,
+    st.integers(0, 254),
+    st.none() | st.integers(1, 0xFF),
+    st.integers(-90, 90),
+    st.integers(-179, 179),
+)
 _BREAK = 3
 
 
@@ -372,6 +381,7 @@ def _brain(draw: st.DrawFn, moves: dict[str, Move]) -> Brain:
         draw(st.booleans()),
         flinch=draw(st.booleans()),
         queries=draw(st.dictionaries(st.integers(0, 7).map(str), st.integers(0, 3), max_size=2)),
+        projectiles=draw(st.dictionaries(keys, _SHOT, max_size=2)),
     )
 
 

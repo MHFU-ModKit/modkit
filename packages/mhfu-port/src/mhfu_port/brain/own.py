@@ -30,6 +30,9 @@ returned manifest as `[[attack]]` and `[[hitbox]]`, which the studio's hit table
 game. `[brain.attacks]` names a host record instead. One that hurts nobody, and one the host has no
 spare left for, becomes the host record whose volumes overlap it most on the port's rig and plays
 with that record's volumes, power and life; the matches also give the scale of the spares' power.
+
+An object the donor launches (a snowball) is a projectile of the game where `[brain.projectiles]`
+says which, and is left out, with a warning, where it does not (`P3_OWN_LAUNCH`).
 """
 
 from __future__ import annotations
@@ -63,6 +66,7 @@ from ..manifest import (
     Clip,
     Manifest,
     Move,
+    Projectile,
     Steer,
     Swing,
     own_name,
@@ -737,9 +741,13 @@ class Derivation:
         code = self._code(step, clock)
         if step.aim and code is None:
             step = dataclasses.replace(step, aim=False)
+        attacks = self._attacks(step, start, stop or frames + looping, off)
         return Move(
             clip=air or self._clip(step.clip),
-            attacks=self._attacks(step, start, stop or frames + looping, off),
+            attacks=attacks,
+            projectiles=self._projectiles(
+                step, off, (played[0], min(played[1], size) - 1), MOVE_ATTACKS - len(attacks)
+            ),
             steer=self._steer(step, length.loop and not step.lift, off, played),
             length=max(1, step.ticks) if looping and not (stop or past) else None,
             start=start - off,
@@ -939,6 +947,46 @@ class Derivation:
             out = out[:MOVE_ATTACKS]
         return out
 
+    def _projectiles(
+        self, step: Step, off: int, played: tuple[int, int], room: int
+    ) -> list[Projectile]:
+        """What the step launches, `room` of them at most, counted from clip frame `off` and kept
+        in the first and last frame `played`."""
+        shots = {} if self.manifest.brain is None else self.manifest.brain.projectiles
+        out: list[Projectile] = []
+        for launch in step.launches:
+            what = f"the donor's projectile {launch.key}"
+            if (shot := shots.get(launch.key)) is None:
+                text = f"{what} is not in [brain.projectiles]: left out"
+                self.find("warning", "P3_OWN_LAUNCH", text)
+                continue
+            bone = shot.bone
+            if bone is None and launch.bone is not None:
+                bone = self.matcher().binding.joint_of.get(launch.bone)
+            if not bone:
+                text = f"{what} leaves no bone of the port: left out, [brain.projectiles] can name"
+                self.find("warning", "P3_OWN_LAUNCH", f"{text} one")
+                continue
+            pitch, yaw = (
+                round((angle or 0) * 360 / p3motion.TURN) for angle in (launch.pitch, launch.yaw)
+            )
+            out.append(
+                Projectile(
+                    frame=min(max(played[0], round(launch.frame) - off), played[1]),
+                    bone=bone,
+                    kind=shot.kind,
+                    variant=shot.variant,
+                    pitch=pitch + shot.pitch,
+                    yaw=yaw + shot.yaw,
+                    label=f"MHP3rd projectile {launch.key}",
+                    mesh=shot.mesh,
+                )
+            )
+        if len(out) > room:
+            text = f"{len(out)} projectiles on one clip, the move player has room for {room}"
+            self.find("warning", "P3_OWN_LAUNCH", f"{text}: the last are left out")
+        return out[:room]
+
     def _node(
         self, record: int, frames: int, stands: Sequence[float]
     ) -> tuple[int, int | None] | None:
@@ -1095,6 +1143,7 @@ def _cut_at(step: Step, tick: int, at: float) -> tuple[Step, Step]:
         ended="cursor",
         ticks=tick,
         hits=tuple(hit for hit in step.hits if hit.frame < at),
+        launches=tuple(launch for launch in step.launches if launch.frame < at),
         turns=tuple(turn for turn in step.turns if turn.window[0] < at),
         spreads=tuple(spread for spread in step.spreads if spread.window[0] < at),
         stop=at,
@@ -1109,6 +1158,7 @@ def _cut_at(step: Step, tick: int, at: float) -> tuple[Step, Step]:
         start=at,
         ticks=step.ticks - tick,
         hits=tuple(hit for hit in step.hits if hit.frame >= at),
+        launches=tuple(launch for launch in step.launches if launch.frame >= at),
         turns=tuple(turn for turn in step.turns if turn.window[0] >= at),
         spreads=tuple(spread for spread in step.spreads if spread.window[0] >= at),
         travel=tuple((x * cosine - z * sine, x * sine + z * cosine) for x, z in gone),

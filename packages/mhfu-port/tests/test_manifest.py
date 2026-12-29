@@ -244,6 +244,36 @@ def test_brain_own_moves():
         manifest.loads(_with(own + "[brain.pairs]\n'7,14' = 'bite'\n"))
 
 
+SHOT = BRAIN + "[brain.projectiles.'5,49']\nkind = 15\n"
+
+
+def test_brain_projectiles():
+    port_manifest = manifest.loads(_with(SHOT + "yaw = -20\n"))
+    assert port_manifest.brain is not None
+    assert port_manifest.brain.projectiles == {"5,49": manifest.Shot(15, yaw=-20)}
+    assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        (SHOT.replace("5,49", "49"), "is class,kind"),
+        (SHOT.replace("15", "256"), "kind is 0..255"),
+        (SHOT + "bone = 0\n", "bone is 1..255"),
+        (SHOT + "pitch = 91\n", "pitch is -90..90 degrees"),
+        (SHOT + "mesh = 'ball'\n", "no effect_meshes.ball"),
+        (
+            SHOT + "[brain.projectiles.'5,50']\nkind = 15\nmesh = 'ball'\n"
+            "[effect_meshes.ball]\nsource = 1\n",
+            "it is one for the kind",
+        ),
+    ],
+)
+def test_brain_projectile_refused(text, why):
+    with pytest.raises(manifest.ManifestError, match=why):
+        manifest.loads(_with(text))
+
+
 def test_brain_pairs_may_be_lists():
     own = "[moves.slam]\nanim = 40\n" + BRAIN
     text = (

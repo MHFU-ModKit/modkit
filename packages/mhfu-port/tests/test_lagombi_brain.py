@@ -61,6 +61,23 @@ def test_its_walk_ends_as_it_is_there(lagombi):
     assert walks == {"p3_2_21", "p3_2_33", "p3_2_41"}
 
 
+def test_its_snowballs_are_found(data):
+    """(7,73) throws with the other hand, (7,79) to the left."""
+    walk = own.donor_walk(manifest.load(PORT), data)
+    found = {}
+    for sub in (70, 73, 79, 155):
+        (found[sub],) = walk.plan(walk.moveset.pairs[7, sub]).steps[0].launches
+    assert {(one.frame, one.offset, one.pitch) for one in found.values()} == {
+        (120.0, (0.0, 20.0, 0.0), 0)
+    }
+    assert [(one.key, one.bone, one.yaw) for one in found.values()] == [
+        ("5,49", 12, 0),
+        ("5,49", 7, 0),
+        ("5,49", 7, 0x800),
+        ("5,63", 12, 0),
+    ]
+
+
 def test_it_flinches_with_its_own_clip(lagombi):
     port_manifest = lagombi.manifest
     assert port_manifest.clips[port_manifest.moves["flinch"].clip].source == 101

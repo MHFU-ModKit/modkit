@@ -13,7 +13,7 @@ from mhfu.files import em_overlay
 from mhfu_port import manifest, moves, p3hits, p3motion, sequence
 from mhfu_port.behaviour import Block, MoveNode
 from mhfu_port.brain import own, spare
-from mhfu_port.manifest import AttackWindow, Effect, Steer, Swing
+from mhfu_port.manifest import AttackWindow, Effect, Projectile, Shot, Steer, Swing
 from mhfu_port.p3hits import Hit, Length, Note, Plan, Step, Turn
 from mhfu_port.testing import brain_text, manifest_head, table_text
 
@@ -706,6 +706,65 @@ def test_attack_limit():
             "5 attacks on one clip, the move player holds 4: the last 1 are left out",
         )
     ]
+
+
+BALL = p3hits.Launch(5, 49, 90.4, 12, (0.0, 20.0, 0.0), -0x1000, 0x2000)
+ORB = p3hits.Launch(40, 2, 88.0)
+LEFT_OUT = "the donor's projectile {} {}"
+
+
+def launched(*launches, shots=None, played=(0, 200), off=0, room=4):
+    """`Derivation._projectiles` over `launches`: what it fires and the findings."""
+    derivation, said = fresh()
+    derivation.manifest.brain.projectiles = shots or {}
+    derivation.matcher().binding.joint_of[12] = 13
+    launching = dataclasses.replace(step(61), launches=launches)
+    return derivation._projectiles(launching, off, played, room), said()
+
+
+def test_a_launch_is_what_the_port_says():
+    shots = {"5,49": Shot(15, variant=1, pitch=2, yaw=-5, mesh="ball")}
+    (fired,), found = launched(BALL, shots=shots, off=30)
+    assert found == [] and fired == Projectile(
+        60, 13, 15, 1, -20, 40, "MHP3rd projectile 5,49", "ball"
+    )
+
+
+def test_a_launch_the_walk_cannot_place_takes_the_ports_bone():
+    (fired,), found = launched(ORB, shots={"40,2": Shot(12, bone=4)})
+    assert found == [] and (fired.bone, fired.pitch, fired.yaw) == (4, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("launch", "shots", "why"),
+    [
+        (BALL, {}, "is not in [brain.projectiles]: left out"),
+        (ORB, {"40,2": Shot(12)}, "leaves no bone of the port"),
+        (dataclasses.replace(BALL, bone=99), {"5,49": Shot(12)}, "leaves no bone of the port"),
+    ],
+)
+def test_a_launch_left_out_is_said(launch, shots, why):
+    fired, ((level, code, text),) = launched(launch, shots=shots)
+    assert fired == [] and (level, code) == ("warning", "P3_OWN_LAUNCH")
+    assert text.startswith(LEFT_OUT.format(launch.key, why))
+
+
+@pytest.mark.parametrize(("played", "frame"), [((95, 200), 95), ((0, 60), 60), ((0, 200), 90)])
+def test_a_launch_is_in_the_frames_the_move_plays(played, frame):
+    (fired,), _ = launched(BALL, shots={"5,49": Shot(15)}, played=played)
+    assert fired.frame == frame
+
+
+def test_attacks_and_launches_share_the_moves_room():
+    shots = {"5,49": Shot(15)}
+    fired, ((level, code, _),) = launched(BALL, BALL, BALL, shots=shots, room=2)
+    assert len(fired) == 2 and (level, code) == ("warning", "P3_OWN_LAUNCH")
+
+
+def test_a_split_step_launches_once():
+    parted = dataclasses.replace(long_step(), launches=(BALL, ORB))
+    steps = own._parts(parted, LENGTHS[parted.clip])
+    assert len(steps) == 2 and [one for part in steps for one in part.launches].count(BALL) == 1
 
 
 def test_a_window_past_the_hosts_active_frames():
