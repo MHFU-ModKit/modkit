@@ -21,6 +21,7 @@ from mhfu_port.manifest import (
     Projectile,
     ProjectileKind,
     Shot,
+    Splash,
     Steer,
     Swing,
 )
@@ -781,6 +782,34 @@ def test_a_launch_flies_as_the_donors():
     assert (kind.hits, kind.lasts, kind.offset) == ("hit", 99, [0.0, 20.0, 0.0])
     assert (kind.mesh, kind.look, kind.impact) == ("ball", "still", "snow")
     assert kind.power > 0
+
+
+def test_orbs_that_swing_apart_are_one_kind():
+    derivation, _ = fresh()
+    keys = [dataclasses.replace(ORB, kind=kind, yaw=yaw) for kind, yaw in ((2, 0), (7, 0x4000))]
+    circling = dataclasses.replace(
+        flight(), height=350.0, hover=120.0, life=56, swing_frames=30, swing=-600.0, yaw=0x2000
+    )
+    flights = {
+        "40,2": circling,
+        "40,7": dataclasses.replace(circling, swing=600.0, yaw=0x6000),
+        "40,3": dataclasses.replace(circling, life=40),
+    }
+    derivation.flights = lambda: flights
+    splash = Splash("ring", frames=8)
+    derivation.manifest.brain.projectiles = {
+        key: Shot(mesh="orb", splashes=[splash]) for key in flights
+    }
+    launching = dataclasses.replace(step(61), launches=(*keys, dataclasses.replace(ORB, kind=3)))
+    fired = derivation._projectiles(launching, 0, (0, 200), 4)
+    assert [(shot.kind, shot.swing, shot.yaw, shot.bone) for shot in fired] == [
+        ("p3_40_2", -600.0, 45, 1),
+        ("p3_40_2", 600.0, -135, 1),
+        ("p3_40_3", -600.0, 45, 1),
+    ]
+    kind = derivation.manifest.projectile_kinds["p3_40_2"]
+    assert (kind.life, kind.height, kind.hover, kind.swing_frames) == (56, 350.0, 120.0, 30)
+    assert kind.splashes == [splash]
 
 
 @pytest.mark.parametrize(

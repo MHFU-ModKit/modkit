@@ -687,7 +687,14 @@ def _own_move(
     if move.projectiles:
         own = projectiles.numbers(port_manifest)
         out["projectiles"] = [
-            [shot.frame, _kind(shot, own), shot.bone, shot.variant, shot.pitch, shot.yaw]
+            [
+                shot.frame,
+                _kind(shot, own),
+                shot.bone,
+                projectiles.variant(port_manifest, shot),
+                shot.pitch,
+                shot.yaw,
+            ]
             for shot in move.projectiles
         ]
     if move.flames:

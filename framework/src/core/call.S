@@ -5,9 +5,11 @@
     .set noreorder
     .text
     .globl mhfu_call
+    .globl mhfu_call_f32
     .type mhfu_call, @function
     .ent mhfu_call
 mhfu_call:
+mhfu_call_f32: /* the same: $f0 is left as the function set it */
     addiu   $sp, $sp, -16
     sw      $ra, 12($sp)
     sw      $s0, 8($sp)

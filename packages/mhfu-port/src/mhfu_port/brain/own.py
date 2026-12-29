@@ -133,6 +133,8 @@ FLOOR = 0.25
 0.30 or more, measured (27 on 8 is 0.297); the best that does not is 0.12."""
 WHOLE = 0.95
 """The overlap from which a donor record that hurts nobody plays as the host's own."""
+ANY_BONE = 1
+"""What a projectile leaves that starts at a height over the monster's place."""
 SAMPLES = 100_000
 """Points the overlap of two volume sets is sampled at."""
 MAX_RATE = 0xFFFF
@@ -979,9 +981,12 @@ class Derivation:
                 text = f"{what} is not in [brain.projectiles]: left out"
                 self.find("warning", "P3_OWN_LAUNCH", text)
                 continue
+            flight = self.flights().get(launch.key) if shot.kind is None else None
             bone = shot.bone
             if bone is None and launch.bone is not None:
                 bone = self.matcher().binding.joint_of.get(launch.bone)
+            if bone is None and flight is not None and flight.height:
+                bone = ANY_BONE
             if not bone:
                 text = f"{what} leaves no bone of the port: left out, [brain.projectiles] can name"
                 self.find("warning", "P3_OWN_LAUNCH", f"{text} one")
@@ -991,12 +996,13 @@ class Derivation:
             )
             kind: int | str | None = shot.kind
             if kind is None:
-                if (flight := self.flights().get(launch.key)) is None:
+                if flight is None:
                     text = f"how {what} flies is not read: left out, [brain.projectiles] can name"
                     self.find("warning", "P3_OWN_LAUNCH", f"{text} one of the game's kinds")
                     continue
                 kind = self._own_kind(launch, shot, flight)
                 pitch -= flight.leaves()
+                yaw += flight.yaw * 360 / p3motion.TURN
             frame = round(launch.frame + KEY_STEP * step.speed_at(launch.frame)) - off
             out.append(
                 Projectile(
@@ -1005,9 +1011,10 @@ class Derivation:
                     kind=kind,
                     variant=shot.variant,
                     pitch=round(pitch) + shot.pitch,
-                    yaw=round(yaw) + shot.yaw,
+                    yaw=max(-179, (round(yaw) + shot.yaw + 180) % 360 - 180),
                     label=f"MHP3rd projectile {launch.key}",
                     mesh=shot.mesh if shot.kind is not None else None,
+                    swing=0.0 if flight is None else flight.swing,
                 )
             )
         if len(out) > room:
@@ -1016,8 +1023,8 @@ class Derivation:
         return out[:room]
 
     def _own_kind(self, launch: Launch, shot: Shot, flight: Flight) -> str:
-        """The name of the own kind that flies and hits as the donor's `launch` does; one of that
-        name in the port's file is kept."""
+        """The name of the own kind that flies and hits as the donor's `launch` does, but for its
+        yaw and swing; one of that name in the port's file is kept."""
         name = f"p3_{launch.object_class}_{launch.kind}"
         kinds = self.manifest.projectile_kinds
         if name in kinds:
@@ -1029,7 +1036,7 @@ class Derivation:
             self.find("info", "P3_OWN_LAUNCH", text)
         radius = max(volume.radius for volume in flight.volumes)
         self._visible(launch, shot.mesh, radius)
-        kinds[name] = ProjectileKind(
+        kind = ProjectileKind(
             speed=round(math.hypot(flight.ahead, flight.rise), 3),
             gravity=round(flight.gravity, 3),
             radius=radius,
@@ -1040,8 +1047,16 @@ class Derivation:
             mesh=shot.mesh,
             look=shot.look,
             impact=shot.impact,
-            label=f"MHP3rd projectile {launch.key}",
+            splashes=shot.splashes,
+            life=flight.life,
+            height=flight.height,
+            hover=flight.hover,
+            swing_frames=flight.swing_frames,
         )
+        for other, held in kinds.items():
+            if dataclasses.replace(held, label="") == kind:
+                return other
+        kinds[name] = dataclasses.replace(kind, label=f"MHP3rd projectile {launch.key}")
         return name
 
     def _visible(self, launch: Launch, name: str | None, radius: float) -> None:

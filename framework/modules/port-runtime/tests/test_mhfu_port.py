@@ -935,6 +935,8 @@ function mhfu.em_installed() return true end
 function mhfu.entities_of_type() return { ENT } end
 function mhfu.em_move(slot, t) SEAM[slot] = t; return true end
 function mhfu.em_moves_clear() return true end
+LED = {}
+function mhfu.projectile_own(own, kind) LED[#LED + 1] = { own, kind } end
 port = require("mhfu_port")
 function thrower(name, own)
   local rows = {}
@@ -972,11 +974,12 @@ def test_own_projectile_kinds_are_written_beside_the_games(world: World) -> None
     row = row_of(world, 14)
     assert row["PROJECTILE_KIND_SPEED"] == struct.pack("<f", 90.0)
     assert row["PROJECTILE_KIND_MESH"] == struct.pack("<h", 7)
-    draw = world.memory.u32(addresses.PROJECTILE_DRAW_CASES + 4 * 14)
-    case = int.from_bytes(before[17]["PROJECTILE_DRAW_CASES"], "little")
-    assert world.memory.u32(draw + 12) == projectiles._jump(case)
-    stub = world.memory.u32(addresses.PROJECTILE_IMPACT_CASES + 4 * 14)
-    assert world.memory.u32(stub) == 0x24080000 | 17
+    led = [list(each.values()) for each in world.lua.eval("LED").values()]
+    ((records, first), (same, second)) = led
+    assert (first, second) == (14, 29) and records == same
+    own = addresses.OWN_PROJECTILE
+    assert [world.memory.u8(records + own.step * at + own.KIND) for at in (0, 1)] == [14, 29]
+    assert world.memory.u8(records + own.LOOK) == 17
     volumes = world.memory.u32(addresses.PROJECTILE_SETS + 4 * 22)
     walked = hitzone.walk_set(world.memory, volumes)
     assert walked is not None and [each.radius for each in walked.volumes] == [130.0]

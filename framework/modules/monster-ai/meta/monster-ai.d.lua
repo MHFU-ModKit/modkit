@@ -186,6 +186,21 @@ function mhfu.move_stop() end
 ---@return mhfu.MoveStatus
 function mhfu.move_status() end
 
+---Makes the game's projectile `kind` fly and end as `own` says (struct OWN_PROJECTILE), for this
+---quest. `own` is the address of `mhfu.addr.OWN_PROJECTILES` of them in memory that stays
+---(`mhfu.reserve`), the same for every kind, with one whose KIND is `kind`.
+---
+---```lua
+---local own = mhfu.reserve("orbs", mhfu.addr.OWN_PROJECTILES * 68)
+---if own then
+---    mhfu.write_u8(own, 14)   -- KIND; the rest is zero: straight, drawn and ending as a fireball
+---    mhfu.projectile_own(own, 14)
+---end
+---```
+---@param own integer
+---@param kind integer
+function mhfu.projectile_own(own, kind) end
+
 ---The move player's block (struct MOVE_STATE), for a debugger; 0 before the framework's init.
 ---@return integer
 function mhfu.move_block() end

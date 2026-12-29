@@ -491,13 +491,22 @@ CIRCLES = launcher(object_class=40, kind=p3motion.A3)
     [
         (FLIES, True, Launch(5, 49, 40.0, 12, (0.0, 20.0, 0.0), -0x1000, 0x2000)),
         (FLIES, False, Launch(5, 49, 40.0)),
-        (CIRCLES, True, Launch(40, 49, 40.0)),
+        (CIRCLES, True, Launch(40, 49, 40.0, yaw=49)),
     ],
 )
 def test_a_launch(target, block, found):
     tick = at_frame_40(lambda assembler: launch(assembler, target, block))
     step = one_step(plan_of_ticks(first_phase, tick))
     assert step.launches == (found,) and found.key == f"{found.object_class},49"
+
+
+def test_a_heading_is_to_the_yaw_its_frame_ends_at():
+    def tick(assembler: Asm) -> None:
+        launch(assembler, CIRCLES)
+        assembler(asm.lw("v1", 0x74, "s0"), asm.addiu("v1", "v1", 9), asm.sw("v1", 0x74, "s0"))
+
+    (found,) = one_step(plan_of_ticks(first_phase, at_frame_40(tick))).launches
+    assert found.yaw == 40
 
 
 def test_a_launch_of_a_computed_kind_is_said():

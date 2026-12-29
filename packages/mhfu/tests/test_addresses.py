@@ -13,11 +13,13 @@ RAW = tomllib.loads(files("mhfu").joinpath("addresses.toml").read_text(encoding=
 BASE = addresses.RAM.start
 
 
-def constants(table: addresses.Table) -> dict[str, int]:
-    """Every generated constant by its C name without the MHFU_ prefix."""
-    out = {address.name: int(address) for address in table.in_game}
-    out |= {f"{address.name}_COUNT": address.count for address in table.in_game if address.count}
-    for struct in table.structs.values():
+def constants(table: addresses.Table, lua: bool = False) -> dict[str, int]:
+    """Every generated constant by its C name without the MHFU_ prefix, or those Lua gets."""
+    named = table.in_game if lua else table.addresses.values()
+    structs = table.structs_in_game if lua else table.structs.values()
+    out = {address.name: int(address) for address in named}
+    out |= {f"{address.name}_COUNT": address.count for address in named if address.count}
+    for struct in structs:
         out |= {f"{struct.name}_{field}": int(value) for field, value in struct.fields.items()}
         out |= {
             f"{struct.name}_{field}_COUNT": value.count
@@ -130,7 +132,7 @@ def in_lua(table: addresses.Table) -> dict[str, int]:
         for address in table.in_game
         if address.count
     }
-    for struct in table.structs.values():
+    for struct in table.structs_in_game:
         out |= {f"{struct.name}_{field}": value for field, value in addr[struct.name].items()}
     for enum in table.enums.values():
         names = list(addr[enum.name].values())
@@ -163,11 +165,11 @@ def test_c_header_matches_python(tmp_path):
 
 
 def test_lua_module_matches_python():
-    assert in_lua(addresses.table()) == constants(addresses.table())
+    assert in_lua(addresses.table()) == constants(addresses.table(), lua=True)
 
 
 def test_c_table_matches_python(tmp_path):
-    assert in_c_table(addresses.table(), tmp_path) == constants(addresses.table())
+    assert in_c_table(addresses.table(), tmp_path) == constants(addresses.table(), lua=True)
 
 
 def test_an_added_address_reaches_all_three_languages(tmp_path):
@@ -185,12 +187,18 @@ def test_an_added_address_reaches_all_three_languages(tmp_path):
         assert found["ADDED_STRUCT_FIELD"] == 0x4
 
 
-def test_an_address_for_tools_stays_out_of_the_game(tmp_path):
+def test_what_is_for_tools_stays_out_of_lua():
     entry = {"eu": BASE + 0x123450, "type": "u32", "doc": "Test entry."}
-    table = addresses.parse({"address": {"HERE": entry | {"tools": True}}})
-    assert table.addresses["HERE"] == BASE + 0x123450
-    assert "HERE" not in addresses.render_c(table) + addresses.render_lua(table)
-    assert "HERE" not in addresses.render_c_table(table)
+    fields = {"PART": {"offset": 4, "type": "u32", "doc": "Test field."}}
+    struct = {"doc": "Test struct.", "fields": fields, "tools": True}
+    table = addresses.parse(
+        {"address": {"HERE": entry | {"tools": True}}, "struct": {"HELD": struct}}
+    )
+    assert table.addresses["HERE"] == BASE + 0x123450 and table.structs["HELD"].PART == 4
+    header = addresses.render_c(table)
+    assert "MHFU_HERE" in header and "MHFU_HELD_PART" in header
+    for lua in (addresses.render_lua(table), addresses.render_c_table(table)):
+        assert "HERE" not in lua and "HELD" not in lua
     with pytest.raises(ValueError, match="tools is true or left out"):
         addresses.parse({"address": {"HERE": entry | {"tools": 3}}})
     listed = {"ALL": {"of": ["HERE"], "doc": "Test set."}}
