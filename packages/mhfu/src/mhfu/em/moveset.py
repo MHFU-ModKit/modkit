@@ -969,20 +969,27 @@ class Walker:
                     _put(walk_path.facts, start + offset, width, value)
                 return
             at = place + offset
-            got = _put(walk_path.facts, at, width, value)
-            if self._hold is not None:
-                self._hold((at, width), got)
+            self._put_word(walk_path, at, width, value)
             if width == 4 and self._load is not None and self._load(at) is not None:
                 assert self._keep is not None
                 self._keep(at, float_of(value) if isinstance(value, int) else None)
 
         return store
 
+    def _put_word(self, walk_path: _Path, at: int, width: int, value: Value | None) -> None:
+        got = _put(walk_path.facts, at, width, value)
+        if self._hold is not None:
+            self._hold((at, width), got)
+
     def _put_float(self, walk_path: _Path, base: int, offset: int, bits: Value | None) -> None:
         start = walk_path.env.get(base)
         place = _inside(start)
-        if self._keep is not None and place is not None:
-            self._keep(place + offset, float_of(bits) if isinstance(bits, int) else None)
+        if self._keep is not None and self._load is not None and place is not None:
+            at = place + offset
+            if isinstance(walk_path.facts.get((at, 4)), int) and self._load(at) is None:
+                self._put_word(walk_path, at, 4, bits)  # an integer worked out as a float
+            else:
+                self._keep(at, float_of(bits) if isinstance(bits, int) else None)
         elif isinstance(start, int) and self._hold is not None:
             _put(walk_path.facts, start + offset, 4, bits)
 

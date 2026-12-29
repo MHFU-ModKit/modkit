@@ -65,12 +65,15 @@ dead end after `goto_base`).
 A manifest's `[brain]` names a donor routine (`entry`) and a routine of the host species' script
 (`splice`). `mhfu-port splice` (`mhfu_port.brain.splice`) reads both games and makes the host
 routine's body the donor's, as an edit set that `mhfu brain push|deploy` carries on. The host
-keeps everything else: its roaming, sections, target pick and interrupts.
+keeps everything else: its roaming, sections, target pick and interrupts. A `[brain]` with only a
+`donor` is enough: what it leaves out is read from the donor ([Defaults](#defaults)).
 
 - The host routine keeps its leading plain instructions and its `end`. The donor's `entry` is
   pasted after them without its `end`, and so is the base routine it ends on with `call_base`.
 - A `call n` in pasted code runs a new routine `p3_<name>` that ends `end return`. A `call` from
-  there is inlined, so no call nests deeper than one level.
+  there is inlined, so no call nests deeper than one level. Where that makes a branch longer than
+  the game's scan for the next marker goes (`walk.GUARD`), the routine is pasted where it is called
+  instead, and what it calls stays a call.
 - A donor op maps as below; any other op is a finding.
 
 | Donor | Host |
@@ -81,13 +84,14 @@ keeps everything else: its roaming, sections, target pick and interrupts.
 | `switch_mode` | `if_mode2` for mode 1, the default as its else |
 | `if_enraged` | `if_enraged` |
 | `if_facing ang` | `if_pursuit_off_facing` at `ang * 360 / 256` degrees with the arms swapped; past 127, `if_off_facing` |
-| `switch_query arg` | `[brain] charge`: args 0 (charged) and 6 (cooldown running) stay a `switch_query`, which the framework answers, cases ascending and repeats dropped; the arg `[brain.posture]` names is an `if_var` ([Posture](#posture)); any other arg, or no `charge`, is answer 0: the case 0 arm or else the default, the rest dropped (`P3_FOLDED`, naming them) |
+| `switch_query arg` | `[brain] charge`: args 0 (charged) and 6 (cooldown running) stay a `switch_query`, which the framework answers, cases ascending and repeats dropped; an arg that asks how the donor stands is an `if_var` ([Posture](#posture)); any other is answered with `[brain.queries]`, else 0: that case's arm or else the default, the rest dropped (`P3_FOLDED`, naming them) |
 | `switch_dist` | `switch_dist`: the cases are hundreds in both; a case at or under an earlier one, which no distance reaches, goes |
 | `switch_hp` | `switch_hp` with each case one higher: MHP3rd's matches the integer HP percent at or below it, MHFU's below it |
 | `if_target_side` | `if_target_in_arc 0 127`: the target's bearing minus the facing in the first half turn (bit 15 clear), arms as they are |
 | `if_target_in_arc lo hi` | the same |
 | `nop` | dropped |
 | `switch_global_540` | its case 2, the only value the scripts test (the default without one): the host has no such word |
+| `if_target_state sel` | 7, whether the target is in the monster's area, holds in a fight, and 9, whether it is laid up, does not; any other as the next row |
 | `if_target_state`, `if_tired`, `if_stamina_low`, `if_target_set` | no host state: `[brain.when]` picks the arm; with `[brain] fatigue`, `if_tired` and `if_stamina_low 0` are `if_gauge_a_low` ([Fatigue](#fatigue)) |
 | `if_object_near` | false |
 | `set_target 0 0 0` | dropped: the host picked its target before |
@@ -114,20 +118,33 @@ it owns the band `lo` to `hi`; its inner weights are its arms' `s_k`, the `lo` s
 added to the first arm and the `32 - hi` from its end to the last (they never occur). Every value
 then takes the arm one random over all of them would. A group of one arm is its body.
 
-Findings are errors (`P3_PAIR_UNMAPPED`, `P3_OWN_MISSING`, `P3_UNSUPPORTED`,
-`P3_HOST_OP`, `P3_UNDECIDED`, `P3_LATCH`, `P3_HISTORY`, `P3_POSTURE` with no free variable, `P3_WIDE`, `P3_ROUTINE`, `P3_FATIGUE_HOST`), which stop a
-build, warnings (`P3_FOLDED`, `P3_APPROX`, `P3_PAIR_UNUSED` (not for a pair the charge table names or whose
-move another pair plays), `P3_WHEN`, `P3_WHEN_IGNORED`, a
-`P3_HISTORY` for a call before the read) and notes (`P3_DROPPED`, `P3_WEIGHT`, `P3_SPLIT`, an `info`
-`P3_FOLDED`).
+Findings are errors (`P3_DEVIATION` for a `[[deviation]]` of a pair the port does not play,
+`P3_PAIR_UNMAPPED`, `P3_OWN_MISSING`, `P3_UNSUPPORTED`, `P3_HOST_OP`, `P3_UNDECIDED`, `P3_LATCH`,
+`P3_HISTORY`, `P3_POSTURE` with no free variable, `P3_WIDE`, `P3_ROUTINE`, `P3_FATIGUE_HOST`), which
+stop a build, warnings (`P3_FOLDED`, `P3_APPROX`, `P3_PAIR_UNUSED` (not for a pair the charge table
+names or whose move another pair plays), `P3_WHEN`, `P3_WHEN_IGNORED`, a `P3_HISTORY` for a call
+before the read) and notes (`P3_DROPPED`, `P3_WEIGHT`, `P3_SPLIT`, an `info` `P3_FOLDED`).
+
+### Defaults
+
+What `[brain]` does not say, the build reads (`mhfu_port.brain.defaults`):
+
+- `splice`: the host's routine for combat (`COMBAT`).
+- `entry`: the routine the donor's `base_0` goes on to in combat with a target; donors that share a
+  script are told apart in it by their number.
+- `[brain.pairs]`: `"own"` for each pair the splice enters, once the folds have dropped the others.
+- `[brain.queries]`: what the donor's own function answers a `switch_query arg` in a plain fight
+  (`Moveset.usual`), where that is one answer.
 
 ### Posture
 
-A donor that rests in more than one way (on all fours, upright) keeps which one, and its script asks
-with a `switch_query` of its own. `[brain.posture]` names that arg and each answer with the clip of
-its rest, the one it starts in first. The splice notes the rest in the host's next free variable
-before each own move: the one whose first pose the move's last clip ends nearest
-(`mhfu_port.brain.posture`); a clip that ends about as near to two is a warning (`P3_POSTURE`).
+A donor that stands in more than one way (on all fours, upright) keeps which one in a byte of its
+entity, and its script asks with a `switch_query` of its own. The build finds both in the donor's
+code (`Moveset.stance`): the query whose answer goes by one such byte alone. It walks every own pair
+with the byte at each value; where the handler plays another way, the pair has a move for each
+(`p3_7_21`, `p3_7_21_s1`). The splice notes the stance a move leaves in the host's next free
+variable before it (`Move.stands`; no note where it leaves it as it was) and enters a pair with
+several moves by that variable. Nothing of it is in the port file.
 
 ### Host pairs
 
@@ -243,19 +260,26 @@ clip that hands to the next by `after`:
   size of the angle, played again until the target is ahead) becomes a picker over its clips, and a
   walk that ends as far as the target was, or `distance` past it, a move with `near.covers`.
 - **Motion by code.** The walk keeps the cells a handler moves the monster by (position, velocity,
-  acceleration, the floor: `mhfu_port.p3motion`), which the handler's float loads and stores and
-  its helpers (`VEL_APPLY`, `VEL_ACC`, `VEL_WORLD`, `CURVE_DELTA`, `curve_move`, `LIFT`, ...) act
-  on, and so does what a handler does itself on the vector unit (`mhfu.em.vectors`): the tests of
-  the clip cursor and of the height come out as in the donor (an air roll lasts 22 AI frames, the stamp's hop 18, its wind-up 16 or 39). Each step's motion, in the
-  monster's frame at the step's first frame, becomes `Move.travel` (cumulative x, z every 2 clip
-  frames, the first (0, 0): what the first frames did shows from the second), `Move.lunge` (the
-  handler's window and distances), and, for a jump, `Clip.lift`: a one-shot copy of the clip cut to
-  the frames the step plays, named `p3_<clip>_air`, in a free executor entry (`layout.spare`),
-  whose joint 0 `travel.raised` gives the height over rest at each frame. The engine puts the
-  monster's Y back on the floor every frame, so a height lives only in the pose. Windows count
-  from the move's first clip frame and are cut to the frames it plays, the total by the share
-  left. The rest height is `p3motion.REST`, 298, the value the donor's stamp snaps to; the
-  landing tests of a jump depend on it.
+  acceleration, the floor: `mhfu_port.p3motion`), which the handler's float loads and stores and its
+  helpers (`VEL_APPLY`, `VEL_ACC`, `VEL_WORLD`, `CURVE_DELTA`, `curve_move`, `LIFT`, ...) act on,
+  and so does what a handler does itself on the vector unit (`mhfu.em.vectors`): the tests of the
+  clip cursor and of the height come out as in the donor (an air roll lasts 22 AI frames, the
+  stamp's hop 18, its wind-up 16 or 39). Each step's motion, in the monster's frame at the step's
+  first frame, becomes `Move.travel` (cumulative x, z every 2 clip frames, the first (0, 0): what
+  the first frames did shows from the second), `Move.lunge` (the handler's window and distances, or
+  what its travel makes of the target's distance), and, for a jump, `Clip.lift`: a one-shot copy of
+  the clip cut to the frames the step plays, on round the clip's loop where it goes past its end
+  (`motion.cut`), named `p3_<clip>_air`, in a free executor entry (`layout.spare`), whose joint 0
+  `travel.raised` gives the height over rest at each frame. The engine puts the monster's Y back on
+  the floor every frame, so a height lives only in the pose. Windows count from the move's first
+  clip frame and are cut to the frames it plays, the total by the share left. The rest height is
+  `p3motion.REST`, 298, the value the donor's stamp snaps to; the landing tests of a jump depend on
+  it. A step whose travel or code turn is longer than one move holds is two moves on its clip, the
+  second from the frame the first stops at.
+- **Size.** A species has a size of its own (a float at `+0x08` of its descriptor: the three bears
+  1.1, the Brute Tigrex 0.9, the Zinogre 1), and its handlers' lengths are world units for a
+  monster of that size. The walk runs at it, and `Walk.arms` divides every length by it: the
+  framework scales a move by the monster's size.
 
 | Finding | Level | What |
 |---|---|---|

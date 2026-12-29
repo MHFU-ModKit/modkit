@@ -207,6 +207,7 @@ def test_hit_block():
     volumes = sets_table + 8
     blob = bytearray(0x400)
     struct.pack_into("<I", blob, descriptor - blob_address + p3hits.DESCRIPTOR_HITS, hits)
+    struct.pack_into("<f", blob, descriptor - blob_address + p3hits.DESCRIPTOR_SIZE, 1.1)
     struct.pack_into("<II", blob, hits - blob_address + p3hits.HIT_SETS, sets_table, records)
     struct.pack_into("<hhhB", blob, records - blob_address, 20, 30, 40, 2)
     blob[records - blob_address + p3hits.RECORD_TAG] = 7
@@ -223,7 +224,7 @@ def test_hit_block():
         Record(1, -1, 10, 20, 1, 0, 0),
     )
     assert got.volumes(0)[0] == p3hits.Volume(9, -1, "capsule", 0, 150.0, (1, 2, 3), (4, 5, 6))
-    assert got.volumes(0)[1:] == () and got.volumes(99) == ()
+    assert got.volumes(0)[1:] == () and got.volumes(99) == () and got.size == 1.1
     with pytest.raises(ValueError, match="no hit block"):
         Hits.read(ovl, descriptor + 4)
 
@@ -698,6 +699,30 @@ def test_a_jump_lasts_until_the_height_the_motion_model_works_out():
     assert (second.clip, second.lift) == (62, ())  # the height it lands at is the floor's
 
 
+def leap(assembler: Asm) -> None:
+    """Moves by its own sums, no helper asked but whether it has landed: then 62, and the end."""
+    assembler(asm.lwc1(1, 0x84, "s0"), asm.lwc1(2, 0xB4, "s0"))
+    assembler.load_float(3, "pull")
+    assembler(asm.add_s(1, 1, 2), asm.add_s(2, 2, 3))
+    assembler(asm.swc1(1, 0x84, "s0"), asm.swc1(2, 0xB4, "s0"), asm.addu("a0", "s0", "zero"))
+    assembler.call(p3hits.LANDED)
+    assembler.branch("beq", "v0", "zero", "done")
+    play(assembler, 62)
+    assembler.call(LEAVE)
+
+
+def test_a_jump_the_handler_works_out_itself_lasts_until_it_lands():
+    def off(assembler: Asm) -> None:
+        play(assembler, 61, 0)
+        assembler.load_float(1, "up")
+        assembler(asm.swc1(1, 0xB4, "s0"))
+
+    code = species(leap, off, {"up": 60.0, "pull": -20.0})
+    first, second = walk(code, {61: Length(100.0), 62: Length(40.0)}).plan(pair()).steps
+    assert (first.clip, first.ticks, max(first.lift)) == (61, 7, pytest.approx(120.0))
+    assert (second.clip, second.lift) == (62, ())
+
+
 def jump_lift(heights: list[int], frames: int) -> list[float]:
     """Straight lines through (0, h0), (2, h1), ... held past the last."""
     out = []
@@ -895,6 +920,29 @@ def test_a_lunge_that_aims_in_each_frame_goes_along_the_bearing_of_now():
     (arm,) = walk(species(tick, lambda assembler: play(assembler, 61), LEAP), EIGHT).arms(pair())
     assert arm.plan.steps[0].lunge is not None
     assert arm.plan.steps[0].lunge.sight == "now"
+
+
+def test_a_speed_by_the_distance_alone_is_a_lunge_ahead():
+    """A 25th of the distance each AI frame, straight on, with no look at the bearing."""
+
+    def starts(assembler: Asm) -> None:
+        play(assembler, 61)
+        assembler(asm.addu("a0", "zero", "zero"), asm.addu("a1", "zero", "zero"))
+        assembler.call(p3hits.DISTANCE)
+        assembler.load_float(1, "share")
+        assembler(asm.mul_s(0, 0, 1), asm.swc1(0, 0xB8, "s0"))
+
+    def tick(assembler: Asm) -> None:
+        assembler(asm.addu("a0", "s0", "zero"))
+        assembler.call(p3motion.VEL_APPLY)
+        wait_for_the_clip(assembler)
+
+    lengths = {61: Length(30.0)}
+    walker = walk(species(tick, starts, {"share": 0.04}), lengths)
+    ((step,),) = (arm.plan.steps for arm in walker.arms(pair()))
+    assert step.lunge is not None and step.travel == ()
+    assert (step.lunge.sight, step.lunge.base, step.lunge.span) == ("ahead", 0.0, 3000.0)
+    assert step.lunge.range == pytest.approx(3000.0 * 0.04 * step.ticks)
 
 
 @pytest.mark.parametrize("looks", [None, 0x4120])
@@ -1185,6 +1233,29 @@ def near_of(tick: Callable[[Asm], None], limit: float = 1000.0) -> p3hits.Near |
     return walk(code).plan(pair()).steps[0].near
 
 
+def test_a_plan_is_told_for_a_monster_of_size_one():
+    """What the framework scales by a size of 1.25 comes to what the donor's code does."""
+
+    def starts(assembler: Asm) -> None:
+        play(assembler, 61)
+        assembler.load_float(0, "speed")
+        assembler(asm.swc1(0, 0xB8, "s0"))
+
+    def tick(assembler: Asm) -> None:
+        looks_at(assembler, F40, leave)
+        assembler(asm.addu("a0", "s0", "zero"))
+        assembler.call(p3motion.VEL_APPLY)
+        wait_for_the_clip(assembler)
+
+    walker = walk(species(tick, starts, {"speed": 50.0, "limit": 1000.0}))
+    ((one,),) = (arm.plan.steps for arm in walker.arms(pair()))
+    walker.hits = replace(walker.hits, size=1.25)
+    ((sized,),) = (arm.plan.steps for arm in walker.arms(pair()))
+    assert one.travel and one.near == p3hits.Near((40,), 1000)
+    assert sized.travel == tuple((x, pytest.approx(z / 1.25, abs=0.01)) for x, z in one.travel)
+    assert sized.near == p3hits.Near((40,), 800)
+
+
 def test_a_clip_can_end_early_at_the_frames_it_finds_the_target_near():
     def tick(assembler: Asm) -> None:
         looks_at(assembler, F40, leave)
@@ -1272,6 +1343,34 @@ def test_a_walk_that_begins_within_its_clip_ends_no_earlier(jumps: bool):
         assembler(asm.sb("zero", walking, "s0"))
 
     assert walked(first, tick).near == p3hits.Near((42,), -1000, covers=True)
+
+
+@pytest.mark.parametrize(("walks", "further"), [(False, -1000), (True, 0)])
+def test_a_walk_goes_on_in_the_next_clip(walks: bool, further: int):
+    """How much further it goes counts once."""
+
+    def tick(assembler: Asm) -> None:
+        assembler(asm.lbu("v0", COUNTER, "s0"))
+        assembler.branch("bne", "v0", "zero", "second")
+        if walks:
+            assembler(asm.addu("a0", "s0", "zero"), asm.li("a1", 0), asm.li("a2", 64))
+            assembler.call(p3seek.WALK_STEP)
+        assembler(asm.addu("a0", "s0", "zero"))
+        assembler.call(p3hits.CLIP_ENDED)
+        assembler.branch("beq", "v0", "zero", "done")
+        play(assembler, 62)
+        assembler(asm.li("v0", 1), asm.sb("v0", COUNTER, "s0"))
+        assembler.jump("done")
+        assembler.label("second")
+        walks_on(assembler)
+
+    def first(assembler: Asm) -> None:
+        play(assembler, 61)
+        assembler(asm.sb("zero", COUNTER, "s0"))
+        sets_off(assembler)
+
+    plan = plan_of_ticks(first, tick, SIDES, {"further": -1000.0})
+    assert plan.steps[1].near == p3hits.Near((), further, covers=True, keeps=True)
 
 
 def test_a_turn_at_no_rate_is_none():

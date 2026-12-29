@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
+from dataclasses import replace
 
 import pytest
 from mhfu.files import Extracted
@@ -97,6 +98,18 @@ def test_velocity_moves_and_then_accelerates():
     assert read_cell(kinematics, Y) == 21.0
 
 
+def test_a_velocity_in_world_axes_accelerates_too():
+    kinematics = motion()
+    kinematics.words[p3motion.YAW] = 0x4000
+    kinematics.cells.update({VELOCITY + 8: 10.0, ACCELERATION + 8: -3.0})
+    kinematics.call(p3motion.VEL_WORLD_ACC, UNKNOWN)
+    assert (read_cell(kinematics, Z), read_cell(kinematics, VELOCITY + 8)) == (10.0, 7.0)
+
+
+def test_the_height_a_species_hovers_at():
+    assert Motion(None, hover=250.0).call(p3motion.HOVER, UNKNOWN) == 250.0
+
+
 def test_the_yaw_turns_a_move_toward_its_left():
     kinematics = motion()
     kinematics.cells[VELOCITY + 8] = 100.0  # forward
@@ -159,6 +172,16 @@ def test_a_lift_is_the_next_steps_height():
     assert read_cell(kinematics, Y) == 25.0 and kinematics.before_hand_over().y == 0.0
     kinematics.begin(2.0, 70.0)
     assert kinematics.before_hand_over().y == 25.0
+
+
+def test_a_lift_and_the_clips_travel_go_by_the_size():
+    kinematics = replace(motion(), size=1.5)
+    kinematics.begin(0.0, 70.0)
+    kinematics.call(p3motion.LIFT, (None,) * 4 + (float_bits(20.0),))
+    kinematics.carry(0.0, 10.0)
+    assert (read_cell(kinematics, Y), read_cell(kinematics, Z)) == (30.0, 15.0)
+    sizes = [kinematics.call(target, UNKNOWN) for target in (p3motion.SIZE, p3motion.SCALE)]
+    assert sizes == [1.5, 1.0]
 
 
 def test_zeroing_clears_velocity_and_acceleration():

@@ -41,13 +41,13 @@ import re
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 
 from mhfu import addresses
 from mhfu.findings import Finding, Level
 from mhfu.overlay import Overlay
-from mhfu_ai_script import budget, edit, editset, ir
+from mhfu_ai_script import budget, edit, editset, ir, walk
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
@@ -69,12 +69,12 @@ __all__ = [
     "Graft",
     "Spliced",
     "TOTAL",
-    "TRANSFERS",
     "Translator",
     "WHEN",
     "graft",
     "layout",
     "pair_in",
+    "played",
     "shares",
     "splice",
 ]
@@ -92,6 +92,9 @@ MODES: Mapping[int, str] = {1: "if_mode2"}
 """MHP3rd's mode byte to the MHFU test that holds in that mode."""
 WHEN = ("if_target_state", "if_tired", "if_stamina_low", "if_target_set")
 """The tests the manifest answers, in `[brain.when]`: MHFU has no state for them."""
+TARGET_TESTS = {7: (True, "it is in the same area"), 9: (False, "it is fit to fight")}
+"""What `if_target_state sel` comes to in a fight, and why: 7 asks for a target in the monster's
+area, 9 for one that is laid up, by what."""
 SIDE = (0, 127)
 """The arc `if_target_in_arc` tests for `if_target_side`: the target's bearing minus the facing in
 0 to 127/256 of a turn, MHP3rd's bit 15 clear (its upper bound is the byte below the half)."""
@@ -128,8 +131,6 @@ HOST_OPS = (
     "switch_dist_spot",
 )
 """Map and area ops: the host's roaming owns what they do."""
-TRANSFERS = ("call", "call_base")
-"""The ops that run another routine, which `Translator.scan` follows."""
 
 PASTE, CALLED, INLINE = range(3)
 """Where code lands: in the host routine, in a new routine, inlined into one."""
@@ -215,17 +216,6 @@ def _is_end(node: p3.Node) -> bool:
     return isinstance(node, p3.Insn) and node.opcode.code in p3ops.ENDS
 
 
-def _branches(block: p3.Block) -> tuple[list[p3.Node], list[p3.Node]]:
-    """An if's then and else bodies."""
-    return block.head, next((arm.body for arm in block.arms if arm.sub == p3ops.ELSE), [])
-
-
-def _arm(node: p3.Block, value: int) -> p3.Arm | None:
-    """The arm a switch takes for `value`: the case with it, else the default."""
-    arms = [arm for arm in node.arms if arm.sub == p3ops.CASE and arm.value == value]
-    return next(iter(arms or [arm for arm in node.arms if arm.sub != p3ops.CASE]), None)
-
-
 def pair_in(insn: p3.Insn | ir.Insn) -> Pair:
     """The pair an `enter` of a game's own script names."""
     main, sub = insn.args["main"], insn.args["sub"]
@@ -253,7 +243,7 @@ class Graft(ABC):
         self.combos: Mapping[tuple[str, str], int] = combos or {}
         """The number of each combo of two own moves."""
         self.stands: Mapping[str, int] = stands or {}
-        """The rest of `Brain.posture` each own move ends in, by name."""
+        """The stance of `Brain.posture` each own move ends in, by name."""
         self.findings: list[Finding] = []
         self.routines: dict[str, list[ir.Node]] = {}
         """The new routines, by name."""
@@ -298,14 +288,36 @@ class Graft(ABC):
         return [edit.if_(name, *args, then=then, else_=other or None)]
 
     def _enter(self, insn: p3.Insn | ir.Insn, where: Where | str) -> list[ir.Node]:
-        """One `enter` per target of the pair, in order; a picker is the arcs of its variants, and
-        takes the own move after it, in the list or its own, along as the combo of each."""
+        """The `enter` of the pair's targets; one own move that has another for another stance is a
+        test of that."""
         pair = pair_in(insn)
         targets = self.spec.targets(pair)
         if not targets:
             self.add(
                 where, "error", "P3_PAIR_UNMAPPED", f"enter {pair[0]},{pair[1]} has no host pair"
             )
+        if len(targets) != 1 or not isinstance(targets[0], str) or self.stance is None:
+            return self._played(pair, targets, where)
+        variants = self.spec.variants(targets[0])
+        return self._by_stance(
+            where, "enter", [self._played(pair, [one], where) for one in variants]
+        )
+
+    def _by_stance(
+        self, where: Where | str, what: str, arms: Sequence[list[ir.Node]]
+    ) -> list[ir.Node]:
+        """`if_var` on the noted stance: each picks its arm, the first's the else."""
+        first, *others = arms
+        for index, then in enumerate(others, 1):
+            assert self.stance is not None
+            first = self.if_(where, what, "if_var", (self.stance, index), then, first)
+        return first
+
+    def _played(
+        self, pair: Pair, targets: Sequence[Pair | str], where: Where | str
+    ) -> list[ir.Node]:
+        """One `enter` per target, in order; a picker is the arcs of its variants, and takes the own
+        move after it, in the list or its own, along as the combo of each."""
         out: list[ir.Node] = []
         consumed = 0
         while consumed < len(targets):
@@ -334,7 +346,7 @@ class Graft(ABC):
         return [edit.insn("enter", *target, 0)]
 
     def _stood(self, own_name: str) -> list[ir.Node]:
-        """The note of the rest the own move ends in, for the posture the script asks later."""
+        """The note of the stance the own move ends in, for the script to ask later."""
         if self.stance is None or own_name not in self.stands:
             return []
         return [edit.insn("set_var", self.stance, self.stands[own_name])]
@@ -453,6 +465,9 @@ class Translator(Graft):
         self.donor, self.survey = donor, survey
         self.var: int | None = None
         """The history variable, once the region is known to read the call before."""
+        self.wide: set[str] = set()
+        """The donor routines with a branch too long for the game's scan once what they call is
+        inlined: pasted where they are called."""
         self._stack: list[str] = []
         self._placed: dict[int, ir.Located] = {}
         """The history reads whose routine has noted its call, by `id` (held, so no other node
@@ -475,16 +490,10 @@ class Translator(Graft):
         the call before or of the posture, which need a variable each."""
         reads = asks = False
         posture = self.spec.posture
-        seen: set[str] = set()
-        todo = [name]
-        while todo:
-            cur = todo.pop()
-            routine = self.donor.routines.get(cur)
-            if cur in seen or routine is None:
-                continue
-            seen.add(cur)
+        for routine in p3.reached(self.donor, name):
             for problem in routine.problems:
-                self.add(item, "error", "P3_UNSUPPORTED", f"{cur} does not decode: {problem}")
+                text = f"{routine.name} does not decode: {problem}"
+                self.add(item, "error", "P3_UNSUPPORTED", text)
             for node in p3.walk(routine.body):
                 if not isinstance(node, p3.Insn | p3.Block):
                     continue
@@ -493,9 +502,6 @@ class Translator(Graft):
                     asks = asks or node.args["arg"] == posture.query
                 if node.opcode.name == "enter":
                     self.entered.add((node.args["main"], node.args["sub"]))
-                entry_pair = node.opcode.entry(node.args) if node.opcode.name in TRANSFERS else None
-                if entry_pair and (entry_address := self.donor.entry(*entry_pair)):
-                    todo.append(entry_address)
         if reads:
             self.var = self.history_var(item)
         if asks:
@@ -543,18 +549,26 @@ class Translator(Graft):
             self._stack.pop()
 
     def routine(self, name: str, index: int, item: str) -> str | None:
-        """The label of the new routine for donor routine `name`, made on first use."""
+        """The label of the new routine for donor routine `name`, made on first use; None for one
+        in `wide` too."""
         label = f"p3_{name}"
         if label in self.routines:
             return label
+        if name in self.wide:
+            return None
         if name in self._stack:
             self.add(item, "error", "P3_UNSUPPORTED", f"{name} calls itself")
             return None
         self._stack.append(name)
+        said, uses = len(self.findings), self.uses.copy()
         try:
             body = self.callee(name, index, CALLED, label)
         finally:
             self._stack.pop()
+        if _longest(body) >= walk.GUARD:
+            self.wide.add(name)
+            self.findings[said:], self.uses = [], uses
+            return None
         self.routines[label] = [*body, edit.insn("end", 1)]
         self.sources[label] = name
         return label
@@ -663,7 +677,7 @@ class Translator(Graft):
 
     def fold(self, node: p3.Block, where: Where, answer: bool, why: str) -> list[ir.Node]:
         """An if whose test is decided: the arm it takes, in its place."""
-        then, other = _branches(node)
+        then, other = p3.branches(node)
         keep, drop, name = (then, other, "else") if answer else (other, then, "then")
         if drop:
             text = f"{_text(node)} taken as {answer} ({why}): its {name} arm is dropped"
@@ -711,22 +725,26 @@ class Translator(Graft):
         if name is None:
             self.add(where, "error", "P3_UNSUPPORTED", f"call {index}: the slot is empty")
             return []
+        level = INLINE
         if where.level == PASTE:
-            label = self.routine(name, index, where.item)
-            return [] if label is None else [edit.insn("call", ir.Sym(label))]
+            if (label := self.routine(name, index, where.item)) is not None:
+                return [edit.insn("call", ir.Sym(label))]
+            if name not in self.wide:
+                return []
+            level = PASTE  # what it calls stays a call there
         if name in self._stack:
             self.add(where, "error", "P3_UNSUPPORTED", f"{name} calls itself")
             return []
         self._stack.append(name)
         try:
-            return self.callee(name, index, INLINE, where.item)
+            return self.callee(name, index, level, where.item)
         finally:
             self._stack.pop()
 
     def _call_base(self, node: p3.Insn, where: Where) -> list[ir.Node]:
         index = node.args["routine"]
         name = self.donor.entry(p3ops.BASE, index)
-        if where.level != PASTE or not where.tail or name is None:
+        if where.level != PASTE or where.call is not None or not where.tail or name is None:
             why = "the slot is empty" if name is None else "only a last call_base is pasted"
             self.add(where, "error", "P3_UNSUPPORTED", f"call_base {index}: {why}")
             return []
@@ -820,7 +838,7 @@ class Translator(Graft):
     ) -> list[ir.Node]:
         """A switch whose value is taken as `value`: the case with it, else the default, in its
         place; the arms with code that go are named (a note even when none does, with `say`)."""
-        keep = _arm(node, value)
+        keep = p3.taken(node, value)
         gone = [arm for arm in node.arms if arm is not keep and arm.body]
         if gone:
             names = ", ".join(
@@ -836,27 +854,22 @@ class Translator(Graft):
 
     def _query(self, node: p3.Block, where: Where) -> list[ir.Node]:
         """The host's `switch_query` on an arg the charge helper answers, a test of the variable on
-        the one that asks for the posture; any other is taken as answer 0, as is every one without
-        `[brain] charge`."""
+        the one that asks for the posture; any other is folded, to 0 where `[brain.queries]` has no
+        answer."""
         arg = node.args["arg"]
         posture = self.spec.posture
         if posture is not None and arg == posture.query:
-            return self._posture(node, where, [answer for answer, _ in posture.rests])
+            if self.stance is None:
+                return []
+            arms = (p3.taken(node, answer) for answer in posture.answers)
+            bodies = [self.sub(arm.body, where) if arm else [] for arm in arms]
+            return self._by_stance(where, node.opcode.name, bodies)
         if self.spec.charge and arg in QUERIES:
             return self._switch(node, where, arg, bound=False)
+        if (answer := self.spec.queries.get(str(arg))) is not None:
+            return self._answer(node, where, answer, "its answer in a plain fight")
         why = "no charge helper" if not self.spec.charge else "the helper does not answer it"
         return self._answer(node, where, 0, why)
-
-    def _posture(self, node: p3.Block, where: Where, answers: Sequence[int]) -> list[ir.Node]:
-        """`if_var` on the noted rest: each rest's answer picks its arm, the first's the else."""
-        if self.stance is None:
-            return []
-        first, *others = [
-            self.sub(arm.body, where) if (arm := _arm(node, answer)) else [] for answer in answers
-        ]
-        for index, then in enumerate(others, 1):
-            first = self.if_(where, node.opcode.name, "if_var", (self.stance, index), then, first)
-        return first
 
     def _dist(self, node: p3.Block, where: Where) -> list[ir.Node]:
         return self._switch(node, where)
@@ -872,7 +885,7 @@ class Translator(Graft):
         return self._arc(node, where, (node.args["lo"], node.args["hi"]))
 
     def _arc(self, node: p3.Block, where: Where, arc: tuple[int, int]) -> list[ir.Node]:
-        then, other = _branches(node)
+        then, other = p3.branches(node)
         return self.if_(
             where,
             node.opcode.name,
@@ -904,14 +917,14 @@ class Translator(Graft):
         return out
 
     def _enraged(self, node: p3.Block, where: Where) -> list[ir.Node]:
-        then, other = _branches(node)
+        then, other = p3.branches(node)
         return self.if_(
             where, node.opcode.name, "if_enraged", [], self.sub(then, where), self.sub(other, where)
         )
 
     def _facing(self, node: p3.Block, where: Where) -> list[ir.Node]:
         """The MHFU tests are for outside the cone, so the arms swap."""
-        inside, outside = _branches(node)
+        inside, outside = p3.branches(node)
         ang = node.args["ang"]
         deg = (ang * 360 + 128) // 256
         name = "if_pursuit_off_facing"
@@ -936,15 +949,17 @@ class Translator(Graft):
         """The host's gauge A where the helper answers; else the manifest's answer, none being
         needed when neither arm comes to anything."""
         if self._gauge(node):
-            then, other = _branches(node)
+            then, other = p3.branches(node)
             return self.if_(
                 where, node.opcode.name, GAUGE, [], self.sub(then, where), self.sub(other, where)
             )
+        if node.opcode.name == "if_target_state" and node.args["sel"] in TARGET_TESTS:
+            return self.fold(node, where, *TARGET_TESTS[node.args["sel"]])
         self.asked.add(node.opcode.name)
         answer = self.spec.when.get(node.opcode.name)
         if answer is not None:
             return self.fold(node, where, answer, f"when.{node.opcode.name}")
-        if not any(self.sub(arm, where) for arm in _branches(node)):
+        if not any(self.sub(arm, where) for arm in p3.branches(node)):
             self.add(where, "info", "P3_DROPPED", f"{_text(node)}: every arm is empty")
             return []
         self.add(
@@ -1062,6 +1077,23 @@ class Spliced:
     """The slot of each own move the enters name."""
 
 
+def _steps_over(nodes: Sequence[ir.Node]) -> int:
+    """The steps the game's scan takes over `nodes` at most, each random with its `rng_step2`."""
+    return sum(
+        1
+        if isinstance(node, ir.Insn)
+        else 3 + _steps_over(node.head) + sum(1 + _steps_over(arm.body) for arm in node.arms)
+        for node in nodes
+    )
+
+
+def _longest(nodes: Sequence[ir.Node]) -> int:
+    """The most steps between two markers of a block in `nodes`, the second one included."""
+    blocks = (node for node in ir.walk(nodes) if isinstance(node, ir.Block))
+    bodies = (body for node in blocks for body in (node.head, *(arm.body for arm in node.arms)))
+    return max((1 + _steps_over(body) for body in bodies), default=0)
+
+
 def _home(nodes: list[ir.Node], target: ir.Located) -> list[ir.Node] | None:
     """The list of nodes, `nodes` or one under it, that holds `target` itself."""
     if any(node is target for node in nodes):
@@ -1096,6 +1128,24 @@ def _steps(host: ir.Program, edits: EditSet) -> None:
         )
 
 
+def played(
+    donor: p3.Brain, spec: manifest.Brain, survey: Mapping[int, script_vars.Var] | None
+) -> set[Pair]:
+    """The donor pairs the translation of `spec.entry` enters once it has folded what the host
+    cannot ask, whatever `spec.pairs` makes of them."""
+    if spec.entry not in donor.routines:
+        return set()
+    scout = Translator(donor, spec, survey)
+    scout.scan(spec.entry, spec.splice)
+    slots = {manifest.own_name(pair): slot for slot, pair in enumerate(sorted(scout.entered))}
+    every: dict[str, manifest.Plays] = {
+        f"{main},{sub}": manifest.OWN for main, sub in scout.entered
+    }
+    translator = Translator(donor, replace(spec, pairs=every), survey, slots)
+    translator.paste(spec.entry, spec.splice)
+    return {pair for pair, _ in translator.uses}
+
+
 def splice(
     donor: p3.Brain,
     host: ir.Program,
@@ -1113,7 +1163,7 @@ def splice(
     (`vars.survey` of the host) picks the call history's variable when `spec.history` is None;
     `slots` (`moves.slots`) numbers the own moves that `spec.pairs` plays, `picks` and `combos`
     (`moves.picks`, `moves.combo_ids`) the pickers and the combos of them, `stands`
-    (`posture.rests`) the rest each ends in; `overlay` (the host's
+    (`moves.stands`) the stance each ends in; `overlay` (the host's
     species overlay) lets `spec.fatigue` see whether its code drains gauge A."""
     return graft(
         host, Translator(donor, spec, survey, slots, picks, combos, stands), overlay, named
@@ -1139,10 +1189,10 @@ def graft(
     edits = EditSet.from_lift(host)
     targets = _targets(host, spec.splice)
     if not targets:
-        return _failed(edits, spec, f"the host has no routine {spec.splice}")
+        return _failed(edits, spec, f"the host has no routine {spec.splice or 'known for combat'}")
     origin = translator.origin(spec.entry)
     if origin is None:
-        return _failed(edits, spec, f"the donor has no routine {spec.entry}")
+        return _failed(edits, spec, f"the donor has no routine {spec.entry or 'known for combat'}")
     for target in targets:
         last = target.body[-1] if target.body else None
         if not (isinstance(last, ir.Insn) and last.opcode.name == "end"):

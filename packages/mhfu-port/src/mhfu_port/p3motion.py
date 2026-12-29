@@ -108,12 +108,14 @@ AWAY = 0x09CA1368  # noaddr: the same, away from it
 CLIP_END = 0x09C9DF68  # noaddr: () $f0 the playing clip's last frame
 SCALE = 0x09C9E888  # noaddr: () $f0 the monster's size against its species'
 SIZE = 0x09C9E860  # noaddr: () $f0 the monster's size
+HOVER = 0x09C976B0  # noaddr: () $f0 how high above the floor the species flies
 VEL_APPLY = 0x09CA1BB0  # noaddr: (entity, angles) position += velocity turned by the yaw
 VEL_ACC = 0x09CA20EC  # noaddr: (entity, angles) VEL_APPLY, then velocity += acceleration
 VEL_WORLD = 0x09CA1F34  # noaddr: position += velocity, unturned
+VEL_WORLD_ACC = 0x09CA1FB4  # noaddr: VEL_WORLD, then velocity += acceleration
 VEL_ZERO = 0x09CA19E0  # noaddr: velocity = 0
 VEL_ACC_ZERO = 0x09CA1B58  # noaddr: velocity and acceleration = 0
-LIFT = 0x09C9E8D4  # noaddr: (entity, $f12) height += $f12 where it stands, and it is in the air
+LIFT = 0x09C9E8D4  # noaddr: (entity, $f12) height += $f12 * SIZE where it stands; it is in the air
 MOVE_MODE = 0x09C9778C  # noaddr: (entity, mode) 0 on the floor, 1 in the air
 ROT_Y = 0x08875BD8  # noaddr: (vector, $f12 radians) turns x and z about y
 YAW_SPREAD = 0x09CA15AC  # noaddr: (entity, total, $f12 lo, $f13 hi) yaw += total over (lo, hi]
@@ -347,6 +349,10 @@ class Motion:
     """What helpers asked for, for the walk to take."""
     rate: float = STEP_FRAMES
     """Clip frames an AI frame at speed 1."""
+    hover: float = 0.0
+    """How high above the floor the species flies."""
+    size: float = 1.0
+    """The monster's size: its species' own."""
     root: tuple[float, float] = (0.0, 0.0)
     """How much of its x and z is the clips' doing."""
     was: tuple[float, float] = (0.0, 0.0)
@@ -375,6 +381,11 @@ class Motion:
     def yaw(self) -> int:
         return self.words.get(YAW, 0)
 
+    @property
+    def place(self) -> tuple[float | None, ...]:
+        """Its position as the cells have it, None for what is not known."""
+        return tuple(self.cells.get(cell) for cell in (X, Y, Z))
+
     def steer(self, units: int) -> None:
         """Turn the entity by YAW `units`, counted as the engine's own turning."""
         self.words[YAW] = (self.yaw + units) & 0xFFFFFFFF
@@ -396,7 +407,7 @@ class Motion:
 
     def carry(self, x: float, z: float) -> None:
         """The clip moves the monster by its own (x, z)."""
-        world_x, world_z = turned(x, z, self.yaw)
+        world_x, world_z = turned(x * self.size, z * self.size, self.yaw)
         self.root = self.root[0] + world_x, self.root[1] + world_z
         for cell, way in ((X, world_x), (Z, world_z)):
             if cell in self.cells:
@@ -422,8 +433,12 @@ class Motion:
             return self.end
         if target == CURSOR_STEP:
             return self.step
-        if target in (SCALE, SIZE):
+        if target == SCALE:
             return 1.0
+        if target == SIZE:
+            return self.size
+        if target == HOVER:
+            return self.hover
         helper = _HELPERS.get(target)
         return None if helper is None else helper(self, args)
 
@@ -492,11 +507,14 @@ class Motion:
 
     def _vel_acc(self, args: Args) -> float | None:
         self._vel_apply(args)
+        self._accelerate()
+        return None
+
+    def _accelerate(self) -> None:
         velocity, acceleration = self._axes(VELOCITY), self._axes(ACCELERATION)
         if velocity is not None and acceleration is not None:
             for axis in range(3):
                 self.cells[VELOCITY + 4 * axis] = velocity[axis] + acceleration[axis]
-        return None
 
     def _vel_world(self, args: Args) -> float | None:
         """Its velocity was turned into world axes: in this AI frame (`_rot_y`), or before it."""
@@ -504,6 +522,11 @@ class Motion:
         if self.faced is None and not self.kept and x is not None and z is not None and (x or z):
             self._goes(round(math.atan2(x, z) / math.tau * TURN))
         self._move(None)
+        return None
+
+    def _vel_world_acc(self, args: Args) -> float | None:
+        self._vel_world(args)
+        self._accelerate()
         return None
 
     def _vel_zero(self, args: Args) -> float | None:
@@ -520,8 +543,8 @@ class Motion:
         if height is None or Y not in self.cells:
             self._lose("a height it adds is not known")
         elif self.mode in LIFTED:
-            self.cells[Y] += height
-            self.handed += height
+            self.cells[Y] += height * self.size
+            self.handed += height * self.size
         self.mode = 1
         return None
 
@@ -654,6 +677,7 @@ _HELPERS: dict[int, Callable[[Motion, Args], float | None]] = {
     VEL_APPLY: Motion._vel_apply,
     VEL_ACC: Motion._vel_acc,
     VEL_WORLD: Motion._vel_world,
+    VEL_WORLD_ACC: Motion._vel_world_acc,
     VEL_ZERO: Motion._vel_zero,
     VEL_ACC_ZERO: Motion._vel_acc_zero,
     LIFT: Motion._lift,

@@ -99,6 +99,11 @@ __all__ = [
 
 DESCRIPTOR_HITS = 0xA4
 """A species descriptor's pointer to its hit block."""
+DESCRIPTOR_SIZE = 0x08
+"""A descriptor's size of the species, what `p3motion.SCALE` is against."""
+DESCRIPTOR_HOVER = 0x70
+"""A descriptor's height above the floor the species flies at."""
+FLOAT = struct.Struct("<f")
 HIT_SETS, HIT_RECORDS = 0x5C, 0x60
 """The hit block's pointers to the table of volume sets and to the record array, which ends where
 that table starts."""
@@ -159,6 +164,7 @@ KILL = 0x09C94AFC  # noaddr: (entity, slot) ends the attack node in that slot
 CURSOR_GATES = (0x09C9DF94, 0x09C9E000)  # noaddr: (entity, mode, $f12, $f13) tests the clip cursor
 CLIP_ENDED = 0x09CA6730  # noaddr: (entity) 1 once the playing clip has run out
 CLIP_ID = 0x09CA699C  # noaddr: (entity) the clip playing now
+LANDED = 0x09C9ECDC  # noaddr: (entity, $f12) 1 once it is down on the floor
 TURN = p3motion.TOWARD
 MOTION = (
     *sorted(p3motion.TARGETS - {p3motion.TOWARD, p3motion.AWAY, p3motion.SET_SPEED}),
@@ -189,6 +195,8 @@ HALF = 0x8000
 """YAW units in half a turn; bit 15 of a bearing minus the yaw is the side."""
 BUCKETS = 256
 """The script's arc resolution: a turn in 256ths. Bucket `k` is judged at bearing `256 k + 1`."""
+BUCKET = 2 * HALF // BUCKETS
+"""YAW units in one."""
 SAMPLE = 32
 """Buckets between the bearings a handler is first walked at: 45 degrees."""
 SAMPLES = (*range(0, BUCKETS, SAMPLE), BUCKETS - 1)
@@ -255,6 +263,7 @@ HANDLED = p3motion.TARGETS | {
     p3motion.CLIP_END,
     p3motion.SCALE,
     p3motion.SIZE,
+    p3motion.HOVER,
 }
 """The calls whose effect or answer the walk's motion supplies."""
 SEEKS = p3seek.TURNS | p3seek.WALKS
@@ -293,10 +302,12 @@ class Volume(NamedTuple):
 
 @dataclass(frozen=True)
 class Hits:
-    """A species' attack records and the volume sets they index."""
+    """A species' attack records, the volume sets they index, how high it flies and its size."""
 
     records: tuple[Record, ...]
     sets: tuple[tuple[Volume, ...], ...]
+    hover: float = 0.0
+    size: float = 1.0
 
     @classmethod
     def read(cls, ovl: Overlay, descriptor: int) -> Hits:
@@ -324,7 +335,9 @@ class Hits:
             ):
                 raise ValueError(f"the hit block at 0x{hits:08X} lacks volume set {len(sets)}")
             sets.append(volume_set(ovl, address))
-        return cls(tuple(records), tuple(sets))
+        (hover,) = ovl.unpack(FLOAT, descriptor + DESCRIPTOR_HOVER)
+        (size,) = ovl.unpack(FLOAT, descriptor + DESCRIPTOR_SIZE)
+        return cls(tuple(records), tuple(sets), hover, round(size, 4) or 1.0)
 
     def volumes(self, record: int) -> tuple[Volume, ...]:
         """The volumes the record's node walks; none for a record or set the block lacks."""
@@ -608,6 +621,8 @@ class Plan:
     """What it hands over to the pair it goes on to (`carried_by`); 0: nothing."""
     follows: bool = False
     """It goes by the clip the pair before it left playing."""
+    stands: int | None = None
+    """How it leaves the monster standing, the byte of the `Moveset.stance` it was walked in."""
 
 
 class Arm(NamedTuple):
@@ -851,6 +866,13 @@ class _Run:
     """The playing clip's blend."""
     held: int = 0
     """The AI frames the playing clip still stands still, blending in."""
+    stance: Cell | None = None
+    """The cell that says how the monster stands."""
+
+    @property
+    def stands(self) -> int | None:
+        """How the monster stands now."""
+        return None if self.stance is None else self.cells.get(self.stance)
 
     @property
     def current(self) -> _Step | None:
@@ -933,6 +955,9 @@ class Walk:
         """`facts` are the values entity cells (offset, width) hold when a run starts."""
         self.moveset, self.hits, self.lengths, self.step = moveset, hits, lengths, step
         self.facts = {**moveset.facts, **(facts or {})}
+        self.stance: Cell | None = None
+        """The cell that says how the monster stands, where that is among `facts` (`standing`)."""
+        self._standing: dict[int, Walk] = {}
         self._walker = Walker(
             moveset.code,
             WATCH,
@@ -1018,6 +1043,16 @@ class Walk:
         other._armed = {}
         return other
 
+    def standing(self, stance: p3moveset.Stance, value: int) -> Walk:
+        """The walk of the same monster as it stands with `value` in the cell of `stance`; what one
+        ran, the next has."""
+        if value not in self._standing:
+            facts = {**self.facts, stance.cell: value}
+            made = Walk(self.moveset, self.hits, self.lengths, self.step, facts=facts)
+            made.stance = stance.cell
+            self._standing[value] = made
+        return self._standing[value].again()
+
     # --- the plan ---
 
     def plan(self, pair: Pair, bearing: int | None = None, carried: int = 0) -> Plan:
@@ -1086,6 +1121,7 @@ class Walk:
             carried,
             carried_by(best),
             any(run.follows for run in runs),
+            best.stands,
         )
         if bearing is not None or not any(step.spreads for step in plan.steps):
             return plan
@@ -1216,6 +1252,12 @@ class Walk:
     # --- the arms ---
 
     def arms(self, pair: Pair, base: Plan | None = None) -> tuple[Arm, ...]:
+        """`_arms` with every length against the species' own size: a move's are scaled by the
+        monster's (`_unsized`)."""
+        size = self.hits.size
+        return tuple(Arm(arm.arcs, _unsized(arm.plan, size)) for arm in self._arms(pair, base))
+
+    def _arms(self, pair: Pair, base: Plan | None) -> tuple[Arm, ...]:
         """The plans `pair`'s handler plays by the target's bearing, entered as `base` was: where it
         asks for it, the handler is walked with the target at every 45 degrees, each change of plan
         found to a bucket (1/256 of a turn, `BUCKETS`) by bisection, and the runs of buckets that
@@ -1231,8 +1273,12 @@ class Walk:
         base = base if base is not None else self.plan(pair)
         carried = base.carried
         whole = ((0, BUCKETS - 1),)
-        if not base.reads or pair.handler is None or self.moveset.tick_entry is None:
+        if pair.handler is None or self.moveset.tick_entry is None:
             return (Arm(whole, _paced(base)),)
+        if not base.reads:
+            ranged = self._probe(pair, NEAR, carried, True).ranged
+            told = self._travelled(base, pair, (NEAR,), NEAR) if ranged else base
+            return (Arm(whole, _paced(told)),)
 
         def probe(bucket: int) -> _Run:
             return self._probe(pair, bucket, carried)
@@ -1283,20 +1329,33 @@ class Walk:
         if len({arm.plan.steps for arm in arms}) > 1:
             return None
 
-        def stands(bucket: int) -> int | None:
-            run = self._probe(pair, bucket, arms[0].plan.carried)
-            at_end = run.left and [*run.sought] == [run.ticks]
-            return round(run.sought[run.ticks] / 256) if at_end else None
+        carried = arms[0].plan.carried
 
-        arcs = sorted(
-            (low, high, index) for index, arm in enumerate(arms) for low, high in arm.arcs
-        )
+        def edge(low: int) -> tuple[_Run, _Run]:
+            """The runs of two bearings beside each other told as the bucket before `low` and as
+            `low` are; those of the two buckets where both are told alike."""
+            under, over = _bearing_of(low) - BUCKET, _bearing_of(low)
+            before = self._probe(pair, (low - 1) % BUCKETS, carried)
+            after = self._probe(pair, low, carried)
+            while over - under > 1 and before.leaves != after.leaves:
+                middle = (under + over) // 2
+                run = self._run(pair, {}, bearing=signed16(middle), carried=carried)
+                if run.leaves == before.leaves:
+                    under, before = middle, run
+                else:
+                    over, after = middle, run
+            return before, after
+
         starts = []
-        for (_, before, _), (low, _, index) in zip([arcs[-1], *arcs], arcs, strict=False):
-            last, first = stands(before), stands(low)
-            if last is None or first is None:
+        for low, index in sorted(
+            (low, index) for index, arm in enumerate(arms) for low, _ in arm.arcs
+        ):
+            sides = edge(low)
+            if any(not run.left or [*run.sought] != [run.ticks] for run in sides):
                 return None
-            starts.append(((last + ((first - last) % BUCKETS + 1) // 2) % BUCKETS, index))
+            last, first = (run.sought[run.ticks] for run in sides)
+            middle = last + ((first - last) % (2 * HALF) + 1) // 2
+            starts.append((round(middle / BUCKET) % BUCKETS, index))
         starts.sort()
         ends = [*(low for low, _ in starts[1:]), BUCKETS]
         out = [(low, end - 1, index) for (low, index), end in zip(starts, ends, strict=True)]
@@ -1313,6 +1372,18 @@ class Walk:
                 return abs(_turned(beside) - _turned(run)) > 128 * apart
         return False
 
+    def _beside(self, pair: Pair, carried: int) -> tuple[int, int]:
+        """The two buckets a handler with one arm is walked at: to the left of the facing, or to
+        the right where its first clip only comes to a target there, one that turns that way
+        always."""
+
+        def comes(bucket: int) -> bool:
+            run = self._probe(pair, bucket, carried)
+            return p3motion.near(_turned(run), run.off or 0)
+
+        right = not comes(NEAR) and comes(BUCKETS - NEAR)
+        return (BUCKETS - NEAR, BUCKETS - 2 * NEAR) if right else (NEAR, 2 * NEAR)
+
     def _told(
         self, pair: Pair, carried: int, span: tuple[int, int], arcs: Sequence[tuple[int, int]]
     ) -> Plan:
@@ -1320,7 +1391,7 @@ class Walk:
         the bearing."""
         low, high = span
         if span == (0, BUCKETS - 1):
-            walked, alt = NEAR, 2 * NEAR
+            walked, alt = self._beside(pair, carried)
         else:
             walked = (low + high) // 2
             alt = low if walked - low >= high - walked else high
@@ -1417,11 +1488,7 @@ class Walk:
                 extra = p3travel.nearer(close, run(walked, far).ran[index].path)
                 if extra:
                     lunge = p3travel.lunge_of(
-                        {
-                            distance: p3travel.toward(path, found[0], _bearing_of(walked))
-                            for distance, path in extra.items()
-                        },
-                        step.start - KEY_STEP * step.held,
+                        extra, found[0], _bearing_of(walked), step.start - KEY_STEP * step.held
                     )
                     if lunge is None or step.lunge is not None:
                         text = (
@@ -1430,6 +1497,9 @@ class Walk:
                         notes.append(Note("motion", text))
                     else:
                         step = replace(step, lunge=lunge)
+                        if not close.get(0.0, step.travel):
+                            whole = replace(lunge, base=0.0)
+                            step = replace(step, travel=(), lunge=whole)
             steps.append(step)
         return replace(plan, steps=tuple(steps), notes=tuple(notes))
 
@@ -1521,7 +1591,7 @@ class Walk:
         if pair != self._held:
             self._walker.forget()
             self._held = pair
-        kin = Motion(self.moveset.ovl, rate=self.step)
+        kin = Motion(self.moveset.ovl, rate=self.step, hover=self.hits.hover, size=self.hits.size)
         kin.words.update({(PHASE, 1): 0, **self._entry(pair, carried), **self.facts})
         kin.words[YAW] = yaw or kin.yaw
         if carried:
@@ -1539,6 +1609,7 @@ class Walk:
             circles=circles,
             drifts=drifts,
             earlier=clip_before(carried),
+            stance=self.stance,
         )
         decide = self._decider(run)
         main, sub = self.dispatched((pair.main, pair.sub))
@@ -1548,10 +1619,11 @@ class Walk:
             run.crossed, run.asked = [], []
             run.plays, run.marks, run.events = 0, {}, []
             self._begin(run)
-            before = dict(run.cells)
+            before, place, moving = dict(run.cells), run.kin.place, dict(run.kin.cells)
             sites = self._walker.run(
                 tick, None, {**run.cells, **dispatched}, decide, run.kin.cells, run.cells
             )
+            run.moved |= run.kin.place != place  # with no helper, by its own arithmetic
             for cell in (YAW, (PHASE, 1)):  # a store of a value it does not know changes neither
                 run.cells.setdefault(cell, before[cell])
             if self._hook is not None and run.clip is not None:
@@ -1572,6 +1644,7 @@ class Walk:
                 run.notes.append(Note("unresolved", "the handler plays no clip"))
                 break
             still = run.cells == before and not run.played and not run.moved and not run.held
+            still = still and run.kin.cells == moving  # not at rest at the top of a jump
             self._advance(run, 1)
             if still and _neutral(sites):
                 self._skip(run)
@@ -1633,6 +1706,10 @@ class Walk:
 
     def _clip_ended(self, run: _Run, asked: _Asked) -> int | None:
         return self._ask(run, _Query(None))
+
+    def _landed(self, run: _Run, asked: _Asked) -> int:
+        cells = run.kin.cells
+        return int(cells.get(p3motion.Y, 0.0) <= cells.get(p3motion.GROUND, 0.0))
 
     def _clip(self, run: _Run, asked: _Asked) -> int:
         """The clip playing now: one the same AI frame has just started, if any; before its first
@@ -2178,9 +2255,11 @@ class Walk:
         """How `step`, about to end, does so once the monster has come to its target."""
         if step.walks is None:
             return None
-        keeps = step.walks.began != len(run.done)
-        frames = (step.walks.since,) if step.walks.since and not keeps else ()
-        return Near(frames, round(step.walks.further), covers=True, keeps=keeps)
+        way = run.done[step.walks.began :]
+        counted = any(before.near is not None and before.near.covers for before in way)
+        frames = (step.walks.since,) if step.walks.since and not way else ()
+        further = 0 if counted else round(step.walks.further)
+        return Near(frames, further, covers=True, keeps=bool(way))
 
     def _close(self, run: _Run) -> None:
         how: How = "clip" if run.ended else "pair" if run.left else "cursor"
@@ -2207,6 +2286,7 @@ ANSWERS: dict[int, Callable[[Walk, _Run, _Asked], float | None]] = {
     **dict.fromkeys(SEEKS, Walk._seeks),
     CLIP_ID: Walk._clip,
     CLIP_ENDED: Walk._clip_ended,
+    LANDED: Walk._landed,
     BLEND_IN: Walk._blending,
     ENRAGED: Walk._calm,
     HOLDS: Walk._nobody,
@@ -2292,7 +2372,8 @@ def _cut(close: _Run, far: _Run) -> int | None:
 
 def _outcome(run: _Run) -> tuple[object, ...]:
     """All a plan is made of."""
-    return tuple(run.done), run.left, run.leaves, run.read, run.follows, carried_by(run)
+    ends = run.left, run.leaves, carried_by(run), run.stands
+    return tuple(run.done), run.read, run.follows, *ends
 
 
 def _turned(run: _Run) -> int:
@@ -2335,7 +2416,13 @@ def _plan_signature(plan: Plan) -> tuple[object, ...]:
 def _rehanded(arm: Arm, pair: Pair, probe: Callable[[int], _Run]) -> Arm:
     """`arm` of another pair of the handler, with what `pair` hands over to at a bearing in it."""
     run = probe(arm.arcs[0][0])
-    plan = replace(arm.plan, pair=(pair.main, pair.sub), leaves=run.leaves, carries=carried_by(run))
+    plan = replace(
+        arm.plan,
+        pair=(pair.main, pair.sub),
+        leaves=run.leaves,
+        carries=carried_by(run),
+        stands=run.stands,
+    )
     return Arm(arm.arcs, plan)
 
 
@@ -2486,6 +2573,38 @@ def _settled(step: Step, twin: Step, apart: int, share: int) -> Step | None:
     if not p3motion.near(twin.code[held] - still, round(apart * held / share)):
         return None
     return _from_blend(step, share)
+
+
+def _unsized(plan: Plan, size: float) -> Plan:
+    """`plan`, told in world units for a monster of `size`, for one of size 1."""
+    if size == 1.0:
+        return plan
+
+    def unsized(value: float) -> float:
+        return round(value / size, 2)
+
+    steps = []
+    for step in plan.steps:
+        lunge, near = step.lunge, step.near
+        if lunge is not None:
+            lengths = {
+                name: round(getattr(lunge, name) / size, 1)
+                for name in ("near", "span", "base", "range")
+            }
+            lunge = replace(lunge, **lengths)
+        if near is not None:
+            near = replace(near, distance=round(near.distance / size))
+        steps.append(
+            replace(
+                step,
+                travel=tuple((unsized(x), unsized(z)) for x, z in step.travel),
+                lift=tuple(unsized(height) for height in step.lift),
+                slides=tuple((angle, unsized(x), unsized(z)) for angle, x, z in step.slides),
+                lunge=lunge,
+                near=near,
+            )
+        )
+    return replace(plan, steps=tuple(steps))
 
 
 def _paced(plan: Plan) -> Plan:

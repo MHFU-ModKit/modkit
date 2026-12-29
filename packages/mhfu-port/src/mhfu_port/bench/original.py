@@ -11,7 +11,7 @@ import numpy as np
 from ppsspp_debug.snapshot import Commands, Snapshot
 
 from .. import p3hits
-from ..p3moveset import RESTS, SPECIES
+from ..p3moveset import RESTS, SPECIES, Stance
 from ..p3species import GLOBAL_540
 from ..volumes import ALONG, AROUND, Bound
 from .side import RETURN, Job, Rows, Side, floats
@@ -59,14 +59,22 @@ MARKERS = {1000: AROUND, 1001: ALONG}
 
 
 class Original(Side):
-    """The donor `species` in an MHP3rd snapshot; `bones` are compared, the root first."""
+    """The donor `species` in an MHP3rd snapshot; `bones` are compared, the root first. `stance` is
+    what its script's question goes by, None for one that asks none."""
 
     positions = POSITIONS
     matrix = (JOINTS, 0x280, 0xD0)
     node = (NODE_NEXT, 0x14)
 
-    def __init__(self, snapshot: Snapshot, species: int, bones: Sequence[int], rig: int) -> None:
-        self.species, self.compared = species, bones
+    def __init__(
+        self,
+        snapshot: Snapshot,
+        species: int,
+        bones: Sequence[int],
+        rig: int,
+        stance: Stance | None = None,
+    ) -> None:
+        self.species, self.compared, self.stance = species, bones, stance
         self.row = np.dtype(
             [
                 ("pair", "u1", 2),
@@ -101,6 +109,10 @@ class Original(Side):
         self._put(commands, self.hunter, target)
         commands.write(self.entity + YAW, bytes(2)).write(self.entity + TARGET, floats(*target))
         commands.write(TARGET_COPY, floats(target[0], target[1] + CHEST, target[2]))
+        if self.stance is not None:
+            (offset, width), values = self.stance
+            value = list(values.values())[job.situation.stance]
+            commands.write(self.entity + offset, value.to_bytes(width, "little"))
         commands.call(ACT_SET, self.entity, *job.pair, 0)
 
     def _step(self, commands: Commands) -> None:

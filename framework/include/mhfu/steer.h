@@ -104,7 +104,7 @@ typedef struct {
 
 /* as the clip starts or at `at`; as the step before took it (mhfu_steer_state_t.sight_x); anew in
  * each AI frame */
-enum { MHFU_LUNGE_START, MHFU_LUNGE_KEPT, MHFU_LUNGE_NOW };
+enum { MHFU_LUNGE_START, MHFU_LUNGE_KEPT, MHFU_LUNGE_NOW, MHFU_LUNGE_AHEAD };
 
 /* struct STEER_LUNGE in addresses.toml; near, span, base and range are times ENTITY.SIZE_SCALE */
 typedef struct {

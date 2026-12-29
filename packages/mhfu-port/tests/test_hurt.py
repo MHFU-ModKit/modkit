@@ -81,6 +81,16 @@ def test_what_no_weapon_meets_is_not_carried():
     assert [kind for kind, carried in kinds.items() if not carried] == [0x100, 0x40]
 
 
+def test_one_shape_of_a_donor_that_rolls_up():
+    reach = volume(kind=0x12, flags=0x2000)
+    body, ball = [volume(part=part, flags=0x8000) for part in (0, 1)], volume(flags=0x4000)
+    assert hurt.one_shape([*body, reach, ball]) == ([*body, reach], [ball])
+    plain = [*body, ball, volume()]
+    assert hurt.one_shape(plain) == (plain, [])
+    mixed = [*body, volume(flags=0xC000)]
+    assert hurt.one_shape(mixed) == (mixed, [])
+
+
 def test_what_goes_with_the_tail_is_marked():
     one = volume(flags=SEVERED)
     (row,) = hurt.lay([one], JOINT_OF, BIND, 9)[0]
@@ -112,6 +122,7 @@ def test_both_games_grids_hold_the_same_columns(data):
     ("name", "joints", "parts"),
     [
         ("lagombi", 31, {0, 1, 2, 4, 5}),
+        ("volvidon", 34, {0, 1, 2, 4, 5}),
         ("zinogre", 46, set(range(8))),
         ("brute_tigrex", 45, set(range(8))),
     ],

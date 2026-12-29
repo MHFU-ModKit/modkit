@@ -3,6 +3,7 @@
 """Both halves on made-up memory: what they find in it and what they make of a replay's rows."""
 
 import struct
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -18,7 +19,7 @@ from mhfu_port.bench.port import NODES, PLAYING, Port, flat_floor
 from mhfu_port.bench.rules import Situation
 from mhfu_port.bench.side import ACTIVE, RETURN, Job
 from mhfu_port.layout import Layout
-from mhfu_port.p3moveset import SPECIES
+from mhfu_port.p3moveset import SPECIES, Stance
 from mhfu_port.p3species import GLOBAL_540
 from modkit_testing import mips as asm
 from ppsspp_debug.snapshot import Commands, Snapshot
@@ -167,6 +168,14 @@ def test_the_donor_plays_what_its_brain_begins(donor, tmp_path):
     written = dict(line.split()[1:] for line in commands.lines)
     assert written[f"{original.BRAIN:x}"] == RETURN.hex()
     assert written[f"{BLOCK + p3hits.GLOBAL_WORD:x}"] == struct.pack("<H", GLOBAL_540).hex()
+
+
+def test_the_donor_stands_as_it_is_told(donor, tmp_path):
+    side = original_side(donor, tmp_path)
+    side.stance = Stance((0xF50, 1), {1: 0, 0: 7})
+    commands = Commands()
+    side._start(commands, replace(JOB, situation=replace(JOB.situation, stance=1)))
+    assert f"write {MONSTER + 0xF50:x} 07" in commands.lines
 
 
 def test_the_donor_s_track(donor, tmp_path):
