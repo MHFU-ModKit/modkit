@@ -7,6 +7,7 @@
 #
 #   [address]
 #   NAME = { eu = <absolute address>, type = "<type>", doc = "<one line>" }
+#   with tools = true, one C and Lua do not get: only Python reads it
 #
 #   [struct.NAME]
 #   doc = "<one line>"
@@ -216,6 +217,25 @@ ATTACK_SPAWNERS = { eu = 0x09B62F08, type = "code", doc = "start of game_task's 
 FLAME_SPAWN = { eu = 0x09C7F280, type = "fn", doc = "(entity, bone, kind, size), returns nothing: the flame at a fire breather's mouth; kind 1 a flame that hangs there, 2 the flash of a shot, size 0 = 1.0, 1 = 1.5" }
 PROJECTILE_SPAWN = { eu = 0x09B63D30, type = "fn", doc = "(*COLLISION_WORLD_PTR, entity, bone, kind, variant, pitch, yaw), returns nothing: a projectile leaving `bone` at the entity's YAW + yaw; kind 0 is Rathian's fireball" }
 PROJECTILE_KIND_MESH = { eu = 0x09C00F10, type = "s16[48]", doc = "by projectile kind, the mesh of the shooter's effect model (PAC entry 5) that flies, read at each draw; in game_task, so every quest loads it anew" }
+PROJECTILE_KIND_PARTS = { eu = 0x09C00D58, type = "s16[44]", tools = true, doc = "by projectile kind, how many parts (the thing itself, its trail) a node of it has" }
+PROJECTILE_KIND_HALF_1 = { eu = 0x09C00DB0, type = "s16[44]", tools = true, doc = "by projectile kind, meaning unknown" }
+PROJECTILE_KIND_LAST = { eu = 0x09C00E08, type = "s16[44]", tools = true, doc = "by projectile kind, the frame its node ends at" }
+PROJECTILE_KIND_HALF_3 = { eu = 0x09C00E60, type = "s16[44]", tools = true, doc = "by projectile kind, meaning unknown" }
+PROJECTILE_KIND_HALF_4 = { eu = 0x09C00EB8, type = "s16[44]", tools = true, doc = "by projectile kind, meaning unknown" }
+PROJECTILE_KIND_RECORD = { eu = 0x09C00F68, type = "s16[44]", tools = true, doc = "by projectile kind, its ATTACK_RECORD in PROJECTILE_RECORDS; most kinds add the variant" }
+PROJECTILE_KIND_SPEED = { eu = 0x09C00FC0, type = "f32[42]", tools = true, doc = "by projectile kind, units a frame along the pitch it leaves at" }
+PROJECTILE_KIND_GRAVITY = { eu = 0x09C01068, type = "f32[42]", tools = true, doc = "by projectile kind, what a frame adds to its speed upward" }
+PROJECTILE_KIND_START = { eu = 0x09C01110, type = "vec3[42]", tools = true, doc = "by projectile kind, where it starts off the bone" }
+PROJECTILE_DRAW_CASES = { eu = 0x09C0FD68, type = "ptr[42]", tools = true, doc = "jump table by projectile kind: draws the node and its trail" }
+PROJECTILE_INIT_CASES = { eu = 0x09C0FE10, type = "ptr[42]", tools = true, doc = "jump table by projectile kind: sets the parts up, the size of each" }
+PROJECTILE_LAND_CASES = { eu = 0x09C0FEB8, type = "ptr[42]", tools = true, doc = "jump table by projectile kind, last in a frame: floor, water and walls" }
+PROJECTILE_SPIN_CASES = { eu = 0x09C0FF60, type = "ptr[42]", tools = true, doc = "jump table by projectile kind: turns and moves the parts" }
+PROJECTILE_MOTION_CASES = { eu = 0x09C10008, type = "ptr[42]", tools = true, doc = "jump table by projectile kind: gravity and steering" }
+PROJECTILE_FRAME_CASES = { eu = 0x09C100B0, type = "ptr[42]", tools = true, doc = "jump table by projectile kind, run each frame between motion and landing; what for is not read" }
+PROJECTILE_HIT_CASES = { eu = 0x09C10158, type = "ptr[42]", tools = true, doc = "jump table by projectile kind: what touching the hunter does to the node" }
+PROJECTILE_IMPACT_CASES = { eu = 0x09C10220, type = "ptr[42]", tools = true, doc = "jump table by projectile kind: the cloud, sound and debris where it ends; $s1 is the node" }
+PROJECTILE_RECORDS = { eu = 0x09BFFE60, type = "ATTACK_RECORD[79]", tools = true, doc = "the projectiles' attack records, behind PROJECTILE_SETS; no kind uses the first, all zeros" }
+PROJECTILE_SETS = { eu = 0x09BFFE08, type = "ptr[22]", tools = true, doc = "the volume sets the PROJECTILE_RECORDS index" }
 ATTACK_SPAWNERS_END = { eu = 0x09B66B00, type = "code", doc = "end of the ATTACK_SPAWNERS run" }
 REACTION_CHECK = { eu = 0x09AC7908, type = "fn", doc = "(entity, out): applies PENDING_DAMAGE while HIT_PENDING and returns the reaction a species AI step enters: 0 none, 2 dead, 12 flinch, 14 hit only, 15/16 damage types 26..30; when the cut counter (FLINCH_PARTS[8]) reaches 0 it asks OBJ_VTABLE.CUT_GATE, and a refusal puts the counter back to 1" }
 RAGE_START = { eu = 0x09AD23D0, type = "fn", doc = "(entity) the rage start: FLAGS |= 0x20, RAGE_TIMER from the species rage row, anim speed, the attack scalar +0x380; HITZONE_STATE stays; MONSTER_STEP calls it while FLAGS has 0x400 and the monster is not in main 4, +0x523 or +0x4C1 & 8 (else it stays pending), and the AI script roars (3,27)" }

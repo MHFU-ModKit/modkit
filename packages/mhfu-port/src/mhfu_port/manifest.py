@@ -47,6 +47,9 @@ __all__ = [
     "Flame",
     "Hitbox",
     "HitzoneState",
+    "Impact",
+    "Look",
+    "ProjectileKind",
     "Hurtbox",
     "MOVE_ATTACKS",
     "Manifest",
@@ -99,6 +102,10 @@ SKINS: tuple[Skin, ...] = typing.get_args(Skin)
 Shape = Literal["sphere", "capsule"]
 SHAPES: tuple[Shape, ...] = typing.get_args(Shape)
 Turn = Literal["clip", "still", "hunter", "away", "fixed", "aim"]
+Look = Literal["still", "tumbling"]
+"""How an own projectile kind is drawn on its way."""
+Impact = Literal["none", "snow"]
+"""What an own projectile kind does where it ends."""
 DERIVED_TURNS: tuple[Turn, ...] = ("aim",)
 """Turn modes only a derivation makes: they need a `code_turn`, so an editor does not offer them."""
 TURNS: tuple[Turn, ...] = tuple(turn for turn in typing.get_args(Turn) if turn not in DERIVED_TURNS)
@@ -297,21 +304,46 @@ class Projectile:
 
     frame: int
     bone: int
-    kind: int = 0
+    kind: int | str = 0
+    """The game's, or one of `Manifest.projectile_kinds` by name."""
     variant: int = 0
     pitch: int = 0
     yaw: int = 0
     label: str = ""
     mesh: str | None = None
     """What flies, one of `Manifest.effect_meshes`, the same for every projectile of the kind.
-    None: the mesh the kind draws in the game."""
+    None: the mesh the kind draws in the game, or the own kind's."""
+
+
+@dataclass
+class ProjectileKind:
+    """A kind of the port's own beside the game's, which stay as they are (`projectiles`)."""
+
+    speed: float
+    """Units a frame along the pitch it leaves at."""
+    gravity: float = 0.0
+    """What each frame adds to its speed upward."""
+    radius: float = 100.0
+    power: int = 30
+    hits: Literal["hit", "weak"] = "hit"
+    """`weak` staggers, `hit` throws the hunter over."""
+    lasts: int = 99
+    """How many frames it can hit."""
+    offset: list[float] | None = None
+    """Where it starts, on the axes of the bone it leaves."""
+    mesh: str | None = None
+    """What flies, one of `Manifest.effect_meshes`; None: what the look draws in the game."""
+    look: Look = "still"
+    impact: Impact = "none"
+    label: str = ""
 
 
 @dataclass
 class Shot:
     """What a donor's projectile is in the port, as in `Projectile`."""
 
-    kind: int
+    kind: int | None = None
+    """The game's; None: an own kind that flies and hits as the donor's does."""
     variant: int = 0
     bone: int | None = None
     """The port's bone it leaves; None: the donor's own."""
@@ -320,6 +352,9 @@ class Shot:
     """Added to the donor's own."""
     mesh: str | None = None
     label: str = ""
+    look: Look = "still"
+    impact: Impact = "none"
+    """As in `ProjectileKind`, for an own kind."""
 
 
 @dataclass
@@ -884,6 +919,7 @@ class Manifest:
     """Where it was loaded from; not part of its identity."""
     deviations: list[Deviation] = field(default_factory=list, metadata=keyed("deviation"))
     effect_meshes: dict[str, EffectMesh] = field(default_factory=dict)
+    projectile_kinds: dict[str, ProjectileKind] = field(default_factory=dict)
 
     def rename_clip(self, old: str, new: str) -> None:
         """Rename a clip in place, and every move that plays it."""
@@ -998,7 +1034,10 @@ def span_problems(move: Move, frames: int | None = None) -> list[tuple[str, str]
 
 
 def _projectile(projectile: Projectile | Shot, where: str) -> None:
-    _need(0 <= projectile.kind <= 0xFF, where, "kind is 0..255")
+    if isinstance(projectile.kind, int):
+        _need(0 <= projectile.kind <= 0xFF, where, "kind is 0..255")
+    else:
+        _need(projectile.variant == 0, where, "variant is one of the game's kinds'")
     _need(0 <= projectile.variant < addresses.MOVE_FLAME, where, "variant is 0..254")
     _need(abs(projectile.pitch) <= 90, where, "pitch is -90..90 degrees")
     _need(abs(projectile.yaw) < 180, where, "yaw is -179..179 degrees")
@@ -1182,6 +1221,11 @@ def _brain(brain: Brain) -> None:
         where = f"brain.projectiles.{key}"
         _need(_PAIR.fullmatch(key) is not None, where, "is class,kind")
         _projectile(shot, where)
+        _need(
+            shot.kind is None or (shot.look, shot.impact) == ("still", "none"),
+            where,
+            "look and impact are an own kind's: leave out kind",
+        )
         _need(shot.bone is None or 0 < shot.bone <= 0xFF, where, "bone is 1..255")
 
 
@@ -1205,6 +1249,14 @@ def _deviations(port_manifest: Manifest) -> None:
         seen.add(deviation.pair)
 
 
+def _projectile_kind(kind: ProjectileKind, where: str) -> None:
+    _need(kind.speed > 0, where, "speed is over 0")
+    _need(kind.radius > 0, where, "radius is over 0")
+    _need(0 <= kind.power <= 0xFF, where, "power is 0..255")
+    _need(0 < kind.lasts <= 0xFF, where, "lasts is 1..255 frames")
+    _need(kind.offset is None or len(kind.offset) == 3, where, "offset is x, y, z")
+
+
 def _effect_meshes(port_manifest: Manifest) -> None:
     held: dict[int, str] = {}
     for name, effect in port_manifest.effect_meshes.items():
@@ -1219,6 +1271,18 @@ def _effect_meshes(port_manifest: Manifest) -> None:
                 f"slot {effect.slot} is effect_meshes.{held.get(effect.slot)}",
             )
             held[effect.slot] = name
+    drawn: dict[str, Look] = {}
+    for name, kind in port_manifest.projectile_kinds.items():
+        where = f"projectile_kinds.{name}"
+        _projectile_kind(kind, where)
+        if kind.mesh is None:
+            continue
+        _need(kind.mesh in port_manifest.effect_meshes, where, f"no effect_meshes.{kind.mesh}")
+        _need(
+            drawn.setdefault(kind.mesh, kind.look) == kind.look,
+            where,
+            f"effect_meshes.{kind.mesh} is drawn {drawn[kind.mesh]} by another kind",
+        )
     flies: dict[int, str | None] = {}
     fired: list[tuple[str, Projectile | Shot]] = [
         (f"moves.{name}.projectile[{index}]", projectile)
@@ -1235,6 +1299,15 @@ def _effect_meshes(port_manifest: Manifest) -> None:
             where,
             f"no effect_meshes.{worn}",
         )
+        if isinstance(projectile.kind, str):
+            _need(
+                projectile.kind in port_manifest.projectile_kinds,
+                where,
+                f"no projectile_kinds.{projectile.kind}",
+            )
+            _need(worn is None, where, "the mesh of an own kind is said there")
+        if not isinstance(projectile.kind, int):
+            continue
         _need(
             flies.setdefault(projectile.kind, worn) == worn,
             where,

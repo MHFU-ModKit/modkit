@@ -15,10 +15,8 @@ BASE = addresses.RAM.start
 
 def constants(table: addresses.Table) -> dict[str, int]:
     """Every generated constant by its C name without the MHFU_ prefix."""
-    out = {name: int(address) for name, address in table.addresses.items()}
-    out |= {
-        f"{name}_COUNT": address.count for name, address in table.addresses.items() if address.count
-    }
+    out = {address.name: int(address) for address in table.in_game}
+    out |= {f"{address.name}_COUNT": address.count for address in table.in_game if address.count}
     for struct in table.structs.values():
         out |= {f"{struct.name}_{field}": int(value) for field, value in struct.fields.items()}
         out |= {
@@ -126,10 +124,10 @@ def in_c_table(table: addresses.Table, tmp_path) -> dict[str, int]:
 
 def in_lua(table: addresses.Table) -> dict[str, int]:
     addr = LuaRuntime().execute(addresses.render_lua(table))
-    out = {name: addr[name] for name in table.addresses}
+    out = {address.name: addr[address.name] for address in table.in_game}
     out |= {
-        f"{name}_COUNT": addr[f"{name}_COUNT"]
-        for name, address in table.addresses.items()
+        f"{address.name}_COUNT": addr[f"{address.name}_COUNT"]
+        for address in table.in_game
         if address.count
     }
     for struct in table.structs.values():
@@ -185,6 +183,19 @@ def test_an_added_address_reaches_all_three_languages(tmp_path):
     for found in (in_c(table, tmp_path), in_c_table(table, tmp_path), in_lua(table)):
         assert found["ADDED"] == BASE + 0x123450
         assert found["ADDED_STRUCT_FIELD"] == 0x4
+
+
+def test_an_address_for_tools_stays_out_of_the_game(tmp_path):
+    entry = {"eu": BASE + 0x123450, "type": "u32", "doc": "Test entry."}
+    table = addresses.parse({"address": {"HERE": entry | {"tools": True}}})
+    assert table.addresses["HERE"] == BASE + 0x123450
+    assert "HERE" not in addresses.render_c(table) + addresses.render_lua(table)
+    assert "HERE" not in addresses.render_c_table(table)
+    with pytest.raises(ValueError, match="tools is true or left out"):
+        addresses.parse({"address": {"HERE": entry | {"tools": 3}}})
+    listed = {"ALL": {"of": ["HERE"], "doc": "Test set."}}
+    with pytest.raises(ValueError, match="HERE is not an address"):
+        addresses.parse({"address": {"HERE": entry | {"tools": True}}, "set": listed})
 
 
 @pytest.mark.parametrize("lang", ["c", "c-table", "lua"])

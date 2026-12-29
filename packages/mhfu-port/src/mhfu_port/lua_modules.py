@@ -10,7 +10,7 @@ from pathlib import Path
 
 from mhp_formats.pac import Pac
 
-from . import data, hit_tables, layout, manifest, model, moves
+from . import data, hit_tables, layout, manifest, model, moves, projectiles
 from .brain import charge, fatigue, look, own
 from .build import Built
 
@@ -49,6 +49,7 @@ def texts(
             moves.spawner(games.mhfu, species),
             effect_meshes=model.effect_meshes(Pac.from_bytes(built.pac)),
             effect_slots=built.effect_slots,
+            own_projectiles=projectiles.module(port_manifest, built.effect_slots, games.mhfu),
         ),
         hit_tables.module_name(port_manifest): hit_tables.lua(
             port_manifest, hit_tables.host_in(games.mhfu, species)

@@ -267,9 +267,49 @@ def test_brain_projectiles():
             "[effect_meshes.ball]\nsource = 1\n",
             "it is one for the kind",
         ),
+        (SHOT + "impact = 'snow'\n", "are an own kind's: leave out kind"),
+        (SHOT.replace("kind = 15", "look = 'odd'"), "look"),
     ],
 )
 def test_brain_projectile_refused(text, why):
+    with pytest.raises(manifest.ManifestError, match=why):
+        manifest.loads(_with(text))
+
+
+FLYING = "[projectile_kinds.ball]\nspeed = 90.0\nmesh = 'snow'\n"
+SNOW = "[effect_meshes.snow]\nsource = 1\n"
+THROW = (
+    "[clips.a]\nslot = 7\n[moves.throw]\nclip = 'a'\n"
+    "[[moves.throw.projectile]]\nframe = 5\nbone = 3\nkind = 'ball'\n"
+)
+
+
+def test_own_projectile_kinds():
+    port_manifest = manifest.loads(_with(THROW + FLYING + SNOW))
+    assert port_manifest.moves["throw"].projectiles[0].kind == "ball"
+    assert port_manifest.projectile_kinds["ball"].impact == "none"
+    assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        (THROW, "no projectile_kinds.ball"),
+        (FLYING, "no effect_meshes.snow"),
+        (THROW + "mesh = 'snow'\n" + FLYING + SNOW, "the mesh of an own kind is said there"),
+        (THROW + "variant = 1\n" + FLYING + SNOW, "variant is one of the game's"),
+        (FLYING.replace("90.0", "0"), "speed is over 0"),
+        (FLYING + "radius = 0\n", "radius is over 0"),
+        (FLYING + "power = 256\n", "power is 0..255"),
+        (FLYING + "lasts = 0\n", "lasts is 1..255"),
+        (FLYING + "offset = [1.0]\n", "offset is x, y, z"),
+        (
+            FLYING + SNOW + FLYING.replace("ball", "two") + "look = 'tumbling'\n",
+            "is drawn still by another kind",
+        ),
+    ],
+)
+def test_own_projectile_kind_refused(text, why):
     with pytest.raises(manifest.ManifestError, match=why):
         manifest.loads(_with(text))
 
