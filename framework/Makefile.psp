@@ -87,14 +87,15 @@ FIXUP = sh -c 'out=$$(psp-fixup-imports "$$0" 2>&1); printf "%s" "$$out"; \
                case "$$out" in *Warning*) rm -f "$$0"; exit 1;; esac'
 
 DEPFLAGS = -MMD -MP
-$(OBJDIR)/%.o: %.cpp
+# this file holds the flags: an edit rebuilds every object
+$(OBJDIR)/%.o: %.cpp Makefile.psp
 	@mkdir -p $(@D)
 	$(COMPILE.cc) $(DEPFLAGS) -o $@ $<
-$(OBJDIR)/%.o: %.c
+$(OBJDIR)/%.o: %.c Makefile.psp
 	@mkdir -p $(@D)
 	$(COMPILE.c) $(DEPFLAGS) -o $@ $<
 # -pipe keeps the assembler's --MD output to the .incbin files
-$(OBJDIR)/%.o: %.S
+$(OBJDIR)/%.o: %.S Makefile.psp
 	@mkdir -p $(@D)
 	$(COMPILE.S) -pipe $(DEPFLAGS) -Wa,--MD,$(@:.o=.inc.d) -o $@ $<
 
