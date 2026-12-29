@@ -191,12 +191,14 @@ class Table:
     consts: dict[str, Const] = field(default_factory=dict)
 
     @property
-    def in_lua(self) -> tuple[list[Address], list[Struct]]:
-        """The addresses and structs Lua gets: all but the `tools` ones."""
-        return (
-            [address for address in self.addresses.values() if not address.tools],
-            [struct for struct in self.structs.values() if not struct.tools],
-        )
+    def in_game(self) -> list[Address]:
+        """The addresses Lua gets: all but the `tools` ones. C gets those too."""
+        return [address for address in self.addresses.values() if not address.tools]
+
+    @property
+    def structs_in_game(self) -> list[Struct]:
+        """The structs Lua gets, as `in_game`."""
+        return [struct for struct in self.structs.values() if not struct.tools]
 
 
 def load(path: Path | None = None) -> Table:
@@ -603,8 +605,7 @@ def render_lua(table: Table) -> str:
         "---@class mhfu.addr",
         "local addr = {",
     ]
-    named, structs = table.in_lua
-    for address in named:
+    for address in table.in_game:
         out += [
             f"    ---{address.type}: {address.doc}",
             f"    {address.name} = 0x{int(address):08X},",
@@ -614,7 +615,7 @@ def render_lua(table: Table) -> str:
                 f"    ---elements in {address.name}",
                 f"    {address.name}_COUNT = {address.count},",
             ]
-    for struct in structs:
+    for struct in table.structs_in_game:
         out += [f"    ---struct: {struct.doc}", f"    {struct.name} = {{"]
         if struct.size:
             out += ["        ---the struct's size in bytes", f"        SIZE = 0x{struct.size:X},"]
@@ -673,12 +674,11 @@ def render_c_table(table: Table) -> str:
         "",
     ]
     rows = []
-    named, structs = table.in_lua
-    for address in named:
+    for address in table.in_game:
         rows.append(f'    {{ "{address.name}", MHFU_{address.name}, 0, 0 }},')
         if address.count:
             rows.append(f'    {{ "{address.name}_COUNT", MHFU_{address.name}_COUNT, 0, 0 }},')
-    for struct in structs:
+    for struct in table.structs_in_game:
         names = ["SIZE"] * bool(struct.size) + ["STRIDE"] * bool(struct.stride)
         for struct_field in struct.fields.values():
             names += [struct_field.name] + [f"{struct_field.name}_COUNT"] * bool(struct_field.count)

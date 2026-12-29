@@ -15,7 +15,8 @@ BASE = addresses.RAM.start
 
 def constants(table: addresses.Table, lua: bool = False) -> dict[str, int]:
     """Every generated constant by its C name without the MHFU_ prefix, or those Lua gets."""
-    named, structs = table.in_lua if lua else (table.addresses.values(), table.structs.values())
+    named = table.in_game if lua else table.addresses.values()
+    structs = table.structs_in_game if lua else table.structs.values()
     out = {address.name: int(address) for address in named}
     out |= {f"{address.name}_COUNT": address.count for address in named if address.count}
     for struct in structs:
@@ -125,12 +126,13 @@ def in_c_table(table: addresses.Table, tmp_path) -> dict[str, int]:
 
 def in_lua(table: addresses.Table) -> dict[str, int]:
     addr = LuaRuntime().execute(addresses.render_lua(table))
-    named, structs = table.in_lua
-    out = {address.name: addr[address.name] for address in named}
+    out = {address.name: addr[address.name] for address in table.in_game}
     out |= {
-        f"{address.name}_COUNT": addr[f"{address.name}_COUNT"] for address in named if address.count
+        f"{address.name}_COUNT": addr[f"{address.name}_COUNT"]
+        for address in table.in_game
+        if address.count
     }
-    for struct in structs:
+    for struct in table.structs_in_game:
         out |= {f"{struct.name}_{field}": value for field, value in addr[struct.name].items()}
     for enum in table.enums.values():
         names = list(addr[enum.name].values())

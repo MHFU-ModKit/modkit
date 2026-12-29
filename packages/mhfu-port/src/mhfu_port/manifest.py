@@ -356,6 +356,7 @@ class ProjectileKind:
     """What flies, one of `Manifest.effect_meshes`; None: what the look draws in the game."""
     look: Look = "still"
     impact: Impact = "none"
+    label: str = ""
     splashes: list[Splash] = field(default_factory=list, metadata=keyed("splash"))
     """Shown beside the impact."""
     life: int = 0
@@ -366,7 +367,6 @@ class ProjectileKind:
     """How high over the floor it stays; 0: it lands."""
     swing_frames: int = 0
     """How long a `Projectile.swing` takes; then it goes straight on."""
-    label: str = ""
 
 
 @dataclass
