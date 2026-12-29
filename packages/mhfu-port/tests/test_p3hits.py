@@ -500,6 +500,15 @@ def test_a_launch(target, block, found):
     assert step.launches == (found,) and found.key == f"{found.object_class},49"
 
 
+def test_a_heading_is_to_the_yaw_its_frame_ends_at():
+    def tick(assembler: Asm) -> None:
+        launch(assembler, CIRCLES)
+        assembler(asm.lw("v1", 0x74, "s0"), asm.addiu("v1", "v1", 9), asm.sw("v1", 0x74, "s0"))
+
+    (found,) = one_step(plan_of_ticks(first_phase, at_frame_40(tick))).launches
+    assert found.yaw == 40
+
+
 def test_a_launch_of_a_computed_kind_is_said():
     def tick(assembler: Asm) -> None:
         assembler(asm.lw("a2", 0x700, "s0"), asm.addu("a0", "s0", "zero"))

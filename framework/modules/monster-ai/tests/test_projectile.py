@@ -176,9 +176,10 @@ def test_a_life_ends_it_faded(lib):
     assert orb.draw(LIFE - 13) == (KIND, kinds, 0, None)
     alphas = [orb.draw(clock)[3] for clock in range(LIFE - 12, LIFE + 1)]
     assert alphas[0] == 252 and alphas[-1] == 0 and alphas == sorted(alphas, reverse=True)
-    assert orb.move(LIFE - 1) == MOVES and orb.get(NODE.ALIVE, "B") == 1
+    assert orb.move(LIFE - 1) == MOVES and orb.get(NODE.STATE, "I") == 0
     assert orb.move(LIFE) == addresses.PROJECTILE_MOTION_END
     assert (orb.get(NODE.ALIVE, "B"), orb.get(NODE.HURTS, "B")) == (0, 0)
+    assert orb.get(NODE.STATE, "I") == addresses.PROJECTILE_ENDS
 
 
 def test_no_shadow_is_drawn(lib):
@@ -209,4 +210,4 @@ def test_a_splash_grows_fades_and_hits_nobody(lib, index):
     assert mesh == MESH + index and alpha
     assert splash.draw(0)[3] == 0  # not sized yet
     splash.move(FRAMES)
-    assert splash.get(NODE.ALIVE, "B") == 0
+    assert splash.get(NODE.STATE, "I") == addresses.PROJECTILE_ENDS

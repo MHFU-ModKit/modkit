@@ -27,7 +27,9 @@ typedef struct {
     mhfu_vec3_t position;
     uint8_t     _4C[MHFU_PROJECTILE_NODE_BEFORE - 0x4C];
     mhfu_vec3_t before;
-    uint8_t     _5C[MHFU_PROJECTILE_NODE_VARIANT - 0x5C];
+    uint8_t     _5C[MHFU_PROJECTILE_NODE_STATE - 0x5C];
+    uint32_t    state;
+    uint8_t     _80[MHFU_PROJECTILE_NODE_VARIANT - 0x80];
     uint8_t     variant;
     uint8_t     _8C[MHFU_PROJECTILE_NODE_YAW - 0x8C];
     uint32_t    yaw;

@@ -858,10 +858,11 @@ size = 0x250
 [struct.PROJECTILE_NODE.fields]
 KIND = { offset = 0x0D, type = "u8", doc = "its row in the tables by projectile kind" }
 OWNER = { offset = 0x10, type = "ptr", doc = "the entity that threw it" }
-ALIVE = { offset = 0x14, type = "u8", doc = "0: it is gone, without an impact" }
+ALIVE = { offset = 0x14, type = "u8", doc = "0: it is gone, without an impact, once STATE is PROJECTILE_ENDS" }
 HURTS = { offset = 0x1D, type = "u8", doc = "0: it hits nobody" }
 POSITION = { offset = 0x40, type = "vec3", doc = "where it is" }
 BEFORE = { offset = 0x50, type = "vec3", doc = "POSITION a frame ago" }
+STATE = { offset = 0x7C, type = "u32", doc = "the offset in its vtable of what runs each frame: 0x24 it flies, PROJECTILE_ENDS" }
 VARIANT = { offset = 0x8B, type = "u8", doc = "what the spawn says; most kinds add it to their record. An OWN_PROJECTILE's: 0, then one for each of its SPLASHES, then one for each of its SWINGS" }
 YAW = { offset = 0x94, type = "u32", doc = "where it heads, 0x10000 a turn" }
 VELOCITY = { offset = 0xA0, type = "vec3", doc = "units a frame" }
@@ -1457,6 +1458,7 @@ STEER_TRAVEL_SCALE = { value = 4, doc = "a travel sample's units to a world unit
 FW_CANARY = { value = 0x46575354, doc = "FW_STATUS.CANARY: 'FWST'" }
 MOVE_STATE_CANARY = { value = 0x4D4F5650, doc = "MOVE_STATE.MAGIC: 'MOVP'" }
 EM_MOVES_CANARY = { value = 0x564F4D45, doc = "EM_MOVES.MAGIC: 'EMOV'" }
+PROJECTILE_ENDS = { value = 0x28, doc = "PROJECTILE_NODE.STATE that frees it; without it a node that is not ALIVE stays for 1000 frames" }
 OWN_PROJECTILES = { value = 2, doc = "projectile kinds of the ports' own a quest has room for, all ports together" }
 NO_FLOOR_Y = { value = 1000, doc = "ENTITY.GROUND_Y of a big monster GROUND_QUERY found no floor under (measured live: out of the player's section, not drawn; real floors read 0 to 50 on the snowy mountains)" }
 FW_LAYOUT = { value = 2, doc = "FW_STATUS.LAYOUT: raised with every change to the block's fields" }

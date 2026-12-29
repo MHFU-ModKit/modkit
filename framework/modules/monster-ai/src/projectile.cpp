@@ -20,6 +20,7 @@ AT(node_t, alive, PROJECTILE_NODE_ALIVE);
 AT(node_t, hurts, PROJECTILE_NODE_HURTS);
 AT(node_t, position, PROJECTILE_NODE_POSITION);
 AT(node_t, before, PROJECTILE_NODE_BEFORE);
+AT(node_t, state, PROJECTILE_NODE_STATE);
 AT(node_t, variant, PROJECTILE_NODE_VARIANT);
 AT(node_t, yaw, PROJECTILE_NODE_YAW);
 AT(node_t, velocity, PROJECTILE_NODE_VELOCITY);
@@ -61,6 +62,7 @@ static const own_t *own_of(const node_t *node)
 static uint32_t gone(node_t *node)
 {
     node->hurts = node->alive = 0;
+    node->state = MHFU_PROJECTILE_ENDS;
     return MHFU_PROJECTILE_MOTION_END;
 }
 

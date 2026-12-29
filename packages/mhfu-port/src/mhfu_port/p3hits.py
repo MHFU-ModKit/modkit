@@ -2206,9 +2206,9 @@ class Walk:
                 yaw=None if yaw is None else signed16(yaw),
             )
         if launcher.heading is not None:
-            heading, faced = site.args[launcher.heading], cell_value(dict(site.facts), *YAW)
-            if heading is not None and faced is not None:
-                launch = replace(launch, yaw=signed16(heading - faced))
+            heading = site.args[launcher.heading]
+            if heading is not None:  # to the yaw this AI frame ends at: a port launches in the next
+                launch = replace(launch, yaw=signed16(heading - run.kin.yaw))
         step.launches.append(launch)
 
     def _kill(self, run: _Run, slot: int | None) -> None:
