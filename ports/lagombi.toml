@@ -118,9 +118,9 @@ pair = [
     80,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not throw the snowball yet"
 
 [[deviation]]
 pair = [
@@ -128,9 +128,9 @@ pair = [
     81,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not throw the snowball yet"
 
 [[deviation]]
 pair = [
@@ -138,9 +138,9 @@ pair = [
     70,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not throw the snowball yet"
 
 [[deviation]]
 pair = [
@@ -148,9 +148,9 @@ pair = [
     73,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not throw the snowball yet"
 
 [[deviation]]
 pair = [
@@ -158,9 +158,9 @@ pair = [
     77,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not throw the snowball yet"
 
 [[deviation]]
 pair = [
@@ -168,9 +168,9 @@ pair = [
     78,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not throw the snowball yet"
 
 [[deviation]]
 pair = [
@@ -178,9 +178,9 @@ pair = [
     79,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not throw the snowball yet"
 
 [[deviation]]
 pair = [
@@ -188,6 +188,6 @@ pair = [
     150,
 ]
 measures = [
-    "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a snowball the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not throw the snowball yet"

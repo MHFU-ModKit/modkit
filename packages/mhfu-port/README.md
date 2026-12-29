@@ -74,7 +74,8 @@ and hit modules beside the PAC: his own attacks, hurt volumes and damage grids
 ## A port against the original
 
 `mhfu-port bench M ORIGINAL PORT` plays every move the donor's brain picks in both games, with
-neither running, and compares the monster's clips, pose, way, turn and hits (`mhfu_port.bench`). It
+neither running, and compares the monster's clips, pose, way, turn, hits and what it sends off, which
+flies over a flat floor without walls (`mhfu_port.bench`). It
 needs [`snapshot_runner`](../../ppsspp/README.md#the-snapshot-runner) and a folder with a snapshot of
 each game ([`ppsspp_debug.snapshot`](../ppsspp-debug/README.md#calling-a-games-functions-without-the-game)),
 taken where the monster's frame begins, while it stands in combat: MHP3rd stopped at `0x0889F99C`,
@@ -82,8 +83,8 @@ MHFU with this build of the port at `addresses.OBJ_TICK`, each with the monster 
 
 The situations and the limits of what counts as the same, as visible and as wrong are data in
 `bench/bench.toml`. A pair that is wrong fails the command unless the manifest names it
-([`[[deviation]]`](../../ports/README.md#exceptions)). A stage's walls and slopes, projectiles that
-are no attack of the monster's, effects and sounds are not compared.
+([`[[deviation]]`](../../ports/README.md#exceptions)). A stage's walls and slopes, effects and sounds
+are not compared.
 
 ## The donor's brain
 

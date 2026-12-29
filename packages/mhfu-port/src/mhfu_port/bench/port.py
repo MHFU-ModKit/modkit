@@ -15,7 +15,7 @@ from ppsspp_debug.snapshot import Commands, Snapshot
 
 from ..layout import Layout
 from ..volumes import ALONG, AROUND, Bound, Floats
-from .side import RETURN, Job, Rows, Side, floats
+from .side import NODES, RETURN, Job, Rows, Side, flat, floats
 from .track import Track
 
 __all__ = ["Port"]
@@ -23,13 +23,13 @@ __all__ = ["Port"]
 ENTITY = addresses.ENTITY
 NODE_FIELDS = addresses.ATTACK_NODE
 MOVE_STATE = addresses.MOVE_STATE
-NODES = 8
 NODE_NEXT = 0x04
 NODE = np.dtype(
     {
-        "names": ["owner", "state", "volumes", "places"],
-        "formats": ["<u4", "u1", "<u4", ("<f4", (2, 4))],
+        "names": ["next", "owner", "state", "volumes", "places"],
+        "formats": ["<u4", "<u4", "u1", "<u4", ("<f4", (2, 4))],
         "offsets": [
+            NODE_NEXT,
             NODE_FIELDS.OWNER,
             NODE_FIELDS.STATE,
             NODE_FIELDS.VOLUME_SET,
@@ -42,6 +42,14 @@ JOINER, SPAN, OWN = hitzone.MARKER_BONES
 MARKERS = {OWN: AROUND, SPAN: ALONG}
 PLAYING = 2
 """MOVE_STATE.STATE while the move player plays a move and its chain."""
+FOUND = 0x2402_0001
+"""li v0, 1"""
+ON_FLOOR = {
+    addresses.GROUND_QUERY: (0xAD0A_0000, 0xAD2A_0000, FOUND),  # sw t2, 0(t0); sw t2, 0(t1)
+    addresses.FLOOR_HEIGHT: (0x448A_0000,),  # mtc1 t2, f0
+    addresses.FLOOR_BELOW: (0xACAA_0000, FOUND),  # sw t2, 0(a1)
+}
+"""What asks for the floor, and how it answers one at $t2."""
 STALE = "inject it, start the game anew and take a new snapshot"
 
 
@@ -50,21 +58,6 @@ def _drawn(rows: Rows) -> Floats:
     frame before left, as the engine poses first and then steps it."""
     before = np.roll(rows["phase"].astype(float), 1)
     return np.where(rows["frames"] == 0, rows["start"], before)
-
-
-def flat_floor(height: float) -> bytes:
-    """A GROUND_QUERY that finds the ground and the surface at `height` everywhere."""
-    [word] = struct.unpack("<I", floats(height))
-    return struct.pack(
-        "<7I",
-        0x3C0A_0000 | word >> 16,  # lui t2, high
-        0x354A_0000 | word & 0xFFFF,  # ori t2, t2, low
-        0xAD0A_0000,  # sw t2, 0(t0)
-        0xAD2A_0000,  # sw t2, 0(t1)
-        0x2402_0001,  # li v0, 1
-        0x03E0_0008,  # jr ra
-        0,
-    )
 
 
 class Port(Side):
@@ -95,6 +88,7 @@ class Port(Side):
                 ("frames", "<u4"),
                 ("start", "<u2"),
                 ("joints", "<f4", (rig, 4, 4)),
+                ("first", "<u4"),
                 ("nodes", NODE, NODES),
             ]
         )
@@ -122,7 +116,8 @@ class Port(Side):
             raise ValueError(f"{self.snapshot.folder}: holds another build of the port: {STALE}")
 
     def _ready(self, commands: Commands) -> Commands:
-        commands.write(addresses.GROUND_QUERY, flat_floor(self.place[1]))
+        for function, code in ON_FLOOR.items():
+            commands.write(function, flat(self.place[1], *code))
         return commands.write(addresses.WALL_COLLIDE, RETURN)
 
     def _start(self, commands: Commands, job: Job) -> None:
@@ -147,7 +142,7 @@ class Port(Side):
         commands.read(self.player + MOVE_STATE.FRAMES, 4)
         commands.read(self.player + MOVE_STATE.MOVE + addresses.MOVE.START, 2)
         self._joints(commands)
-        commands.chain(self.head, NODE_NEXT, NODES, NODE.itemsize)
+        self._nodes(commands)
 
     def _track(self, rows: Rows, job: Job) -> Track:
         playing = np.isin(rows["slot"], list(job.slots)) & (rows["state"] == PLAYING)
@@ -159,12 +154,14 @@ class Port(Side):
         entries = [input_action(int(value), 0) for value in rows["input"]]
         cuts = [self.placed.cuts.get(entry, (0, 0))[0] for entry in entries]
         ends = [self.placed.frames.get(entry, np.inf) for entry in entries]
+        hits, launches = self._attacks(rows, self.size)
         return Track(
             clip=np.array([self.placed.entries.get(entry, -1) for entry in entries]),
             phase=np.minimum(_drawn(rows), ends) + cuts,
             joints=self._moved(rows, self.compared),
-            hits=self._hits(rows, self.size),
+            hits=hits,
             end=int(stops[0]) if len(stops) else len(rows),
+            launches=launches,
         )
 
     def _volumes(self, address: int) -> tuple[Bound, ...]:

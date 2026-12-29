@@ -78,8 +78,9 @@ pair = [
 ]
 measures = [
     "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a ball of spit the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not spit yet; the hit is the puddle the ball leaves"
 
 [[deviation]]
 pair = [
@@ -88,8 +89,9 @@ pair = [
 ]
 measures = [
     "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a ball of spit the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not spit yet; the hit is the puddle the ball leaves"
 
 [[deviation]]
 pair = [
@@ -98,8 +100,9 @@ pair = [
 ]
 measures = [
     "missing_hit",
+    "missing_launch",
 ]
-reason = "its hit is a ball of spit the monster lets fly, an object of its own MHFU has nothing like"
+reason = "the port does not spit yet; the hit is the puddle the ball leaves"
 
 [[deviation]]
 pair = [

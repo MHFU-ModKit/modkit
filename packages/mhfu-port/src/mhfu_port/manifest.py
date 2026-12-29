@@ -811,6 +811,11 @@ Measure = Literal[
     "extra_hit",
     "hit_time",
     "hit_reach",
+    "missing_launch",
+    "extra_launch",
+    "launch_time",
+    "launch_path",
+    "launch_reach",
 ]
 """What `mhfu_port.bench` compares a pair by; bench.toml says what each is and its limits."""
 

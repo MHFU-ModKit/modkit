@@ -15,9 +15,9 @@ from mhfu.structs import NO_OWN_MOVE
 from mhfu_port import p3hits
 from mhfu_port.bench import original, port
 from mhfu_port.bench.original import Original
-from mhfu_port.bench.port import NODES, PLAYING, Port, flat_floor
+from mhfu_port.bench.port import PLAYING, Port
 from mhfu_port.bench.rules import Situation
-from mhfu_port.bench.side import ACTIVE, RETURN, Job
+from mhfu_port.bench.side import ACTIVE, ENDED, NODES, RETURN, Job, flat
 from mhfu_port.layout import Layout
 from mhfu_port.p3moveset import SPECIES, Stance
 from mhfu_port.p3species import GLOBAL_540
@@ -209,37 +209,112 @@ def test_the_port_s_track(host, tmp_path):
         side._track(rows, JOB)
 
 
-def test_only_the_monster_s_active_attacks_hit(host, tmp_path):
+def volume_set(memory, *bones):
     volume = A.HIT_VOLUME
-    joiner, _, own = MARKER_BONES
-    for index, bone in enumerate((1, joiner, own)):
+    for index, bone in enumerate(bones):
         at = VOLUMES + index * volume.size
-        host.write(at + volume.BONE, struct.pack("<H", bone))
-        host.write(at + volume.RADIUS, struct.pack("<f", 100.0))
-    host.write(VOLUMES + 3 * volume.size + volume.BONE, struct.pack("<H", SENTINEL_BONE))
+        memory.write(at + volume.BONE, struct.pack("<H", bone))
+        memory.write(at + volume.RADIUS, struct.pack("<f", 100.0))
+    end = VOLUMES + len(bones) * volume.size + volume.BONE
+    memory.write(end, struct.pack("<H", SENTINEL_BONE))
+
+
+def test_only_the_monster_s_active_attacks_hit(host, tmp_path):
+    joiner, _, own = MARKER_BONES
+    volume_set(host, 1, joiner, own)
     side = port_side(host, tmp_path)
     rows = posed(np.zeros(3, side.row))
     rows["nodes"]["volumes"][:, :3] = VOLUMES
     rows["nodes"]["owner"][:, :3] = [MONSTER, OTHER, MONSTER]
     rows["nodes"]["state"][:, :3] = [[ACTIVE, ACTIVE, 1], [1, ACTIVE, 0], [0, 0, 0]]
     rows["nodes"]["places"][:, 0, 0, :3] = np.array(PLACE) + (0, 0, 40)
-    got = side._hits(rows, 1.5)
+    rows["first"], rows["nodes"]["next"][:, :2] = 0x10, [0x20, 0x30]
+    got, launches = side._attacks(rows, 1.5)
+    assert not launches
     assert [len(volumes) for volumes in got] == [2, 0, 0]
     assert got[0].tolist() == [[0, 200, 0, 0, 200, 0, 150], [0, 0, 40, 0, 0, 40, 100]]
     rows["nodes"]["owner"][0, NODES - 1] = OTHER
     with pytest.raises(ValueError, match="more attacks"):
-        side._hits(rows, 1.5)
+        side._attacks(rows, 1.5)
 
 
-def test_the_flat_floor_answers_its_height():
+def played(side, *frames):
+    """Rows whose list of attacks is, per frame, the given (address, state, place, other place)."""
+    rows = posed(np.zeros(len(frames), side.row))
+    for row, there in zip(rows, frames, strict=True):
+        row["first"] = there[0][0] if there else 0
+        for index, (_, state, at, other) in enumerate(there):
+            node = row["nodes"][index]
+            node["owner"], node["state"], node["volumes"] = MONSTER, state, VOLUMES
+            node["next"] = there[index + 1][0] if index + 1 < len(there) else 0
+            node["places"][:, :3] = np.array([at, other]) + PLACE
+    return rows
+
+
+@pytest.mark.parametrize("behind", [1, 0])
+def test_what_flies_is_a_launch(host, tmp_path, behind):
+    """Its other place is its last one or the same; an attack on the monster stands, or its other
+    place is a point of the body."""
+    volume_set(host, MARKER_BONES[2])
+    side = port_side(host, tmp_path)
+    way = [(0.0, 100.0, 90.0 * step) for step in range(4)]
+    ball = [(0x10, ACTIVE, way[step], way[max(0, step - behind)]) for step in range(4)]
+    bite = (0x20, ACTIVE, (5.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    tongue = [(0x30, ACTIVE, (9.0, 0.0, 30.0 * step), (9.0, 0.0, 0.0)) for step in range(4)]
+    rows = played(
+        side,
+        [],
+        [(0x10, 1, way[0], way[0])],
+        [bite, ball[1], tongue[1]],
+        [ball[2], tongue[2]],
+        [(0x10, ENDED, way[3], way[3 - behind])],
+    )
+    hits, [launch] = side._attacks(rows, 1.5)
+    assert [len(volumes) for volumes in hits] == [0, 0, 2, 1, 0]
+    assert launch.start == 1 and launch.path.tolist() == [list(at) for at in way[:3]]
+    assert [volumes[0, :3].tolist() for volumes in launch.hits] == [list(at) for at in way[1:3]]
+
+
+def test_two_in_a_row_are_two(host, tmp_path):
+    volume_set(host, MARKER_BONES[2])
+    side = port_side(host, tmp_path)
+    ball = [(0x10, ACTIVE, (0, 0, 90 * step), (0, 0, 90 * (step - 1))) for step in range(3)]
+    rows = played(side, *([one] for one in ball), [], *([one] for one in ball))
+    assert [one.start for one in side._attacks(rows, 1.5)[1]] == [0, 4]
+
+
+def flat_code(*then):
     [bits] = struct.unpack("<I", struct.pack("<f", 50.5))
-    want = [
-        asm.lui("t2", bits >> 16),
-        asm.ori("t2", "t2", bits & 0xFFFF),
-        asm.sw("t2", 0, "t0"),
-        asm.sw("t2", 0, "t1"),
-        asm.addiu("v0", "zero", 1),
-        asm.RET,
-        asm.NOP,
-    ]
-    assert flat_floor(50.5) == struct.pack("<7I", *want)
+    words = [*asm.load_word("t2", bits), *then, asm.RET, asm.NOP]
+    return struct.pack(f"<{len(words)}I", *words)
+
+
+def test_the_host_s_floor_is_flat():
+    found = asm.li("v0", 1)
+    want = {
+        A.GROUND_QUERY: flat_code(asm.sw("t2", 0, "t0"), asm.sw("t2", 0, "t1"), found),
+        A.FLOOR_HEIGHT: flat_code(asm.mtc1("t2", 0)),
+        A.FLOOR_BELOW: flat_code(asm.sw("t2", 0, "a1"), found),
+    }
+    assert {at: flat(50.5, *then) for at, then in port.ON_FLOOR.items()} == want
+
+
+def test_the_donor_s_stage_is_a_flat_floor():
+    """Past it is a hit there, of the floor (0) and no wall."""
+    end = 4 * 13
+    want = flat_code(
+        asm.mtc1("t2", 0),
+        asm.lwc1(1, 4, "a2"),
+        asm.c_le_s(1, 0),
+        asm.lw("t0", 0, "a2"),
+        asm.bc1f(end, 4 * 4),
+        asm.addu("v0", "zero", "zero"),
+        asm.lw("t1", 8, "a2"),
+        asm.sw("t0", 0, "a3"),
+        asm.sw("t2", 4, "a3"),
+        asm.sw("t1", 8, "a3"),
+        asm.lw("t3", 0, "sp"),
+        asm.li("v0", 1),
+        asm.sb("zero", 0, "t3"),
+    )
+    assert flat(50.5, *original.ON_FLOOR) == want
