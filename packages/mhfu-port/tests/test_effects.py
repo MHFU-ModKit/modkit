@@ -8,6 +8,8 @@ from mhfu_port.manifest import EffectMesh, ManifestError
 from mhfu_port.mesh import GLOW_BLEND, Part, rigid_group
 from mhfu_port.model import EFFECT_MODEL, EFFECT_TEXTURES
 from mhp_formats import Pac, Pmo, Tmh, pmo
+from mhp_formats.psp.color import Color, from_rgba, to_rgba
+from mhp_formats.psp.ge import Opcode
 from mhp_formats.tmh import TmhImage
 from PIL import Image
 
@@ -81,10 +83,57 @@ def test_replace_and_fill_the_gap():
     assert len(bank.images) == 2
 
 
-def test_a_tint_multiplies_the_texture():
+def test_a_tint_is_the_materials():
     wanted = {"ball": EffectMesh(4), "blue": EffectMesh(4, tint="0A8CFF")}
-    model, _ = built(effects.put(host(), wanted, donated()))
+    model, bank = built(effects.put(host(), wanted, donated()))
     assert [model.material(index).shadow for index in (2, 3)] == [0xFFFFFF, 0xFF8C0A]
+    assert len(bank.images) == 2
+
+
+def flying(shaded: bool, *parts: Part) -> tuple[Pmo, Tmh]:
+    """An untinted mesh and one that flies in half its colours."""
+    wanted = {"ball": EffectMesh(4), "dim": EffectMesh(4, tint="808080")}
+    return built(effects.put(host(), wanted, donated(*parts), None, {"dim": shaded}))
+
+
+def test_what_flies_has_its_tint_in_its_vertices():
+    model, bank = flying(False)
+    ball, dim = (model.meshes[index].groups[0].block.vertices for index in (2, 3))
+    assert not ball.colors() and dim.colors() == [(0x80, 0x80, 0x80, 0xFF)] * 3
+    assert model.material(3).shadow == 0xFFFFFF and len(bank.images) == 2
+
+
+def test_vertices_that_have_colours_take_the_tint_too():
+    given = part()
+    given.colors = [(0xFF, 0xFF, 0xFF, 0), (100, 50, 0, 0xFF), (0, 0, 0, 0xFF)]
+    model, bank = flying(True, given)
+    shown = model.meshes[3].groups[0].block.vertices.colors()
+    assert shown == [(0x80, 0x80, 0x80, 0), (50, 25, 0, 0xFF), (0, 0, 0, 0xFF)]
+    assert len(bank.images) == 2
+
+
+def test_what_is_shaded_as_it_flies_has_its_tint_in_its_texture():
+    model, bank = flying(True)
+    assert not model.meshes[3].groups[0].block.vertices.colors()
+    assert [model.material(index).texture for index in (2, 3)] == [1, 2]
+    assert [bank.images[index].decode()[0] for index in (1, 2)] == [10, 5]
+
+
+@pytest.mark.parametrize("mode", [Color.ABGR8888, Color.ABGR4444])
+def test_a_tint_of_a_texture_without_a_palette(mode):
+    plain = TmhImage(int(mode), 1, 1, from_rgba(bytes((0xFF, 0xFF, 0xFF, 0x88)), mode))
+    shown = effects._dyed(plain, "FF8800")
+    assert to_rgba(shown.pixels, mode) == bytes((0xFF, 0x88, 0, 0x88))
+
+
+def test_only_a_glowing_mesh_writes_no_depth():
+    wanted = {"ball": EffectMesh(4), "fire": EffectMesh(4, glow=True)}
+    model, _ = built(effects.put(host(), wanted, donated()))
+    ball, fire = (model.meshes[index].groups[0].block.commands for index in (2, 3))
+    masks = [at for at, command in enumerate(fire) if command.opcode == Opcode.ZWRITEDISABLE]
+    prims = [at for at, command in enumerate(fire) if command.opcode == Opcode.PRIM]
+    assert masks == [prims[0] - 1, prims[-1] + 1] and [fire[at].arg for at in masks] == [1, 0]
+    assert [command for at, command in enumerate(fire) if at not in masks] == ball
 
 
 def test_a_bigger_mesh_leaves_the_hosts_as_it_was():

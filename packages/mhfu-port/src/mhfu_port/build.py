@@ -358,6 +358,7 @@ def build(port_manifest: Manifest, data: Data) -> Built:
         port_manifest.effect_meshes,
         donor_source.effects,
         projectiles.drawn(port_manifest),
+        projectiles.flying(port_manifest),
     )
     frame = dataclasses.replace(host_source, pac=framed.pac)
     out = pac(frame, bind.rig, model, donor_source.textures, anim)

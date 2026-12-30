@@ -11,13 +11,16 @@ from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 import numpy as np
+import numpy.typing as npt
 from mhp_formats import p3rd, pmo
 from mhp_formats.pac import Pac
+from mhp_formats.psp.color import Color, from_rgba, to_rgba
+from mhp_formats.psp.ge import Command, Opcode
 from mhp_formats.psp.vtype import quantize
 from mhp_formats.tmh import Tmh, TmhImage
 
 from . import mesh
-from .manifest import EffectMesh, ManifestError
+from .manifest import WHITE, EffectMesh, ManifestError
 from .mesh import Part
 from .model import EFFECT_MODEL, EFFECT_TEXTURES, effect_meshes
 
@@ -52,6 +55,10 @@ class _Mesh:
 
     parts: list[Part] = field(default_factory=list)
     uv_scale: tuple[float, float] = (1.0, 1.0)
+    shadow: str = WHITE
+    """The material's tint."""
+    dyed: str = WHITE
+    """The texture's."""
 
 
 def from_p3rd(pac: Pac) -> Effects | None:
@@ -93,10 +100,12 @@ def put(
     wanted: Mapping[str, EffectMesh],
     donated: Effects | None,
     drawn: Mapping[str, Size] | None = None,
+    flying: Mapping[str, bool] | None = None,
 ) -> Placed:
     """`host` with the donor's meshes in its effect model, and an empty mesh in every place left
-    open: the game hangs on a missing one. `drawn` is what the game multiplies a mesh by. Raises
-    where the host or the donor lacks the model or the donor the mesh."""
+    open: the game hangs on a missing one. `drawn` is what the game multiplies a mesh by, `flying`
+    as `projectiles.flying`. Raises where the host or the donor lacks the model or the donor the
+    mesh."""
     if not wanted:
         return Placed(host, {})
     if not (count := effect_meshes(host)):
@@ -111,19 +120,23 @@ def put(
     places = slots(wanted, count)
     model = pmo.Pmo.from_bytes(host.entries[EFFECT_MODEL])
     bank = Tmh.from_bytes(host.entries[EFFECT_TEXTURES])
-    ready = {
-        name: _ready(donated.meshes[effect.source], effect, (drawn or {}).get(name, (1, 1, 1)))
-        for name, effect in wanted.items()
-    }
-    _widen(model, [part for made in ready.values() for part in made.parts])
-    image_at: dict[int, int] = {}
+    ready = {}
+    for name, effect in wanted.items():
+        made = _ready(donated.meshes[effect.source], effect, (drawn or {}).get(name, (1, 1, 1)))
+        _tint(made, (effect.tint or WHITE).upper(), (flying or {}).get(name))
+        ready[name] = made
+    _widen(model, [part for each in ready.values() for part in each.parts])
+    image_at: dict[tuple[int, str], int] = {}
     for name, made in ready.items():
-        for image in sorted({part.texture for part in made.parts} - image_at.keys()):
-            image_at[image] = len(bank.images)
-            bank.images.append(donated.images[image])
+        images = {part.texture for part in made.parts}
+        for image in sorted(images):
+            if (image, made.dyed) not in image_at:
+                image_at[image, made.dyed] = len(bank.images)
+                bank.images.append(_dyed(donated.images[image], made.dyed))
+        worn = {image: image_at[image, made.dyed] for image in images}
         while len(model.meshes) <= places[name]:
             model.meshes.append(pmo.Mesh([], [0], lighting=mesh.GLOW_LIGHTING, blend=_BLEND))
-        model.meshes[places[name]] = _mesh(model, made, image_at, wanted[name])
+        model.meshes[places[name]] = _mesh(model, made, worn, wanted[name].glow)
     entries = list(host.entries)
     entries[EFFECT_MODEL], entries[EFFECT_TEXTURES] = model.to_bytes(), bank.to_bytes()
     return Placed(Pac(entries, host.align, host.tail), places)
@@ -170,18 +183,59 @@ def _widen(model: pmo.Pmo, parts: Sequence[Part]) -> None:
         vertices.position = quantize(positions, model.scale, vertices.vtype.layout.position)
 
 
-def _mesh(model: pmo.Pmo, made: _Mesh, image_at: Mapping[int, int], effect: EffectMesh) -> pmo.Mesh:
+def _tint(made: _Mesh, tint: str, shaded: bool | None) -> None:
+    """Where the game puts a colour in the material's place, the mesh takes the tint: its vertices
+    for nothing, but theirs hides the game's; so where that matters its texture, maybe a copy."""
+    if shaded is None or tint == WHITE:
+        made.shadow = tint
+    elif shaded and not all(part.colors for part in made.parts):
+        made.dyed = tint
+    else:
+        for part in made.parts:
+            colors = np.array(part.colors or [(0xFF,) * 4] * len(part.positions))
+            part.colors = [tuple(color) for color in _times(colors, tint).tolist()]
+
+
+def _times(rgba: npt.NDArray[np.integer], tint: str) -> npt.NDArray[np.uint8]:
+    factors = [*(part / 0xFF for part in bytes.fromhex(tint)), 1.0]
+    out: npt.NDArray[np.uint8] = np.rint(rgba * factors).astype(np.uint8)
+    return out
+
+
+def _dyed(image: TmhImage, tint: str) -> TmhImage:
+    if tint == WHITE:
+        return image
+    held = image.pixels if image.clut is None else image.clut.data
+    color = Color(image.mode if image.clut is None else image.clut.mode)
+    rgba = np.frombuffer(to_rgba(held, color), np.uint8).reshape(-1, 4)
+    data = from_rgba(_times(rgba, tint).tobytes(), color)
+    if image.clut is None:
+        return replace(image, pixels=data)
+    return replace(image, clut=replace(image.clut, data=data))
+
+
+def _unmasked(group: pmo.Group) -> pmo.Group:
+    """`group` without writing depth, else the pieces of a glowing mesh cut holes in each other."""
+    commands = group.block.commands
+    drawn = [at for at, command in enumerate(commands) if command.opcode == Opcode.PRIM]
+    commands.insert(drawn[-1] + 1, Command(Opcode.ZWRITEDISABLE, 0))
+    commands.insert(drawn[0], Command(Opcode.ZWRITEDISABLE, 1))
+    return group
+
+
+def _mesh(model: pmo.Pmo, made: _Mesh, image_at: Mapping[int, int], glow: bool) -> pmo.Mesh:
     worn = sorted({image_at[part.texture] for part in made.parts})
     first = len(model.materials)
-    tint = int.from_bytes(bytes.fromhex(effect.tint), "little")
-    model.materials += [pmo.Material(mesh.COLOR, tint, texture) for texture in worn]
+    shadow = int.from_bytes(bytes.fromhex(made.shadow), "little")
+    model.materials += [pmo.Material(mesh.COLOR, shadow, texture) for texture in worn]
+    groups = [
+        mesh.rigid_group(part, model.scale, worn.index(image_at[part.texture]))
+        for part in made.parts
+    ]
     return pmo.Mesh(
-        [
-            mesh.rigid_group(part, model.scale, worn.index(image_at[part.texture]))
-            for part in made.parts
-        ],
+        [_unmasked(group) for group in groups] if glow else groups,
         list(range(first, len(model.materials))),
         made.uv_scale,
         mesh.GLOW_LIGHTING,
-        mesh.GLOW_BLEND if effect.glow else _BLEND,
+        mesh.GLOW_BLEND if glow else _BLEND,
     )

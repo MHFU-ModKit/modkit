@@ -319,6 +319,7 @@ def test_own_projectile_kinds():
         (FLYING + "hover = -1\n", "height and hover are 0 or more"),
         (FLYING + SPLASH.replace("snow", "ring") + SNOW, "no effect_meshes.ring"),
         (SNOW + "tint = 'blue'\n", "tint is RRGGBB"),
+        (SNOW + "tint = ''\n", "tint is RRGGBB"),
         (SNOW + "shift = [0.5]\n", "shift is u, v"),
         (FLYING + "hits = 'tremor'\n", "tremor has no power"),
         (FLYING + SNOW + TRAIL + "mesh = 'none'\n", "no effect_meshes.none"),

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import dataclasses
 import math
+import struct
 from collections.abc import Sequence
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -899,6 +900,57 @@ def test_a_shared_sprite_is_the_games_haze_and_said():
 @pytest.mark.parametrize("mine", [Trail(life=0), Trail(74)])
 def test_a_trail_of_the_file_wins(mine):
     assert left_behind(Shot(trail=mine)) == (mine, {}, [])
+
+
+def coloured(shots: dict[str, Shot], color: tuple[int, int, int], **meshes: EffectMesh):
+    """The effect meshes after a donor's launches 40,2 and 40,3 of effects 0 and 1 (no such)."""
+    derivation, said = fresh()
+    track = struct.pack("<I4Bi", 0, *color, 0xFF, -1)
+    derivation.matcher().package = effect_package(life=2000, colors=track)
+    derivation.manifest.effect_meshes = meshes
+    derivation.manifest.brain.projectiles = shots
+    flights = {"40,2": dataclasses.replace(flight(), effects=(0,)), "40,3": flight()}
+    derivation.flights = lambda: flights
+    launches = (ORB, dataclasses.replace(ORB, kind=3))
+    derivation._projectiles(dataclasses.replace(step(61), launches=launches), 0, (0, 200), 4)
+    return derivation, said()
+
+
+@pytest.mark.parametrize("kind", [None, 12])
+def test_what_flies_takes_the_donors_colour(kind):
+    shots = {"40,2": Shot(kind, bone=4, mesh="orb"), "40,3": Shot(bone=4, mesh="other")}
+    given = {"orb": EffectMesh(3, glow=True), "other": EffectMesh(3), "ring": EffectMesh(3)}
+    derivation, _ = coloured(shots, (10, 140, 255), **given)
+    held = derivation.manifest.effect_meshes
+    assert held["orb"] == EffectMesh(3, glow=True, tint="0A8CFF")
+    assert held["other"].tint is held["ring"].tint is None
+
+
+def test_a_tint_of_the_file_wins():
+    shots = {"40,2": Shot(bone=4, mesh="orb")}
+    derivation, _ = coloured(shots, (10, 140, 255), orb=EffectMesh(3, tint="FFFFFF"))
+    assert derivation.manifest.effect_meshes["orb"].tint == "FFFFFF"
+
+
+def test_a_mesh_keeps_its_first_colour_and_that_is_said():
+    derivation, _ = coloured({"40,2": Shot(bone=4, mesh="orb")}, (10, 140, 255), orb=EffectMesh(3))
+    derivation._tint(ORB, "orb")
+    red = struct.pack("<I4Bi", 0, 255, 0, 0, 0xFF, -1)
+    derivation.matcher().package = effect_package(life=2000, colors=red)
+    found: list = []
+    derivation.say = found.append
+    derivation._tint(ORB, "orb")
+    assert derivation.manifest.effect_meshes["orb"].tint == "0A8CFF"
+    assert [item.message for item in found] == [
+        "the donor's projectile 40,2 shows 'orb' in FF0000: stays 0A8CFF"
+    ]
+
+
+def test_a_trail_takes_no_mesh_that_flies():
+    derivation, _ = fresh()
+    derivation.manifest.brain.projectiles = {"40,2": Shot(mesh="orb")}
+    derivation.manifest.effect_meshes = {"orb": EffectMesh(3), "spare": EffectMesh(5)}
+    assert [derivation._effect_mesh(source) for source in (3, 5)] == ["p3_effect_3", "spare"]
 
 
 def test_a_status_is_left_out_and_said():
