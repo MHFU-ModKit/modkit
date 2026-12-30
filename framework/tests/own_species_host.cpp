@@ -7,7 +7,11 @@
 #include <string>
 #include <vector>
 
+#include <map>
+#include <set>
+
 #include "../src/core/own_species.cpp"
+#include "mhfu/mips.h"
 
 #define ARENA_BASE  0x08800000u   /* noaddr */
 #define ARENA_BYTES 0x01800000u
@@ -15,10 +19,12 @@
 static std::vector<uint8_t> g_arena(ARENA_BYTES);
 static std::string g_log;
 static uint32_t g_cave[64];
-static uint8_t g_landed[2], g_hook_fails, g_inject_fails;
+static uint8_t g_hook_fails, g_inject_fails;
+static std::set<int> g_landed;
+static std::map<int, std::pair<uint32_t, uint32_t>> g_sites;
+#define HOST_PATCHED 0x0C000001u
 static std::string g_served;
 static uint32_t g_served_file;
-static std::vector<int> g_installed;
 
 static uint8_t *to_host(uint32_t address, uint32_t bytes)
 {
@@ -64,19 +70,21 @@ int mhfu_inject_register(uint32_t file, const char *path)
     g_served = path;
     return 0;
 }
-/* landed by the order the rows were installed in: the jal, then the tail jump */
-int mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t)
-{
-    for (size_t place = 0; place < g_installed.size() && place < 2; place++)
-        if (g_installed[place] == id) return !g_landed[place];
-    return 1;
+int mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t) { return !g_landed.count(id); }
 }
-}
+
+/* a row the test gave a site behaves as hooks.cpp: written while the site holds its jal */
+uint32_t mhfu_hook_address(mhfu_hook_id_t id, uint32_t) { return g_sites[id].first; }
 
 mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_target_t *)
 {
-    if (!g_hook_fails) g_installed.push_back(id);
-    return g_hook_fails ? MHFU_HOOK_CONFLICT : MHFU_HOOK_OK;
+    if (g_hook_fails) return MHFU_HOOK_CONFLICT;
+    if (!g_sites.count(id)) return MHFU_HOOK_OK;
+    const uint32_t address = g_sites[id].first, jal = mips_jal(g_sites[id].second);
+    if (mhfu_mem_read_u32(address) != jal && mhfu_mem_read_u32(address) != HOST_PATCHED)
+        return MHFU_HOOK_BADARG;
+    mhfu_mem_write_u32(address, HOST_PATCHED);
+    return MHFU_HOOK_OK;
 }
 
 extern "C" {
@@ -84,7 +92,8 @@ uint8_t *host_ram(uint32_t address) { return to_host(address, 1); }
 const char *host_log(void) { return g_log.c_str(); }
 /* the group list the test found in the table */
 const char *host_list(uint32_t) { return (const char *)g_group; }
-void host_land(int call, int jump) { g_landed[0] = (uint8_t)call; g_landed[1] = (uint8_t)jump; }
+void host_land(int id, int landed) { if (landed) g_landed.insert(id); else g_landed.erase(id); }
+void host_site(int id, uint32_t address, uint32_t callee) { g_sites[id] = {address, callee}; }
 void host_fail(int hooks, int inject) { g_hook_fails = hooks; g_inject_fails = inject; }
 const char *host_served(uint32_t *file) { *file = g_served_file; return g_served.c_str(); }
 void host_reset(void)
@@ -92,9 +101,9 @@ void host_reset(void)
     memset(g_arena.data(), 0, g_arena.size());
     g_log.clear();
     g_served.clear();
-    g_installed.clear();
+    g_landed.clear();
+    g_sites.clear();
     memset(g_region, 0, sizeof(g_region));
     g_claimed = g_refused = g_boot_rows = g_hook_fails = g_inject_fails = 0;
-    g_landed[0] = g_landed[1] = 1;
 }
 }

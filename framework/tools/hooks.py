@@ -68,6 +68,7 @@ WRAPS = {
 BUILDERS = {
     "function": "mhfu_hook_function",
     "own.choose": "mhfu_own_build_choose",
+    "own.family": "mhfu_own_build_family",
     "em_vhook.ai": "mhfu_em_build_ai",
     "em_vhook.act": "mhfu_em_build_act",
     "em_vhook.events": "mhfu_em_build_events",

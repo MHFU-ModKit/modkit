@@ -60,7 +60,7 @@ static region_t  g_region[MODULES];
 static uint8_t   g_family[256];      /* number -> the species whose code it runs, for the stubs */
 static uint8_t   g_group[] = {MHFU_OWN_SPECIES_FAMILY, MHFU_OWN_SPECIES, 0xFF};
 static char      g_path[PATH_BYTES];
-static uint32_t *g_choose;
+static uint32_t *g_choose, *g_build[2];
 static uint8_t   g_claimed;
 static uint8_t   g_refused;
 static uint8_t   g_boot_rows;
@@ -121,6 +121,22 @@ static int patch_loads(const module_t *module, uint32_t chunk, uint32_t bytes)
     return 1;
 }
 
+static const mhfu_hook_id_t k_family_rows[2] = {MHFU_HOOK_OWN_FAMILY_BUILD,
+                                                  MHFU_HOOK_OWN_FAMILY_WAVE};
+
+/* The stubs that write ENTITY.FAMILY, before a load that reads it: 0 when one is refused. */
+static int install_family_stubs(uint32_t chunk, uint32_t bytes)
+{
+    for (int index = 0; index < 2; index++) {
+        const uint32_t site = mhfu_hook_address(k_family_rows[index], 0);
+        if (!within(site, chunk, bytes) || install_stub(k_family_rows[index], g_build[index]))
+            continue;
+        refuse(site, mhfu_mem_read_u32(site));
+        return 0;
+    }
+    return 1;
+}
+
 /* The family's row becomes the own number's; the species group list names both instead. */
 static void copy_row(const own_table_t *table)
 {
@@ -170,7 +186,10 @@ static void note_header(uint32_t chunk)
         if (strcmp(name, k_modules[module].name) != 0) continue;
         region->start = chunk;
         region->end = end;
-        region->patching = g_claimed && !g_refused && choice_landed();
+        /* a game_task loaded before the claim makes monsters with no family byte */
+        const region_t *task = &g_region[GAME_TASK];
+        region->patching = g_claimed && !g_refused && choice_landed()
+                           && (module == GAME_TASK || !task->end || task->patching);
     }
 }
 
@@ -183,6 +202,7 @@ extern "C" void mhfu_own_species_chunk(uint32_t chunk, uint32_t bytes)
         if (g_refused || !region->patching || !region->end || chunk >= region->end
             || chunk + bytes <= region->start)
             continue;
+        if (module == GAME_TASK && !install_family_stubs(chunk, bytes)) continue;
         if (!patch_loads(&k_modules[module], chunk, bytes)) continue;
         copy_rows(region, chunk, bytes);
         if (module == GAME_TASK) copy_boot_rows(region->start);
@@ -195,7 +215,9 @@ static int set_up(const char *path)
     for (int number = 0; number < 256; number++) g_family[number] = (uint8_t)number;
     g_family[MHFU_OWN_SPECIES] = MHFU_OWN_SPECIES_FAMILY;
     if (!g_choose) g_choose = mhfu_cave_alloc(OWN_STUB_WORDS);
-    return g_choose && mhfu_ai_install_overlay_loaded() == 0
+    for (int index = 0; index < 2; index++)
+        if (!g_build[index]) g_build[index] = mhfu_cave_alloc(OWN_STUB_WORDS);
+    return g_choose && g_build[0] && g_build[1] && mhfu_ai_install_overlay_loaded() == 0
            && install_stub(MHFU_HOOK_OWN_CHOOSE_CALL, g_choose)
            && install_stub(MHFU_HOOK_OWN_CHOOSE_JUMP, g_choose)
            && mhfu_inject_register(MHFU_OWN_SPECIES + MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW,

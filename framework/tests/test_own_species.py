@@ -7,9 +7,11 @@ import re
 import struct
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mhfu import addresses
+from modkit_testing import mips as asm
 from modkit_testing import scripts
 
 FRAMEWORK = Path(__file__).parents[1]
@@ -22,6 +24,15 @@ FAMILY = int(addresses.ENTITY.FAMILY)
 GROUPS = int(addresses.SPECIES_GROUPS)
 MAGIC = int(addresses.OVERLAY_MAGIC)
 CHUNK = 0x20000
+ROWS = tool.load(FRAMEWORK / "hooks.toml")
+ID = {row.name: index for index, row in enumerate(ROWS)}
+CHOICE = (ID["own_choose_call"], ID["own_choose_jump"])
+# (row, site, callee) of the two writers of the species byte
+WRITERS = [
+    (ID["own_family_build"], int(addresses.MONSTER_BUILD_CALL), int(addresses.MONSTER_BUILD)),
+    (ID["own_family_wave"], int(addresses.MONSTER_WAVE_CALL), int(addresses.MONSTER_WAVE_BUILD)),
+]
+PATCHED = 0x0C000001
 PATH = b"ms0:/monster.pac"
 
 
@@ -56,6 +67,13 @@ class Game:
         lib.host_log.restype = ctypes.c_char_p
         lib.host_served.restype = ctypes.c_char_p
         lib.host_reset()
+        for row in CHOICE:
+            lib.host_land(row, 1)
+        for row, site, callee in WRITERS:
+            lib.host_site(row, site, callee)
+
+    def stubbed(self) -> list[bool]:
+        return [self.u32(site) == PATCHED for _, site, _ in WRITERS]
 
     def write(self, address: int, data: bytes) -> None:
         ctypes.memmove(self.lib.host_ram(address), data, len(data))
@@ -92,6 +110,9 @@ class Game:
         data[32 : 32 + len(title)] = title
         for at in LOADS[name]:
             struct.pack_into("<I", data, at - load, LBU)
+        if name == "game_task":
+            for _, site, callee in WRITERS:
+                struct.pack_into("<I", data, site - load, asm.jal(callee))
         for at, stride in TABLES:
             if load <= at < load + len(data):
                 for number in (OWN, TIGREX):
@@ -220,10 +241,12 @@ def test_nothing_is_written_without_a_claim_and_both_wrappers(
 ) -> None:
     if claimed:
         game.claim()
-    game.lib.host_land(*landed)
+    for row, has in zip(CHOICE, landed, strict=True):
+        game.lib.host_land(row, has)
     for name in MODULES:
         game.load(name)
         assert game.patched(name) == []
+        assert game.stubbed() == [False, False]
     for at, stride in TABLES:
         own = at + OWN * stride
         assert game.read(own, stride) == bytes(pattern(own + index) for index in range(stride))
@@ -258,3 +281,102 @@ def test_another_overlay_at_the_same_address_is_left_alone(game: Game) -> None:
     game.lib.mhfu_own_species_chunk(load, len(lobby))
     game.lib.mhfu_own_species_chunk(at - at % CHUNK, CHUNK)
     assert game.u32(at) == LBU
+
+
+def test_the_byte_writers_are_stubbed_with_the_loads(game: Game) -> None:
+    game.claim()
+    game.load("game_task")
+    assert game.stubbed() == [True, True]
+
+
+@pytest.mark.parametrize("writer", [0, 1])
+def test_a_writer_that_is_not_the_games_refuses_before_a_load_is_patched(
+    game: Game, writer: int
+) -> None:
+    game.claim()
+    site = WRITERS[writer][1]
+    game.load("game_task", damaged=site)
+    start = MODULES["game_task"][1]
+    chunk = (site - start) // CHUNK * CHUNK + start
+    assert not [at for at in game.patched("game_task") if at >= chunk]
+    assert game.claim() == 0 and game.log.count("refused") == 1
+
+
+def test_a_claim_after_game_task_was_read_waits_for_its_next_read(game: Game) -> None:
+    game.load("game_task")
+    game.claim()
+    game.load("em")
+    assert game.patched("em") == []
+    game.load("game_task")
+    game.load("em")
+    assert game.patched("em") == LOADS["em"]
+
+
+class Target(ctypes.Structure):
+    _fields_ = [
+        ("owner", ctypes.c_char_p),
+        ("pre", ctypes.c_void_p),
+        ("post", ctypes.c_void_p),
+        ("call", ctypes.c_uint32),
+        ("base", ctypes.c_uint32),
+        ("at", ctypes.POINTER(ctypes.c_uint32)),
+        ("cap", ctypes.c_int),
+        ("inputs", ctypes.c_void_p),
+    ]
+
+
+CODE, SITE, TABLE_AT, ENTITY, CALLEE = (0x08C00000 + 0x1000 * index for index in range(5))  # noaddr
+
+
+def family_table() -> bytes:
+    return bytes(TIGREX if number == OWN else number for number in range(256))
+
+
+@pytest.fixture(scope="module")
+def stubs(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
+    lib = host_lib("src/core/own_species_stubs.cpp", "tests/own_stubs_host.cpp")
+    for name in ("mhfu_own_build_choose", "mhfu_own_build_family"):
+        getattr(lib, name).argtypes = [ctypes.c_uint32, ctypes.POINTER(Target)]
+    return lib
+
+
+def built(lib: ctypes.CDLL, name: str, original: int) -> list[int]:
+    words = (ctypes.c_uint32 * 6)()
+    target = Target(at=words, cap=6, inputs=TABLE_AT)
+    assert getattr(lib, name)(original, ctypes.byref(target))
+    return list(words)
+
+
+def run_stub(
+    mips: type, words: list[int], registers: dict[str, int], number: int, until: int = CALLEE
+) -> Any:
+    """`jal stub` at SITE, run until `until`; the entity at ENTITY holds `number`."""
+    machine = mips(size=0)
+    for start in (CODE, SITE, TABLE_AT, ENTITY, until):
+        machine.map(start, 4)
+    machine.write(CODE, words)
+    machine.write(SITE, [asm.jal(CODE), asm.NOP])
+    machine.unicorn.mem_write(TABLE_AT, family_table())
+    machine.unicorn.mem_write(ENTITY + SPECIES, bytes([number]))
+    for name, value in registers.items():
+        machine.set_reg(name, value)
+    machine.run(SITE, until)
+    return machine
+
+
+@pytest.mark.parametrize("number", [OWN, TIGREX, 0x3A, 4])
+def test_the_byte_stub_writes_the_family_and_calls_on(
+    stubs: ctypes.CDLL, mips: type, number: int
+) -> None:
+    words = built(stubs, "mhfu_own_build_family", CALLEE)
+    machine = run_stub(mips, words, {"s0": ENTITY, "a0": 0x11, "a1": 0x22}, number)
+    assert machine.unicorn.mem_read(ENTITY + FAMILY, 1)[0] == family_table()[number]
+    assert (machine.reg("a0"), machine.reg("a1"), machine.reg("ra")) == (0x11, 0x22, SITE + 8)
+
+
+@pytest.mark.parametrize("number", [OWN, TIGREX, 0x3A])
+def test_the_choice_stub_hands_the_family_on(stubs: ctypes.CDLL, mips: type, number: int) -> None:
+    words = built(stubs, "mhfu_own_build_choose", 0)
+    machine = run_stub(mips, words, {"a0": number}, number, int(addresses.SPECIES_OVERLAY_FILE))
+    assert machine.reg("a0") == family_table()[number]
+    assert machine.reg("ra") == SITE + 8

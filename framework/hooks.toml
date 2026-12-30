@@ -122,6 +122,29 @@ stub = "own.choose"
 args = 1
 module = "framework"
 
+# the two writers of a new monster's species byte: the stub behind each writes its family
+[hook.own_family_build]
+site = "MONSTER_BUILD_CALL"
+callee = "MONSTER_BUILD"
+kind = "call"
+when = "overlay_load"
+code = "overlay"
+thread = "game"
+stub = "own.family"
+args = 2
+module = "framework"
+
+[hook.own_family_wave]
+site = "MONSTER_WAVE_CALL"
+callee = "MONSTER_WAVE_BUILD"
+kind = "call"
+when = "overlay_load"
+code = "overlay"
+thread = "game"
+stub = "own.family"
+args = 1
+module = "framework"
+
 # --- files from the memory stick (src/core/inject.cpp) ---
 
 [hook.file_size]
