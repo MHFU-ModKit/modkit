@@ -12,7 +12,7 @@ from hypothesis import settings
 PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
 DEFAULT_PROFILE = "dev"
 DEEP_PROFILE = "deep"
-GAME_DATA = frozenset({"mhfu_data", "mhp3rd_data"})
+GAME_DATA = frozenset({"mhfu_data", "mhp3rd_data", "mhfz_data", "mhfz_unpacked"})
 GAME_DATA_TIMEOUT = 600
 """Seconds a test on game data may take: the first of a module derives a whole port."""
 
@@ -75,3 +75,16 @@ def mhfu_data() -> Path:
 def mhp3rd_data() -> Path:
     """Directory of extracted MHP3rd DATA.BIN files, from MHP3RD_DATA."""
     return _game_data("MHP3RD_DATA")
+
+
+@pytest.fixture(scope="session")
+def mhfz_data() -> Path:
+    """Directory of the unpacked Frontier PC client, from MHFZ_DATA."""
+    return _game_data("MHFZ_DATA")
+
+
+@pytest.fixture(scope="session")
+def mhfz_unpacked() -> Path:
+    """Directory of what ReFrontier unpacked (`emNNN.pac.decd.unpacked/`, `mhfemd.bin.decd.bin`),
+    from MHFZ_UNPACKED."""
+    return _game_data("MHFZ_UNPACKED")

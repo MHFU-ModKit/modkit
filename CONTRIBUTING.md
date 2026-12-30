@@ -33,6 +33,7 @@ The hooks run ruff (lint and format), `mypy --strict` over every package, shellc
 | Needs | Set |
 |---|---|
 | Extracted MHFU or MHP3rd | `MHFU_DATA`, `MHP3RD_DATA`: each extraction's `data_files` directory (`mhp-formats extract`) |
+| The Frontier port | `MHFZ_DATA`: the unpacked PC client; `MHFZ_UNPACKED`: the directory with ReFrontier's `emNNN.pac.decd.unpacked/` and `mhfemd.bin.decd.bin` |
 | A real PPSSPP | `PPSSPP_BINARY` (or `PPSSPP_CONTAINER`) and `PPSSPP_GAME` |
 | The framework's host builds | a `c++` on `PATH` |
 | The studio's Qt tests | the `qt` group and a Qt that loads; `MHFU_UI_DISPLAY=1` for the GL window ones |

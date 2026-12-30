@@ -18,12 +18,14 @@ def test_tigrex(mhfu_data):  # skips unless MHFU_DATA is set
 |---|---|
 | `mhfu_data` | `MHFU_DATA` as a `Path`: MHFU's (ULES01213) extracted DATA.BIN files |
 | `mhp3rd_data` | `MHP3RD_DATA` as a `Path`: MHP3rd's extracted DATA.BIN files |
+| `mhfz_data` | `MHFZ_DATA` as a `Path`: the unpacked Frontier PC client |
+| `mhfz_unpacked` | `MHFZ_UNPACKED` as a `Path`: ReFrontier's `emNNN.pac.decd.unpacked/` and `mhfemd.bin.decd.bin` |
 
 Every test runs with a `MODKIT_CACHE` of the session's own, so none writes into a lane a game is
 running in.
 
-Each variable names the `data_files` directory `mhp-formats extract` writes. Both fixtures are
-session-scoped; an unset variable skips the test, one that names no directory fails it.
+`MHFU_DATA` and `MHP3RD_DATA` name the `data_files` directory `mhp-formats extract` writes. The
+fixtures are session-scoped; an unset variable skips the test, one that names no directory fails it.
 
 It registers three hypothesis profiles and loads the one `HYPOTHESIS_PROFILE` names, `dev` by
 default: `ci` (50 examples, no example database), `dev` (100) and `deep` (2000, no deadline and
@@ -38,7 +40,7 @@ with `hi`/`lo` for address halves), so a test can build the code it analyses.
 
 ## Status
 
-The two game-data fixtures, the hypothesis profiles, the byte mutations and the MIPS encoders; the packages' own
+The game-data fixtures, the hypothesis profiles, the byte mutations and the MIPS encoders; the packages' own
 fixtures live in their `conftest.py`.
 
 ## Licence
