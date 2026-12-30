@@ -50,8 +50,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
-    outputs:
-      outputs: ${{ toJSON(steps.release.outputs) }}
     steps:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -123,7 +121,7 @@ jobs:
           git commit -m "chore(repo): refresh uv.lock" -- uv.lock
           git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
 
-  # the legs come from the repo state too: a release whose assets never landed is retried
+  # the legs come from the repo state: the releases `please` made, and any whose assets never landed
   plan:
     needs: please
     if: ${{ !cancelled() }}
@@ -141,12 +139,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DISPATCHED: ${{ inputs.module }}
           TAG: ${{ inputs.tag }}
-          OUTPUTS: ${{ needs.please.outputs.outputs }}
         run: |
           if [ -n "$DISPATCHED" ]; then
             uv run modkit-ci release-plan --module "$DISPATCHED" ${TAG:+--tag "$TAG"}
           else
-            uv run modkit-ci release-plan --outputs "$OUTPUTS"
+            uv run modkit-ci release-plan
           fi
 
   docs:
