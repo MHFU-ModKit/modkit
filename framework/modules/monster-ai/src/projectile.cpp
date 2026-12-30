@@ -164,10 +164,10 @@ static void leave_trail(node_t *node, const own_t *own)
 }
 
 /* 1: what is drawn next hides nothing behind it, 0: it does again */
-static void see_through(uint32_t on)
+static void see_through(uint32_t masked)
 {
     uint32_t *next = (uint32_t *)MEMORY(MHFU_GE_LIST_PTR);
-    *(uint32_t *)MEMORY(*next) = GE_DEPTH_MASK | on;
+    *(uint32_t *)MEMORY(*next) = GE_DEPTH_MASK | masked;
     *next += 4;
 }
 
