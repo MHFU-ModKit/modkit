@@ -24,9 +24,10 @@ from mhfu_ai_script.graph import (
     head_key,
     join_id,
 )
-from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS, OPCODES, Flow, Shape
+from mhfu_ai_script.opcodes import LISTS, OPCODES, Flow, Shape
 from mhfu_ai_script.testing import PROGRAM_BASE as BASE
-from mhfu_ai_script.testing import enraged_after_hub, native, opcode_nodes
+from mhfu_ai_script.testing import enraged_after_hub, opcode_nodes
+from mhfu_ai_script.testing import program_of as build
 
 NEXT, PORT, JOIN, LOOP, LINK = (
     EdgeKind.NEXT,
@@ -47,28 +48,6 @@ def end(kind=0):
 
 def nop():
     return edit.insn("nop")
-
-
-def build(routines, headers=None, data=()):
-    """A native program of routines by name; `headers` maps a header's name to its lists by
-    slot name, by default the base list holding the first routine."""
-    headers = headers or {"h0": {"base": [next(iter(routines))]}}
-    items = [ir.Routine(name, body) for name, body in routines.items()]
-    items += [ir.Data(name, b"\x00\x00", {name: 0}) for name in data]
-    for position, (name, lists) in enumerate(headers.items()):
-        fields = [None] * FIRST_DEEP
-        for listing, entries in lists.items():
-            address = (
-                LISTS[listing]
-                if listing in LISTS
-                else FIRST_DEEP + int(listing.removeprefix("deep"))
-            )
-            fields += [None] * (address + 1 - len(fields))
-            fields[address] = f"{name}_{listing}_l"
-            items.append(ir.Table(f"{name}_{listing}_l", list(entries)))
-        types = range(0, 9) if position == 0 else range(9, 17)
-        items.append(ir.Header(name, fields, tuple(types)))
-    return native(ir.Program(1, BASE, items))
 
 
 def graph_of(routines, name=None, **kwargs):
