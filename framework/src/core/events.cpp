@@ -47,10 +47,6 @@ static int install(mhfu_event_id_t id)
     switch (id) {
     case MHFU_EVENT_QUEST_TARGETS_BUILDING:    return mhfu_quest_install_targets();
     case MHFU_EVENT_AI_OVERLAY_LOADED:         return mhfu_ai_install_overlay_loaded();
-    case MHFU_EVENT_BIGMONSTER_SLOT_PICKED:    return mhfu_ai_install_slot_picked();
-    case MHFU_EVENT_BIGMONSTER_ACTION_INPUT:
-    case MHFU_EVENT_BIGMONSTER_ACTION_DECIDED: return mhfu_ai_install_picker();
-    case MHFU_EVENT_BIGMONSTER_AI_STEP:        return mhfu_ai_install_ai_step();
     case MHFU_EVENT_BIGMONSTER_ACTION:         return mhfu_ai_install_action();
     default:                                   return 0;
     }

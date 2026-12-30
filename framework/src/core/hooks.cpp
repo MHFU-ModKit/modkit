@@ -274,7 +274,7 @@ static int same_wrap(const mhfu_wrap_t *left, const mhfu_wrap_t *right)
 }
 
 /* The cave's wrapper built from wrap, or 0. Its words are wrap's alone, so rows of one shape share
- * it (the four picker slots). */
+ * it. */
 static uint32_t wrapper_find(const mhfu_wrap_t *wrap)
 {
     for (int wrapper_index = 0; wrapper_index < MAX_WRAPPERS; wrapper_index++) {

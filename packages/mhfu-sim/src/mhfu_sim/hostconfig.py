@@ -67,12 +67,9 @@ class Bindings:
 
 @dataclass(frozen=True)
 class Entity:
-    """src/core/entity.cpp: the engage threshold and value, and force_aggro's two byte writes."""
+    """src/core/entity.cpp: the engage threshold."""
 
     engaged_threshold: float
-    engaged_value: float
-    aggro_ai_state: int
-    aggro_target_acquired: int
 
 
 @dataclass(frozen=True)

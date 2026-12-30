@@ -20,4 +20,4 @@ end
 
 dive("load", 1)()
 probe.on_tick("probe_deep", dive("tick", 20))
-mhfu.on_bigmonster_action_decided(dive("event", 5)) -- probe_events holds the other events
+mhfu.on_bigmonster_combat_entered(dive("event", 5)) -- probe_events holds the other events

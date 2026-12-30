@@ -796,26 +796,6 @@ extern "C" void mhfu_move_steer(const mhfu_steer_spec_t *steer_spec)
 
 extern "C" const volatile mhfu_move_state_t *mhfu_move_state(void) { return g_state; }
 
-extern "C" int mhfu_move_react(int kind, uint32_t entity, const mhfu_move_t *move,
-                               const mhfu_steer_spec_t *steer)
-{
-    if (!g_state || kind != MHFU_REACT_FLINCH) return 0;
-    g_state->react_entity = 0;
-    mhfu_em_react(0, 0, 0, 0, 0, 0, 0);
-    if (!move || !entity) return 1;
-    if (!mhfu_em_installed()) return 0;
-    copy_words(&g_state->react, move, sizeof(mhfu_move_t));
-    if (steer) copy_words(&g_state->react_steer, steer, sizeof(mhfu_steer_spec_t));
-    else mhfu_steer_init_spec((mhfu_steer_spec_t *)&g_state->react_steer);
-    g_state->react_kind = (uint8_t)kind;
-    g_state->react_seen = mhfu_em_react_hits(0);
-    g_state->react_entity = entity;
-    mhfu_em_react(entity, REACT_MAIN, FLINCH_SUBS, MHFU_ENTITY_FLINCH_MASK, ALL_PARTS,
-                  move->carrier_main, move->carrier_sub);
-    mhfu_em_step(step);
-    return 1;
-}
-
 extern "C" void mhfu_move_react_arm(uint32_t entity, uint8_t parts, uint8_t carrier_main,
                                     uint8_t carrier_sub)
 {
@@ -826,7 +806,6 @@ extern "C" void mhfu_move_react_arm(uint32_t entity, uint8_t parts, uint8_t carr
         return;
     }
     if (!g_state->react_entity) g_state->react_seen = mhfu_em_react_hits(0);
-    g_state->react_kind = MHFU_REACT_FLINCH;
     g_state->react_entity = entity;
     mhfu_em_react(entity, REACT_MAIN, FLINCH_SUBS, MHFU_ENTITY_FLINCH_MASK, parts, carrier_main,
                   carrier_sub);
