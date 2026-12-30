@@ -326,7 +326,6 @@ def build(
     host: fu.Anim,
     streams: Sequence[int],
     track_of: Mapping[int, int | None] | None = None,
-    keep_host: bool = False,
 ) -> fu.Anim:
     """The donor's `clips` (by id) as an in-game animation on the host's stream layout, each in
     the executor entry `layout` (entry -> id) gives it.
@@ -334,7 +333,7 @@ def build(
     `streams` is the joint count of each skeleton part (`Bone.stream`), in joint order; joint `j`
     plays donor track `track_of[j]`, or track `j` without a map, and rests for the clip's own
     length where that is None or missing. Scale channels are dropped. An entry the layout leaves
-    keeps the host's clips with `keep_host` (they fit the host's rig only), else stays empty."""
+    stays empty."""
     if any(width < 0 for width in streams):
         raise ValueError(f"negative stream width in {list(streams)}")
     for part, width in enumerate(streams):
@@ -345,10 +344,7 @@ def build(
         raise ValueError("the layout places no clip")
     part_of = [part for part, width in enumerate(streams) for _ in range(width)]
     parts: dict[int, dict[int, Clip]] = {}
-    out: list[list[Clip | None]] = [
-        list(host_stream) if keep_host else [None for _ in host_stream]
-        for host_stream in host.streams
-    ]
+    out: list[list[Clip | None]] = [[None for _ in host_stream] for host_stream in host.streams]
     for entry, cid in sorted(layout.items()):
         clip = clips.get(cid)
         if clip is None:

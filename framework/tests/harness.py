@@ -32,7 +32,8 @@ KEPT = ("s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "gp", "sp", "fp")
 RESULTS = ("v0", "v1")
 EVERY = tuple(reg for reg in asm.GPRS if reg not in ("zero", "k0", "k1"))
 """What the rest of a function gets from a detour: every register the displaced words left."""
-ARGS = ("a0", "a1", "a2", "a3")
+ARGS = ("a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3")
+"""The argument registers of the PRX's ABI (EABI), in order."""
 VFPU = frozenset({0x18, 0x19, 0x1B, 0x32, 0x34, 0x35, 0x36, 0x37, 0x3A, 0x3C, 0x3E, 0x3F})
 """The VFPU's opcodes, which unicorn's MIPS32 does not run: a NOP stands in for each."""
 STACK_SPAN = 0x4000

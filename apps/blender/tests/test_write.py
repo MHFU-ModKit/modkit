@@ -254,12 +254,12 @@ def test_place(write: ModuleType, model: Model, tmp_path: Path) -> None:
     source = model.pac or b""
     placed = write.place(source, model, str(root))
     folder = root / "PSP/PLUGINS/mhfu_framework/inject"
-    assert placed.path == str(folder / "file_09999.bin") and not placed.grown
-    assert (folder / "file_09999.bin.orig").read_bytes() == source
+    assert placed.path == str(folder / "file_09999.bin")
+    assert [child.name for child in folder.iterdir()] == ["file_09999.bin"]
     assert placed.lua.startswith("mhfu.inject_register(10000, ")
     grown = write.place(source + bytes(write.PAD), model, str(root), file_id=6185)
-    assert grown.path == str(folder / "file_06185_grown.bin") and grown.grown
-    assert "mhfu.inject_relocate(6186, " in grown.lua and "file_06185.bin.orig" in grown.lua
+    assert grown.path == str(folder / "file_06185.bin")
+    assert 'inject_register(6186, "ms0:/PSP/PLUGINS/' in grown.lua
     model.name = "tigrex"
     with pytest.raises(write.ExportError, match="no file id"):
         write.place(source, model, str(root))

@@ -121,16 +121,9 @@ def test_entries():
     assert motion.filled(out) == [3, 5, 102]
 
 
-def test_keep_host():
-    host_info = host({0: {0, 2}, 2: {0, 2}})
-    out = motion.build(*one(clip(2)), host_info, [1, 1], keep_host=True)
-    assert (
-        out.streams[0][2] is host_info.streams[0][2]
-        and out.streams[2][2] is host_info.streams[2][2]
-    )
-    assert out.streams[0][0] is not host_info.streams[0][0]
-    empty = motion.build(*one(clip(2)), host_info, [1, 1])
-    assert empty.streams[0][2] is None
+def test_an_entry_the_layout_leaves_stays_empty():
+    out = motion.build(*one(clip(2)), host({0: {0, 2}, 2: {0, 2}}), [1, 1])
+    assert out.streams[0][2] is None and out.streams[2][2] is None
 
 
 def test_host_slot_counts():

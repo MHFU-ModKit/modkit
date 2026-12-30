@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* Big-monster AI events (mhfu/ai.h): dispatchers over the action picker, the slot loops, the
- * action executor and the AI tick, the hook the registry installs for each event's first
- * subscriber, the spawn, damage and death edges of the registry poll, and the polls carried
- * modules add to it (mhfu_ai_add_poll). */
+/* Big-monster AI events (mhfu/ai.h): the dispatcher over the action executor, the hook the
+ * registry installs for each event's first subscriber, the spawn, damage and death edges of the
+ * registry poll, and the polls carried modules add to it (mhfu_ai_add_poll). */
 #include "mhfu/ai.h"
 #include "mhfu/log.h"
 #include "mhfu/entity.h"
@@ -12,15 +11,6 @@
 #include "hooks.gen.h"
 
 #define OWNER "mhfu_ai"
-
-/* The picker's vtable row per species; all four share MHFU_ACTION_PICKER. Listed so an
- * unmapped species is never hooked by accident. */
-static const struct { const char *name; mhfu_hook_id_t id; } k_picker_rows[] = {
-    { "popo",     MHFU_HOOK_POPO_PICK_ACTION     },
-    { "anteka",   MHFU_HOOK_ANTEKA_PICK_ACTION   },
-    { "tigrex",   MHFU_HOOK_TIGREX_PICK_ACTION   },
-    { "giadrome", MHFU_HOOK_GIADROME_PICK_ACTION },
-};
 
 #define OVERLAY_AI_SIZE     0x00100000u   /* the AI overlay at MHFU_AI_OVERLAY */
 
@@ -35,154 +25,7 @@ extern "C" int mhfu_entity_is_bigmonster(uint32_t entity_ptr)
     return 0;
 }
 
-/* --- per-species (vt8_input -> ptr) cache -----------------------------------------------
- * Tigrex's vt[8] returns a per-run pointer for a stable input. The cache replays the last
- * pointer seen for an input, so a mod can force an action without calling vt[8] (which has
- * VFPU and RNG side effects). 96 entries cover the 54 inputs Tigrex uses. */
-#define ACT_CACHE_PER_SPECIES 96
-
-typedef struct { uint16_t input; uint16_t _pad; uint32_t ptr; } act_cache_entry_t;
-
-static act_cache_entry_t g_act_cache[4][ACT_CACHE_PER_SPECIES];
-static int               g_act_cache_count[4];
-
-static int species_cache_index(uint8_t type)
-{
-    switch (type) {
-        case MHFU_MONSTER_POPO:     return 0;
-        case MHFU_MONSTER_ANTEKA:   return 1;
-        case MHFU_MONSTER_TIGREX:   return 2;
-        case MHFU_MONSTER_GIADROME: return 3;
-        default:           return -1;
-    }
-}
-
-static void ai_cache_remember(uint8_t type, uint16_t input, uint32_t ptr)
-{
-    if (ptr == 0) return;          /* the picker chose nothing */
-    int species_index = species_cache_index(type);
-    if (species_index < 0) return;
-    for (int entry_index = 0; entry_index < g_act_cache_count[species_index]; entry_index++) {
-        if (g_act_cache[species_index][entry_index].input == input) {
-            g_act_cache[species_index][entry_index].ptr = ptr;
-            return;
-        }
-    }
-    if (g_act_cache_count[species_index] >= ACT_CACHE_PER_SPECIES) return;   /* full: drop */
-    g_act_cache[species_index][g_act_cache_count[species_index]].input = input;
-    g_act_cache[species_index][g_act_cache_count[species_index]].ptr   = ptr;
-    g_act_cache_count[species_index]++;
-}
-
-extern "C" uint32_t mhfu_ai_action_ptr_for(uint8_t monster_type, uint16_t input)
-{
-    int species_index = species_cache_index(monster_type);
-    if (species_index < 0) return 0;
-    for (int entry_index = 0; entry_index < g_act_cache_count[species_index]; entry_index++) {
-        const act_cache_entry_t &entry = g_act_cache[species_index][entry_index];
-        if (entry.input == input) return entry.ptr;
-    }
-    return 0;
-}
-
-/* --- dispatchers: each copies its event's handlers and calls them through its type ------ */
-
-/* The slot the loop is processing, for ctx.slot of the picker events; 0 until a
- * slot_picked subscriber hooks the loop. */
-static volatile uint8_t g_current_slot = 0;
-
-static uint8_t slot_dispatch(uint32_t entity, uint32_t slot)
-{
-    uint8_t original_slot = (uint8_t)slot;
-    g_current_slot = original_slot;
-    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
-    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_SLOT_PICKED, handlers);
-    if (handler_count == 0 || !mhfu_entity_is_bigmonster(entity)) return original_slot;
-
-    mhfu_bigmonster_slot_picked_ctx_t ctx;
-    ctx.entity_ptr    = entity;
-    ctx.monster_type  = mhfu_entity_monster_type(entity);
-    ctx.original_slot = original_slot;
-    ctx.action_count  = *(volatile uint16_t *)(entity + MHFU_ENTITY_SLOT_COUNT);
-
-    uint8_t chosen_slot = original_slot;
-    for (int handler_index = 0; handler_index < handler_count; handler_index++)
-        chosen_slot = ((mhfu_bigmonster_slot_picked_cb_t)handlers[handler_index].callback)(
-            &ctx, chosen_slot);
-    if (ctx.action_count == 0) return original_slot;
-    /* the loop bound */
-    if (chosen_slot >= ctx.action_count) chosen_slot = (uint8_t)(ctx.action_count - 1);
-    g_current_slot = chosen_slot;
-    return chosen_slot;
-}
-
-/* EBOOT slot loop in the AI tick: $s1 = slot, $s2 = entity, $s0 = entity + 2*slot. The new
- * slot and $s0 derived from it; the displaced words recompute $v0. */
-static void slot_pre(mhfu_regs_t *regs)
-{
-    uint32_t new_slot = slot_dispatch(regs->s2, regs->s1);
-    if (new_slot == regs->s1) return;
-    regs->s1 = new_slot;
-    regs->s0 = regs->s2 + 2 * new_slot;
-}
-
-/* Overlay slot loop, the one big monsters run (entity+0x288 bit 17 skips the EBOOT loop):
- * $s3 = slot, $s5 = entity, $s0 = entity + 2*slot, $s1 = slot*0xC8, $s6 = entity + slot*0x40. */
-static void ovl_slot_pre(mhfu_regs_t *regs)
-{
-    uint32_t new_slot = slot_dispatch(regs->s5, regs->s3);
-    if (new_slot == regs->s3) return;
-    regs->s3 = new_slot;
-    regs->s1 = new_slot * 0xC8;
-    regs->s0 = regs->s5 + 2 * new_slot;
-    regs->s6 = regs->s5 + new_slot * 0x40;
-}
-
-/* Before vt[8]: the input it reads (low 16 bits). */
-static void picker_pre(mhfu_regs_t *regs)
-{
-    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
-    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_ACTION_INPUT, handlers);
-    if (handler_count == 0 || !mhfu_entity_is_bigmonster(regs->a0)) return;
-
-    mhfu_bigmonster_action_input_ctx_t ctx;
-    ctx.entity_ptr   = regs->a0;
-    ctx.monster_type = mhfu_entity_monster_type(regs->a0);
-    ctx.slot         = g_current_slot;
-    ctx.vt8_input    = (uint16_t)regs->a1;
-
-    uint16_t input = ctx.vt8_input;
-    for (int handler_index = 0; handler_index < handler_count; handler_index++) {
-        input = ((mhfu_bigmonster_action_input_cb_t)handlers[handler_index].callback)(&ctx, input);
-        ctx.vt8_input = input;
-    }
-    if (input != (uint16_t)regs->a1) regs->a1 = input;
-}
-
-/* After vt[8]: caches the pair, then threads the picker's result through the chain. */
-static void picker_post(mhfu_regs_t *regs)
-{
-    if (!mhfu_entity_is_bigmonster(regs->a0)) return;
-    uint8_t  type  = mhfu_entity_monster_type(regs->a0);
-    uint16_t input = (uint16_t)regs->a1;
-    ai_cache_remember(type, input, regs->v0);   /* with or without subscribers */
-
-    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
-    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_ACTION_DECIDED, handlers);
-    if (handler_count == 0) return;
-
-    mhfu_bigmonster_action_decided_ctx_t ctx;
-    ctx.entity_ptr   = regs->a0;
-    ctx.monster_type = type;
-    ctx.slot         = g_current_slot;
-    ctx.vt8_input    = input;
-
-    uint32_t action_ptr = regs->v0;
-    for (int handler_index = 0; handler_index < handler_count; handler_index++)
-        action_ptr = ((mhfu_bigmonster_action_decided_cb_t)handlers[handler_index].callback)(
-            &ctx, action_ptr);
-    regs->v0 = action_ptr;
-}
+/* --- dispatcher: copies the event's handlers and calls them through their type --------- */
 
 /* Action executor f(entity, a1 = action id, a2, a3): picks the clip for every body slot at
  * once, so rewriting a1 is coherent where a per-slot write desyncs the body. It moves the
@@ -203,21 +46,6 @@ static void action_pre(mhfu_regs_t *regs)
     for (int handler_index = 0; handler_index < handler_count; handler_index++)
         action_id = ((mhfu_bigmonster_action_cb_t)handlers[handler_index].callback)(&ctx, action_id);
     regs->a1 = action_id;
-}
-
-/* The AI tick's entry, every frame. */
-static void step_pre(mhfu_regs_t *regs)
-{
-    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
-    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_AI_STEP, handlers);
-    if (handler_count == 0 || !mhfu_entity_is_bigmonster(regs->a0)) return;
-
-    mhfu_bigmonster_ai_step_ctx_t ctx;
-    ctx.entity_ptr   = regs->a0;
-    ctx.monster_type = mhfu_entity_monster_type(regs->a0);
-    ctx._pad[0] = ctx._pad[1] = ctx._pad[2] = 0;
-    for (int handler_index = 0; handler_index < handler_count; handler_index++)
-        ((mhfu_bigmonster_ai_step_cb_t)handlers[handler_index].callback)(&ctx);
 }
 
 /* --- overlay hooks ----------------------------------------------------------------------
@@ -248,8 +76,6 @@ static void overlay_post(mhfu_regs_t *regs)
         g_chunk[listener_index](regs->a1, regs->a2);
     if (!mhfu_hook_pristine(MHFU_HOOK_ACTION, 0)) return;
 
-    if (mhfu_event_count(MHFU_EVENT_BIGMONSTER_SLOT_PICKED))
-        patch_overlay(MHFU_HOOK_BIGMONSTER_SLOT_PICKED, ovl_slot_pre);
     if (mhfu_event_count(MHFU_EVENT_BIGMONSTER_ACTION))
         patch_overlay(MHFU_HOOK_ACTION, action_pre);
 
@@ -299,36 +125,6 @@ extern "C" int mhfu_ai_on_chunk(mhfu_chunk_fn handler)
     if (listener_index == CHUNK_LISTENERS) return failed("chunk listeners full", MHFU_HOOK_NOSPACE);
     g_chunk[listener_index] = handler;
     return mhfu_ai_install_overlay_loaded();
-}
-
-/* The EBOOT loop is queued; the overlay loop is patched from the loader's postfix. */
-extern "C" int mhfu_ai_install_slot_picked(void)
-{
-    const mhfu_hook_target_t target = {.owner = OWNER, .pre = slot_pre};
-    mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_SLOT_PICKED, &target);
-    if (status != MHFU_HOOK_OK) return failed("slot loop", status);
-    return mhfu_ai_install_overlay_loaded();
-}
-
-/* A vtable swap is a data write, so the JIT cannot miss it. The slots hold ACTION_PICKER, so
- * the rows share one wrapper. */
-extern "C" int mhfu_ai_install_picker(void)
-{
-    const mhfu_hook_target_t target = {.owner = OWNER, .pre = picker_pre, .post = picker_post};
-    int hooked = 0;
-    for (const auto &picker_row : k_picker_rows) {
-        mhfu_hook_rc_t status = mhfu_hook_install(picker_row.id, &target);
-        if (status == MHFU_HOOK_OK) hooked++;
-        else mhfu_log("[ai] vt[8] of %s: rc=%d", picker_row.name, (int)status);
-    }
-    return hooked ? 0 : -1;
-}
-
-extern "C" int mhfu_ai_install_ai_step(void)
-{
-    const mhfu_hook_target_t target = {.owner = OWNER, .pre = step_pre};
-    mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_AI_STEP, &target);
-    return status == MHFU_HOOK_OK ? 0 : failed("ai tick", status);
 }
 
 /* The executor is overlay code: patched from the loader's postfix. */

@@ -144,11 +144,11 @@ def preview(manifest: Manifest, data: Data, cid: int) -> SceneClip:
     if cid not in donor.clips:
         raise KeyError(f"the original has no clip {cid}")
     record_of = build.record_map(donor, manifest.build)
-    bind = build.bound(manifest.build, donor, host, record_of)
+    rig = build.rigged(manifest.build, donor, host, record_of)
     pack = build.animation(
-        donor, host, bind, record_of, Layout({0: cid}), manifest.build.ground_lift
+        donor, host, rig, record_of, Layout({0: cid}), manifest.build.ground_lift
     )
-    clip = fk.rig_clip(pack, 0, bind.rig.skeleton)
+    clip = fk.rig_clip(pack, 0, rig.skeleton)
     if clip is None:
         raise ValueError(f"clip {cid} builds to no motion")
     keyed = tuple(

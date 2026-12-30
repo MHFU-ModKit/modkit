@@ -149,7 +149,7 @@ def test_the_moves_load_first(world: World, tmp_path: Path) -> None:
 
 def test_api_version(world: World) -> None:
     world.lua.execute("mhfu.api_version = 0")
-    with pytest.raises(LuaError, match=r"api_version >= 18"):
+    with pytest.raises(LuaError, match=r"api_version >= 21"):
         world.lua.execute('require("mhfu_port")')
 
 
@@ -1466,3 +1466,103 @@ def test_rage_shows_and_hardens(world: World) -> None:
         seen, grid = look(); assert(seen == 0 and grid == 0)
         """
     )
+
+
+def test_the_port_follows_the_model_the_game_loaded(world: World) -> None:
+    served = [False]
+    world.stub("inject_served", lambda _file, _path: served[0])
+    world.stub("em_installed", lambda: True)
+    world.stub("em_tip", lambda _pairs: True)
+    world.stub("entities_of_type", lambda _species: [ENT])
+    world.stub("entity_alive", lambda ent: ent != 0)
+    world.lua.execute(
+        """
+        port = require("mhfu_port")
+        thought = 0
+        port.mod("m", function(port)
+          port.define{ name = "x", species = 75, pac = "x.bin", tip = { { 1, 2 } } }
+            :brain(function() thought = thought + 1 end)
+        end)
+        mhfu_tick(); mhfu_tick()
+        """
+    )
+    assert world.lua.eval("port.ports.x.ent") == world.lua.eval("thought") == 0
+    assert world.calls("em_tip") == []
+    assert sum("the port stays off" in line for line in world.log) == 1
+    served[0] = True
+    world.lua.execute("mhfu_tick()")
+    assert world.lua.eval("port.ports.x.ent") == ENT and world.lua.eval("thought") == 1
+    assert len(world.calls("em_tip")) == 1
+    served[0] = False
+    world.lua.execute("mhfu_tick()")
+    assert world.lua.eval("port.ports.x.ent") == 0 and world.lua.eval("thought") == 1
+    assert world.calls("em_tip")[-1] == ({},)
+
+
+SEAM_CALLS = ("em_clear", "em_moves_clear", "em_tip", "em_look")
+
+
+def port_of(world: World, served: list[str]) -> None:
+    """Ports `a` and `b` of one species; `served` holds the path the game loaded."""
+    world.stub("inject_served", lambda _file, path: path in served)
+    world.stub("em_installed", lambda: True)
+    for name in ("em_clear", "em_tip", "em_look"):
+        world.stub(name, lambda *_args: True)
+    world.stub("entities_of_type", lambda _species: [ENT])
+    world.stub("entity_alive", lambda ent: ent != 0)
+    world.lua.execute(
+        """
+        port = require("mhfu_port")
+        for _, name in ipairs({ "a", "b" }) do
+          port.mod(name, function(port)
+            port.define{ name = name, species = 75, pac = name .. ".bin", inject_dir = "d",
+                         replace = { 1 }, tip = { { 1, 2 } } }
+          end)
+        end
+        """
+    )
+
+
+def test_only_the_port_whose_file_was_loaded_attaches(world: World) -> None:
+    port_of(world, ["d/b.bin"])
+    world.lua.execute("mhfu_tick()")
+    assert (world.lua.eval("port.ports.a.ent"), world.lua.eval("port.ports.b.ent")) == (0, ENT)
+    assert any("[port:a]" in line and "stays off" in line for line in world.log)
+    assert len(world.calls("em_clear")) == 0
+
+
+def test_a_port_that_goes_off_empties_its_seam(world: World) -> None:
+    served = ["d/a.bin"]
+    port_of(world, served)
+    world.lua.execute("mhfu_tick()")
+    before = {name: len(world.calls(name)) for name in SEAM_CALLS}
+    served.clear()
+    world.lua.execute("mhfu_tick(); mhfu_tick()")
+    assert {name: len(world.calls(name)) - before[name] for name in SEAM_CALLS} == dict.fromkeys(
+        SEAM_CALLS, 1
+    )
+    assert world.calls("em_tip")[-1] == ({},)
+    assert world.calls("em_look")[-1] == (None,)
+
+
+def test_a_file_that_was_not_registered_keeps_the_port_out(world: World) -> None:
+    world.stub("inject_register", lambda _file, _path: False)
+    replaced: list[tuple[int, ...]] = []
+    world.stub("quest_has", lambda _quest, _species: True)
+    world.stub("quest_replace_monster", lambda *args: replaced.append(args) or True)
+    port_of(world, [])
+    world.fire("on_quest_targets_building", quest=ENT)
+    world.lua.execute("mhfu_tick()")
+    assert replaced == [] and world.lua.eval("port.ports.a.ent") == 0
+
+
+def test_a_new_path_registers_again_and_a_redefine_does_not(world: World) -> None:
+    world.lua.execute(
+        """
+        port = require("mhfu_port")
+        for _, pac in ipairs({ "one.bin", "one.bin", "two.bin" }) do
+          port.define{ name = "x", species = 75, pac = pac, inject_dir = "d" }
+        end
+        """
+    )
+    assert [path for _file, path in world.calls("inject_register")] == ["d/one.bin", "d/two.bin"]

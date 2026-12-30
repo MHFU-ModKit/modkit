@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* Live model injection with no disk edits: an edited big-monster PAC on the memory stick
- * replaces the game's raw PAC before the overlay restructures it, so the engine builds ours.
+/* A file on the memory stick stands in for one of the game's, with no disk edit. When the game
+ * loads engine file file_id (the extracted number + 1) into one of its file slots, it gets the
+ * bytes at path, in the heap block it took for it.
  *
- * The overwrite runs on the game thread, from detours on MHFU_GET_SUBRESOURCE and
- * MHFU_MODEL_SETUP. It writes only a buffer that byte-matches the original file
- * (<path>.orig), so a look-alike monster is never touched and a repeat is a no-op. The PAC
- * a quest's monster loads is not always file_0{em_id + 6110}: match the on-screen entity's
- * buffer to find it. The engine's file id is the extracted id + 1. */
+ * That holds for big and small monster PACs, stage PACs and NPC models; overlays, player and
+ * sound files stay the game's. A file larger than the game's is taken only for monster and stage
+ * PACs in a quest that still has the room; otherwise the game's own file is loaded and the log
+ * says so. An edited file shows at its next load. The file is read on the game thread, so a stage
+ * PAC the engine reads ahead while the hunter plays costs a short hitch. */
 #ifndef MHFU_INJECT_H
 #define MHFU_INJECT_H
 
@@ -17,29 +18,19 @@
 extern "C" {
 #endif
 
-/* Watch the PAC at path (copied) for engine file id file_id; <path>.orig must be the same
- * size. 0, or <0 on a full table or a bad argument. */
+/* Serve the file at path (copied) for engine file file_id. A file already registered takes a
+ * changed path at the next quest. 0, or <0 on a bad argument, a full table or a refused hook. */
 int mhfu_inject_register(uint32_t file_id, const char *path);
 
-/* A PAC larger than the engine's raw buffer: get_subresource is pointed at grown_path
- * instead, and orig_path (the unedited PAC) recognises the raw buffer. The emulator stages
- * the grown PAC now; a real PSP stages it into volatile RAM when the model first loads. */
-int mhfu_inject_register_relocate(uint32_t file_id, const char *grown_path,
-                                  const char *orig_path);
+/* What the last load of a registered file gave: the two are 0 before any load. */
+int mhfu_inject_served(uint32_t file_id, const char *path);   /* 1: the file at path */
+int mhfu_inject_refused(uint32_t file_id);   /* 1: the game's own file */
 
-/* Worker tick: re-read an edited PAC whose size or mtime changed. The overwrite itself
- * happens on the game thread. */
-void mhfu_inject_tick(void);
-
-/* Re-read file_id now, ignoring mtime (a relocate entry is staged again). Returns its
- * overwrite count so far; 0 if file_id is unknown or the read fails. */
-uint32_t mhfu_inject_now(uint32_t file_id);
-
-/* file_id's overwrite count so far, 0 if unknown. */
-uint32_t mhfu_inject_locate(uint32_t file_id);
+/* listener(file_id) after each load of a registered file, on the game thread; one listener. */
+void mhfu_inject_on_load(void (*listener)(uint32_t file_id));
 
 #ifdef __cplusplus
-}
+} /* extern "C" */
 #endif
 
 #endif /* MHFU_INJECT_H */

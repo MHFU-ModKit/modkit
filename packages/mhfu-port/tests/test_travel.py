@@ -230,23 +230,18 @@ def test_port_carries_its_turns_exactly(data, monkeypatch, name, between):
     port_manifest = manifest.load(PORTS / f"{name}.toml")
     donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
     rec = build.record_map(donor_info, port_manifest.build)
-    bind = build.binding(
-        port_manifest.build,
-        donor_info,
-        host_info,
-        build.animated(port_manifest.build, rec, len(donor_info.skeleton.bones)),
-    )
+    built_rig = build.rigged(port_manifest.build, donor_info, host_info, rec)
     with monkeypatch.context() as patch:
         patch.setattr(travel, "carry", lambda anim, _: anim)
         raw = build.animation(
             donor_info,
             host_info,
-            bind,
+            built_rig,
             rec,
             build.layout(port_manifest, donor_info, host_info),
             port_manifest.build.ground_lift,
         )
-    skeleton = bind.rig.skeleton
+    skeleton = built_rig.skeleton
     root = travel.root(skeleton)
     part = skeleton.bones[root].stream
     joints = fk.part_joints([bone.stream for bone in skeleton.bones])[part]
@@ -346,15 +341,10 @@ def test_the_zinogres_somersault_keeps_its_facing_through_the_flip(data):
     port_manifest = manifest.load(PORTS / "zinogre.toml")
     donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
     rec = build.record_map(donor_info, port_manifest.build)
-    bind = build.binding(
-        port_manifest.build,
-        donor_info,
-        host_info,
-        build.animated(port_manifest.build, rec, len(donor_info.skeleton.bones)),
-    )
+    built_rig = build.rigged(port_manifest.build, donor_info, host_info, rec)
     placed = build.layout(port_manifest, donor_info, host_info)
     anim = build.animation(
-        donor_info, host_info, bind, rec, placed, port_manifest.build.ground_lift
+        donor_info, host_info, built_rig, rec, placed, port_manifest.build.ground_lift
     )
     roll = next(
         port_clip
@@ -363,7 +353,7 @@ def test_the_zinogres_somersault_keeps_its_facing_through_the_flip(data):
     )
     entry = placed.entry(roll)
     assert entry is not None
-    keys = np.array(travel.turns(anim, bind.rig.skeleton)[entry].keys) / travel.TURN * 360
+    keys = np.array(travel.turns(anim, built_rig.skeleton)[entry].keys) / travel.TURN * 360
     assert np.abs(np.diff(keys)).max() < 16.0
     assert keys.max() - keys.min() < 60.0 and abs(keys[-1] - keys[0]) < 30.0
 

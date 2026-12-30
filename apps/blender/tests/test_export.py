@@ -157,7 +157,6 @@ def test_push(
     assert bpy.ops.mhfu.push() == {"FINISHED"}
     folder = root / "PSP/PLUGINS/mhfu_framework/inject"
     assert (folder / "file_09999.bin").read_bytes() == source.read_bytes()
-    assert (folder / "file_09999.bin.orig").read_bytes() == source.read_bytes()
 
 
 def test_donor(bpy: ModuleType, load: Callable[..., Any], donor: bytes, tmp_path: Path) -> None:
@@ -223,10 +222,7 @@ def test_tigrex(
     bpy.context.preferences.addons[extension].preferences.memstick = str(root)
     assert bpy.ops.mhfu.push() == {"FINISHED"}
     inject = root / "PSP/PLUGINS/mhfu_framework/inject"
-    assert sorted(path.name for path in inject.iterdir()) == [
-        "file_06185.bin",
-        "file_06185.bin.orig",
-    ]
+    assert sorted(path.name for path in inject.iterdir()) == ["file_06185.bin"]
 
 
 def test_brute(

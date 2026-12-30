@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 from mhfu import addresses, files, hitzone, inject
-from mhfu.cli import main
 from mhfu.em import intel
 from mhfu.overlay import TEXT, Overlay
 from mhfu.testing import (
@@ -222,43 +221,15 @@ def test_hitboxes_verify_reports_a_missing_table(capsys, tmp_path):
 # --- inject ---
 
 
-def test_inject_places_the_file_and_its_original(capsys, tmp_path):
-    pac, orig, out_dir = tmp_path / "new.pac", tmp_path / "orig.pac", tmp_path / "inject"
+def test_inject_places_the_file_and_prints_the_call(capsys, tmp_path):
+    pac, out_dir = tmp_path / "new.pac", tmp_path / "inject"
     pac.write_bytes(b"new" * 4)
-    orig.write_bytes(b"old" * 8)
-    code, out, _ = run_command(
-        capsys, "inject", "6185", str(pac), "--orig", str(orig), "--dir", str(out_dir)
-    )
+    code, out, _ = run_command(capsys, "inject", "6185", str(pac), "--dir", str(out_dir))
     assert code == 0
     placed = out_dir / inject.inject_filename(6185)
     assert placed.read_bytes() == b"new" * 4
-    assert (out_dir / (inject.inject_filename(6185) + inject.ORIG)).read_bytes() == b"old" * 8
-    assert out.startswith(str(placed)) and inject.ORIG in out
-
-
-def test_inject_refuses_a_larger_file_without_relocate(capsys, tmp_path):
-    pac, orig, out_dir = tmp_path / "new.pac", tmp_path / "orig.pac", tmp_path / "inject"
-    pac.write_bytes(bytes(100))
-    orig.write_bytes(bytes(50))
-    code, _, err = run_command(
-        capsys, "inject", "6185", str(pac), "--orig", str(orig), "--dir", str(out_dir)
-    )
-    assert code == 1 and "(100 > 50 bytes): use --relocate" in err and not out_dir.exists()
-    code, _, _ = run_command(
-        capsys, "inject", "6185", str(pac), "--orig", str(orig), "--dir", str(out_dir), "--relocate"
-    )
-    assert code == 0 and (out_dir / inject.relocate_filename(6185)).read_bytes() == bytes(100)
-    assert not (out_dir / inject.inject_filename(6185)).exists()
-
-
-def test_inject_reads_the_original_from_the_game(capsys, tmp_path):
-    game = write_game(tmp_path / "game", {6185: b"pristine"})
-    pac = tmp_path / "new.pac"
-    pac.write_bytes(b"mine")
-    out_dir = tmp_path / "inject"
-    argv = ["inject", "6185", str(pac), "--dir", str(out_dir), "--data", game]
-    assert main(argv) == 0
-    assert (out_dir / (inject.inject_filename(6185) + inject.ORIG)).read_bytes() == b"pristine"
+    assert [child.name for child in out_dir.iterdir()] == [placed.name]
+    assert out.splitlines() == [str(placed), inject.lua_call(6185, placed.name)]
 
 
 # --- the parts block of the species document ---

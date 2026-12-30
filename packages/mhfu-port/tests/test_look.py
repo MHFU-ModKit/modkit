@@ -78,12 +78,11 @@ def test_no_table_where_nothing_looks():
     ("changed", "want"),
     [
         ({"looked": {1: {0.0, 0.03}}}, ("warning", "P3_LOOK_CLIP")),
-        ({"joint_of": {}}, ("info", "P3_LOOK_RIG")),
         ({"joint_of": {4: 2}}, ("error", "P3_LOOK_RIG")),
         ({"parents": [-1, 0, 1, 2, 1, 2]}, ("error", "P3_LOOK_RIG")),
         ({"entries": dict.fromkeys(range(40), 1)}, ("error", "P3_LOOK_SIZE")),
     ],
-    ids=["looks in one pair only", "the host's rig", "no such bone", "torn apart", "too many"],
+    ids=["looks in one pair only", "no such bone", "torn apart", "too many"],
 )
 def test_what_does_not_fit_is_said(changed, want):
     got, found = derive(**{"looked": {1: {0.03}}, **changed})

@@ -274,7 +274,7 @@ static int same_wrap(const mhfu_wrap_t *left, const mhfu_wrap_t *right)
 }
 
 /* The cave's wrapper built from wrap, or 0. Its words are wrap's alone, so rows of one shape share
- * it (the four picker slots). */
+ * it. */
 static uint32_t wrapper_find(const mhfu_wrap_t *wrap)
 {
     for (int wrapper_index = 0; wrapper_index < MAX_WRAPPERS; wrapper_index++) {
@@ -566,15 +566,6 @@ extern "C" int mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t base)
     uint32_t expect[2];
     expected(&k_rows[id], expect);
     return words_are(mhfu_hook_address(id, base), expect, k_rows[id].word_count);
-}
-
-extern "C" mhfu_hook_rc_t mhfu_hook_word(uint32_t addr, uint32_t word, const char *owner)
-{
-    if (!owner || (addr & 3)) return MHFU_HOOK_BADARG;
-    lock();
-    mhfu_hook_rc_t status = logged(patch_now(addr, &word, 1, owner), addr, owner);
-    unlock();
-    return status;
 }
 
 extern "C" void mhfu_hook_release_all(void)

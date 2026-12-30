@@ -16,7 +16,7 @@ extern "C" {
  * restores them (with pre's edits) and calls call, runs post, restores them again, runs the
  * displaced words and resumes. No conditional branches, for the JIT. Not for code on the
  * big-monster construction thread, whose stack reaches into the PRX: those stubs stay
- * frame-free (em_vhook.cpp, joint_fix.cpp). */
+ * frame-free (em_vhook.cpp). */
 typedef struct {
     mhfu_wrap_fn pre;       /* may be 0 */
     uint32_t     call;      /* 0, or a function called between pre and post */

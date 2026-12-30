@@ -11,7 +11,7 @@ from modkit_testing import scripts
 tool = scripts.load(Path(__file__).parents[1] / "tools" / "hooks.py")
 
 DETOUR = {
-    "site": "AI_TICK",
+    "site": "MODEL_SETUP",
     "displaced": [0x27BDFFE0, 0xAFBF000C],
     "kind": "detour",
     "when": "quiet",
@@ -30,11 +30,11 @@ VTABLE = {
     "code": "data",
     "stub": "wrap.call_post",
 }
-WORD = {**DETOUR, "kind": "word", "displaced": [0x27BDFFE0], "stub": "joint_fix"}
+WORD = {**DETOUR, "kind": "word", "displaced": [0x27BDFFE0], "stub": "em_vhook.query"}
 CALL = {
     **{key: DETOUR[key] for key in ("when", "code", "thread", "args", "module")},
     "site": "OVERLAY_LOAD_CALL",
-    "callee": "AI_TICK",
+    "callee": "MODEL_SETUP",
     "kind": "call",
     "stub": "wrap.pre_call_post",
 }
@@ -53,21 +53,21 @@ def _parse(**rows: dict[str, Any]) -> list[Any]:
         ({**DETOUR, "displaced": [0]}, "displaces"),
         ({**DETOUR, "slot": "OBJ_VTABLE.BRAIN"}, "slot"),
         ({**VTABLE, "slot": None}, "slot"),
-        ({**DETOUR, "callee": "AI_TICK"}, "callee"),
+        ({**DETOUR, "callee": "MODEL_SETUP"}, "callee"),
         ({**DETOUR, "stub": "wrap.call_post"}, "wrap shape"),
-        ({**DETOUR, "stub": "joint_fix"}, "wrap shape"),
+        ({**DETOUR, "stub": "em_vhook.query"}, "wrap shape"),
         ({**DETOUR, "stub": "wrap.magic"}, "no wrap shape and no builder"),
         ({**VTABLE, "stub": "wrap.pre_detour"}, "a builder or a wrap shape that calls"),
         ({**WORD, "stub": "wrap.pre_call"}, "a builder or a wrap shape that calls"),
-        ({**DETOUR, "original": "AI_TICK"}, "an original belongs to vtable rows"),
+        ({**DETOUR, "original": "MODEL_SETUP"}, "an original belongs to vtable rows"),
         ({**VTABLE, "original": "NO_SUCH_KEY"}, "is no addresses.toml key"),
         ({**VTABLE, "original": "OBJ_VTABLE.BRAIN"}, "is no addresses.toml key"),
     ],
 )
 def test_a_malformed_row_is_named(row: dict[str, Any], message: str) -> None:
     row = {key: value for key, value in row.items() if value is not None}
-    with pytest.raises(ValueError, match=rf"hook\.ai_step: .*{message}"):
-        _parse(ai_step=row)
+    with pytest.raises(ValueError, match=rf"hook\.model_setup: .*{message}"):
+        _parse(model_setup=row)
 
 
 @pytest.mark.parametrize("name", [*(name.lower() for name in tool.RESERVED), "AiStep", "ai-step"])
@@ -92,8 +92,8 @@ def test_an_unknown_table_is_refused() -> None:
 
 
 def test_the_ids_follow_the_rows() -> None:
-    ids = tool.render_ids(_parse(ai_step=DETOUR, em_brain=VTABLE))
-    assert "MHFU_HOOK_AI_STEP,\n    MHFU_HOOK_EM_BRAIN,\n    MHFU_HOOK_COUNT" in ids
+    ids = tool.render_ids(_parse(model_setup=DETOUR, em_brain=VTABLE))
+    assert "MHFU_HOOK_MODEL_SETUP,\n    MHFU_HOOK_EM_BRAIN,\n    MHFU_HOOK_COUNT" in ids
 
 
 @pytest.mark.parametrize(
@@ -111,16 +111,16 @@ def test_the_ids_follow_the_rows() -> None:
 def test_a_row_names_the_helpers_its_site_hands_over(
     row: dict[str, Any], helpers: set[str]
 ) -> None:
-    (hook,) = _parse(ai_step=row)
+    (hook,) = _parse(model_setup=row)
     assert hook.helpers == helpers
 
 
 def test_a_row_renders_its_kind_timing_helpers_and_builder() -> None:
     rows = tool.render_rows(
-        _parse(ai_step=DETOUR, em_brain=VTABLE, em_query={**VTABLE, "stub": "em_vhook.query"})
+        _parse(model_setup=DETOUR, em_brain=VTABLE, em_query={**VTABLE, "stub": "em_vhook.query"})
     ).splitlines()
     assert rows[1:] == [
-        '{ "ai_step", ROW_DETOUR, WHEN_QUIET, 2, ROW_PRE, MHFU_AI_TICK, 0, 0, 0, '
+        '{ "model_setup", ROW_DETOUR, WHEN_QUIET, 2, ROW_PRE, MHFU_MODEL_SETUP, 0, 0, 0, '
         "{ 0x27BDFFE0u, 0xAFBF000Cu }, 0 },",
         '{ "em_brain", ROW_VTABLE, WHEN_NOW, 1, ROW_POST | ROW_BASE, 0, MHFU_OBJ_VTABLE_BRAIN, 0, '
         "0, { 0 }, 0 },",
@@ -135,9 +135,9 @@ def test_an_original_is_rendered() -> None:
 
 
 def test_the_ids_declare_the_builders_the_rows_name() -> None:
-    ids = tool.render_ids(_parse(ai_step=WORD, em_brain=VTABLE, joint=WORD))
+    ids = tool.render_ids(_parse(model_setup=WORD, em_brain=VTABLE, built=WORD))
     assert ids.count("mhfu_hook_build_fn") == 1
-    assert "mhfu_hook_build_fn mhfu_joint_fix_build;" in ids
+    assert "mhfu_hook_build_fn mhfu_em_build_query;" in ids
 
 
 def test_main_writes_both_files(tmp_path: Path) -> None:

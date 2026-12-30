@@ -27,7 +27,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from mhfu import addresses, checkout, files, inject
+from mhfu import addresses, checkout, inject
 from mhfu.entries import ACTION_INPUT_STEP, ENTRY_BANK, entry_clip, input_action
 from mhfu.memory import Memory
 from mhfu.structs import BigMonster, ClipBlock
@@ -171,7 +171,7 @@ class Played:
 @dataclass(frozen=True)
 class Expect:
     """What a built port holds in an entry, from `mhfu-port slots`: the streams with a clip,
-    and the frames of its longest part (every part's, on a port with its own skeleton)."""
+    and the frames of its longest part (every part's, on a port)."""
 
     streams: tuple[int, ...]
     frames: int | None
@@ -377,7 +377,6 @@ def rider(
 ) -> str:
     """A mod that injects port `name` (its PAC `pac`) on `host` in place of `replace`, with no
     brain, or with its manifest's moves and rules."""
-    frame = files.monster_pac(host)
     victims = ", ".join(map(str, replace))
     what = "its manifest's moves and rules" if brain else "no brain"
     none = "" if brain else ", moves = {}, rules = {}"
@@ -387,8 +386,7 @@ def rider(
             f"-- place of em {victims}, with {what}; cli_bridge.lua plays its clips.",
             f'require("mhfu_port").mod("{name}_rig", function(port)',
             f'  port.define{{ name = "{name}", species = {host}, replace = {{ {victims} }},',
-            f'            pac = "{pac}", orig = "{inject.orig_filename(frame)}",',
-            f"            fid = {files.engine_id(frame)}{none}",
+            f'            pac = "{pac}"{none}',
             "  }",
             "end)",
             "",

@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from mhfu import addresses, checkout
+from mhfu import checkout
 from mhfu.scenario import Result, dumps_result
 from mhfu.scenario.result import (
     BuildRef,
@@ -23,7 +23,7 @@ from mhfu_live.scenario.run import CENSUS_FILE, SERIES_FILE
 from mhfu_studio.rating import live
 from mhfu_studio.rating.live import Run
 
-BASE = int(addresses.INJECT_XRAM)
+BASE = 0x9400000  # noaddr
 STICK = {checkout.PRX_NAME: "p" * 64, "mods/lib/mhfu_port.lua": "r" * 64}
 
 
@@ -89,6 +89,7 @@ def row(seconds: float, **values: Any) -> dict[str, Any]:
     names = {
         "clearance": "port.clearance",
         "clip": "port.clip_player",
+        "pac": "port.pac",
         "drawn": "port.drawn",
         "ends": "moves.end_counts",
         "tag": "own.tag_slot",

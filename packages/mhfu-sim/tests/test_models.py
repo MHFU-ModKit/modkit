@@ -57,27 +57,22 @@ def test_entity_setters_write_what_the_host_writes(world: World) -> None:
     world.lua.execute(
         f"local ent = {tigrex.base}\n"
         "mhfu.entity_set_size(ent, 0.5); mhfu.entity_set_pos(ent, 1, 2, 3)\n"
-        "mhfu.entity_set_yaw(ent, 0x18000); mhfu.entity_set_ai_state(ent, 0x105)\n"
-        "mhfu.entity_set_section(ent, 7); mhfu.entity_set_engaged(ent, 0)\n"
+        "mhfu.entity_set_yaw(ent, 0x18000); mhfu.entity_set_section(ent, 7)\n"
     )
     assert (tigrex.size_scale, tigrex.render_scale, tigrex.size_radius) == (0.5, (0.5,) * 3, 0.5)
     assert tigrex.position == tigrex.translation == (1.0, 2.0, 3.0)
-    assert (tigrex.yaw, tigrex.section, tigrex.engage) == (0x8000, 7, 1.0)
+    assert (tigrex.yaw, tigrex.section) == (0x8000, 7)
+    world.memory.write_u8(tigrex.base + addresses.ENTITY.ANIM_SPEED, 5)
     reads = "mhfu.entity_size(ent), mhfu.entity_yaw(ent), mhfu.entity_ai_state(ent)"
     assert world.lua.eval(f"(function(ent) return {reads} end)({tigrex.base})") == (0.5, 0x8000, 5)
     assert world.lua.eval(f"mhfu.entity_pos({tigrex.base})") == (1.0, 2.0, 3.0)
-    world.lua.execute(f"mhfu.entity_set_engaged({tigrex.base}, false)")
-    assert world.lua.eval(f"mhfu.entity_engaged({tigrex.base})") is False
 
 
-def test_force_aggro_and_make_visible(world: World) -> None:
+def test_engaged_and_make_visible(world: World) -> None:
     tigrex = world.spawn("Tigrex", (10.0, 0.0, 10.0))
-    world.lua.execute(f"mhfu.entity_force_aggro({tigrex.base}, 13, 4, 6)")
+    assert world.lua.eval(f"mhfu.entity_engaged({tigrex.base})") is False
+    tigrex.engage = 1.0
     world.lua.execute(f"mhfu.entity_make_visible({tigrex.base}, 99)")
-    pursuit = world.memory.vec3(tigrex.base + addresses.ENTITY.PURSUIT)
-    assert pursuit == (3.0, 4.0, -4.0)
-    assert world.memory.u8(tigrex.base + addresses.ENTITY.ANIM_SPEED) == 2
-    assert world.memory.u8(tigrex.base + addresses.ENTITY.TARGET_ACQUIRED) == 1
     assert world.lua.eval(f"mhfu.entity_engaged({tigrex.base}), mhfu.entity_section({tigrex.base})")
     assert world.memory.u32(tigrex.base + addresses.ENTITY.FLAGS) & DRAW_GATE
 
@@ -87,7 +82,7 @@ def test_an_entity_outside_ram_reads_zero(world: World) -> None:
     assert world.lua.eval(reads) == (0, 0, 0.0, 0)
     assert world.lua.eval("mhfu.entity_pos(4)") == (0.0, 0.0, 0.0)
     assert world.lua.eval("mhfu.entity_section(4), mhfu.entity_ai_state(4)") == (0, 0)
-    world.lua.execute("mhfu.entity_set_size(4, 2); mhfu.entity_force_aggro(4, 1, 1, 1)")
+    world.lua.execute("mhfu.entity_set_size(4, 2); mhfu.entity_set_pos(4, 1, 1, 1)")
 
 
 def test_world_state_is_memory(world: World) -> None:

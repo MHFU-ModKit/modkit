@@ -6,7 +6,7 @@
 Hurtboxes and hitzone grids are found from the monster's live species row. Attack tables are
 found in its extracted overlay (--data or MHFU_DATA), which the game maps at the address the
 file names, so they are read and written live at the file's addresses; a live overlay that
-differs there, as a relocated port does, is refused.
+differs there, as a port's written tables do, is refused.
 """
 
 from __future__ import annotations

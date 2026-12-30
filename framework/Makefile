@@ -10,7 +10,7 @@ PRXS  = build/mhfu_framework.prx build/mhfu_boot.prx
 
 # ceilings on PT_LOAD p_memsz in bytes; the image shares the user partition with the game, so
 # growth is a reviewed edit of the number
-FRAMEWORK_BUDGET = 465844
+FRAMEWORK_BUDGET = 440892
 BOOT_BUDGET      = 4096
 
 .PHONY: all clean tidy tidy-run
@@ -65,7 +65,9 @@ $(GEN)/prelude.lua: lua/lib/_prelude.lua tools/lua_api.py ../packages/mhfu-sim/s
 # short names (.clang-tidy), parsed against the image's headers
 SYSROOT  = build/sysroot
 TIDY_C   = $(shell git ls-files '*.c' | grep -v '^third_party/')
-TIDY_CXX = $(shell git ls-files '*.cpp' | grep -v '^third_party/')
+TIDY_CXX = $(shell git ls-files '*.cpp' | grep -v -e '^third_party/' -e '/\?tests/')
+TIDY_HOST = $(shell git ls-files '*.cpp' | grep '/\?tests/')
+TIDY_LANG = -x c++ -std=gnu++17 -fno-exceptions -fno-rtti  # the tests' as conftest.py builds them
 TIDY_SYS = --target=mipsel-unknown-elf -nostdinc -Iinclude -Isrc/core -I$(GEN) \
            -Ithird_party/tlsf -Ithird_party/lua \
            $(addprefix -I,$(addsuffix /include,$(MODULE_DIRS))) -Imods/lua_host \
@@ -78,7 +80,8 @@ tidy: $(GEN)/addresses.gen.h $(GEN)/addresses_table.gen.inc $(GEN)/lua_api.gen.h
 	$(MAKE) tidy-run  # again: TIDY_SYS globs the sysroot, which only exists now
 
 tidy-run:
-	$(if $(TIDY_CXX),uv run clang-tidy --quiet $(TIDY_CXX) -- -x c++ -std=gnu++17 -fno-exceptions -fno-rtti $(TIDY_SYS))
+	$(if $(TIDY_CXX),uv run clang-tidy --quiet $(TIDY_CXX) -- $(TIDY_LANG) $(TIDY_SYS))
+	$(if $(TIDY_HOST),uv run clang-tidy --quiet $(TIDY_HOST) -- $(TIDY_LANG) -DMHFU_HOST $(addprefix -I,$(sort $(dir $(TIDY_HOST)))) $(TIDY_SYS))
 	$(if $(TIDY_C),uv run clang-tidy --quiet $(TIDY_C) -- -x c -std=gnu11 $(TIDY_SYS))
 
 $(SYSROOT)/.extracted:

@@ -40,7 +40,7 @@ __all__ = [
     "stage_variant_pac",
 ]
 
-ENGINE_SKEW = 1
+ENGINE_SKEW = int(addresses.ENGINE_SKEW)
 """Engine file id minus extracted file id."""
 
 GAME_TASK = 70
@@ -53,7 +53,7 @@ LOBBY_TASK = 69
 EM_SPECIES = (1, 2, 7, 14, 15, 17, 20, 21, 33, 40, 54, 55, 58, 59, 75, 82, 83)
 """Species with a big-monster overlay, in file order from EM_FIRST."""
 EM_FIRST = 6094
-MONSTER_PAC = 6110
+MONSTER_PAC = int(addresses.MONSTER_PAC)
 """A species' model PAC is MONSTER_PAC + species (Tigrex 75: 6185)."""
 SPECIES_ROWS: int = addresses.SPECIES_TABLE.count or 0
 """Species rows 0 to 0x59 have a script header; the ids above are no monsters."""
@@ -62,7 +62,7 @@ STAGES = range(0, 267)
 """Stage numbers, which are area_index values; each has an overlay, all but stage 0 a PAC."""
 STAGE_OVERLAY = 5541
 """stage<NNN>.ovl is STAGE_OVERLAY + NNN."""
-STAGE_PAC = 5807
+STAGE_PAC = int(addresses.STAGE_PAC)
 """st<NNN>.pac is STAGE_PAC + NNN; there is no st000.pac."""
 STAGE_VARIANT = 46
 STAGE_VARIANT_PAC = 6074

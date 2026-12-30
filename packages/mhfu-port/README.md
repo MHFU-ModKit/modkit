@@ -2,8 +2,8 @@
 
 Ports Monster Hunter Portable 3rd big monsters into Monster Hunter Freedom Unite (EU). A port
 rides an MHFU monster, the host: it keeps the host's AI and replaces its model PAC with the
-donor's own skeleton, skinned model, textures and moveset. The framework injects that PAC into
-the running game.
+donor's own skeleton, skinned model, textures and moveset. The framework serves that PAC when
+the game loads the host's.
 
 Builds donors whose animation-record offset is pinned in `records.OFFSET`: the Brute Tigrex and
 the Zinogre, both on the Tigrex. A port's animations come across; its AI is the host's, and the
@@ -33,15 +33,14 @@ port = build.build(manifest.load("ports/zinogre.toml"), Data.find())
 port.pac, port.summary.text()
 ```
 
-`build` runs as steps (`donor`, `host`, `record_map`, `binding`, `parts`, `skin`, `layout`,
+`build` runs as steps (`donor`, `host`, `record_map`, `rigged`, `parts`, `skin`, `layout`,
 `animation`, `pac`), each a function a tool can stop at:
 
 | Module | Does |
 |---|---|
 | `records` | Which donor bone each MHP3rd animation record drives; the records are not positional |
 | `rig` | The skeleton the port ships: the donor's, reordered so each animation stream is one run of joints |
-| `retarget` | Matches the donor's bones to the host's, to ship the host's skeleton instead |
-| `mesh`, `skin` | The donor's geometry, bound to the rig by the donor's own weights, by distance, or by the host's |
+| `mesh` | The donor's geometry; `build.skin` binds it to the rig by the donor's own weights |
 | `layout` | Which executor entry each donor clip goes to: the manifest's, else the packer's; and the Lua module that carries it to the game |
 | `motion` | The donor's moveset, every stream, as MHFU's in-game animation in those entries; `put` writes an edited clip back into an entry |
 | `fk` | The engine's forward kinematics: joint matrices and skinned positions for any clip and frame |

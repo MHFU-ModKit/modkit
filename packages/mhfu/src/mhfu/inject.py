@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The framework's directories on the PPSSPP memory stick, the files for its live model
-injection in the inject directory, and its AI script containers in the brain directory.
+"""The framework's directories on the PPSSPP memory stick, the files it serves to the game from
+the inject directory, and its AI script containers in the brain directory.
 
-The framework PRX polls that directory; it overwrites a loaded file's raw buffer with
-`file_<id>.bin`, or relocates a grown file (`file_<id>_grown.bin`) into extra RAM, once the
-buffer matches the pristine `file_<id>.bin.orig`. The bytes come finished from a builder;
-nothing here builds or checks them.
+The game gets a served file when it loads the one it stands in for (`lua_call`,
+`mhfu.inject_register`). The bytes come finished from a builder; nothing here builds or checks
+them.
 """
 
 from __future__ import annotations
@@ -17,6 +16,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from . import addresses
 
 if TYPE_CHECKING:
     from ppsspp_debug import Lane
@@ -29,7 +30,6 @@ __all__ = [
     "MEMSTICK_ENV",
     "MEMSTICK_ROOTS",
     "MODS_SUBDIR",
-    "ORIG",
     "PortFacts",
     "brain_filename",
     "brain_module",
@@ -42,13 +42,11 @@ __all__ = [
     "file_id_from_name",
     "inject_filename",
     "lane",
+    "lua_call",
     "memstick",
-    "orig_filename",
     "port_module",
-    "relocate_filename",
     "write_file",
     "write_inject_bytes",
-    "write_relocate_bytes",
 ]
 
 MEMSTICK_ROOTS = (
@@ -70,7 +68,6 @@ BRAIN_SUBDIR = "PLUGINS/mhfu_framework/brain"
 """Where the framework loads AI script containers from, a `brain_filename` per species row."""
 LIB = "lib"
 """Where `require` finds a library, under `MODS_SUBDIR`."""
-ORIG = ".orig"
 
 _NAME = re.compile(r"file_(\d{4,6})\b")
 
@@ -204,14 +201,11 @@ def inject_filename(file_id: int) -> str:
     return f"file_{file_id:05d}.bin"
 
 
-def orig_filename(file_id: int) -> str:
-    """The pristine copy the PRX matches a loaded buffer against."""
-    return inject_filename(file_id) + ORIG
-
-
-def relocate_filename(file_id: int) -> str:
-    """The grown file the relocate path loads into extra RAM."""
-    return f"file_{file_id:05d}_grown.bin"
+def lua_call(file_id: int, name: str) -> str:
+    """The framework call a Lua mod makes to serve `name` of the inject directory in place of
+    extracted file `file_id`."""
+    engine_file = file_id + int(addresses.ENGINE_SKEW)
+    return f'mhfu.inject_register({engine_file}, "{MS0}/{INJECT_SUBDIR}/{name}")'
 
 
 def _atomic_write(dst: Path, data: bytes) -> None:
@@ -231,42 +225,16 @@ def write_file(directory: str | os.PathLike[str], name: str, data: bytes) -> Pat
     return dst
 
 
-def _place(
-    name: str,
-    data: bytes,
-    file_id: int,
-    inject_dir: str | os.PathLike[str] | None,
-    orig: bytes | None,
-) -> str:
-    folder = Path(inject_dir if inject_dir is not None else default_inject_dir())
-    folder.mkdir(parents=True, exist_ok=True)
-    if orig is not None:
-        _atomic_write(folder / orig_filename(file_id), orig)
-    dst = folder / name
-    _atomic_write(dst, data)
-    return str(dst)
-
-
 def write_inject_bytes(
     data: bytes,
     file_id: int,
     inject_dir: str | os.PathLike[str] | None = None,
-    orig: bytes | None = None,
     name: str | None = None,
 ) -> str:
-    """Place `data` as file `file_id`'s replacement and return its path. `orig`, the pristine
-    file the engine loads, goes first as the `.orig` sibling the PRX matches the buffer on;
-    `name` replaces the file name, for a Lua mod that names its file itself."""
-    return _place(name or inject_filename(file_id), data, file_id, inject_dir, orig)
-
-
-def write_relocate_bytes(
-    grown: bytes,
-    file_id: int,
-    inject_dir: str | os.PathLike[str] | None = None,
-    orig: bytes | None = None,
-    name: str | None = None,
-) -> str:
-    """Place a file larger than the one the engine loaded, for the relocate path, and return
-    its path; `orig` and `name` as for `write_inject_bytes`."""
-    return _place(name or relocate_filename(file_id), grown, file_id, inject_dir, orig)
+    """Place `data` as file `file_id`'s replacement and return its path; `name` replaces the file
+    name, for a Lua mod that names its file itself."""
+    folder = Path(inject_dir if inject_dir is not None else default_inject_dir())
+    folder.mkdir(parents=True, exist_ok=True)
+    dst = folder / (name or inject_filename(file_id))
+    _atomic_write(dst, data)
+    return str(dst)

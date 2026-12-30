@@ -88,7 +88,7 @@ and constants; the commands below are built on it.
 | `mhfu intel --all` | All of the above per species, with each executor entry's animation events (the attacks slot 30 spawns at a clip frame), as `species/emNN.json` |
 | `mhfu stage ids\|maps\|exits\|surfaces` | Stage files, the map table, area exits, surface tables |
 | `mhfu stage spots\|spawns` | In the running game: the quest's gathering spots and small-monster spawns |
-| `mhfu inject FILE_ID FILE` | Places a finished file for the framework's live injection |
+| `mhfu inject FILE_ID FILE` | Places a finished file for the framework to serve and prints the Lua call |
 | `mhfu names build\|show\|coverage` | Names for EU code, matched from the MHP2G decomp's JP symbols (needs the JP disc, for research) |
 
 ## Scenarios

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Generic, Literal, NamedTuple, TypeVar
 
 import tomli_w
-from mhfu import addresses, files, hitzone, inject, steering
+from mhfu import addresses, files, hitzone, steering
 from mhfu.codec import Codec, key_of, keyed
 from mhfu_ai_script import vars as script_vars
 
@@ -70,7 +70,6 @@ __all__ = [
     "SEAM_RULES",
     "SHAPES",
     "Shot",
-    "Skin",
     "Source",
     "Steer",
     "Swing",
@@ -100,8 +99,6 @@ LEGACY_SCHEMA = 1
 Game = Literal["mhp3rd", "frontier"]
 FRONTIER: Game = "frontier"
 """Monster Hunter Frontier: `[brain]` alone is read; `mhfu-port frontier` makes the model PAC."""
-Skin = Literal["auto", "transfer", "source"]
-SKINS: tuple[Skin, ...] = typing.get_args(Skin)
 Shape = Literal["sphere", "capsule"]
 SHAPES: tuple[Shape, ...] = typing.get_args(Shape)
 Turn = Literal["clip", "still", "hunter", "away", "fixed", "aim"]
@@ -173,16 +170,6 @@ class Port:
         """Extracted file id of the host's model PAC."""
         return files.monster_pac(self.host_species)
 
-    @property
-    def fid(self) -> int:
-        """The file id the engine asks for when it loads `host_frame`."""
-        return files.engine_id(self.host_frame)
-
-    @property
-    def orig(self) -> str:
-        """Name of the pristine `host_frame` in the inject directory."""
-        return inject.orig_filename(self.host_frame)
-
 
 @dataclass
 class Source:
@@ -215,9 +202,6 @@ class Source:
 class Build:
     """How the port is built."""
 
-    source_skeleton: bool = False
-    """Ship the donor's own rig instead of retargeting onto the host's."""
-    skin: Skin = "auto"
     ground_lift: float = 0.0
     """Raises the donor onto MHFU's floor, in engine units; measure it, never guess."""
     animated: int | None = None
@@ -228,8 +212,6 @@ class Build:
     skip_bones: list[int] | None = None
     """And the bones the records step over."""
     drop_joints: list[int] | None = None
-    blend_count: int = field(default=3, metadata=keyed("nb"))
-    """Joints a guessed skin blends per vertex."""
     glow: list[int] | None = None
     """A Frontier model's meshes drawn additively."""
     glow_enraged: bool = False

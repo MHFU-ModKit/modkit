@@ -67,9 +67,10 @@ FAULT_LINES: Final = (
     "hit tables FAILED",
     "exec entry not original",
     " err: ",
+    "the game's own file is loaded",
 )
-"""What `is_fault` looks for: a mod, or a port's hit tables, that is not in the game, and an event's
-Lua handler that fails."""
+"""What `is_fault` looks for: a mod, or a port's hit tables or model, that is not in the game, and
+an event's Lua handler that fails."""
 SUMMON_DISTANCE: Final = 600.0
 """The rig's default summon distance."""
 READ_FUNCTIONS: Final = ("u8", "u16", "u32", "s16", "s32", "f32")
