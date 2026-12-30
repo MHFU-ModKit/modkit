@@ -13,10 +13,10 @@ from typing import Any
 
 import pytest
 from mhfu import addresses
-from mhfu.mips import Gpr, decode, writes
+from mhfu.mips import decode
 from modkit_testing import mips as asm
 from modkit_testing import scripts
-from rabbitizer import InstrId, Instruction
+from rabbitizer import Instruction
 
 FRAMEWORK = Path(__file__).parents[1]
 tool = scripts.load(FRAMEWORK / "tools" / "hooks.py")
@@ -44,13 +44,6 @@ REGISTERS = {
     "sp": STACK,
 }
 DELAY = asm.addiu("s3", "s3", 1)  # the word after a one-word patch: its J's delay slot
-# rabbitizer's doesStore misses the VFPU stores
-VFPU_STORES = {
-    InstrId.r4000allegrex_sv_s,
-    InstrId.r4000allegrex_sv_q,
-    InstrId.r4000allegrex_svl_q,
-    InstrId.r4000allegrex_svr_q,
-}
 EM_FALLBACK = ("em_vhook.ai", "em_vhook.act", "em_vhook.events")  # j original when it outgrows
 
 
@@ -415,24 +408,3 @@ def test_r2_the_wrappers_routines_are_branchless(lib: ctypes.CDLL) -> None:
 )
 def test_r2_sees_vfpu_fpu_and_cpu_branches(word: int) -> None:
     assert _branches([word])
-
-
-CONSTRUCTION = [hook for hook in TABLE if hook.thread == "construction"]
-
-
-@pytest.mark.parametrize("hook", CONSTRUCTION, ids=_ids)
-def test_r3_a_construction_stub_keeps_off_the_stack(lib: ctypes.CDLL, hook: Any) -> None:
-    words = _build(lib, hook).words()
-    assert words is not None
-    stores = [
-        ins.disassemble()
-        for ins in _instructions(words)
-        if ins.doesStore() or ins.uniqueId in VFPU_STORES or writes(ins, Gpr.sp)
-    ]
-    assert stores == [], "that thread's stack lies inside the PRX"
-
-
-def test_r3_sees_a_wrappers_frame_and_a_vfpu_store(lib: ctypes.CDLL) -> None:
-    wrapper = _build(lib, next(hook for hook in TABLE if hook.stub in tool.WRAPS)).words()
-    assert wrapper is not None and any(writes(ins, Gpr.sp) for ins in _instructions(wrapper))
-    assert decode(0xF8800000, PLACE).uniqueId in VFPU_STORES  # sv.q

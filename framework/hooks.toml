@@ -25,7 +25,7 @@
 #                           overlay loader's postfix, while the copy is cold
 #   code                    what is patched: data, eboot code or overlay code
 #   thread                  where the stub runs: game, ai (the game thread inside the AI tick),
-#                           construction (the big-monster construction thread) or boot
+#                           or boot
 #   stub                    the stub's shape, which hooks.cpp builds from the site's helpers:
 #                           wrap.<shape> (wrap.h; a slot's wrapper calls what the slot held,
 #                           call_only the site's function instead), or a builder that

@@ -33,7 +33,7 @@ def register(sub: Subparsers) -> None:
     data.add_arguments(parser)
     parser.set_defaults(run=run_build)
 
-    parser = sub.add_parser("inject", help="build a port and place it for the relocate inject")
+    parser = sub.add_parser("inject", help="build a port and place it for the framework to serve")
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--dir", type=Path, help="inject directory (default: the memory stick's)")
     parser.add_argument(

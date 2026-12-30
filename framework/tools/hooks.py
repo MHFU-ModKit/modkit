@@ -20,7 +20,7 @@ from mhfu import addresses
 KINDS = ("vtable", "word", "call", "detour")
 WHENS = ("now", "quiet", "overlay_load")
 CODES = ("data", "eboot", "overlay")
-THREADS = ("game", "ai", "construction", "boot")
+THREADS = ("game", "ai", "boot")
 HEADER = Path(__file__).parents[1] / "include" / "mhfu" / "hooks.h"
 
 
