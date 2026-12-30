@@ -306,6 +306,17 @@ def test_two_in_a_row_are_two(host, tmp_path):
     assert [one.start for one in side._attacks(rows, 1.5, len(rows))[1]] == [0, 4]
 
 
+def test_a_strike_at_the_address_of_the_last_is_its_own(host, tmp_path):
+    """MHFU hands it out again at once; both stand where they are."""
+    volume_set(host, MARKER_BONES[2])
+    side = port_side(host, tmp_path)
+    here, there = (990.0, 0.0, 969.0), (590.0, 0.0, -779.0)
+    states = [(1, here), (ACTIVE, here), (ENDED, here), (ENDED, there), (1, there), (ACTIVE, there)]
+    rows = played(side, *([(0x10, state, place, place)] for state, place in states))
+    hits, launches = side._attacks(rows, 1.5, len(rows))
+    assert not launches and [len(volumes) for volumes in hits] == [0, 1, 0, 0, 0, 1]
+
+
 def flat_code(*then):
     [bits] = struct.unpack("<I", struct.pack("<f", 50.5))
     words = [*asm.load_word("t2", bits), *then, asm.RET, asm.NOP]
