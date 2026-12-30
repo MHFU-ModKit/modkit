@@ -283,6 +283,16 @@ def test_sub_objectives(game: Game, flags: int, hunts: bool) -> None:
     assert game.goals("SUB_OBJECTIVES")[0] == (flags, RATHIAN)
 
 
+@pytest.mark.parametrize(("name", "flags"), [("OBJECTIVES", 0x11), ("SUB_OBJECTIVES", 1)])
+def test_two_hunts_never_become_one(game: Game, name: str, flags: int) -> None:
+    game.load(quest_file([record(GIADROME), record(RATHIAN)]))
+    game.set_goals(name, [(flags, GIADROME), (flags, RATHIAN)])
+    before = game.read(BUFFER, DATA.size)
+    assert game.replace(GIADROME, RATHIAN) == BADARG
+    assert game.read(BUFFER, DATA.size) == before and game.goals(name)[0] == (flags, GIADROME)
+    assert "hunts 0x4d and 0x01" in game.log
+
+
 # --- one AI overlay to a wave ---
 
 

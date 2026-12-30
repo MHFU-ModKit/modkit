@@ -141,17 +141,40 @@ static int replace_fits(mhfu_quest_t quest, uint32_t old_species, uint32_t new_s
     return fits;
 }
 
+/* The index-th objective at entries if it hunts species, else 0. */
+static uint32_t hunting(uint32_t entries, int index, int sub, uint32_t species)
+{
+    uint32_t entry = entries + (uint32_t)index * MHFU_QUEST_OBJECTIVE_SIZE;
+    uint32_t flags = mhfu_mem_read_u32(entry + MHFU_QUEST_OBJECTIVE_FLAGS);
+    int hunts = sub ? flags == SUB_GOAL_KILL
+                    : (flags & GOAL_KILL_MASK) == GOAL_KILL || (flags & GOAL_WEAKEN) == GOAL_WEAKEN;
+    return hunts && mhfu_mem_read_u16(entry + MHFU_QUEST_OBJECTIVE_EM_ID) == species ? entry : 0;
+}
+
+static int hunted(uint32_t entries, int sub, uint32_t species)
+{
+    int found = 0;
+    for (int index = 0; index < (int)MHFU_QUEST_OBJECTIVES_COUNT; index++)
+        found |= hunting(entries, index, sub, species) != 0;
+    return found;
+}
+
+/* A kill counts for every objective that names the species, so two of them may not become one. */
+static int objectives_stay_apart(mhfu_quest_t quest, uint32_t old_species, uint32_t new_species)
+{
+    const uint32_t main = quest + MHFU_QUEST_OBJECTIVES, sub = quest + MHFU_QUEST_SUB_OBJECTIVES;
+    if (!(hunted(main, 0, old_species) && hunted(main, 0, new_species))
+        && !(hunted(sub, 1, old_species) && hunted(sub, 1, new_species))) return 1;
+    mhfu_log("[quest] the quest hunts 0x%02x and 0x%02x; nothing changed", (unsigned)old_species,
+             (unsigned)new_species);
+    return 0;
+}
+
 static void retag_entries(uint32_t entries, int sub, uint32_t old_species, uint32_t new_species)
 {
-    for (int index = 0; index < (int)MHFU_QUEST_OBJECTIVES_COUNT; index++) {
-        uint32_t entry = entries + (uint32_t)index * MHFU_QUEST_OBJECTIVE_SIZE;
-        uint32_t flags = mhfu_mem_read_u32(entry + MHFU_QUEST_OBJECTIVE_FLAGS);
-        int hunts = sub ? flags == SUB_GOAL_KILL
-                        : (flags & GOAL_KILL_MASK) == GOAL_KILL
-                              || (flags & GOAL_WEAKEN) == GOAL_WEAKEN;
-        if (hunts && mhfu_mem_read_u16(entry + MHFU_QUEST_OBJECTIVE_EM_ID) == old_species)
+    for (int index = 0; index < (int)MHFU_QUEST_OBJECTIVES_COUNT; index++)
+        if (uint32_t entry = hunting(entries, index, sub, old_species))
             mhfu_mem_write_u16(entry + MHFU_QUEST_OBJECTIVE_EM_ID, (uint16_t)new_species);
-    }
 }
 
 /* The quest begin has copied the objectives before buildTargets, so the copies are what counts.
@@ -208,7 +231,8 @@ extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t quest,
 {
     if (!is_species(to_species) || !overlay_known()) return MHFU_HOOK_BADARG;
     const uint32_t old_species = (uint32_t)from_species, new_species = (uint32_t)to_species;
-    if (!replace_fits(quest, old_species, new_species)) return MHFU_HOOK_BADARG;
+    if (!replace_fits(quest, old_species, new_species)
+        || !objectives_stay_apart(quest, old_species, new_species)) return MHFU_HOOK_BADARG;
     int replaced = 0;
     each_monster(quest, [&](uint32_t record) {
         if (species_at(record) != old_species) return;
@@ -273,10 +297,7 @@ extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monste
 
     uint32_t header = scratch + SCRATCH_HEADER + MHFU_QUEST_MONSTER_HEADER_EM_IDS;
     for (uint32_t slot = 0; slot < MHFU_QUEST_MONSTER_HEADER_EM_IDS_COUNT; slot++) {
-        uint32_t species = 0xFFFFFFFFu;
-        if (slot <= (uint32_t)held)
-            species = species_at(scratch + SCRATCH_ROW + slot * MHFU_QUEST_RECORD_SIZE);
-        mhfu_mem_write_u32(header + 4 * slot, species);
+        mhfu_mem_write_u32(header + 4 * slot, slot < (uint32_t)count ? species[slot] : 0xFFFFFFFFu);
     }
 
     mhfu_mem_write_u32(node + MHFU_QUEST_LIST_NODE_HEADER, MHFU_QUEST_DATA_SCRATCH + SCRATCH_HEADER);

@@ -23,6 +23,7 @@ int mhfu_quest_first_monster(mhfu_quest_t quest);
 
 /* Every `from_species` of the quest becomes `to_species`, in the list and in the objectives that
  * hunt it; a record keeps its HP class, start area and direction. BADARG if there is none.
+ * Also BADARG when the quest hunts both species.
  * A wave loads one species AI overlay: replace and add are BADARG, and change nothing, when a
  * wave would need two. */
 mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t quest, mhfu_monster_type_t from_species,

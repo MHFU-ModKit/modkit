@@ -290,7 +290,8 @@ mhfu.MON_GIADROME = 0x4D -- MHFU_MONSTER_GIADROME
 function mhfu.quest_has(quest, species) end
 
 ---Every from_species of the quest becomes to_species, in the list and in the objectives that hunt
----it; HP class, start area and direction stay the quest's. False if the quest has none.
+---it; HP class, start area and direction stay the quest's. False if the quest has none, or hunts
+---both species.
 ---A wave loads one species AI overlay: replace and add are false, and change nothing, when a wave
 ---would need two.
 ---
@@ -308,7 +309,8 @@ function mhfu.quest_has(quest, species) end
 function mhfu.quest_replace_monster(quest, from_species, to_species) end
 
 ---Adds species to the first wave as its second big monster, with a target group of its own, which
----is what lets it deal damage; it need not be killed. False once the wave holds two, or in a quest without a big monster.
+---is what lets it deal damage; it need not be killed. False once the wave holds two, or in a quest
+---without a big monster.
 ---
 ---```lua
 ---mhfu.on_quest_targets_building(function(quest)
