@@ -5,7 +5,6 @@ raised on a thread with too little stack for Lua, as the registry poll's is."""
 
 import ctypes
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -78,8 +77,7 @@ class Host:
 def host(lua_lib: Callable[..., ctypes.CDLL], tmp_path_factory: pytest.TempPathFactory) -> Host:
     gen = tmp_path_factory.mktemp("lua_api")
     (gen / "lua_api.gen.h").write_text(tool.render_header(API))
-    events = replace(API, funcs=tuple(EVENTS), consts=())
-    (gen / "lua_api.gen.inc").write_text(tool.render_tables(events))
+    events = "".join(f'{{ "{event}", lb_{event} }}, ' for event in EVENTS)
     header = FRAMEWORK / "mods/lua_host/lua_host.h"
     host = Host(
         lua_lib(
@@ -90,7 +88,14 @@ def host(lua_lib: Callable[..., ctypes.CDLL], tmp_path_factory: pytest.TempPathF
             "tests/events_host.cpp",
             "tests/marshal_host.cpp",
             # Lua's own sources see lua_host.h's extern "C" declarations first
-            flags=(f"-I{gen}", f"-I{header.parent}", "-DLUA_CORE=", "-include", str(header)),
+            flags=(
+                f"-I{gen}",
+                f"-I{header.parent}",
+                f"-DLUA_EVENTS={events}",
+                "-DLUA_CORE=",
+                "-include",
+                str(header),
+            ),
         )
     )
     assert host.run(TEXT) == "nil"

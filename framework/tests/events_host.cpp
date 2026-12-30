@@ -7,13 +7,17 @@
 
 #include "../mods/lua_host/stack.h"
 #include "internal.h"
-#include "lua_api.gen.inc"   /* k_mhfu_funcs, the events only */
 #include "lua_host.h"
 #include "marshal_host.h"
 #include "mhfu/ai.h"
 #include "mhfu/monster_events.h"
 
 #define OTHER_STACK 0x1000   /* start_thread's (bootstrap.cpp) */
+
+#ifndef LUA_EVENTS           /* the test's build names every declared event */
+#define LUA_EVENTS
+#endif
+static const luaL_Reg k_events[] = { LUA_EVENTS { 0, 0 } };
 
 lua_State *mhfu_lua_vm;
 
@@ -52,7 +56,8 @@ int host_open(void)
     mhfu_lua_vm = lua_newstate(heap, nullptr);
     luaL_requiref(mhfu_lua_vm, "_G", luaopen_base, 1);
     luaL_requiref(mhfu_lua_vm, "table", luaopen_table, 1);
-    luaL_newlib(mhfu_lua_vm, k_mhfu_funcs);
+    lua_newtable(mhfu_lua_vm);
+    luaL_setfuncs(mhfu_lua_vm, k_events, 0);
     lua_setglobal(mhfu_lua_vm, "mhfu");
     return mhfu_lua_exec_start(mhfu_lua_serve);
 }
