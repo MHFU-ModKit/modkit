@@ -47,6 +47,7 @@ __all__ = [
     "ANY",
     "BEYOND",
     "DRAW",
+    "SHOWN",
     "END_KIND_INFO",
     "ENTRIES",
     "ENTRY_POINTS",
@@ -92,6 +93,8 @@ __all__ = [
 
 DRAW = draw.DRAW
 """Steps of a pick's draw; a branch's weight is a share of it."""
+SHOWN = "shown"
+"""The word for a hunter the game has submitted for drawing."""
 ANY = 0xFFFF
 """An area operand that is every area, or the monster's own."""
 BEYOND = 5
@@ -258,9 +261,14 @@ class Words:
         """Distance limit `index` of set 0; None when unknown. One below 0 is skipped."""
         return self.limits[0][index] if self.limits and 0 <= index < len(self.limits[0]) else None
 
+    def range_of(self, index: int, last: bool) -> tuple[str | None, float | None]:
+        """The user's name and the limit of arm `index` of a distance range."""
+        name = self.ranges.get(BEYOND if last else index + 1)
+        return name, self.limit(index - 1 if last else index)
+
     def bucket(self, index: int, last: bool) -> str:
         """Arm `index` of a distance range: `≤ 450`, `beyond 5000`, with the user's name before."""
-        limit_value = self.limit(index - 1 if last else index)
+        name, limit_value = self.range_of(index, last)
         if last:
             text = "beyond" if limit_value is None or limit_value < 0 else f"beyond {limit_value:g}"
         else:
@@ -271,7 +279,6 @@ class Words:
                 if limit_value < 0
                 else f"\u2264 {limit_value:g}"
             )
-        name = self.ranges.get(BEYOND if last else index + 1)
         return f"{name} {text}" if name else text
 
 
@@ -387,7 +394,7 @@ _ENTRIES = (
         "Hunter",
         _entry("if_provoked", "Provoked", _M, "a hunter hit or provoked it"),
         _entry("if_aware", "Aware of a hunter", _H, "knows of at least one hunter"),
-        _entry("if_hunter_here", "Hunter in area", _H, "a drawn hunter is in its area"),
+        _entry("if_hunter_here", "Hunter in area", _H, f"a {SHOWN} hunter is in its area"),
         _entry("if_hunter_special", "Hunter special", _L, "any hunter has its special field set"),
         _entry(
             "hunter_special", "Hunter special (act)", _L, "the action twin of if_hunter_special"
@@ -655,9 +662,17 @@ _ENTRIES = (
         ),
         _entry("pick_target", "Pick target", _M, "choose the aware hunter that noticed most"),
         _entry(
-            "pick_target_drawn", "Pick drawn target", _M, "like pick_target, among drawn hunters"
+            "pick_target_drawn",
+            f"Pick {SHOWN} target",
+            _M,
+            f"like pick_target, among {SHOWN} hunters in its area",
         ),
-        _entry("if_target_drawn", "Target drawn", _M, "the chosen target is in its area and drawn"),
+        _entry(
+            "if_target_drawn",
+            f"Target {SHOWN}",
+            _M,
+            f"the chosen target is in its area and {SHOWN}",
+        ),
         _entry(
             "if_target_noticed",
             "Target noticed",
@@ -1231,6 +1246,18 @@ def arm_operands(block: Block, arm: Arm, words: Words = NO_WORDS) -> tuple[Field
     return _fields(block.opcode, layout_operands(block.opcode.layout(arm.sub)), arm.args, words)
 
 
+def entry_title(opcode: str) -> str:
+    return entry(BY_NAME[opcode]).title
+
+
+def value_text(opcode: str, name: str, value: Value, words: Words = NO_WORDS) -> str:
+    """Operand `name` of `opcode` with `value`, as `summary` would say it."""
+    if isinstance(value, Sym):
+        return f"@{value.label}"
+    info = entry(BY_NAME[opcode]).info(name)
+    return _num(info.fmt, value, info.words, words)[0]
+
+
 def pair_text(main: int | str, sub: int | str, pairs: Pairs | None = None) -> str:
     """A move pair as `(3, 27)`, an own move (main `addresses.OWN_MOVE_MAIN`) as `(own 3)` and two
     in a row (`addresses.OWN_COMBO_MAIN`) as `(combo 3)`, with its name after it when `pairs` has
@@ -1265,9 +1292,23 @@ def summary(node: Node, words: Words = NO_WORDS, refs: Mapping[str, str] | None 
         )
     texts = {rendered_operand.name: rendered_operand.text for rendered_operand in rendered}
     by_name = {rendered_operand.name: rendered_operand.value for rendered_operand in rendered}
-    if "main" in by_name and "sub" in by_name:
-        texts["pair"] = pair_text(_pair(by_name["main"]), _pair(by_name["sub"]), words.pairs)
-    return catalogue_entry.text.format_map(texts)
+    return _filled(catalogue_entry.text, texts, by_name, words)
+
+
+def _filled(
+    text: str, texts: dict[str, str], values: Mapping[str, Value], words: Words = NO_WORDS
+) -> str:
+    """An entry's text with its operands' words and, for a move pair, `{pair}`."""
+    if "main" in values and "sub" in values:
+        texts["pair"] = pair_text(_pair(values["main"]), _pair(values["sub"]), words.pairs)
+    return text.format_map(texts)
+
+
+def said(opcode: str, values: Mapping[str, Value], words: Words = NO_WORDS) -> str:
+    """The entry's one-line text for these operands; empty for an entry with none."""
+    text = entry(BY_NAME[opcode]).text
+    texts = {name: value_text(opcode, name, value, words) for name, value in values.items()}
+    return _filled(text, texts, values, words) if text else ""
 
 
 def _pair(value: Value) -> int | str:

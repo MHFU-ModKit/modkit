@@ -70,8 +70,12 @@ and `if_in_section` match a night area by its day twin, `switch_area` a night ma
 ## Flow and running
 
 - `call` (0x81), `call_ret` (0x16) and `call_deep` (0x82) run a routine from their list and come
-  back; two call levels exist. `walk` (0x0F) runs routines along a route. `goto` (0x07) continues in
-  a base routine. `end` (0xFF) returns, restarts or ends an interrupt; its operand says which
+  back; two call levels exist. `call` saves where to come back to only from a routine nothing
+  called, `call_deep` only from a routine a `call` entered. Do not nest `call_deep` in a
+  `call_deep` routine (nor `call` in a called one): it saves nothing, the inner routine's return
+  goes to the outer caller, and what you wrote after it never runs. A `call_deep` from a routine
+  nothing called saves nothing either, and where its return then leads is not certain.
+- `walk` (0x0F) runs routines along a route. `goto` (0x07) continues in a base routine. `end` (0xFF) returns, restarts or ends an interrupt; its operand says which
   (`end return`, `end base`, ...: `END_KINDS` has the 17 kinds the game acts on).
 - A routine is decoded from its entry along every path; each path ends at a `goto` or an `end`.
   Data tables sit between routines, so a linear sweep misreads them.
@@ -228,6 +232,37 @@ edited one back (`mhfu_ai_script.parse`). Lines and indentation, one item per to
   push|build|deploy EM FILE` check the same way first. Edits that are to stay are better kept as a
   [brain file](brain_file.md), which `--doc FILE` takes in place of FILE.
 - `--source` is a game listing: keep it out of repositories.
+
+## Combat sheet
+
+`mhfu script EM --table` shows a row's fight as tables. A sheet is one place where the script
+decides: its columns are where the hunter is (a distance range, a part of the area, an angle), its
+rows what the monster then does, its cells the chance of the draw, `-` where a column has no such
+branch and `below` where the column asks again in a sheet of its own. A column adds up to 100 %.
+The line above a sheet says when the game gets there and `goes on to` what runs after it. Sheets
+are grouped by where the game starts, in the order they run: `Fight` is a base routine whose
+sheets have distance columns.
+
+The chance of a row is the share of the draws that reach the pick, not the script's weight: a pick
+behind another reads the same counter, so only its parent's draws arrive (a step turns them, an
+`enter` renews them), and what the arms of a pick leave behind is mixed by how often each was
+taken. A test is never mixed, since nobody knows how often it holds: where the draw depends on
+one, the number is marked. Where a way into a sheet brings other draws than the rest, each way is
+told apart under `coming from`, without the rows it never takes. A test asked twice with nothing
+between that could change it has one answer.
+
+`(not certain in the game)` marks what the bytes leave open: a number that depends on a test, a
+call that saves no return, and a `random_shifted` inside a pick other than at the end of its last
+arm (there the game takes its end for the outer one, and what follows runs after every arm, which
+the sheet shows).
+
+A special case is a run of statements outside any sheet that picks nothing: a fixed reaction, a
+state change, or code that is never played (behind an `end`, or behind a call that does not come
+back). Nothing of the script is left out: `--json` has the whole model with the node ids of the
+program.
+
+`--table all` shows every group, `--variant N` the sheets of another map type, `--doc FILE` reads a
+brain file's build.
 
 ## Container
 
