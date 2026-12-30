@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
+import numpy as np
 from mhfu import addresses
 from mhfu.entries import PART_STREAMS
 from mhp_formats import fu, p3rd
@@ -27,8 +28,9 @@ from mhp_formats.anim import (
     quantize,
 )
 from mhp_formats.skeleton import Skeleton
+from numpy.typing import ArrayLike
 
-from .fk import entry_of, entry_slot, part_clip, part_joints, rig_clip, spline
+from .fk import Floats, entry_of, entry_slot, part_clip, part_joints, rig_clip, spline
 
 __all__ = [
     "KEY_STEP",
@@ -192,28 +194,27 @@ def _segment(
     return None
 
 
-def value_at(keys: Sequence[Keyframe], frame: float) -> float:
-    """A channel's raw value at frame `frame` (`fk.spline`), held before its first key and after its
+def values_at(keys: Sequence[Keyframe], times: ArrayLike) -> Floats:
+    """A channel's raw values at `times` (`fk.spline`), held before its first key and after its
     last."""
-    ordered = sorted(keys, key=_frame)
-    if frame <= ordered[0].frame:
-        return float(ordered[0].value)
-    if frame >= ordered[-1].frame:
-        return float(ordered[-1].value)
-    seg = _segment(ordered, frame, left=False)
-    assert seg is not None
-    key_before, key_after = seg
-    return float(
-        spline(
-            frame,
-            key_before.frame,
-            key_before.value,
-            key_before.ease_out,
-            key_after.frame,
-            key_after.value,
-            key_after.ease_in,
-        )
+    value, frame, ease_in, ease_out = np.array(sorted(keys, key=_frame), dtype=np.float64).T
+    held = np.clip(np.asarray(times, dtype=np.float64), frame[0], frame[-1])
+    upper = np.minimum(np.searchsorted(frame, held, side="right"), len(frame) - 1)
+    lower = np.maximum(upper - 1, 0)
+    return spline(
+        held,
+        frame[lower],
+        value[lower],
+        ease_out[lower],
+        frame[upper],
+        value[upper],
+        ease_in[upper],
     )
+
+
+def value_at(keys: Sequence[Keyframe], frame: float) -> float:
+    """`values_at` for one frame."""
+    return float(values_at(keys, frame))
 
 
 def slope_at(keys: Sequence[Keyframe], frame: float, *, left: bool) -> float:

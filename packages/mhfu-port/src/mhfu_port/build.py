@@ -19,7 +19,18 @@ from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
 from mhp_formats.tmh import Tmh
 
-from . import constraints, effects, mesh, motion, p3effects, projectiles, records, retarget, travel
+from . import (
+    constraints,
+    effects,
+    mesh,
+    motion,
+    p3effects,
+    projectiles,
+    records,
+    retarget,
+    thinning,
+    travel,
+)
 from . import layout as layouts
 from . import rig as rigs
 from . import skin as skins
@@ -279,7 +290,8 @@ def animation(
     """The donor's moveset on the rig's joints in the entries `placed` gives it, cut where it
     cuts, its pelvis raised by `lift` world units, the entries `placed` lifts raised frame by frame
     (`travel.raised`), and on its own rig its travel and turns where the engine takes them
-    (`travel.carry`). Entries it leaves keep the host's clips on the host's rig."""
+    (`travel.carry`). Entries it leaves keep the host's clips on the host's rig. Its own clips
+    come with fewer keys (`thinning.thin`)."""
     clips: Mapping[int, Clip] = donor_source.clips
     if lift:
         bone_of_record = {record: bone for bone, record in record_of.items()}
@@ -307,7 +319,8 @@ def animation(
     )
     if placed.lifts:
         out = travel.raised(out, bind.rig.skeleton, placed.lifts)
-    return out if keep else travel.carry(out, bind.rig.skeleton)
+    out = out if keep else travel.carry(out, bind.rig.skeleton)
+    return thinning.thin(out, keep=host_source.anim)
 
 
 def authored(port_manifest: Manifest, placed: Layout) -> dict[int, float]:

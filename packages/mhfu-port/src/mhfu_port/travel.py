@@ -471,7 +471,8 @@ def _ease(
 
 def _curve(grid: fk.Floats, values: fk.Floats) -> Callable[[ArrayLike], fk.Floats]:
     """`values` at `grid` joined by straight lines, held outside it, as the framework joins YAW's
-    keys: what the root's turn and `Turn.yaw` follow, so the two cancel on every frame."""
+    keys: what the root's turn and `Turn.yaw` follow, so the two cancel but for
+    what thinning moves the root."""
 
     def evaluate(frame: ArrayLike) -> fk.Floats:
         out: fk.Floats = np.interp(np.asarray(frame, dtype=np.float64), grid, values)

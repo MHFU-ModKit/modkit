@@ -156,6 +156,7 @@ def test_animation(monkeypatch):
 
 def test_summary(data):
     built = build.build(manifest.load(PORTS / "brute_tigrex.toml"), data)
+    assert (built.summary.mode, built.summary.skin) == ("source_skeleton", "source")
     assert built.summary.size == len(built.pac)
     entries = built.layout.entries
     assert built.summary.placed == len(entries) == len(list(verify.Port(built.pac).distinct()))
