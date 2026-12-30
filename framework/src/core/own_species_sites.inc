@@ -3,6 +3,7 @@
 /* Rendered by `mhfu own-species` from BOOT.BIN and the overlays; do not edit. */
 static_assert(MHFU_OWN_SPECIES == 0x48 && MHFU_OWN_SPECIES_FAMILY == 0x4b,
               "render again");
+#define OWN_FAMILY_OVERLAY "em75.ovl"
 static const uint32_t k_game_task_loads[] = {
     0x09aad1a4u,
     0x09ab68fcu,

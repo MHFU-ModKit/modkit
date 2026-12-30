@@ -68,6 +68,8 @@ def _synthetic() -> dict[str, dict[str, Any]]:
 
 
 TABLE = tool.load(FRAMEWORK / "hooks.toml") + tool.parse({"hook": _synthetic()})
+# the own.* stubs change a register on purpose: test_own_species.py holds their contracts
+KEEPING = [hook for hook in TABLE if not hook.stub.startswith("own.")]
 ID = {hook.name: index for index, hook in enumerate(TABLE)}
 ROWS = tool.render_rows(TABLE)
 
@@ -120,6 +122,7 @@ def lib(host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFact
         FRAMEWORK / "src/core/hooks.cpp",
         FRAMEWORK / "src/core/wrap.cpp",
         FRAMEWORK / "modules/monster-ai/src/em_vhook_stubs.cpp",
+        FRAMEWORK / "src/core/own_species_stubs.cpp",
         FRAMEWORK / "tests/hooks_host.cpp",
         gen / "shim.cpp",
     ]
@@ -321,7 +324,7 @@ def _branches(words: list[int]) -> list[str]:
     return [ins.disassemble() for ins in _instructions(words) if ins.isBranch()]
 
 
-@pytest.mark.parametrize("hook", TABLE, ids=_ids)
+@pytest.mark.parametrize("hook", KEEPING, ids=_ids)
 def test_a_rows_stub_keeps_the_contract(lib: ctypes.CDLL, hook: Any) -> None:
     built = _build(lib, hook)
     assert built.status == Status.OK
@@ -365,7 +368,7 @@ def _builder_named(hook: Any) -> str:
     return match.group(1)
 
 
-@pytest.mark.parametrize("hook", TABLE, ids=_ids)
+@pytest.mark.parametrize("hook", KEEPING, ids=_ids)
 def test_a_rows_stub_is_what_its_builder_builds(lib: ctypes.CDLL, hook: Any) -> None:
     name = _builder_named(hook)
     if name == "0":
@@ -383,7 +386,7 @@ def test_a_rows_stub_is_what_its_builder_builds(lib: ctypes.CDLL, hook: Any) -> 
         assert stub == built.stub == CALL
 
 
-@pytest.mark.parametrize("hook", TABLE, ids=_ids)
+@pytest.mark.parametrize("hook", KEEPING, ids=_ids)
 def test_r2_every_stub_is_branchless_but_its_final_jump(lib: ctypes.CDLL, hook: Any) -> None:
     if hook.kind == "detour":  # its wrapper runs them elsewhere
         moved = _instructions(list(hook.displaced))

@@ -8,6 +8,7 @@
  * species of -1. The k-th record of a row goes into target group k.
  */
 #include "mhfu/quest.h"
+#include "mhfu/own_species.h"
 #include "mhfu/call.h"
 #include "mhfu/hooks.h"
 #include "mhfu/memory.h"
@@ -92,7 +93,8 @@ static int one_overlay(const uint32_t *species, int count)
 {
     uint32_t file = NO_OVERLAY, owner = 0;
     for (int place = 0; place < count; place++) {
-        uint32_t needed = mhfu_call(MHFU_SPECIES_OVERLAY_FILE, species[place]) & 0xFFFFu;
+        uint32_t needed = mhfu_call(MHFU_SPECIES_OVERLAY_FILE,
+                                  (uint32_t)mhfu_own_species_family(species[place])) & 0xFFFFu;
         if (needed == NO_OVERLAY) continue;
         if (file != NO_OVERLAY && needed != file) {
             mhfu_log("[quest] 0x%02x and 0x%02x need two AI overlays in one wave; nothing changed",

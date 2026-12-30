@@ -336,6 +336,19 @@ function mhfu.quest_monster_count(quest) end
 ---@return integer
 function mhfu.quest_first_monster(quest) end
 
+---A second species number that runs family's code, its model the PAC at path on the memory
+---stick. One number per game start; only the Tigrex can be the family. Ask at each quest: nil
+---once the game refused it.
+---@param family integer
+---@param path string
+---@return integer? number
+function mhfu.own_species_claim(family, path) end
+
+---The species whose code number runs: the family of the claimed number, else number.
+---@param number integer
+---@return integer
+function mhfu.own_species_family(number) end
+
 -- relocated overlays and served files (bind_inject.cpp) -----------------------------------
 -- file_id is the engine's file id: the extracted file number + 1.
 

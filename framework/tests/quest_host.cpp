@@ -57,6 +57,12 @@ void mhfu_log(const char *fmt, ...)
 }
 
 static uint32_t (*g_overlay)(uint32_t species);
+static int g_own_number, g_own_family;
+
+int mhfu_own_species_family(int number)
+{
+    return g_own_number && number == g_own_number ? g_own_family : number;
+}
 
 /* the one engine function quest.cpp calls: the test answers for it */
 extern "C" uint32_t mhfu_call(uint32_t address, uint32_t a0, uint32_t, uint32_t, uint32_t, uint32_t,
@@ -71,6 +77,12 @@ mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t, const mhfu_hook_target_t *) { r
 extern "C" {
 void host_overlays(uint32_t (*overlay)(uint32_t)) { g_overlay = overlay; }
 uint8_t *host_ram(uint32_t address) { return to_host(address, 1); }
+void host_own(int number, int family) { g_own_number = number; g_own_family = family; }
 const char *host_log(void) { return g_log.c_str(); }
-void host_reset(void) { memset(g_arena.data(), 0, g_arena.size()); g_log.clear(); }
+void host_reset(void)
+{
+    memset(g_arena.data(), 0, g_arena.size());
+    g_log.clear();
+    g_own_number = 0;
+}
 }

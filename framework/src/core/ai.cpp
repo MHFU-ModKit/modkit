@@ -71,6 +71,7 @@ static mhfu_chunk_fn g_chunk[CHUNK_LISTENERS];
  * original prologue, i.e. on a fresh overlay. */
 static void overlay_post(mhfu_regs_t *regs)
 {
+    mhfu_own_species_chunk(regs->a1, regs->a2);
     for (int listener_index = 0;
          listener_index < CHUNK_LISTENERS && g_chunk[listener_index]; listener_index++)
         g_chunk[listener_index](regs->a1, regs->a2);

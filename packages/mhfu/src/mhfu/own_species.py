@@ -670,6 +670,7 @@ def render(found: Found) -> str:
         '              "render again");',
     ]
     # REUSE-IgnoreEnd
+    lines.append(f'#define OWN_FAMILY_OVERLAY "{FAMILY_OVERLAY}.ovl"')
     for module in MODULES:
         loads = [one.address for one in found.loads if one.module == module]
         label = "em" if module == FAMILY_OVERLAY else module

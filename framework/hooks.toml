@@ -98,6 +98,30 @@ stub = "wrap.pre_call"
 args = 2
 module = "framework"
 
+# --- a second species number (src/core/own_species.cpp) ---
+
+[hook.own_choose_call]
+site = "OVERLAY_CHOICE_CALL"
+callee = "SPECIES_OVERLAY_FILE"
+kind = "call"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "own.choose"
+args = 1
+module = "framework"
+
+[hook.own_choose_jump]
+site = "OVERLAY_CHOICE_JUMP"
+displaced = [0x0A6ACC72]
+kind = "word"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "own.choose"
+args = 1
+module = "framework"
+
 # --- files from the memory stick (src/core/inject.cpp) ---
 
 [hook.file_size]

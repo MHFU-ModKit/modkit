@@ -76,6 +76,10 @@ int  mhfu_ai_install_action(void);
 typedef void (*mhfu_chunk_fn)(uint32_t chunk_addr, uint32_t bytes);
 int  mhfu_ai_on_chunk(mhfu_chunk_fn handler);
 
+/* --- the second species number (own_species.cpp) --- */
+/* The overlay loader's postfix gives every chunk here first. */
+void mhfu_own_species_chunk(uint32_t chunk_addr, uint32_t bytes);
+
 /* --- quest (quest.cpp) --- */
 /* The buildTargets wrapper, queued for the first QUEST_TARGETS_BUILDING subscriber. */
 int  mhfu_quest_install_targets(void);

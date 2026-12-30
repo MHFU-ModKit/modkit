@@ -67,6 +67,7 @@ WRAPS = {
 # the stubs that are no wrap shape: the C builder (mhfu_hook_build_fn) hooks.cpp calls for each
 BUILDERS = {
     "function": "mhfu_hook_function",
+    "own.choose": "mhfu_own_build_choose",
     "em_vhook.ai": "mhfu_em_build_ai",
     "em_vhook.act": "mhfu_em_build_act",
     "em_vhook.events": "mhfu_em_build_events",
@@ -150,9 +151,9 @@ def _check(hook: Hook) -> None:
     shape = WRAPS.get(hook.stub)
     if shape is None and hook.stub not in BUILDERS:
         raise ValueError(f"stub {hook.stub!r} is no wrap shape and no builder")
-    if hook.kind in ("call", "detour"):
-        if shape is None or shape.call != (hook.kind == "call"):
-            raise ValueError(f"a {hook.kind} row's stub is a wrap shape that fits it")
+    if hook.kind == "detour":
+        if shape is None or shape.call:
+            raise ValueError("a detour row's stub is a wrap shape that does not call")
     elif shape is not None and (hook.kind == "word" or not shape.call):
         raise ValueError(f"a {hook.kind} row's stub is a builder or a wrap shape that calls")
     if hook.name.upper() in RESERVED or not hook.name.isidentifier() or not hook.name.islower():

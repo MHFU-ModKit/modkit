@@ -332,6 +332,15 @@ def test_replace_refuses_all_waves_when_one_would_need_two(
     assert "0x4b and 0x0b" in game.log
 
 
+@pytest.mark.parametrize("claimed, outcome", [(True, BADARG), (False, OK)])
+def test_an_own_number_needs_its_familys_overlay(game: Game, claimed: bool, outcome: int) -> None:
+    own = int(addresses.OWN_SPECIES)
+    if claimed:
+        game.lib.host_own(own, TIGREX)
+    game.load(quest_file([record(GIADROME), record(RATHALOS)]))
+    assert game.replace(GIADROME, own) == outcome
+
+
 def test_replace_both_of_a_pair_one_after_the_other(game: Game) -> None:
     game.load(quest_file([record(RATHIAN), record(RATHIAN)]))
     assert game.replace(RATHIAN, TIGREX) == OK and game.rows()[0][0][:2] == (TIGREX, TIGREX)
