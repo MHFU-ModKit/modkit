@@ -171,7 +171,7 @@ class Played:
 @dataclass(frozen=True)
 class Expect:
     """What a built port holds in an entry, from `mhfu-port slots`: the streams with a clip,
-    and the frames of its longest part (every part's, on a port with its own skeleton)."""
+    and the frames of its longest part (every part's, on a port)."""
 
     streams: tuple[int, ...]
     frames: int | None
