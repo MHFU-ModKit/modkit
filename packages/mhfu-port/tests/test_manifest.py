@@ -25,8 +25,6 @@ model = 100
 geo = 7
 
 [build]
-source_skeleton = true
-skin = "source"
 ground_lift = 1.5
 animated = 46
 skip_bones = []
@@ -575,11 +573,10 @@ def test_derived_key_refused(key):
 @pytest.mark.parametrize(
     "extra",
     [
-        "[build]\nnb = true\n",
-        "[build]\nnb = 3.0\n",
+        "[build]\nanimated = true\n",
+        "[build]\nanimated = 3.0\n",
         "[build]\nground_lift = '1'\n",
-        "[build]\nsource_skeleton = 1\n",
-        "[build]\nskin = 'guess'\n",
+        "[build]\nglow_enraged = 1\n",
         "[build]\ndrop_joints = 3\n",
         "[clips.a]\nslot = '1'\n",
         "[[hurtbox]]\nbone = 1\nradius = 1.0\nshape = 'cube'\n",
@@ -601,9 +598,9 @@ def test_bad_v1_type():
 
 def test_every_problem_names_its_key_path():
     with pytest.raises(ManifestError) as refused:
-        manifest.loads(_with("[build]\nnb = 'x'\nhops = 1\n[clips.a]\nslot = '1'\n"))
+        manifest.loads(_with("[build]\nanimated = 'x'\nhops = 1\n[clips.a]\nslot = '1'\n"))
     assert str(refused.value).split("; ") == [
-        "build.nb: expected int, got str 'x'",
+        "build.animated: expected int, got str 'x'",
         "build: unknown key 'hops'",
         "clips.a.slot: expected int, got str '1'",
     ]
@@ -1105,8 +1102,8 @@ def test_check():
     with pytest.raises(ManifestError, match="not in clips"):
         manifest.check(port_manifest)
     port_manifest = manifest.loads(FULL)
-    port_manifest.build.blend_count = 3.5
-    with pytest.raises(ManifestError, match="build.nb: expected int"):
+    port_manifest.build.animated = 3.5
+    with pytest.raises(ManifestError, match="build.animated: expected int"):
         manifest.check(port_manifest)
 
 

@@ -91,7 +91,6 @@ unit = "count"
 better = "lower"
 pass = 0
 source = "fidelity.of_build"
-applies = "skin = source"
 
 [[static]]
 id = "pose"
@@ -163,10 +162,10 @@ applies = "own moves that attack"
 
 [[static]]
 id = "hitbox_sync"
-definition = "align findings over host-riding moves, hitbox, hurtbox, attack and own findings, and a source skeleton without own hit tables"
+definition = "align findings over host-riding moves, hitbox, hurtbox, attack and own findings, and a port without own hit tables"
 unit = "count"
 better = "findings"
-source = "align.align, validate.validate, [build]"
+source = "align.align, validate.validate, own.expand"
 
 [[static]]
 id = "clip_health"

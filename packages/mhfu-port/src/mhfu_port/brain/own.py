@@ -196,8 +196,8 @@ class Matcher:
         self.effects = donor_source.effects
         self.package = donor_source.effect_package
         rec = build.record_map(donor_source, port_manifest.build)
-        self.binding = build.bound(port_manifest.build, donor_source, host_source, rec)
-        self.bind = fk.Rig.from_skeleton(self.binding.rig.skeleton).bind_joints
+        self.rig = build.rigged(port_manifest.build, donor_source, host_source, rec)
+        self.bind = fk.Rig.from_skeleton(self.rig.skeleton).bind_joints
         self._host = {
             record: prims
             for record in self._own_ids(species)
@@ -254,7 +254,7 @@ class Matcher:
         for volume in self.hits.volumes(record):
             if volume.bone in hitzone.MARKER_BONES or volume.radius <= 0:
                 continue
-            joint = self.binding.joint_of.get(volume.bone)
+            joint = self.rig.joint_of.get(volume.bone)
             if joint is None:
                 continue
             start = self._at(joint, volume.offset)
@@ -263,7 +263,7 @@ class Matcher:
                 end = self._at(joint, volume.far)
             elif (
                 volume.shape == "capsule2"
-                and (second_joint := self.binding.joint_of.get(volume.bone2)) is not None
+                and (second_joint := self.rig.joint_of.get(volume.bone2)) is not None
             ):
                 end = self._at(second_joint, volume.far)
             out.append((start, end, volume.radius))
@@ -1008,7 +1008,7 @@ class Derivation:
                 continue
             bone = shot.bone
             if bone is None and launch.bone is not None:
-                bone = self.matcher().binding.joint_of.get(launch.bone)
+                bone = self.matcher().rig.joint_of.get(launch.bone)
             if bone is None and flight is not None and flight.height:
                 bone = ANY_BONE
             if not bone:
@@ -1218,7 +1218,7 @@ class Derivation:
                 self.manifest,
                 matcher.hits,
                 matcher.table,
-                matcher.binding.joint_of,
+                matcher.rig.joint_of,
                 matcher.bind,
                 self._scale(),
             )

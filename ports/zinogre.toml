@@ -15,10 +15,6 @@ replace = [
 [source]
 model = 5339
 
-[build]
-source_skeleton = true
-skin = "source"
-
 [clips.welcome_howl]
 source = 2
 frames = 252

@@ -36,14 +36,7 @@ games = port_fixtures.data
 
 #: the `[port]` and `[source]` tables every synthetic port starts with
 HEAD = manifest_head(name="t", model=5248)
-BASE = (
-    HEAD
-    + """
-[build]
-source_skeleton = true
-skin = "source"
-"""
-)
+BASE = HEAD
 
 
 @pytest.fixture

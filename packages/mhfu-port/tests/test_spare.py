@@ -315,7 +315,7 @@ class Stub:
         self.moveset = SimpleNamespace(pairs={plan.pair: object()})
         self._plan, self.hits, self.hosts = plan, hits, hosts
         self.table = tbl or table()
-        self.binding = SimpleNamespace(joint_of={5: 9, 6: 12})
+        self.rig = SimpleNamespace(joint_of={5: 9, 6: 12})
         self.bind = BIND
 
     def plan(self, pair: object, bearing: int | None = None, carried: int = 0) -> Plan:

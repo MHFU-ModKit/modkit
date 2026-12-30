@@ -198,9 +198,8 @@ def run_floor(args: argparse.Namespace) -> int:
 
 
 def run_fidelity(args: argparse.Namespace) -> int:
-    report = fidelity.of_build(manifest.load(args.manifest), data.from_arguments(args))
-    scores = report.fidelity
-    print(f"skin {report.skin}: {scores.vertices} vertices, donor {scores.expected}")
+    scores = fidelity.of_build(manifest.load(args.manifest), data.from_arguments(args))
+    print(f"{scores.vertices} vertices, donor {scores.expected}")
     print(f"on other joints than the donor's: {scores.wrong_set}")
     print(
         f"weight error: worst {scores.max_error:.6f}, mean {scores.mean_error:.6f} "

@@ -92,7 +92,6 @@ MANIFEST = "In the manifest file (ports/<name>.toml): "
 BUILD = "Build the port again: mhfu-port build ports/<name>.toml."
 FIX = {
     "SOURCE_FILES_UNEXPECTED": MANIFEST + "fix geo and anim in [source], or leave them out.",
-    "SKIN_SOURCE_WITHOUT_RIG": MANIFEST + "set source_skeleton = true in [build].",
     "PAC_ABSENT": BUILD,
     "PAC_UNREADABLE": BUILD,
     "EFFECT_BONE_RANGE": MANIFEST + "give the [[effect]] a joint of your skeleton.",
@@ -181,17 +180,6 @@ def _settings(manifest: Manifest) -> list[Finding]:
                 "source",
                 f"the original's geo/anim files are normally model+{GEO} / model+{ANIM} "
                 f"({source.model + GEO}/{source.model + ANIM}), got {source.geo}/{source.anim}",
-            )
-        )
-    if manifest.build.skin == "source" and not manifest.build.source_skeleton:
-        out.append(
-            _finding(
-                "warning",
-                "SKIN_SOURCE_WITHOUT_RIG",
-                "build",
-                'skin = "source" uses the original\'s skin weights; without source_skeleton = true '
-                "the joint numbers are the base monster's and every vertex lands on the wrong "
-                "joint.",
             )
         )
     return out

@@ -38,6 +38,6 @@ def test_compare():
 @pytest.mark.parametrize("name", ["brute_tigrex", "zinogre"])
 def test_ports_keep_the_donor_skin(data, name):
     report = fidelity.of_build(manifest.load(PORTS / f"{name}.toml"), data)
-    assert report.skin == "source" and report.fidelity.ok and report.fidelity.vertices > 0
+    assert report.ok and report.vertices > 0
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["fidelity", str(PORTS / f"{name}.toml"), *games]) == 0

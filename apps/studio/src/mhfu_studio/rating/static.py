@@ -66,7 +66,7 @@ class Facts:
     has_behaviour: bool = False
     has_brain: bool = False
     unsynced: bool = False
-    """A source skeleton without own hit tables: its hitboxes are the host's."""
+    """No own hit tables: the hitboxes are the host's."""
     aligned: list[Finding] = field(default_factory=list)
     """`align` findings over host-riding moves: `hitbox_sync` whatever their codes."""
     brain: list[Finding] = field(default_factory=list)
@@ -130,7 +130,6 @@ def gather(
         worst: float | None = comparison.worst
     except ValueError:
         worst = None
-    report = fidelity.of_build(full, games) if full.build.skin == "source" else None
     wanted = {cid for cid in donor_source.clips}
     placed_ids = set(placed.entries.values()) & wanted
     found = [*derived, *validate.validate(full, pac, intel, placed.entries)]
@@ -146,14 +145,14 @@ def gather(
     return replace(
         facts,
         pose_worst=worst,
-        skin=None if report is None else report.fidelity,
+        skin=fidelity.of_build(full, games),
         coverage=100.0 * len(placed_ids) / len(wanted) if wanted else 100.0,
         own_total=sum(move.played for move in full.moves.values()),
         own_flagged=flagged,
         findings=found,
         has_behaviour=bool(full.behaviour.blocks),
         has_brain=has_brain,
-        unsynced=full.build.source_skeleton and not (full.attacks or full.hitzones),
+        unsynced=not (full.attacks or full.hitzones),
         aligned=_aligned(full, intel, pac, placed.entries),
         brain=brain,
         volumes=own.volume_shares(full, games),
@@ -265,7 +264,7 @@ def _tear_text(facts: Facts) -> str:
 
 def _skin(facts: Facts) -> Made:
     if facts.skin is None:
-        return None, "n/a", "skin is not from the source", []
+        return None, "n/a", "the skin was not compared", []
     scores = facts.skin
     detail = (
         f"{scores.wrong_set} of {scores.vertices} vertices on other joints, "
@@ -325,7 +324,7 @@ def _volumes(facts: Facts) -> Made:
 def _hitbox(rule: MetricRule, facts: Facts, by_metric: dict[str, list[Finding]]) -> Made:
     value, verdict, detail, listed = _findings(rule, True, by_metric)
     if facts.unsynced:
-        note = "source skeleton without own hit tables: the hitboxes are the host's"
+        note = "no own hit tables: the hitboxes are the host's"
         detail = f"{note}; {detail}" if detail else note
         if verdict == "pass":
             verdict = "warn"

@@ -14,7 +14,7 @@ from mhp_formats.pmo import Influence
 from . import build, mesh
 from .data import Data
 from .fk import WEIGHT_EPS
-from .manifest import Manifest, Skin
+from .manifest import Manifest
 
 __all__ = ["Fidelity", "WEIGHT_STEP", "Weights", "compare", "expected", "normalised", "of_build"]
 
@@ -88,34 +88,27 @@ def compare(want: Sequence[Weights], got: Sequence[Sequence[Influence]]) -> Fide
     )
 
 
-@dataclass(frozen=True)
-class Report:
-    skin: Skin
-    """The skin the porter built, after its fallbacks: only "source" keeps the donor's."""
-    fidelity: Fidelity
-
-
-def of_build(port_manifest: Manifest, data: Data) -> Report:
+def of_build(port_manifest: Manifest, data: Data) -> Fidelity:
     """The porter's own steps up to the PMO, read back, against the donor's weights through the
-    binding's joint map."""
+    rig's joint map."""
     donor, host = build.donor(port_manifest, data), build.host(port_manifest, data)
     record_of = build.record_map(donor, port_manifest.build)
-    bind = build.bound(port_manifest.build, donor, host, record_of)
+    rig = build.rigged(port_manifest.build, donor, host, record_of)
     parts = build.parts(donor, port_manifest.build)
-    skinned, used = build.skin(parts, port_manifest.build, bind, host)
-    model = pmo.Pmo.from_bytes(mesh.build(skinned, donor.model.scale, tip=bind.rig.tip).to_bytes())
-    kept, ends = mesh.split([skin.influences for skin in skinned], bind.rig.tip)
+    skinned = build.skin(parts, rig.joint_of)
+    model = pmo.Pmo.from_bytes(mesh.build(skinned, donor.model.scale, tip=rig.tip).to_bytes())
+    kept, ends = mesh.split([skin.influences for skin in skinned], rig.tip)
     want = expected(
         [
             vertex_influences
             for part_index in kept + ends
             for vertex_influences in parts[part_index].influences
         ],
-        bind.joint_of,
+        rig.joint_of,
     )
     got = [
         vertex_influences
         for group_index in range(len(model.groups()))
         for vertex_influences in model.influences(group_index)
     ]
-    return Report(used, compare(want, got))
+    return compare(want, got)

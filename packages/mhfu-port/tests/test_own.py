@@ -82,7 +82,7 @@ class Fake:
         self.hosts, self.active = hosts, active
         self.hits = SimpleNamespace(records=[])
         self.table = None  # no spare records to hand out
-        self.binding = SimpleNamespace(joint_of={})
+        self.rig = SimpleNamespace(joint_of={})
         self.effects, self.package = None, b""
         self.bind = np.zeros((0, 3))
         self.handed = tuple(hand)
@@ -734,7 +734,7 @@ def launched(*launches, shots=None, played=(0, 200), off=0, room=4):
     """`Derivation._projectiles` over `launches`: what it fires and the findings."""
     derivation, said = fresh()
     derivation.manifest.brain.projectiles = shots or {}
-    derivation.matcher().binding.joint_of[12] = 13
+    derivation.matcher().rig.joint_of[12] = 13
     launching = dataclasses.replace(step(61), launches=launches)
     return derivation._projectiles(launching, off, played, room), said()
 
@@ -751,7 +751,7 @@ def test_a_launch_is_what_the_port_says():
 def test_a_launch_waits_an_ai_frame(speeds, frame):
     derivation, _ = fresh()
     derivation.manifest.brain.projectiles = {"5,49": Shot(15)}
-    derivation.matcher().binding.joint_of[12] = 13
+    derivation.matcher().rig.joint_of[12] = 13
     launching = dataclasses.replace(step(61), launches=(BALL,), speeds=speeds)
     (fired,) = derivation._projectiles(launching, 0, (0, 200), 4)
     assert fired.frame == frame
@@ -769,7 +769,7 @@ def flown(flight: Flight, **kinds):
     derivation, said = fresh()
     derivation.manifest.brain.projectiles = {"5,49": Shot(mesh="ball", impact="snow")}
     derivation.manifest.projectile_kinds = kinds
-    derivation.matcher().binding.joint_of[12] = 13
+    derivation.matcher().rig.joint_of[12] = 13
     derivation.flights = lambda: {"5,49": flight}
     launching = dataclasses.replace(step(61), launches=(BALL, BALL))
     fired = derivation._projectiles(launching, 0, (0, 200), 4)

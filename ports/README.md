@@ -40,8 +40,7 @@ own id (entry 100 + s plays slot s of the odd streams), every other clip, by id,
 entry, first those the host fills (its own brain asks for them), then the others from 0 up to
 122 (the Tigrex has 123 entries). No clip goes to an entry the host plays on some
 body parts only (the Tigrex's 24 and 25, head and neck over an idle body). An entry no clip
-takes stays empty on a port with its own skeleton, where the host's clips do not fit, and keeps
-the host's clip on a port that rides the host's skeleton.
+takes stays empty: the host's clips do not fit the port's skeleton.
 
 A `slot` pins its clip on top of that packing: the clip the packer had in its entry takes the
 entry the pin freed, so placing a clip swaps it with the clip there. A name without one pins
