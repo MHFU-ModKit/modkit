@@ -24,9 +24,6 @@ void mhfu_log(const char *, ...) {}
 static int inst(int ev) { g_install_calls[ev]++; return g_install_rc[ev]; }
 int mhfu_quest_install_targets(void)     { return inst(%(QUEST_TARGETS_BUILDING)d); }
 int mhfu_ai_install_overlay_loaded(void) { return inst(%(AI_OVERLAY_LOADED)d); }
-int mhfu_ai_install_slot_picked(void)    { return inst(%(BIGMONSTER_SLOT_PICKED)d); }
-int mhfu_ai_install_picker(void)         { return inst(%(BIGMONSTER_ACTION_INPUT)d); }
-int mhfu_ai_install_ai_step(void)        { return inst(%(BIGMONSTER_AI_STEP)d); }
 int mhfu_ai_install_action(void)         { return inst(%(BIGMONSTER_ACTION)d); }
 }
 """

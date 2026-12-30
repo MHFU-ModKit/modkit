@@ -127,7 +127,6 @@ RNG_STATE = { eu = 0x09A06A6C, type = "u16[3]", doc = "the game's random streams
 # --- AI engine ---
 ACTION_PICKER = { eu = 0x08865254, type = "fn", doc = "vt[8] action picker the known species vtables share at +0x20; swap that slot to override. Resolves an id: id % 1000 is ACTION_TABLE's stream * 100 + entry" }
 AI_TICK = { eu = 0x08865648, type = "fn", doc = "per-entity ObjBase tick: transform, root motion along YAW, ANIM_ADVANCE; on monsters also the action pick" }
-SLOT_LOOP = { eu = 0x088656B0, type = "code", doc = "top of the per-slot loop inside AI_TICK (small-monster path)" }
 ATTACK_RESOLVER = { eu = 0x08865934, type = "fn", doc = "engine attack resolver for one entity; call only game-thread-synced, from an override callback" }
 IN_SECTION = { eu = 0x08865BAC, type = "fn", doc = "(entity): 1 when ENTITY.SECTION is the current section; EFFECT_SPAWN and the attack spawners do nothing otherwise" }
 EFFECT_OWNER = { eu = 0x08866284, type = "fn", doc = "an entity's effect owner tag, from ENTITY.CLASS and ENTITY.ID" }
@@ -140,7 +139,6 @@ TIMER_SCALE = { eu = 0x09AACCF8, type = "fn", doc = "scales an AI timer refill b
 AI_OVERLAY = { eu = 0x09ABF200, type = "bytes", doc = "the 1 MB game_task segment OVERLAY_LOAD_CALL copies in (ACTION_EXECUTOR, MODEL_SETUP); JIT-cold right after the copy" }
 VISIBILITY_GATE = { eu = 0x09AC4960, type = "fn", doc = "per-frame big-monster draw gate: clears the ENTITY.RENDER_FLAGS skip bit only if ENTITY.SECTION is AREA_INDEX and ENTITY.FLAGS has 0x8000" }
 ACTION_EXECUTOR = { eu = 0x09AC5228, type = "fn", doc = "big-monster executor f(entity, a1 = action id): picks the clip for all body slots, not the move" }
-BIGMON_SLOT_LOOP = { eu = 0x09AC52DC, type = "code", doc = "top of the big-monster per-slot loop inside ACTION_EXECUTOR; overlay code" }
 ACTION_RESTORE = { eu = 0x09AC7258, type = "fn", doc = "replays an entity's two-entry action history through enter-action (snapshot restore, not a decision)" }
 ENTER_ACTION = { eu = 0x09AC89F0, type = "fn", doc = "enter_action(entity, main, id, mode) via vt+0x88: enters and provisions a behaviour pair" }
 EFFECT_SPAWN = { eu = 0x09ACB3E0, type = "fn", doc = "species-biased spawn of a sound (its manager is Singleton<Sound>, nothing is drawn); silently dropped when the entity is not in the current section" }
@@ -1036,10 +1034,9 @@ NODE_VTABLE = { offset = "next", type = "ptr[4]", doc = "each spawned node's vta
 ENDED_FRAME = { offset = "next", type = "u32[4]", doc = "FRAMES when the move ended each attack's node; 0xFFFFFFFF = not ended by the move" }
 ENDED_STATE = { offset = "next", type = "u8[4]", doc = "the node's ATTACK_NODE.STATE then: 1 or 2 ended by the move, 0 it had ended itself, 0xFF no longer the move's (left alone)" }
 STEER = { offset = "next", type = "STEER_STATE", doc = "the move's steering: its turn curve, its mode and walls (mhfu/steer.h)" }
-REACT = { offset = "next", type = "MOVE", doc = "the move that replaces REACT_KIND on REACT_ENTITY (mhfu_move_react)" }
+REACT = { offset = "next", type = "MOVE", doc = "the move that replaces the flinch of REACT_ENTITY" }
 REACT_STEER = { offset = "next", type = "STEER_SPEC", doc = "REACT's steering" }
 REACT_ENTITY = { offset = "next", type = "ptr", doc = "the monster whose reaction is replaced; 0 = none" }
-REACT_KIND = { offset = "next", type = "u8", doc = "0 the flinch" }
 REACT_PARTS = { offset = "next", type = "u8", doc = "ENTITY.FLINCH_MASK of the last replaced reaction" }
 REACT_PART = { offset = "next", type = "u8", doc = "ENTITY.MOST_DAMAGED_PART then" }
 REACTIONS = { offset = "next", type = "u32", doc = "reactions replaced since boot" }
@@ -1449,7 +1446,7 @@ names = ["framework", "spawn_poll", "deferred", "lua_host", "lua_exec"]
 
 [enum.FW_EVENT]
 doc = "a framework event, events.h mhfu_event_id_t + 1 and FW_STATUS.EVENTS[n - 1]; Lua subscribes with mhfu.on_<name>"
-names = ["quest_beginning", "quest_entered", "map_section_entered", "monster_spawned", "quest_targets_building", "ai_overlay_loaded", "bigmonster_slot_picked", "bigmonster_action_input", "bigmonster_action_decided", "bigmonster_ai_step", "bigmonster_action", "bigmonster_spawn", "bigmonster_death", "bigmonster_damaged", "bigmonster_noticed", "bigmonster_combat_entered", "bigmonster_combat_left", "bigmonster_flinch", "bigmonster_part_broken", "bigmonster_tail_cut", "bigmonster_enraged", "bigmonster_calmed"]
+names = ["quest_beginning", "quest_entered", "map_section_entered", "monster_spawned", "quest_targets_building", "ai_overlay_loaded", "bigmonster_action", "bigmonster_spawn", "bigmonster_death", "bigmonster_damaged", "bigmonster_noticed", "bigmonster_combat_entered", "bigmonster_combat_left", "bigmonster_flinch", "bigmonster_part_broken", "bigmonster_tail_cut", "bigmonster_enraged", "bigmonster_calmed"]
 
 [struct.FW_STATUS]
 doc = "the framework's status block in its data (internal.h mhfu_status_block): heartbeats and counters that tell a live framework from a dead one; the block moves with the PRX build, a debugger finds it by CANARY"
@@ -1510,4 +1507,4 @@ OWN_PROJECTILES = { value = 8, doc = "OWN_PROJECTILEs a quest has room for, all 
 OWN_PROJECTILE_KIND = { value = 14, doc = "the game's projectile kind every own one is, one that nothing of the game spawns" }
 OWN_PROJECTILE_PARTS = { value = 8, doc = "PROJECTILE_NODE.VARIANTs of one own kind" }
 NO_FLOOR_Y = { value = 1000, doc = "ENTITY.GROUND_Y of a big monster GROUND_QUERY found no floor under (measured live: out of the player's section, not drawn; real floors read 0 to 50 on the snowy mountains)" }
-FW_LAYOUT = { value = 2, doc = "FW_STATUS.LAYOUT: raised with every change to the block's fields" }
+FW_LAYOUT = { value = 3, doc = "FW_STATUS.LAYOUT: raised with every change to the block's fields" }

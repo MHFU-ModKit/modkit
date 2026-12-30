@@ -39,9 +39,6 @@ ARGUMENTS = {
     "on_bigmonster_spawn": "4096 75 3 900",
     "on_bigmonster_death": "4096 75 3",
     "on_bigmonster_damaged": "4096 75 20 880 3",
-    "on_bigmonster_slot_picked": "{count=4 entity=4096 slot=1 type=75} 3",
-    "on_bigmonster_action_input": "{entity=4096 input=3 slot=2 type=75}",
-    "on_bigmonster_action_decided": "{entity=4096 input=1007 slot=2 type=75} 3",
     "on_bigmonster_action": "{action_id=3 entity=4096 type=75}",
     **{
         f"on_bigmonster_{kind}": MONSTER_EVENT.format(kind)
@@ -110,19 +107,13 @@ def test_an_event_reaches_its_handler(host: Host, event: str) -> None:
 
 def test_the_answer_stands(host: Host) -> None:
     assert host.fire("on_bigmonster_action", "function() return 7 end") == 7
-    assert host.fire("on_bigmonster_action_input", "function() return 1009 end") == 1009
-    assert host.fire("on_bigmonster_action_decided", "function() return 1 << 27 end") == 1 << 27
-    assert host.fire("on_bigmonster_slot_picked", "function() return 0 end") == 0
+    assert host.fire("on_bigmonster_action", "function() return 0 end") == 0
+    assert host.fire("on_bigmonster_action", "function() return 1 << 27 end") == 1 << 27
 
 
 @pytest.mark.parametrize("answer", ["nil", "{}", "error('boom')"])
 def test_no_number_keeps_the_engines_value(host: Host, answer: str) -> None:
     assert host.fire("on_bigmonster_action", f"function() return {answer} end") == 3
-
-
-@pytest.mark.parametrize("answer", ["4", "-1"])
-def test_a_slot_past_the_count_is_dropped(host: Host, answer: str) -> None:
-    assert host.fire("on_bigmonster_slot_picked", f"function() return {answer} end") == 3
 
 
 def test_a_failing_handler_is_logged(host: Host) -> None:

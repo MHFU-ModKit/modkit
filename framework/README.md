@@ -140,9 +140,7 @@ raised on the 5 Hz registry poll (`include/mhfu/monster_events.h`): `mhfu.on_big
 the part), `_part_broken` (once per part, when its flinch count reaches its species' break row,
 so two parts sharing a break id both raise it), `_tail_cut`, `_enraged` and `_calmed`
 (ENTITY.FLAGS bit 0x20), each `fn(ev)` with the entity, the AI frame, the pair and the part.
-`mhfu.move_react("flinch", ent, { entry = 78 })` plays a move in place of the monster's flinch:
-the engine counts the flinch and applies the damage, then enters the move's carrier instead of
-`(4,x)`, and the move plays from the next AI step. From the debugger: `mhfu events --follow 60`.
+From the debugger: `mhfu events --follow 60`.
 
 ## Own moves from a manifest
 
@@ -347,8 +345,7 @@ declared API; it needs a host `c++` (else those tests skip) and `lupa`, which `u
 
 ## Status
 
-Runs in PPSSPP and on a real PSP under PRO CFW, for MHFU EU only. The Lua API is version 10
-(`mhfu.api_version`); `mhfu.clone_combat` is experimental and can crash the game.
+Runs in PPSSPP and on a real PSP under PRO CFW, for MHFU EU only. `mhfu.api_version` is the Lua API's version.
 
 ## Licence
 

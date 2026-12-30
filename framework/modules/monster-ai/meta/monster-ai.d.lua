@@ -293,7 +293,7 @@ function mhfu.move_block() end
 ---@field clip_end number[] per body part, the clip's last frame
 ---@field spawns mhfu.MoveSpawn[] one per attack, in order
 ---@field waited integer AI frames the last move asked for waited for the monster's notice
----@field reactions integer reactions replaced since boot (`mhfu.move_react`)
+---@field reactions integer reactions a rule on the flinch replaced since boot
 ---@field react_entity integer the monster whose reaction is replaced, 0 none
 ---@field react_parts integer ENTITY.FLINCH_MASK of the last replaced reaction
 ---@field react_part integer ENTITY.MOST_DAMAGED_PART then
@@ -484,22 +484,7 @@ function mhfu.em_charge_status() end
 ---@field hits integer hits counted
 ---@field asked integer queries answered to the AI script
 
--- reactions and monster events (bind_move.cpp, bind_monster_events.cpp) ----------------------
-
----Plays `spec` in place of the monster's reaction `kind` from the next one on, until called again;
----no spec stops it. The engine's reaction runs up to its enter-action (flinch counters, pending
----damage into HP), which then enters the move's carrier; the move plays from the next AI step.
----"flinch" is em75's flinch pairs (4, 0|1|5|6|8). Needs the wrapped species (cold boot).
----
----```lua
----local ent = mhfu.entity_at(1)
----mhfu.move_react("flinch", ent, { entry = 43 }) -- no spec stops it
----```
----@param kind "flinch"
----@param ent integer
----@param spec? mhfu.Move
----@return boolean
-function mhfu.move_react(kind, ent, spec) end
+-- monster events (bind_monster_events.cpp) ----------------------
 
 ---Calls callback when a big monster notices the player (its ENTITY.AWARE bit for the player rises).
 ---Monster events come from em_vhook's brain on the wrapped species, one AI frame after the

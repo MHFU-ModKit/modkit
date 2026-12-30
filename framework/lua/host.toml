@@ -35,11 +35,6 @@ roam_settled = 3
 [bindings]
 entities_listed = 16
 
-# src/core/entity.cpp: an entity counts as engaged from ENGAGE `engaged_threshold`; setting it
-# engaged writes `engaged_value` (0.0 clears it); force_aggro also writes ANIM_SPEED
-# `aggro_ai_state` and TARGET_ACQUIRED `aggro_target_acquired`.
+# src/core/entity.cpp: an entity counts as engaged from ENGAGE `engaged_threshold`.
 [entity]
 engaged_threshold = 0.5
-engaged_value = 1.0
-aggro_ai_state = 2
-aggro_target_acquired = 1

@@ -25,9 +25,6 @@ roam_settled = 3
 entities_listed = 16
 [entity]
 engaged_threshold = 0.5
-engaged_value = 1.0
-aggro_ai_state = 2
-aggro_target_acquired = 1
 """
 
 
@@ -46,7 +43,7 @@ def test_parse_keeps_the_order(tmp_path: Path) -> None:
         5,
         "ms0:/mods",
     )
-    assert config.entity == hostconfig.Entity(0.5, 1.0, 2, 1)
+    assert config.entity == hostconfig.Entity(0.5)
 
 
 @pytest.mark.parametrize(
@@ -72,14 +69,13 @@ def test_parse_keeps_the_order(tmp_path: Path) -> None:
         ('["_G", "table"]', '["table"]', "_G, is not opened"),
         ("line = 255", "line = 0", "log.line: 0 is not positive"),
         ("line = 255", "line = true", "log.line: expected int"),
-        ("engaged_value = 1.0", "engaged_value = 0.0", "entity.engaged_value: 0.0 is not positive"),
+        ("line = 255", "line = 2.5", "log.line: expected int"),
         ('mods_dir = "ms0:/mods"', 'mods_dir = ""', "scripts.mods_dir: is empty"),
         (
             "engaged_threshold = 0.5",
             "engaged_threshold = true",
             "engaged_threshold: expected float",
         ),
-        ("aggro_ai_state = 2", "aggro_ai_state = 2.5", "entity.aggro_ai_state: expected int"),
         ('mods_dir = "ms0:/mods"', "mods_dir = 3", "scripts.mods_dir: expected str"),
     ],
 )

@@ -11,8 +11,9 @@
 mhfu = {}
 
 ---The API's version, raised whenever a declaration here changes; a mod that needs something added
----in version N checks `mhfu.api_version >= N`.
-mhfu.api_version = 19
+---in version N checks `mhfu.api_version >= N`. A removal raises it too, so a mod tests the
+---function itself (`if mhfu.x then`).
+mhfu.api_version = 20
 
 -- log, memory and world state (bind_memory.cpp) ----------------------------------------------
 
@@ -147,7 +148,7 @@ function mhfu.get_player_hp() end
 ---Shows every big monster on the map; repeat at 2 Hz or faster to keep them shown.
 function mhfu.paint_map() end
 
--- entities, clones and collision nodes (bind_entity.cpp) -------------------------------------
+-- entities and clones (bind_entity.cpp) ------------------------------------------------------
 -- An entity is its pointer. The getters return 0 for a pointer outside RAM; the setters do nothing.
 
 ---The entity in registry slot 0..20, or 0 if the slot is empty; monsters are in 1..20.
@@ -218,25 +219,15 @@ function mhfu.entity_yaw(ent) end
 function mhfu.entity_set_yaw(ent, yaw) end
 
 ---The byte at ENTITY.ANIM_SPEED: it tracks the action playing, and 2 is part of the engage
----signature (entity_force_aggro); not a real AI state.
+---signature; not a real AI state.
 ---@param ent integer
 ---@return integer
 function mhfu.entity_ai_state(ent) end
-
----Writes the byte entity_ai_state reads; the next action the engine installs overwrites it.
----@param ent integer
----@param state integer
-function mhfu.entity_set_ai_state(ent, state) end
 
 ---True while ent has noticed a target and pursues it (ENTITY.ENGAGE >= 0.5).
 ---@param ent integer
 ---@return boolean
 function mhfu.entity_engaged(ent) end
-
----Writes ENTITY.ENGAGE as 1.0 or 0.0; the engine rewrites it every frame.
----@param ent integer
----@param engaged boolean
-function mhfu.entity_set_engaged(ent, engaged) end
 
 ---The section the engine places ent in (get_area_index's encoding); lags a transition.
 ---@param ent integer
@@ -254,14 +245,6 @@ function mhfu.entity_set_section(ent, section) end
 ---@param section integer
 function mhfu.entity_make_visible(ent, section) end
 
----Engages ent on the point x, y, z as the engine does, for where its own target resolver finds
----nothing: pursuit vector, ENGAGE, ai state 2 and the acquired flag in one go.
----@param ent integer
----@param x number
----@param y number
----@param z number
-function mhfu.entity_force_aggro(ent, x, y, z) end
-
 ---Up to 16 live entities of one monster type, in registry order.
 ---
 ---```lua
@@ -274,7 +257,7 @@ function mhfu.entity_force_aggro(ent, x, y, z) end
 function mhfu.entities_of_type(species) end
 
 ---Clones source into a free registry slot, calm and sharing its model and overlay; 0 on failure.
----Needs `memory = 64` when partition RAM is short. A clone deals no damage until it has a node.
+---Needs `memory = 64` when partition RAM is short. A clone has no collision node, so it deals no damage.
 ---
 ---```lua
 ---local native = mhfu.entity_at(1)
@@ -287,46 +270,6 @@ function mhfu.entities_of_type(species) end
 ---@param source integer
 ---@return integer ent
 function mhfu.entity_clone(source) end
-
----Gives clone ent a collision node copied from a native's node template, so it can damage the
----hunter; 0 on failure. A nonzero uid becomes the node id (16 at most; a large one crashes).
----Once per clone.
----
----```lua
----local native = mhfu.entity_at(1)
----local clone = mhfu.entity_clone(native)
----local node = mhfu.node_clone(mhfu.node_of(native), clone, 1)
----if node == 0 then mhfu.log("the clone has no node and deals no damage") end
----```
----@param template integer
----@param ent integer
----@param uid integer
----@return integer node
-function mhfu.node_clone(template, ent, uid) end
-
----ent's collision node, or 0: without one it cannot deal damage.
----@param ent integer
----@return integer node
-function mhfu.node_of(ent) end
-
----True while node is reachable from the collision list's head.
----@param node integer
----@return boolean
-function mhfu.node_linked(node) end
-
----Re-inserts node into the collision list after a section change; true if it had to.
----@param node integer
----@return boolean
-function mhfu.node_relink(node) end
-
----Copies ent's position into node.
----@param node integer
----@param ent integer
-function mhfu.node_sync(node, ent) end
-
----Unlinks node; call before its clone goes away, since a dangling node crashes the game.
----@param node integer
-function mhfu.node_detach(node) end
 
 ---Anteka's monster id.
 mhfu.MON_ANTEKA = 0x45 -- MHFU_MONSTER_ANTEKA
@@ -470,100 +413,6 @@ mhfu.CTRL_CROSS = 0x4000 -- PSP_CTRL_CROSS
 ---The square bit of `mhfu.buttons()`.
 mhfu.CTRL_SQUARE = 0x8000 -- PSP_CTRL_SQUARE
 
--- AI (bind_ai.cpp) ---------------------------------------------------------------------------
-
----What the vt[8] picker last returned for input on this monster type (a per-run pointer for
----Tigrex), or 0 before it picked it once: a valid answer for on_bigmonster_action_decided.
----
----```lua
----local ptr = mhfu.action_ptr_for(mhfu.MON_TIGREX, 1)
----if ptr == 0 then mhfu.log("the picker has not chosen for this input yet") end
----```
----@param species integer
----@param input integer
----@return integer
-function mhfu.action_ptr_for(species, input) end
-
--- screen capture (bind_capture.cpp) ----------------------------------------------------------
-
----Starts or stops streaming the framebuffer on its own thread; the options apply only when
----starting with scale given. Returns whether it runs.
----
----```lua
----local running = mhfu.capture(true, 2, 100)
----```
----@param enabled boolean
----@param scale? integer 1 full size, 2 half (default), up to 4
----@param interval_ms? integer between frames, default 66 (about 15 fps)
----@param path? string default host0:/cap/stream.bin (psplink usbhostfs)
----@return boolean
-function mhfu.capture(enabled, scale, interval_ms, path) end
-
----The capture's state.
----@return boolean active
----@return integer frames written
----@return integer kb written
----@return integer last_err the last error code, 0 for none
-function mhfu.capture_status() end
-
--- combat for clones and scripted movesets (combat.cpp) ---------------------------------------
-
----Runs the engine's attack resolution (timers, hitboxes, damage) for ent, which the engine does
----only for its ~2 managed combatants. Only from an override callback, never from mhfu_tick.
----@param ent integer
-function mhfu.resolve_attack(ent) end
-
----World position of bone in ent's loaded skeleton; nothing for a bad entity or bone.
----
----```lua
----local x, y, z = mhfu.bone_pos(mhfu.entity_at(1), 5)
----if not x then mhfu.log("no such bone") end
----```
----@param ent integer
----@param bone integer 0..255, the loaded skeleton's numbering
----@return number? x
----@return number? y
----@return number? z
-function mhfu.bone_pos(ent, bone) end
-
----Spawns engine effect effect_id at ent's bone. 0 means not spawned, which is what happens while
----ent is outside the hunter's section, not a bad id. Only from an override callback.
----@param ent integer
----@param effect_id integer
----@param bone? integer default 0, the loaded skeleton's numbering
----@return integer handle
-function mhfu.spawn_effect(ent, effect_id, bone) end
-
----Experimental: runs each clones_set clone's AI tick and attack resolver alongside the native's,
----so clones fight. Its code patch lands only at a title or menu screen, so enable it at load. It
----can crash the game.
----
----```lua
------ register at load; experimental
----local clone = mhfu.entity_clone(mhfu.entity_at(1))
----mhfu.clones_set({ clone })
----mhfu.clone_combat(true)
----```
----@param enable boolean
-function mhfu.clone_combat(enable) end
-
----The clone pointers clone_combat and combat_nodes drive (12 at most, zeros skipped); {} stops.
----@param clones integer[]
-function mhfu.clones_set(clones) end
-
----Points the monster manager at the combat-node wrapper, and again whenever a quest reload reverts
----it; call each tick while combat_nodes is on.
-function mhfu.combat_swap() end
-
----Arms or disarms a collision node per clone each frame, copied from an engaged native Tigrex's,
----so clones damage the hunter; needs combat_swap.
----@param enable boolean
-function mhfu.combat_nodes(enable) end
-
----Does nothing; combat_swap does its work.
----@deprecated
-function mhfu.combat_register_all() end
-
 -- events (events.cpp) ------------------------------------------------------------------------
 -- Each event holds one Lua handler: a second mhfu.on_X(callback) replaces the first, and priority
 -- only orders it against C subscribers (higher first; the first call's stays). The game thread
@@ -604,24 +453,6 @@ function mhfu.on_bigmonster_damaged(callback, priority) end
 ---@param priority? integer
 function mhfu.on_ai_overlay_loaded(callback, priority) end
 
----callback returns the body slot the slot loop processes next (current is the engine's); one outside
----0..ctx.count-1 is ignored. Register at load.
----@param callback fun(ctx: mhfu.SlotCtx, current: integer): integer?
----@param priority? integer
-function mhfu.on_bigmonster_slot_picked(callback, priority) end
-
----callback returns the input the vt[8] picker reads instead of ctx.input. Fires for one body slot only,
----so forcing here desyncs the body: force with on_bigmonster_action.
----@param callback fun(ctx: mhfu.PickCtx): integer?
----@param priority? integer
-function mhfu.on_bigmonster_action_input(callback, priority) end
-
----callback returns the vt[8] picker's outcome instead of value: a u16 action id for Popo, Anteka and
----Giadrome, a per-run pointer for Tigrex (action_ptr_for), never a small literal.
----@param callback fun(ctx: mhfu.PickCtx, value: integer): integer?
----@param priority? integer
-function mhfu.on_bigmonster_action_decided(callback, priority) end
-
 ---callback returns the action id the executor runs, which the engine fans out to every body slot. It
 ---moves the ANIMATION only, not the move and its damage (em_request). Register at load.
 ---
@@ -642,17 +473,3 @@ function mhfu.on_bigmonster_action(callback, priority) end
 ---@field entity integer
 ---@field type integer monster type
 ---@field action_id integer the action the engine asked for
-
----What the vt[8] picker events pass.
----@class mhfu.PickCtx
----@field entity integer
----@field type integer monster type
----@field slot integer body slot
----@field input integer the slot's picker input
-
----What on_bigmonster_slot_picked passes.
----@class mhfu.SlotCtx
----@field entity integer
----@field type integer monster type
----@field slot integer the slot the loop started from
----@field count integer body slots

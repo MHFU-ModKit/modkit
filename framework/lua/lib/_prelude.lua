@@ -65,11 +65,7 @@ function Entity:yaw()        return api.entity_yaw(self.ptr) end
 ---@param yaw integer
 function Entity:set_yaw(yaw)   api.entity_set_yaw(self.ptr, yaw); return self end
 function Entity:ai_state()   return api.entity_ai_state(self.ptr) end
----@param state integer
-function Entity:set_ai_state(state) api.entity_set_ai_state(self.ptr, state); return self end
 function Entity:engaged()    return api.entity_engaged(self.ptr) end
----@param engaged boolean
-function Entity:set_engaged(engaged) api.entity_set_engaged(self.ptr, engaged); return self end
 function Entity:section()    return api.entity_section(self.ptr) end
 ---@param section integer
 function Entity:set_section(section) api.entity_set_section(self.ptr, section); return self end
@@ -96,13 +92,6 @@ function Entity:dist_to(target)
   local own_x, _, own_z = self:pos()
   local delta_x, delta_z = target_x - own_x, target_z - own_z
   return math.sqrt(delta_x*delta_x + delta_z*delta_z)
-end
-
----mhfu.entity_force_aggro on target's position.
----@param target mhfu.Point
-function Entity:force_aggro(target)
-  local target_x, target_y, target_z = to_xyz(target)
-  api.entity_force_aggro(self.ptr, target_x, target_y, target_z); return self
 end
 
 ---Moves offset units (default 0) past target along +X, then make_visible().

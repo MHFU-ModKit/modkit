@@ -13,9 +13,6 @@ static int spawn_ref   = LUA_NOREF;
 static int death_ref   = LUA_NOREF;
 static int damaged_ref = LUA_NOREF;
 static int overlay_ref = LUA_NOREF;
-static int slot_ref    = LUA_NOREF;
-static int input_ref   = LUA_NOREF;
-static int decided_ref = LUA_NOREF;
 static int action_ref  = LUA_NOREF;
 
 /* Replace the stored ref with the function at stack index 1; this is what makes a
@@ -82,44 +79,6 @@ void mhfu_lua_set_int(lua_State *L, const char *name, lua_Integer value)
     lua_setfield(L, -2, name);
 }
 
-/* the picker's ctx table (mhfu.PickCtx) */
-static void push_pick(lua_State *L, uint32_t entity, uint8_t type, uint8_t slot, uint16_t input)
-{
-    lua_createtable(L, 0, 4);
-    mhfu_lua_set_int(L, "entity", (lua_Integer)entity);
-    mhfu_lua_set_int(L, "type", type);
-    mhfu_lua_set_int(L, "slot", slot);
-    mhfu_lua_set_int(L, "input", input);
-}
-
-static int push_decided(lua_State *L, const mhfu_lua_req_t *request)
-{
-    const mhfu_bigmonster_action_decided_ctx_t *ctx =
-        (const mhfu_bigmonster_action_decided_ctx_t *)request->context;
-    push_pick(L, ctx->entity_ptr, ctx->monster_type, ctx->slot, ctx->vt8_input);
-    lua_pushinteger(L, (lua_Integer)request->input);
-    return 2;
-}
-
-static uint32_t tramp_decided(const mhfu_bigmonster_action_decided_ctx_t *ctx,
-                              uint32_t engine_value)
-{
-    return mhfu_lua_fire("action_decided", &decided_ref, push_decided, ctx, engine_value);
-}
-
-static int push_input(lua_State *L, const mhfu_lua_req_t *request)
-{
-    const mhfu_bigmonster_action_input_ctx_t *ctx =
-        (const mhfu_bigmonster_action_input_ctx_t *)request->context;
-    push_pick(L, ctx->entity_ptr, ctx->monster_type, ctx->slot, (uint16_t)request->input);
-    return 1;
-}
-
-static uint16_t tramp_input(const mhfu_bigmonster_action_input_ctx_t *ctx, uint16_t current)
-{
-    return (uint16_t)mhfu_lua_fire("action_input", &input_ref, push_input, ctx, current);
-}
-
 static int push_action(lua_State *L, const mhfu_lua_req_t *request)
 {
     const mhfu_bigmonster_action_ctx_t *ctx =
@@ -135,25 +94,6 @@ static int push_action(lua_State *L, const mhfu_lua_req_t *request)
 static uint32_t tramp_action(const mhfu_bigmonster_action_ctx_t *ctx, uint32_t a1)
 {
     return mhfu_lua_fire("action", &action_ref, push_action, ctx, a1);
-}
-
-static int push_slot(lua_State *L, const mhfu_lua_req_t *request)
-{
-    const mhfu_bigmonster_slot_picked_ctx_t *ctx =
-        (const mhfu_bigmonster_slot_picked_ctx_t *)request->context;
-    lua_createtable(L, 0, 4);
-    mhfu_lua_set_int(L, "entity", (lua_Integer)ctx->entity_ptr);
-    mhfu_lua_set_int(L, "type", ctx->monster_type);
-    mhfu_lua_set_int(L, "slot", ctx->original_slot);
-    mhfu_lua_set_int(L, "count", ctx->action_count);
-    lua_pushinteger(L, (lua_Integer)request->input);
-    return 2;
-}
-
-static uint8_t tramp_slot(const mhfu_bigmonster_slot_picked_ctx_t *ctx, uint8_t current)
-{
-    uint32_t picked = mhfu_lua_fire("slot_picked", &slot_ref, push_slot, ctx, current);
-    return picked < ctx->action_count ? (uint8_t)picked : current;   /* else a crash */
 }
 
 static int push_nothing(lua_State *, const mhfu_lua_req_t *) { return 0; }
@@ -260,27 +200,6 @@ int lb_on_ai_overlay_loaded(lua_State *L)
     store_ref(L, &overlay_ref);
     check("on_ai_overlay_loaded",
           mhfu_on_ai_overlay_loaded(tramp_overlay, prio(L), MHFU_LUA_HOST_ID));
-    return 0;
-}
-int lb_on_bigmonster_slot_picked(lua_State *L)
-{
-    store_ref(L, &slot_ref);
-    check("on_bigmonster_slot_picked",
-          mhfu_on_bigmonster_slot_picked(tramp_slot, prio(L), MHFU_LUA_HOST_ID));
-    return 0;
-}
-int lb_on_bigmonster_action_input(lua_State *L)
-{
-    store_ref(L, &input_ref);
-    check("on_bigmonster_action_input",
-          mhfu_on_bigmonster_action_input(tramp_input, prio(L), MHFU_LUA_HOST_ID));
-    return 0;
-}
-int lb_on_bigmonster_action_decided(lua_State *L)
-{
-    store_ref(L, &decided_ref);
-    check("on_bigmonster_action_decided",
-          mhfu_on_bigmonster_action_decided(tramp_decided, prio(L), MHFU_LUA_HOST_ID));
     return 0;
 }
 int lb_on_bigmonster_action(lua_State *L)

@@ -140,7 +140,7 @@ int  mhfu_em_request(uint8_t main_state, uint8_t sub_state, uint8_t mode);
  * it does, first every rule with MHFU_EM_RULE_NO_PLAY that holds applies its effects, wherever it
  * sits in slot order; then at most one rule that plays fires, the first in slot order that holds,
  * seeing the counters as that left them. While a rule on the flinch that plays is
- * installed, the brain owns the reaction replacement (mhfu_move_react): a flinch of a part a rule
+ * installed, the brain owns the reaction replacement: a flinch of a part a rule
  * takes, in a frame its gates and conditions hold, enters its move's carrier instead, and the
  * move plays from the next AI frame (all such rules share the first's carrier). A no-play rule on
  * the flinch never replaces it. A rule has one trigger of `on` and `signal`. */
@@ -363,7 +363,7 @@ int  mhfu_em_signal(int index);
 /* The board, or 0 before the framework's init. */
 const volatile mhfu_em_board_t *mhfu_em_board(void);
 
-/* The reaction replacement, one entry, the move player's (mhfu_move_react): an enter-action of
+/* The reaction replacement, one entry, the move player's: an enter-action of
  * entity with main_state and a sub in sub_mask (bit k = sub k), in an AI frame where the entity's
  * byte at offset gate shares a bit with parts, enters (to_main, to_sub) instead, unless a
  * substitution took it. Everything the engine did before the enter-action stands. entity 0 turns

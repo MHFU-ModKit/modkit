@@ -24,8 +24,8 @@ def answers(world: World, call: str) -> list[Any]:
     ("call", "kinds"),
     [
         ("mhfu.entity_clone(1)", ["integer"]),
-        ("mhfu.node_linked(1)", ["boolean"]),
-        ("mhfu.node_sync(1, 2)", []),
+        ("mhfu.quest_has(1, 75)", ["boolean"]),
+        ("mhfu.npc_play(0, 1, 2, 3)", []),
         ("mhfu.buttons()", ["integer"] * 3),
         ('mhfu.load_relocated_overlay("x")', ["nil", "integer", "nil"]),
         ("mhfu.em_rule(0)", ["boolean"]),
@@ -65,9 +65,9 @@ def test_calls_are_recorded(world: World, load: Callable[..., bool]) -> None:
 
 
 def test_a_stub_answers_first(world: World) -> None:
-    world.stub("node_linked", lambda node: node == 7)
+    world.stub("quest_has", lambda quest, species: quest == 7)
     world.stub("read_u8", lambda address: (1, 2))
-    assert world.lua.eval("mhfu.node_linked(7), mhfu.node_linked(8)") == (True, False)
+    assert world.lua.eval("mhfu.quest_has(7, 75), mhfu.quest_has(8, 75)") == (True, False)
     assert world.lua.eval("mhfu.read_u8(0)") == (1, 2)
     with pytest.raises(SimError, match="not declared"):
         world.stub("nope", print)

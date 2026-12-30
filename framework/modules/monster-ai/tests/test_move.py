@@ -74,9 +74,11 @@ class Game(HostEntity):
             move.attack_count = index + 1
         assert self.lib.mhfu_move_play(ENT, ctypes.byref(move)) == 1
 
-    def react(self, entry: int = 59) -> None:
+    def react(self, entry: int = 59, steering_spec: "Spec | None" = None) -> None:
         move = Move(entry=entry, carrier_main=0, carrier_sub=2, back_main=NO_PAIR)
-        assert self.lib.mhfu_move_react(0, ENT, ctypes.byref(move), None) == 1
+        spec = steering_spec or spec_of(self)
+        self.lib.mhfu_move_react_arm(ENT, 0xFF, move.carrier_main, move.carrier_sub)
+        self.lib.mhfu_move_react_take(ctypes.byref(move), ctypes.byref(spec))
 
 
 @pytest.fixture(scope="module")
@@ -96,7 +98,8 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib.mhfu_move_play.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
     lib.mhfu_move_steer.argtypes = [ctypes.c_void_p]
     lib.mhfu_steer_init_spec.argtypes = [ctypes.c_void_p]
-    lib.mhfu_move_react.argtypes = [ctypes.c_int, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+    lib.mhfu_move_react_arm.argtypes = [ctypes.c_uint32] + [ctypes.c_uint8] * 3
+    lib.mhfu_move_react_take.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     lib.host_react_enter.argtypes = [ctypes.c_uint32] * 3
     lib.host_chain.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
     lib.host_settle.argtypes = [ctypes.c_int] * 3
@@ -647,9 +650,25 @@ def test_a_flinch_frame_is_needed(game: Game) -> None:
 
 def test_react_off(game: Game) -> None:
     game.react(59)
-    assert game.lib.mhfu_move_react(0, ENT, None, None) == 1
+    game.lib.mhfu_move_react_arm(0, 0, 0, 0)
     flinch(game)
     assert game.pair == (4, 1)
+
+
+def test_a_replaced_flinch_takes_its_steering(game: Game) -> None:
+    game.poke(addresses.ENTITY.YAW, "H", 0x1000)
+    game.react(59, spec_of(game, turn=3, total=0x2000, frames=20))
+    flinch(game)
+    for _ in range(30):
+        game.frame()
+    assert yaw(game) == 0x3000
+
+
+def test_a_quest_start_disarms_the_reaction(game: Game) -> None:
+    game.react(59)
+    game.lib.mhfu_move_host_quest()
+    flinch(game)
+    assert game.pair == (4, 1) and game.state("REACT_ENTITY") == (0,)
 
 
 CURVE: tuple[Point, ...] = ((1.5, 4), (-2, 10), (-3.25, 30), (0, 60), (4, 100.5), (6, 140))
