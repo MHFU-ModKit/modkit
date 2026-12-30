@@ -71,7 +71,8 @@ def run(args: argparse.Namespace) -> int:
     glow = args.glow if port is None else port.build.glow or []
     effect_meshes = {} if port is None else port.effect_meshes
     sizes = {} if port is None else projectiles.drawn(port)
-    converted = frontier.convert(monster, frame, glow, effect_meshes, sizes)
+    flying = {} if port is None else projectiles.flying(port)
+    converted = frontier.convert(monster, frame, glow, effect_meshes, sizes, flying)
     made: dict[str, str] = {}
     if port is not None:
         if args.enemies is None:

@@ -151,15 +151,23 @@ def brain_text(donor: int, entry: str, pairs: Mapping[str, Any], splice: str = "
 
 
 def effect_package(
-    *, every: int = 6, count: int = 0, model: int = 6, moves: int = 4, flags: int = 0x4001
+    *,
+    every: int = 6,
+    count: int = 0,
+    model: int = 6,
+    moves: int = 4,
+    flags: int = 0x4001,
+    life: int = 12,
+    colors: bytes = struct.pack("<I4Bi", 0, 10, 20, 30, 0xFF, -1),
+    meshes: bytes = struct.pack("<2Ii", 0, 3, -1),
 ) -> bytes:
     """An MHP3rd effect package of one effect: a part that plays once and is first, then one of
-    mesh 3 for 12 frames, twice as big and growing by a half, its alpha 50, then 100, then 0."""
+    mesh 3 for `life` frames, twice as big and growing by a half, its alpha 50, then 100, then 0."""
     ends = struct.pack("<f", -1)
     tracks = [
         struct.pack("<6f", 0, 50, 6, 100, 12, 0) + ends,
-        struct.pack("<I4Bi", 0, 10, 20, 30, 0xFF, -1),
-        struct.pack("<2I", 0, 3),
+        colors,
+        meshes,
         ends,
         ends,
         struct.pack("<8f", 0, 1, 1, 1, 24, 2, 2, 2) + ends,
@@ -167,7 +175,7 @@ def effect_package(
         ends,
     ]
     head = struct.pack("<16x9I12x", 0x30, *map(len, tracks))
-    head += struct.pack("<HBxI4xI16x3f4x", 12, model, moves, flags, 0.5, 0.5, 0.5)
+    head += struct.pack("<HBxI4xI16x3f4x", life, model, moves, flags, 0.5, 0.5, 0.5)
     part = head + b"".join(tracks)
     records = b"".join(
         struct.pack("<6h4x3f", 0, 0, *row, 4, 4, 4).ljust(0x50, b"\0")

@@ -118,11 +118,12 @@ def convert(
     glow: Collection[int] = (),
     effect_meshes: Mapping[str, EffectMesh] | None = None,
     mesh_sizes: Mapping[str, effects.Size] | None = None,
+    flying: Mapping[str, bool] | None = None,
 ) -> Converted:
     """`frame`, a host's model PAC, with the monster's model in it, and the host's clip in a slot
     the monster leaves empty where both share a rig. `glow` lists the meshes drawn additively,
-    `effect_meshes` the ones its projectiles take and `mesh_sizes` how the game draws them
-    (`effects.put`); raises where the engine's rules (`constraints`) do not hold."""
+    `effect_meshes` the ones its projectiles take, `mesh_sizes` and `flying` how the game draws
+    them (`effects.put`); raises where the engine's rules (`constraints`) do not hold."""
     drawn = parts(monster, glow)
     farthest = (
         np.abs(np.concatenate([part.positions for part in drawn])).max(axis=0) * mesh.HEADROOM
@@ -139,7 +140,11 @@ def convert(
     encoded = [monster.skeleton.to_bytes(), model.to_bytes(), bank.to_bytes(), anim.to_bytes()]
     wanted = effect_meshes or {}
     placed = effects.put(
-        frame, wanted, _effects(monster, {each.source for each in wanted.values()}), mesh_sizes
+        frame,
+        wanted,
+        _effects(monster, {each.source for each in wanted.values()}),
+        mesh_sizes,
+        flying,
     )
     pac = Pac([*encoded, *placed.pac.entries[len(encoded) :]])
     glow_mesh = len(model.meshes) - 1 if any(part.glow for part in drawn) else None

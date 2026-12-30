@@ -124,10 +124,23 @@ def test_a_trail_of_a_mesh_the_game_draws_bigger():
     assert sizes == (round(0.5 * factor * 0x100), round(2 * factor * 0x100))
 
 
+TINTED = "[effect_meshes.blue]\nsource = 1\ntint = '0A8CFF'\n"
+
+
 def test_a_tint_is_red_first():
-    tinted = manifest.loads(KINDS + "[effect_meshes.blue]\nsource = 1\ntint = '0A8CFF'\n")
+    tinted = manifest.loads(KINDS + TINTED)
     assert projectiles.tint(tinted, "blue") == 0xFF8C0A
-    assert projectiles.tint(tinted, None) == 0xFFFFFF
+    assert projectiles.tint(tinted, "ring") == projectiles.tint(tinted, None) == 0xFFFFFF
+
+
+@pytest.mark.parametrize(
+    ("kind", "shaded"), [("", False), ("life = 5", True), ("look = 'tumbling'", True)]
+)
+def test_what_flies_has_its_tint_in_itself(kind, shaded):
+    text = f"[projectile_kinds.shot]\nspeed = 1.0\nradius = 9.0\nmesh = 'blue'\n{kind}\n"
+    port = manifest.loads(KINDS + TINTED + text)
+    assert projectiles.flying(port) == {"orb": True, "blue": shaded}
+    assert projectiles.tint(port, "blue") == 0xFFFFFF
 
 
 STRIKES = """

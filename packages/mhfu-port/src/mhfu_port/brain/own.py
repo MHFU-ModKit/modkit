@@ -409,6 +409,8 @@ class Derivation:
         self._followers: dict[Entry, list[Entry]] = {}
         """The followers that go by the clip they come out of, by the one out of whichever."""
         self._spares: Spares | None = None
+        self._tints: dict[str, str] = {}
+        """What `_tint` gave each effect mesh."""
         self._near: dict[int, tuple[str, str]] = {}
         """Spare donor record -> what it came closest to, and the move that first needed it."""
 
@@ -996,6 +998,7 @@ class Derivation:
                 text = f"{what} is not in [brain.projectiles]: left out"
                 self.find("warning", "P3_OWN_LAUNCH", text)
                 continue
+            self._tint(launch, shot.mesh)
             flight = self.flights().get(launch.key) if shot.kind is None else None
             if flight is not None and flight.fuse:
                 if shot.mesh is None and flight.record.power:
@@ -1139,11 +1142,32 @@ class Derivation:
             faces=left.faces,
         )
 
+    def _tint(self, launch: Launch, name: str | None) -> None:
+        """Give the mesh that flies the donor's colour, unless the port's file has one."""
+        held, flight = self.manifest.effect_meshes, self.flights().get(launch.key)
+        effect = held.get(name or "")
+        if name is None or effect is None or flight is None:
+            return
+        if effect.tint is not None and name not in self._tints:
+            return
+        shown = p3effects.colour(self.matcher().package, flight.effects, effect.source)
+        if shown is None:
+            return
+        color = bytes(shown).hex().upper()
+        if self._tints.setdefault(name, color) != color:
+            text = f"the donor's projectile {launch.key} shows {name!r} in {color}"
+            self.find("info", "P3_OWN_LAUNCH", f"{text}: stays {self._tints[name]}")
+        held[name] = dataclasses.replace(effect, tint=self._tints[name])
+
     def _effect_mesh(self, source: int) -> str:
-        """The name of the donor's mesh `source` as it is; one the port's file has serves."""
-        held = self.manifest.effect_meshes
+        """The name of the donor's mesh `source` as it is; one the port's file has serves, but for
+        one that flies: that takes a colour."""
+        held, brain = self.manifest.effect_meshes, self.manifest.brain
+        flying = set() if brain is None else {shot.mesh for shot in brain.projectiles.values()}
         for name, effect in held.items():
-            if dataclasses.replace(effect, slot=None, glow=False, label="") == EffectMesh(source):
+            if name not in flying and dataclasses.replace(
+                effect, slot=None, glow=False, label=""
+            ) == EffectMesh(source):
                 return name
         name = f"p3_effect_{source}"
         held[name] = EffectMesh(source, label="left behind by a projectile")

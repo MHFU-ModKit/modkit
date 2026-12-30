@@ -27,6 +27,7 @@ from .manifest import (
     PATTERNS,
     SPLASHES,
     SWINGS,
+    WHITE,
     Hits,
     Impact,
     Look,
@@ -46,6 +47,7 @@ __all__ = [
     "MESHES",
     "PLACES",
     "drawn",
+    "flying",
     "module",
     "numbers",
     "places",
@@ -140,6 +142,22 @@ def drawn(port_manifest: Manifest) -> dict[str, tuple[float, float, float]]:
     }
 
 
+def flying(port_manifest: Manifest) -> dict[str, bool]:
+    """The effect meshes the game draws in a colour of its own as they fly, whatever their material
+    says, and whether that matters: the scene's light, or how far one has faded out."""
+    out = {
+        projectile.mesh: True
+        for move in port_manifest.moves.values()
+        for projectile in move.projectiles
+        if projectile.mesh is not None
+    }
+    for kind in port_manifest.projectile_kinds.values():
+        if kind.mesh is not None and not kind.fuse:
+            shaded = kind.life > 0 or kind.look == "tumbling"
+            out[kind.mesh] = shaded or out.get(kind.mesh, False)
+    return out
+
+
 def _step(table: Address) -> int:
     return _STEP[table.type.partition("[")[0]]
 
@@ -150,9 +168,12 @@ def _most(swing: float, frames: int) -> float:
 
 
 def tint(port_manifest: Manifest, mesh: str | None) -> int:
-    """What an effect mesh is drawn multiplied by, as the GE has it: red in the low byte."""
+    """What an effect mesh is drawn multiplied by, as the GE has it: red in the low byte; white for
+    one that has its tint in itself."""
     shown = port_manifest.effect_meshes.get(mesh or "")
-    return _red_first(shown.tint) if shown else 0xFFFFFF
+    if shown is None or mesh in flying(port_manifest):
+        return _red_first(WHITE)
+    return _red_first(shown.tint or WHITE)
 
 
 def _red_first(color: str) -> int:

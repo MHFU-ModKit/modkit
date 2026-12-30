@@ -127,7 +127,7 @@ source = 1          # the donor's mesh
 slot = 0            # the host's mesh it replaces; left out: added behind them
 size = 0.5
 glow = true         # drawn additively, as fire
-tint = "A0F0FF"     # RRGGBB its texture is multiplied with; left out: white
+tint = "A0F0FF"     # RRGGBB its texture is multiplied with; left out: see below
 shift = [0.0, 0.15] # moves its texture, u and v: the donor scrolls some, which stand still here
 
 [[moves.throw.projectile]]
@@ -136,6 +136,10 @@ bone = 13
 kind = 15
 mesh = "snowball"
 ```
+
+Left out, a mesh that `[brain.projectiles]` has flying takes the colour the donor's effect gives it (the
+mean of one that pulses), any other stays as its texture is. The game draws what flies in white, so its
+tint goes into its vertices, or into a copy of its texture where it fades out or takes the scene's light.
 
 `mesh` holds for the kind, also for another monster of the quest that fires it, until the quest ends. Only
 what flies changes: the trail and the burst stay the kind's own meshes (a chunk's burst is 1 and 2), so give

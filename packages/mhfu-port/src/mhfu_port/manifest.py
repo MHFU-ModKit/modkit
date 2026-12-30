@@ -139,6 +139,8 @@ SWINGS: int = addresses.OWN_PROJECTILE.SWINGS.count or 0
 PATTERNS: int = addresses.OWN_PROJECTILE.PATTERNS.count or 0
 TRAIL_HOLDS: int = addresses.PROJECTILE_NODE.TRAIL.count or 0
 """How many places of its trail a projectile remembers."""
+WHITE = "FFFFFF"
+"""The tint that changes nothing."""
 SHARED_MESHES = 153
 """The meshes of the effect model every quest of the game has."""
 """What an own projectile kind holds of each."""
@@ -988,8 +990,9 @@ class EffectMesh:
     glow: bool = False
     """Drawn additively, as fire: black adds nothing."""
     label: str = ""
-    tint: str = "FFFFFF"
-    """The colour its texture is multiplied by, RRGGBB."""
+    tint: str | None = None
+    """The colour its texture is multiplied by, RRGGBB; None: the donor's where
+    `[brain.projectiles]` has it fly, else white."""
     shift: list[float] = field(default_factory=lambda: [0.0, 0.0])
     """What is added to its texture coordinates: a donor's effect moves them as it plays."""
 
@@ -1421,7 +1424,9 @@ def _effect_meshes(port_manifest: Manifest) -> None:
         where = f"effect_meshes.{name}"
         _need(effect.source >= 0, where, "source is 0 or more")
         _need(effect.size > 0, where, "size is over 0")
-        _need(_TINT.fullmatch(effect.tint) is not None, where, "tint is RRGGBB")
+        _need(
+            effect.tint is None or _TINT.fullmatch(effect.tint) is not None, where, "tint is RRGGBB"
+        )
         _need(len(effect.shift) == 2, where, "shift is u, v")
         if effect.slot is not None:
             _need(effect.slot in BYTE, where, f"slot is 0..{BYTE[-1]}")
