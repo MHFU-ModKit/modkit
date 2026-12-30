@@ -132,21 +132,20 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
         return port_manifest, found
     donor_source, host_source = build.donor(port_manifest, data), build.host(port_manifest, data)
     record_of = build.record_map(donor_source, port_manifest.build)
-    binding = build.bound(port_manifest.build, donor_source, host_source, record_of)
-    bind = fk.Rig.from_skeleton(binding.rig.skeleton).bind_joints
+    rig = build.rigged(port_manifest.build, donor_source, host_source, record_of)
+    bind = fk.Rig.from_skeleton(rig.skeleton).bind_joints
     part_of = {part: named.index for named in port_manifest.parts.values() for part in named.source}
     if not part_of:
-        if binding.mode == "source_skeleton":
-            off = sum(
-                volume.bone >= len(bind) and volume.bone not in hitzone.MARKER_BONES
-                for volume in host.volumes
-            )
-            say(
-                "warning",
-                "P3_HURT_HOST",
-                f"hit where {em_label(species)} is, {off} of {len(host.volumes)} volumes off this "
-                "rig: no [parts] names its source",
-            )
+        off = sum(
+            volume.bone >= len(bind) and volume.bone not in hitzone.MARKER_BONES
+            for volume in host.volumes
+        )
+        say(
+            "warning",
+            "P3_HURT_HOST",
+            f"hit where {em_label(species)} is, {off} of {len(host.volumes)} volumes off this "
+            "rig: no [parts] names its source",
+        )
         return port_manifest, found
     slot = Species.read(data.p3rd).slots[brain.donor][brain.slot]
     volumes, grids = read(data.p3rd.overlay(slot.file), slot.addr)
@@ -158,7 +157,7 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
         say("error", "P3_HURT_PART", f"donor part {', '.join(map(str, lost))}: no part's source")
         return port_manifest, found
     heads = heads_of(host)
-    laid = lay(hurts, binding.joint_of, bind, len(host.volumes))
+    laid = lay(hurts, rig.joint_of, bind, len(host.volumes))
     if off_rig := [str(hurt.bone) for hurt, rows in zip(hurts, laid, strict=True) if not rows]:
         said = ", ".join(off_rig)
         say("warning", "P3_HURT_RIG", f"volumes on bones the rig has not, left out: {said}")

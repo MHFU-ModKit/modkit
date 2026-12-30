@@ -31,15 +31,9 @@ _THINNED = ("rot", "loc")
 """A size's raw unit is a sixteenth of the joint's size, too coarse to give any away."""
 
 
-def thin(anim: fu.Anim, keep: fu.Anim | None = None) -> fu.Anim:
-    """`anim` with each stored clip thinned once, so shared stay shared; the clips that are
-    `keep`'s own (a host's) stay as they are."""
-    done: dict[int, Clip] = {
-        id(clip): clip
-        for stream in (keep.streams if keep else [])
-        for clip in stream
-        if clip is not None
-    }
+def thin(anim: fu.Anim) -> fu.Anim:
+    """`anim` with each stored clip thinned once, so shared stay shared."""
+    done: dict[int, Clip] = {}
     out: list[list[Clip | None]] = []
     for stream in anim.streams:
         out.append([])

@@ -122,7 +122,7 @@ def test_the_tip_is_a_gate_and_absent_without_a_host():
     assert metric(replace(CLEAN, tip=None), "tip").verdict == "absent"
 
 
-def test_skin_is_n_a_unless_the_source_skin_is_built():
+def test_skin_is_n_a_until_compared():
     assert metric(CLEAN, "skin").verdict == "n/a"
     good = fidelity.Fidelity(10, 10, 0, 0.0, 0.0)
     bad = fidelity.Fidelity(10, 10, 2, 0.5, 0.1)
@@ -193,7 +193,7 @@ def test_behaviour_and_the_brain_are_n_a_without_their_tables():
     assert metric(facts, "brain_splice").verdict == "fail"
 
 
-def test_a_source_skeleton_without_hit_tables_warns_hitbox_sync():
+def test_a_port_without_hit_tables_warns_hitbox_sync():
     found = metric(replace(CLEAN, unsynced=True), "hitbox_sync")
     assert found.verdict == "warn" and "host's" in found.detail
     errors = replace(CLEAN, unsynced=True, findings=[finding("error", "HITBOX_X")])

@@ -11,10 +11,6 @@ replace = [
 [source]
 model = 5248
 
-[build]
-source_skeleton = true
-skin = "source"
-
 [clips.charge]
 source = 61
 frames = 382

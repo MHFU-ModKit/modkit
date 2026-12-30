@@ -188,7 +188,7 @@
           "runs": [],
           "interval": null,
           "samples": 0,
-          "detail": "unsynced by build mode",
+          "detail": "no own hit tables: the hitboxes are the host's",
           "findings": []
         },
         {

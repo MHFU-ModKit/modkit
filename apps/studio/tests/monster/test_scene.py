@@ -153,7 +153,7 @@ def test_donor_matches_port(games, monkeypatch, ports, name, joints, groups, ver
     plays its donor's moveset joint for joint as the game draws it: below its root, about the
     body joint, the donor turned to start facing YAW, standing `ground_lift` higher; within 0.2
     units, as a rotation key holds a 16384th of a turn, before its clips are thinned."""
-    monkeypatch.setattr(build.thinning, "thin", lambda anim, keep=None: anim)
+    monkeypatch.setattr(build.thinning, "thin", lambda anim: anim)
     port_manifest = manifest.load(ports / f"{name}.toml")
     src = Scene.from_manifest(port_manifest, side="source", data=games)
     pac = build.build(port_manifest, games).pac

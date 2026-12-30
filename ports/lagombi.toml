@@ -11,10 +11,6 @@ replace = [
 [source]
 model = 5354
 
-[build]
-source_skeleton = true
-skin = "source"
-
 [parts.head]
 index = 0
 source = [

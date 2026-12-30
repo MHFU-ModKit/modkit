@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import dataclasses
 import json
 from collections.abc import Sequence
+from types import SimpleNamespace
 
 import pytest
 from mhfu import checkout, codec, inject
-from mhfu_port import build, constraints, hit_tables, layout, manifest, moves, verify
+from mhfu_port import build, constraints, hit_tables, layout, manifest, mesh, moves, verify
 from mhfu_port.cli import main
 from mhfu_port.manifest import Build
 from mhfu_port.mesh import Part
@@ -65,7 +67,7 @@ def rig(streams: list[int], roots: Sequence[int] = (0,)) -> Rig:
 
 def host() -> build.Host:
     entries = [b"skel", b"pmo", b"tmh", b"anim", b"rest"]
-    return build.Host(Pac(entries, 16, b"tail"), Skeleton(), None, anim(2, 1))
+    return build.Host(Pac(entries, 16, b"tail"), Skeleton(), anim(2, 1))
 
 
 def test_a_layout_knows_how_long_its_clips_are():
@@ -91,51 +93,48 @@ def test_pac_disagrees(streams, roots):
         build.pac(host(), rig(streams, roots), pmo.Pmo(), None, anim(2, 1))
 
 
-def part(weighted: bool) -> Part:
-    return Part([(0.0, 0.0, 0.0)], [], [], [], [], [[(1, 1.0)] if weighted else []], 0)
+def weighted_part(positions, influences) -> Part:
+    return Part(list(positions), [], [(0.0, 0.0)] * len(positions), [], [], influences, 0)
 
 
-def binding(mode: build.Mode, bone_of: dict[int, int | None] | None = None) -> build.Binding:
-    return build.Binding(mode, rig([2, 1]), bone_of or {}, {}, frozenset())
-
-
-@pytest.mark.parametrize(
-    ("asked", "mode", "weighted", "host_model", "want"),
-    [
-        ("auto", "source_skeleton", True, False, "source"),
-        ("auto", "retarget", True, False, "auto"),
-        ("source", "retarget", True, False, "source"),
-        ("source", "source_skeleton", False, False, "auto"),
-        ("transfer", "retarget", True, True, "transfer"),
-        ("transfer", "retarget", True, False, "auto"),
-    ],
-)
-def test_skin(monkeypatch, asked, mode, weighted, host_model, want):
-    called: list[str] = []
-    for name in ("source", "auto", "transfer"):
-        monkeypatch.setattr(
-            build.skins,
-            name,
-            lambda *args, track_count=name, **stream: called.append(track_count) or [],
-        )
-    monkeypatch.setattr(build.skins, "weld", lambda *args, **stream: called.append("weld"))
-    host_info = build.Host(Pac(), Skeleton(), pmo.Pmo() if host_model else None, fu.Anim())
-    _, used = build.skin([part(weighted)], Build(skin=asked), binding(mode), host_info)
-    assert used == want
-    assert called == (["auto", "weld"] if want == "auto" else [want])
-
-
-def test_binding_retarget(monkeypatch):
-    monkeypatch.setattr(build.rigs, "from_host", lambda host: rig([2, 1]))
-    match = {0: 5, 1: None, 2: 5, 3: None}
-    monkeypatch.setattr(build.retarget, "match", lambda donor, host: match)
-    binding = build.binding(Build(), donor(6, 3), host(), 3)
-    assert (binding.mode, binding.bone_of, binding.joint_of, binding.dead) == (
-        "retarget",
-        match,
-        {5: 0},
-        {1},
+def test_skin():
+    part = weighted_part(
+        [(0.0, 0.0, 0.0)] * 4,
+        [[(4, 0.5), (7, 0.5)], [(7, 1.0)], [(4, 0.0), (5, 1.0)], [(4, 0.25), (6, 0.25), (5, 0.5)]],
     )
+    (out,) = build.skin([part], {4: 1, 5: 3, 6: 1})
+    assert out.part is part
+    assert out.influences == [[(1, 1.0)], [(0, 1.0)], [(3, 1.0)], [(1, 0.5), (3, 0.5)]]
+
+
+def test_skin_cap():
+    out_of = mesh.PALETTE
+    kept = [[(joint, 1.0)] for joint in range(out_of)]
+    rows = [*kept, *kept, [(out_of, 1.0)], [(0, 0.5), (out_of, 0.5)], [(0, 1.0), (1, 3.0)]]
+    (out,) = build.skin(
+        [weighted_part([(0.0, 0.0, 0.0)] * len(rows), rows)], {bone: bone for bone in range(9)}
+    )
+    assert len(mesh.palette(out)) == mesh.PALETTE and out.influences[:out_of] == kept
+    # a vertex left with none goes to the heaviest joint; what stays sums to one
+    assert out.influences[-3:] == [[(1, 1.0)], [(0, 1.0)], [(0, 0.25), (1, 0.75)]]
+
+
+def test_rigged():
+    bones = [Bone(parent=index - 1) for index in range(4)] + [Bone(parent=-1)]
+    source = dataclasses.replace(donor(5), skeleton=Skeleton(bones, [0, 4]))
+    records = {bone: bone for bone in range(4)}
+    whole = build.rigged(Build(), source, host(), records)
+    assert whole.animated == 4 + whole.lead_pad and len(whole.joint_of) == 5
+
+
+def test_a_donor_without_weights_is_refused(monkeypatch):
+    skeleton = Pac([Skeleton([Bone()]).to_bytes()]).to_bytes()
+    data = SimpleNamespace(p3rd=SimpleNamespace(read=lambda file: skeleton))
+    bare = weighted_part([(0.0, 0.0, 0.0)], [[]])
+    monkeypatch.setattr(build.mesh, "donor", lambda raw, geo: p3rd.Pmo())
+    monkeypatch.setattr(build.mesh, "parts", lambda model: [bare])
+    with pytest.raises(ValueError, match="file 5249 carries no skin weights"):
+        build.donor(manifest.loads(HEAD), data)
 
 
 def test_animation(monkeypatch):
@@ -145,18 +144,18 @@ def test_animation(monkeypatch):
     donor_info.clips[1] = lifted
     seen = {}
     monkeypatch.setattr(build.motion, "build", lambda *args: seen.update(args=args) or fu.Anim())
-    bind = binding("retarget", {0: 1, 1: None, 2: 2})
+    moved = dataclasses.replace(rig([2, 1]), joint_of={1: 0, 2: 2})
+    moved.skeleton.bones[0].child = 1  # the root travel is carried on
     placed = layout.Layout({4: 1, 5: 1}, cuts={5: (1, 2)})
-    build.animation(donor_info, host(), bind, {1: 0, 2: 1}, placed, 2.0)
-    clips, entries, _, streams, track_of, keep = seen["args"]
-    assert (entries, streams, track_of, keep) == ({4: 4, 5: 5}, [2, 1], {0: 0, 2: 1}, True)
+    build.animation(donor_info, host(), moved, {1: 0, 2: 1}, placed, 2.0)
+    clips, entries, _, streams, track_of = seen["args"]
+    assert (entries, streams, track_of) == ({4: 4, 5: 5}, [2, 1], {0: 0, 2: 1})
     keys = clips[5].tracks[0].channels[0].keyframes
     assert clips[4].tracks[0].channels[0].keyframes[0].value == 32 and keys[-1] == (32, 2, 0, 0)
 
 
 def test_summary(data):
     built = build.build(manifest.load(PORTS / "brute_tigrex.toml"), data)
-    assert (built.summary.mode, built.summary.skin) == ("source_skeleton", "source")
     assert built.summary.size == len(built.pac)
     entries = built.layout.entries
     assert built.summary.placed == len(entries) == len(list(verify.Port(built.pac).distinct()))

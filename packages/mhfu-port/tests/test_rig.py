@@ -122,26 +122,6 @@ def test_from_donor_order():
         rig.from_donor(skeleton([-1, 2, 0], [(0.0, 0.0, 0.0)] * 3), host(), 3)
 
 
-def test_from_host():
-    host_info = host()
-    for bone, stream in zip(host_info.bones, [0, 0, 1, 2], strict=True):
-        bone.stream = stream
-    built_rig = rig.from_host(host_info)
-    assert (built_rig.streams, built_rig.joint_of, built_rig.lead_pad, built_rig.parents) == (
-        [2, 1, 1],
-        {},
-        0,
-        [-1, 0, 1, 2],
-    )
-    assert built_rig.skeleton == host_info and built_rig.skeleton is not host_info
-    host_info.bones[3].stream = 5
-    with pytest.raises(ValueError, match="stream"):
-        rig.from_host(host_info)
-    host_info.params = [0]
-    with pytest.raises(ValueError, match="count"):
-        rig.from_host(host_info)
-
-
 # our own output, pinned: the skeletons the port ships
 BRUTE_TIP = ((44, 42), (45, 42), (46, 43))
 ZINOGRE_TIP = ((46, 42), (47, 42), (48, 43), (49, 44), (50, 45))
@@ -169,16 +149,10 @@ def test_donor(data, model, streams, pad, tip, joints, digest):
     assert hashlib.sha256(built_rig.skeleton.to_bytes()).hexdigest()[:16] == digest
 
 
-def test_host(data):
+def test_a_natives_tip(data):
     host = Skeleton.from_bytes(Pac.from_bytes(data.mhfu.read(files.monster_pac(75))).entries[0])
-    built_rig = rig.from_host(host)
-    assert (built_rig.streams, len(built_rig.parents)) == ([31, 9, 5], 48)
-    assert built_rig.tip is not None and built_rig.tip.pairs == (
-        (45, 43),
-        (46, 43),
-        (47, 44),
-    )  # em75's ATTACH
-    assert built_rig.skeleton.to_bytes() == host.to_bytes()
+    tip = rig.tip_of(host)
+    assert tip is not None and tip.pairs == ((45, 43), (46, 43), (47, 44))  # em75's ATTACH
 
 
 # 0 root, 1 hip; 2 has two leaves (3, 4); 5 is a bare leaf at the extreme; 6 a pair at the other

@@ -183,12 +183,10 @@ def test_filler(make, synthetic_pac, monkeypatch):
 
 def test_settings():
     port_manifest = manifest.loads(
-        "[port]\nname = 't'\nhost_species = 75\npac = 't.bin'\n"
-        "[source]\nmodel = 5248\ngeo = 9\n"
-        "[build]\nskin = 'source'\n"
+        "[port]\nname = 't'\nhost_species = 75\npac = 't.bin'\n[source]\nmodel = 5248\ngeo = 9\n"
     )
     out = found(validate.validate(port_manifest))
-    assert {"SOURCE_FILES_UNEXPECTED", "SKIN_SOURCE_WITHOUT_RIG"} <= set(out)
+    assert "SOURCE_FILES_UNEXPECTED" in out
 
 
 def test_parts(make, species):

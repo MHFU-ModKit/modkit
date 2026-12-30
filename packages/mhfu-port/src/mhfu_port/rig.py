@@ -13,7 +13,6 @@ record 1. While the tail is whole, each chain joint copies a live tail joint's p
 
 from __future__ import annotations
 
-import copy
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -28,8 +27,6 @@ __all__ = [
     "Rig",
     "Tip",
     "from_donor",
-    "from_host",
-    "lead_origin",
     "partition",
     "reorder",
     "roots_of",
@@ -133,7 +130,7 @@ class Rig:
     streams: list[int]
     """Joints per MHFU animation stream, in joint order; the sum is the animated count."""
     joint_of: dict[int, int]
-    """Donor bone -> output joint; empty on the host's rig."""
+    """Donor bone -> output joint."""
     lead_pad: int
     """Origin joints put in front of the donor's so its hip lands on the host's hip joint."""
     tip: Tip | None
@@ -189,18 +186,6 @@ def from_donor(donor: Skeleton, host: Skeleton, animated: int) -> Rig:
 def roots_of(parents: Sequence[int]) -> list[int]:
     """The joints without a parent: a skeleton's `params`, each of which the engine walks."""
     return [joint for joint, parent in enumerate(parents) if parent < 0]
-
-
-def from_host(host: Skeleton) -> Rig:
-    """Ship the host's skeleton unchanged, for a moveset retargeted onto it; the streams are
-    counted from its bones."""
-    if len(host.params) < 2 or not 0 < host.params[1] <= len(host.bones):
-        raise ValueError("the host skeleton names no animated joint count")
-    streams = _streams_of(host.bones[: host.params[1]])
-    if streams is None:
-        raise ValueError("the host's animated joints are not contiguous stream runs")
-    parents = [bone.parent for bone in host.bones]
-    return Rig(copy.deepcopy(host), parents, _bind_of(host), streams, {}, 0, tip_of(host))
 
 
 def partition(
@@ -276,19 +261,6 @@ def _linked(bones: list[Bone], parents: list[int], streams: list[int]) -> list[B
             stream[index],
         )
     return bones
-
-
-def _streams_of(bones: Sequence[Bone]) -> list[int] | None:
-    """Joints per stream when the stream ids run 0, 1, 2... in joint order, else None."""
-    counts: list[int] = []
-    for bone in bones:
-        if bone.stream == len(counts) - 1:
-            counts[-1] += 1
-        elif bone.stream == len(counts):
-            counts.append(1)
-        else:
-            return None
-    return counts or None
 
 
 def _children(parents: Sequence[int]) -> dict[int, list[int]]:

@@ -433,7 +433,7 @@ donor looks at a point of its walk that the port has not. The moves module's
 | Finding | Level | What |
 |---|---|---|
 | `P3_LOOK_CLIP` | warning | a clip looks in one donor pair and not, or at another rate, in the next: the higher rate |
-| `P3_LOOK_RIG` | info, error | a port on its host's skeleton does not look; a neck the port's rig lacks |
+| `P3_LOOK_RIG` | error | a neck the port's rig lacks |
 | `P3_LOOK_SIZE` | error | more joints or clips than the framework holds |
 
 ### Where it is hit

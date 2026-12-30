@@ -124,11 +124,10 @@ def test_a_constant_keeps_one_key_and_the_clip_its_length():
     assert tracks(still, longer) == [[still[0]], longer]
 
 
-def test_shared_stays_shared_and_kept_stays_as_it_is():
-    mine, theirs = (Clip([Track([Channel(ROT_X, line(9))])]) for _ in range(2))
-    out = thinning.thin(fu.Anim([[mine, mine, theirs, None]]), keep=fu.Anim([[theirs]]))
-    first, second, third, empty = out.streams[0]
-    assert first is second and first is not mine and third is theirs and empty is None
+def test_shared_stays_shared():
+    mine = Clip([Track([Channel(ROT_X, line(9))])])
+    first, second, empty = thinning.thin(fu.Anim([[mine, mine, None]])).streams[0]
+    assert first is second and first is not mine and empty is None
     assert len(mine.tracks[0].channels[0].keyframes) == 9
 
 
@@ -136,7 +135,7 @@ def test_shared_stays_shared_and_kept_stays_as_it_is():
 def test_a_port_moves_as_before(data, monkeypatch, name):
     port_manifest = manifest.load(PORTS / f"{name}.toml")
     after = Pac.from_bytes(build.build(port_manifest, data).pac)
-    monkeypatch.setattr(build.thinning, "thin", lambda anim, keep=None: anim)
+    monkeypatch.setattr(build.thinning, "thin", lambda anim: anim)
     before = Pac.from_bytes(build.build(port_manifest, data).pac)
     skeleton = Skeleton.from_bytes(before.entries[SKELETON])
     rig = fk.Rig.from_skeleton(skeleton)

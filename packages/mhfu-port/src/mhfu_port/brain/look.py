@@ -6,7 +6,7 @@ overlay lets turn, on the port's rig, and the clips its handlers turn them in.
     look, findings = table(manifest, data, built)    # None for a donor that never looks
     look.module()                                    # the moves module's `look` table
 
-Read from MHP3rd's files at each build for every port with a `[brain]` on its donor's own skeleton;
+Read from MHP3rd's files at each build for every port with a `[brain]`;
 a manifest says nothing about it. The engine shares the bearing of the target out by the joints'
 reach; a handler asks for it an AI frame at a time (`p3hits.Step.look`), in the donors read the same
 way wherever a clip plays, so the port looks by the clip.
@@ -136,9 +136,6 @@ def derive(
                 f"clip {clip} is played at the rates {sorted(asked)}: it looks at {rates[clip]}",
             )
     if not donor or not rates:
-        return None, found
-    if not rig.joint_of:
-        say("info", "P3_LOOK_RIG", "the port rides its host's skeleton: it does not look")
         return None, found
     entries = tuple(
         (entry, rates[clip]) for entry, clip in sorted(placed.entries.items()) if clip in rates

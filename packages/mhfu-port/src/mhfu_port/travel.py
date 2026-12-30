@@ -167,7 +167,7 @@ def carry(anim: fu.Anim, skeleton: Skeleton) -> fu.Anim:
 
     Travel: a clip whose root holds a height (a donor's hip, which the FK drops) has its x and
     z swapped with joint 0's and its height added to joint 0's; both joints only translate, so
-    their locations add and the pose is unchanged. A native's or a retarget's root holds none,
+    their locations add and the pose is unchanged. A native's root holds none,
     nor does a carried one, nor a donor's clip that moves joint 0 alone (`hipped` first).
 
     Turn: the root's rotation turns everything below it back by `body_turn`'s curve, and joint

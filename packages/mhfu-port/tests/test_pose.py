@@ -135,7 +135,7 @@ def test_ports_play_their_donor(data, monkeypatch, tmp_path, name):
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["pose", str(path), "--manifest", str(PORTS / f"{name}.toml"), *games]) == 0
 
-    monkeypatch.setattr(build.thinning, "thin", lambda anim, keep=None: anim)
+    monkeypatch.setattr(build.thinning, "thin", lambda anim: anim)
     donor_info = build.donor(port_manifest, data)
     out = build.build(port_manifest, data)
     report = pose.compare(
