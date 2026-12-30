@@ -149,7 +149,7 @@ def test_own_variety_is_reported_not_scored():
 
 
 def clip(seconds: float, node: int, phase: float, end: float = 10.0) -> dict[str, Any]:
-    return row(seconds, clip=[node, phase, end, 1.0])
+    return row(seconds, clip=[node, phase, end, 1.0], pac=[BASE, BASE + 1000])
 
 
 def test_a_restarted_clip_is_a_new_run_and_a_node_outside_the_pac_is_no_provenance():
@@ -162,6 +162,12 @@ def test_a_restarted_clip_is_a_new_run_and_a_node_outside_the_pac_is_no_provenan
     ]
     found = rated([make_run(1, series=series)], pac_size=1000)
     assert found["clip_provenance"].value == pytest.approx(200 / 3, abs=1e-3)
+
+
+@pytest.mark.parametrize("pac", [[BASE, BASE + 1016], [0, 0]], ids=["another", "not resident"])
+def test_a_pac_that_is_not_the_built_one_is_no_provenance(pac: list[int]):
+    series = [row(0.0, clip=[BASE + 8, 1.0, 10.0, 1.0], pac=pac)]
+    assert rated([make_run(1, series=series)], pac_size=1000)["clip_provenance"].value == 0.0
 
 
 def test_no_clip_node_means_no_provenance():

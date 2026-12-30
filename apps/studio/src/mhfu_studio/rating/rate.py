@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from mhfu.scenario import Result, load
+from mhfu.structs import pac_end
 from mhfu_live import stick
 from mhfu_live.scenario import suite
 from mhfu_live.scenario.run import INJECT_DIR, builder_digest, built_port, stage
@@ -402,7 +403,7 @@ def _plan(
         staged,
         options.runs,
         options.max_runs,
-        len(pac),
+        pac_end(pac),
         sum(move.played for move in full.moves.values()),
         *fighters,
         originals,

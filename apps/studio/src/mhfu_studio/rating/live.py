@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from mhfu import addresses
 from mhfu.em.intel import MIN_DWELL_TICKS
 from mhfu.scenario import Result, load_result
 from mhfu_ai_script.check import OWN_MAINS
@@ -203,24 +202,27 @@ def _own_played(run: Run) -> float | None:
     return 100.0 * sum(ended.get(name, 0) for name in PLAYED_ENDS) / total if total > 0 else 0.0
 
 
-def _clip_nodes(run: Run) -> list[int]:
-    """The node of each clip part 0's samples show, in order: a clip ends where the node changes
-    or the phase restarts."""
-    nodes: list[int] = []
+def _clip_nodes(run: Run) -> list[tuple[int, int, int]]:
+    """The node of each clip part 0's samples show, in order, with where the model PAC lay then:
+    a clip ends where the node changes or the phase restarts."""
+    nodes: list[tuple[int, int, int]] = []
     last = 0.0
-    for node, phase, _end, _speed in _column(run, "port.clip_player"):
+    for sample in run.series:
+        if sample.get("port.clip_player") is None or sample.get("port.pac") is None:
+            continue
+        node, phase = sample["port.clip_player"][:2]
         if not node:
             continue
-        if not nodes or nodes[-1] != node or phase < last - RESTART:
-            nodes.append(node)
+        if not nodes or nodes[-1][0] != node or phase < last - RESTART:
+            nodes.append((node, *sample["port.pac"]))
         last = phase
     return nodes
 
 
 def _clip_provenance(run: Run, pac_size: int) -> float | None:
+    """Clip nodes inside the port's PAC, percent; a resident PAC of another size is not it."""
     nodes = _clip_nodes(run)
-    base = int(addresses.INJECT_XRAM)
-    inside = sum(base <= node < base + pac_size for node in nodes)
+    inside = sum(start <= node < end and end - start == pac_size for node, start, end in nodes)
     return 100.0 * inside / len(nodes) if nodes and pac_size else None
 
 
