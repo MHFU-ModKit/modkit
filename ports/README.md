@@ -127,6 +127,8 @@ source = 1          # the donor's mesh
 slot = 0            # the host's mesh it replaces; left out: added behind them
 size = 0.5
 glow = true         # drawn additively, as fire
+tint = "A0F0FF"     # RRGGBB its texture is multiplied with; left out: white
+shift = [0.0, 0.15] # moves its texture, u and v: the donor scrolls some, which stand still here
 
 [[moves.throw.projectile]]
 frame = 102
@@ -148,7 +150,8 @@ speed = 90.0        # units a frame along its pitch
 gravity = -2.0      # what a frame adds upward
 radius = 130.0
 power = 40
-hits = "hit"        # knocks the hunter down; "weak" staggers
+hits = "hit"        # knocks the hunter down; "weak" staggers. With power 0 "wind", "gale" (longer),
+                    # "tremor" and "quake" (longer) hold it where it is
 offset = [0.0, 20.0, 0.0]   # from the bone, on the bone's axes
 mesh = "snowball"
 look = "tumbling"   # or still
@@ -179,8 +182,35 @@ kind = "orb"
 swing = -600.0      # four different ones to a kind
 ```
 
-Two own kinds fly in a quest, all its ports together; one that finds no place is logged and does not fly. The
-bursts draw meshes 1 and 2 of the effect model, as above.
+A kind with a `fuse` strikes instead of flying, and `strikes` says where, all as one of the move's
+projectiles. They stop when the move's clip ends or is cut short:
+
+```toml
+[projectile_kinds.bolt]
+speed = 0.0
+mesh = "warning"    # on the floor until the fuse is out; only one without power may go without
+fuse = 20           # frames until it goes off and its splashes show
+waits = 5           # and until it hits
+lasts = 5
+radius = 200.0
+power = 80
+turns = true        # the angles go with the monster's yaw; left out: they are the world's
+
+[[projectile_kinds.bolt.splash]]
+mesh = "bolt"
+
+[[moves.call.projectile]]
+frame = 60
+bone = 1
+kind = "bolt"
+strikes = [{ frame = 66, distance = 1300.0, angle = 50.0 }, { frame = 106, distance = 1200.0 }]
+```
+
+`distance` is from the monster's place, `angle` in degrees to the left, `frame` the clip's. A kind has four
+patterns at most.
+
+Eight own kinds fit in a quest, all its ports together, and long patterns take a place too; one that finds
+no place is logged and does not fly. The bursts draw meshes 1 and 2 of the effect model, as above.
 
 `start` and `stop` are clip frames, so they hold at any blend and cursor rate; a `stop` past the end
 of a clip that does not loop holds its last pose until then. `length` is AI frames from the dispatch,
@@ -365,10 +395,15 @@ bone = 7            # only where the donor's bone is not known
 The mesh and its size are in the donor's model PAC: entry 7 lists its effects, and the snowball's and the spit's
 is the first. At its byte 0x68 it holds the species << 8 with the mesh (a u16), the `source` of
 `[effect_meshes]`, and at 0x78 a scale (3 f32), of which about 0.43 is the `size`: measured on film for these
-two only, 1.0 and 0.77.
+two only, 1.0 and 0.77. The effect ends in the tracks that scroll its texture, frame and value for u and for
+v; `shift` is one of those values.
 
 Donor kinds that differ only in their yaw and swing, as the Zinogre's orbs (class 40), share one own kind.
 `[[brain.projectiles."5,50".splash]]` adds splashes as an own kind has them.
+
+What the donor sets on the ground is read as strikes with their patterns: the Zinogre's lightning (40,15) and
+class 3, the wind and the tremors a landing makes. Those show nothing, so an empty entry is enough:
+`[brain.projectiles."3,13"]`.
 
 With `kind` a projectile of the game flies instead, at its own speed, and `pitch` (degrees added to the
 donor's; so is `yaw`) is there to make it land where the donor's does. One `mhfu-port own` cannot read the

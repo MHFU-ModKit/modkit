@@ -6,17 +6,25 @@ import ctypes
 import math
 import struct
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from mhfu import addresses
 
 NODE, OWN = addresses.PROJECTILE_NODE, addresses.OWN_PROJECTILE
-KIND, OTHER, PLAIN, LOOK, IMPACT = 14, 29, 17, 34, 41
-MESH, FRAMES, LIFE, SWINGING = 5, 10, 56, 30
+KIND, PLAIN, LOOK, IMPACT = addresses.OWN_PROJECTILE_KIND, 17, 34, 41
+PLACE, PARTS = 3, addresses.OWN_PROJECTILE_PARTS
+MESH, SPLASH_MESH, FRAMES, LIFE, SWINGING = 3, 5, 10, 56, 30
+FUSE, HITS = 20, 25
 OWNER = 0x09000000  # noaddr
 SPLASHES, SWINGS = OWN.SPLASHES.count or 0, OWN.SWINGS.count or 0
 SWING = 1 + SPLASHES
-"""The variant of the first swing."""
+"""The part of the first swing or pattern."""
+CLIP = 0x1111
+TINT = (10, 20, 30)
+RECORD = bytes(range(1, 0x19))
+PATTERNS = (((66, 0x4000, 400), (106, 0, 300), (107, 0x8000, 200)), ((80, 0, 100),))
+"""Frame, angle, distance."""
 
 
 @pytest.fixture(scope="module")
@@ -28,45 +36,71 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     )
     u32, pointer, real = ctypes.c_uint32, ctypes.c_void_p, ctypes.c_float
     lib.mhfu_projectile_own.argtypes = [pointer, u32]
-    lib.mhfu_projectile_motion.argtypes = lib.mhfu_projectile_land.argtypes = [pointer]
-    lib.mhfu_projectile_impact.argtypes = [pointer, u32]
     lib.mhfu_projectile_draw.argtypes = [pointer, pointer, pointer]
     lib.mhfu_projectile_draw.restype = ctypes.c_uint64
-    lib.host_reset.argtypes = [real] * 5
+    lib.host_reset.argtypes = [pointer, *[real] * 5]
     lib.host_call.restype = u32
-    for name in ("motion", "land", "impact"):
-        getattr(lib, f"mhfu_projectile_{name}").restype = u32
+    lib.host_place.restype = real
+    lib.host_clip.argtypes = [u32, real]
+    for name in ("init", "spin", "motion", "land", "impact"):
+        case = getattr(lib, f"mhfu_projectile_{name}")
+        case.argtypes, case.restype = [pointer, u32][: 1 + (name == "impact")], u32
     return lib
 
 
 class Flying:
     """One projectile of an own kind in the fake game."""
 
-    def __init__(self, lib: ctypes.CDLL, variant: int = 0, yaw: int = 0, **fields: float) -> None:
-        said = {"life": 0, "height": 0.0, "hover": 0.0, "splashes": 2, **fields}
+    def __init__(self, lib: ctypes.CDLL, part: int = 0, yaw: int = 0, **fields: Any) -> None:
+        said = {
+            "life": 0,
+            "height": 0.0,
+            "hover": 0.0,
+            "splashes": 2,
+            "fuse": 0,
+            "warns": True,
+            **fields,
+        }
         self.lib = lib
-        records = bytearray(int(OWN.size or 0) * addresses.OWN_PROJECTILES)
-        records[OWN.KIND] = OTHER
-        at = int(OWN.size or 0)
-        struct.pack_into("<3B", records, at, KIND, LOOK, IMPACT)
-        struct.pack_into("<2H", records, at + OWN.LIFE, said["life"], SWINGING)
+        records = bytearray(OWN.step * addresses.OWN_PROJECTILES + 64)
+        at = OWN.step * PLACE
+        fuse = int(said["fuse"])
+        struct.pack_into("<4B", records, at, LOOK, IMPACT, fuse, int(said.get("turns", 0)))
+        frames = (fuse if said["warns"] else 0) if fuse else SWINGING
+        numbers = (int(said["life"]), HITS if fuse else 0, MESH, frames)
+        struct.pack_into("<4H", records, at + OWN.LIFE, *numbers)
+        struct.pack_into(
+            "<5f", records, at + OWN.SPEED, 90.0, -2.0, 0.0, *said.get("offset", (0.0, 0.0))
+        )
         struct.pack_into(f"<{SWINGS}f", records, at + OWN.SWINGS, *range(10, 10 + SWINGS))
+        struct.pack_into(
+            "<4H", records, at + OWN.PATTERNS, *(OWN.step + 28 * index for index in (0, 1)), 0, 0
+        )
         struct.pack_into("<2f", records, at + OWN.HEIGHT, said["height"], said["hover"])
         for index in range(int(said["splashes"])):
             splash = at + OWN.SPLASHES + index * int(addresses.PROJECTILE_SPLASH.size or 0)
-            struct.pack_into("<2H2f", records, splash, MESH + index, FRAMES, 1.0, 3.0)
+            struct.pack_into(
+                "<3B B 3H", records, splash, *TINT, FRAMES, SPLASH_MESH + index, 0x100, 0x300
+            )
+        struct.pack_into("<3B", records, at + OWN.TINT, *TINT)
+        records[at + OWN.RECORD : at + OWN.VOLUME] = RECORD
+        for index, strikes in enumerate(PATTERNS):
+            rows = [word for strike in (*strikes, (0xFFFF, 0, 0)) for word in strike]
+            struct.pack_into(f"<{len(rows)}H", records, at + OWN.step + 28 * index, *rows)
         self.records = ctypes.create_string_buffer(bytes(records))
+        self.volumes = ctypes.addressof(self.records) + at + OWN.VOLUME
         self.node = ctypes.create_string_buffer(0x250)
         self.put(NODE.KIND, "B", KIND)
-        self.put(NODE.VARIANT, "B", variant)
+        self.put(NODE.VARIANT, "B", PARTS * PLACE + part)
         self.put(NODE.OWNER, "I", OWNER)
-        self.put(NODE.ALIVE, "B", 1)
+        self.put(NODE.ALIVE, "B", 2)
         self.put(NODE.YAW, "I", yaw)
+        self.put(NODE.VELOCITY, "3f", 0.0, 0.6, 0.8)
         self.floor(-1e6)
         lib.mhfu_projectile_own(self.records, KIND)
 
     def floor(self, height: float) -> None:
-        self.lib.host_reset(height, 100.0, 200.0, 300.0, 2.0)
+        self.lib.host_reset(self.node, height, 100.0, 200.0, 300.0, 2.0)
 
     def put(self, offset: int, form: str, *values: float) -> None:
         struct.pack_into("<" + form, self.node, int(offset), *values)
@@ -87,6 +121,7 @@ class Flying:
         at, color = ctypes.c_uint32(step), ctypes.c_uint32(0x12345678)
         out = self.lib.mhfu_projectile_draw(self.node, ctypes.byref(at), ctypes.byref(color))
         alpha = None if color.value == 0x12345678 else color.value >> 24
+        assert alpha is None or color.value.to_bytes(4, "little")[:3] == bytes(TINT)
         return out >> 32, out & 0xFFFFFFFF, at.value, alpha
 
     def calls(self) -> list[tuple[int, ...]]:
@@ -100,16 +135,28 @@ def case(table: int, kind: int) -> int:
     return int(table) + 4 * kind
 
 
+CHILD = int(addresses.PROJECTILE_CHILD)
 MOVES = case(addresses.PROJECTILE_MOTION_CASES, PLAIN)
 
 
-def test_one_without_settings_flies_as_the_plain_kind(lib):
-    ball = Flying(lib)
+def test_a_plain_one_leaves_as_its_record_says(lib):
+    ball = Flying(lib, offset=(10.0, 40.0))
     ball.put(NODE.POSITION, "3f", 1.0, 2.0, 3.0)
     assert [ball.move(clock) for clock in (1, 2, 500)] == [MOVES] * 3
-    assert ball.place() == (1.0, 2.0, 3.0) and ball.calls() == []
+    assert ball.place() == (41.0, 12.0, 3.0) and ball.calls() == []  # 10 up, 40 ahead of the bone
+    velocity = struct.unpack_from("<3f", ball.node, int(NODE.VELOCITY))
+    assert velocity == pytest.approx((0.0, 54.0, 72.0))
+    assert ball.get(NODE.GRAVITY, "f") == -2.0
+    assert ball.node.raw[NODE.RECORD : NODE.VOLUMES] == RECORD
+    assert ball.get(NODE.VOLUMES, "I") == ball.volumes & 0xFFFFFFFF
     lands = case(addresses.PROJECTILE_LAND_CASES, PLAIN)
     assert lib.mhfu_projectile_land(ball.node) == lands
+
+
+def test_its_parts_are_those_of_what_it_is_drawn_as(lib):
+    ball = Flying(lib)
+    assert lib.mhfu_projectile_init(ball.node) == case(addresses.PROJECTILE_INIT_CASES, LOOK)
+    assert lib.mhfu_projectile_spin(ball.node) == case(addresses.PROJECTILE_SPIN_CASES, LOOK)
 
 
 def test_a_height_starts_it_over_the_monster(lib):
@@ -124,7 +171,7 @@ def test_a_height_starts_it_over_the_monster(lib):
 
 @pytest.mark.parametrize("index", range(SWINGS))
 def test_a_swing_goes_out_and_back(lib, index):
-    orb = Flying(lib, variant=SWING + index)
+    orb = Flying(lib, part=SWING + index)
     sides = []
     for clock in range(1, 60):
         orb.move(clock)
@@ -140,22 +187,10 @@ def test_a_swing_goes_out_and_back(lib, index):
 
 
 def test_a_swing_goes_with_the_yaw(lib):
-    orb = Flying(lib, variant=SWING, yaw=0x4000)
+    orb = Flying(lib, part=SWING, yaw=0x4000)
     orb.move(2)
     side, _, ahead = orb.place()
     assert side == pytest.approx(0, abs=0.1) and ahead < -9
-
-
-def test_a_swings_record_is_the_kinds_own(lib):
-    orb = Flying(lib, variant=SWING + 1)
-    orb.put(NODE.SET_INDEX, "B", 22)
-    orb.move(1)
-    ((called, *_),) = orb.calls()
-    assert called == addresses.PROJECTILE_PICK_RECORD
-    assert orb.get(NODE.VARIANT, "B") == SWING + 1 and orb.get(NODE.ALIVE, "B") == 1
-    assert orb.get(NODE.VOLUMES, "I") == case(addresses.PROJECTILE_SETS, 22)
-    orb.move(2)
-    assert len(orb.calls()) == 1
 
 
 @pytest.mark.parametrize(
@@ -164,7 +199,7 @@ def test_a_swings_record_is_the_kinds_own(lib):
 )
 def test_a_hover_holds_it_over_the_floor(lib, before, height, after):
     """It lands only where the floor rises over the place it had before."""
-    orb = Flying(lib, variant=SWING, hover=120.0)
+    orb = Flying(lib, part=SWING, hover=120.0)
     orb.floor(100.0)
     orb.put(NODE.BEFORE, "3f", 0.0, before, 0.0)
     orb.put(NODE.POSITION, "3f", 0.0, height, 0.0)
@@ -177,9 +212,9 @@ def test_a_hover_holds_it_over_the_floor(lib, before, height, after):
 def test_a_life_ends_it_faded(lib):
     orb = Flying(lib, life=LIFE)
     kinds = case(addresses.PROJECTILE_DRAW_CASES, LOOK)
-    assert orb.draw(LIFE - 13) == (KIND, kinds, 0, None)
+    assert orb.draw(LIFE - 13) == (MESH, kinds, 0, None)
     alphas = [orb.draw(clock)[3] for clock in range(LIFE - 12, LIFE + 1)]
-    assert alphas[0] == 252 and alphas[-1] == 0 and alphas == sorted(alphas, reverse=True)
+    assert alphas[0] == 255 and alphas[-1] == 0 and alphas == sorted(alphas, reverse=True)
     assert orb.move(LIFE) == MOVES and orb.get(NODE.STATE, "I") == 0
     assert orb.move(LIFE + 1) == addresses.PROJECTILE_MOTION_END
     assert orb.get(NODE.ALIVE, "B") == 0
@@ -194,15 +229,14 @@ def test_no_shadow_is_drawn(lib):
 def test_an_impact_leaves_its_splashes(lib):
     ball = Flying(lib)
     goes_on = lib.mhfu_projectile_impact(ball.node, 0x1234)
-    child = addresses.PROJECTILE_CHILD
-    assert ball.calls() == [(child, 1, KIND, 0x1234), (child, 2, KIND, 0x1234)]
+    assert ball.calls() == [(CHILD, PARTS * PLACE + part, KIND, 0x1234) for part in (1, 2)]
     assert goes_on == case(addresses.PROJECTILE_IMPACT_CASES, IMPACT)
     assert ball.get(NODE.KIND, "B") == IMPACT
 
 
 @pytest.mark.parametrize("index", range(2))
 def test_a_splash_grows_fades_and_hits_nobody(lib, index):
-    splash = Flying(lib, variant=1 + index, life=LIFE, height=350.0, hover=120.0)
+    splash = Flying(lib, part=1 + index, life=LIFE, height=350.0, hover=120.0)
     sizes = []
     for clock in range(1, FRAMES):
         assert splash.move(clock) == addresses.PROJECTILE_MOTION_END
@@ -211,7 +245,66 @@ def test_a_splash_grows_fades_and_hits_nobody(lib, index):
     assert splash.get(NODE.ALIVE, "B") == 0 and splash.place() == (0.0, 0.0, 0.0)
     assert lib.mhfu_projectile_land(splash.node) == addresses.PROJECTILE_LAND_END
     mesh, _, _, alpha = splash.draw(1)
-    assert mesh == MESH + index and alpha
+    assert mesh == SPLASH_MESH + index and alpha
     assert splash.draw(0)[3] == 0  # not sized yet
     splash.move(FRAMES)
     assert splash.get(NODE.STATE, "I") == addresses.PROJECTILE_ENDS
+
+
+def test_a_strike_warns_goes_off_and_hits(lib):
+    strike = Flying(lib, fuse=FUSE, life=30)
+    strike.floor(150.0)
+    strike.put(NODE.POSITION, "3f", 1.0, 200.0, 3.0)
+    alive, shown = [], []
+    for clock in range(1, 31):
+        assert strike.move(clock) == addresses.PROJECTILE_MOTION_END
+        alive.append(strike.get(NODE.ALIVE, "B"))
+        shown.append(strike.draw(clock)[3])
+        assert len(strike.calls()) == (0 if clock < FUSE else 2)
+    assert alive == [0] * (HITS - 1) + [2] * (31 - HITS)
+    assert strike.place() == (1.0, 150.0, 3.0)
+    assert lib.mhfu_projectile_land(strike.node) == addresses.PROJECTILE_LAND_END
+    assert shown[0] == 255 and shown[FUSE - 2] and not any(shown[FUSE - 1 :])
+    strike.move(31)
+    assert strike.get(NODE.STATE, "I") == addresses.PROJECTILE_ENDS
+
+
+def test_a_strike_without_a_warning_is_never_seen(lib):
+    strike = Flying(lib, fuse=FUSE, warns=False)
+    assert not any(strike.draw(clock)[3] for clock in range(HITS))
+
+
+def test_a_strike_that_hits_shows_nothing_more(lib):
+    strike = Flying(lib, fuse=FUSE)
+    lib.mhfu_projectile_impact(strike.node, 0)
+    assert strike.calls() == []
+
+
+@pytest.mark.parametrize(
+    ("turns", "ways"), [(0, [(400, 0), (0, 300), (0, -200)]), (1, [(0, -400), (300, 0), (-200, 0)])]
+)
+def test_a_pattern_strikes_as_the_clip_goes(lib, turns, ways):
+    pattern = Flying(lib, part=SWING, yaw=0x4000, fuse=FUSE, turns=turns)
+    seen = []
+    for clock, cursor in enumerate((60.0, 65.9, 66.0, 90.0, 108.0), 1):
+        lib.host_clip(CLIP, cursor)
+        assert pattern.move(clock) == addresses.PROJECTILE_MOTION_END
+        assert pattern.get(NODE.ALIVE, "B") == 0 and pattern.draw(clock)[3] == 0
+        seen.append(len(pattern.calls()))
+    assert seen == [0, 0, 1, 1, 3]
+    assert {(call[0], call[1]) for call in pattern.calls()} == {(CHILD, PARTS * PLACE)}
+    places = [tuple(lib.host_place(index, axis) for axis in range(3)) for index in range(3)]
+    wanted = [(100 + side, 200, 300 + ahead) for side, ahead in ways]
+    assert places == [pytest.approx(each, abs=0.1) for each in wanted]
+    assert pattern.get(NODE.STATE, "I") == 0
+    pattern.move(6)
+    assert pattern.get(NODE.STATE, "I") == addresses.PROJECTILE_ENDS
+
+
+def test_a_pattern_stops_with_the_clip(lib):
+    pattern = Flying(lib, part=SWING + 1, fuse=FUSE)
+    lib.host_clip(CLIP, 60.0)
+    pattern.move(1)
+    lib.host_clip(CLIP + 1, 90.0)
+    pattern.move(2)
+    assert pattern.calls() == [] and pattern.get(NODE.STATE, "I") == addresses.PROJECTILE_ENDS

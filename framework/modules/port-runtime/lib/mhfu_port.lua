@@ -704,8 +704,9 @@ function Port:_seam_move(name)
   for index = #(seam.projectiles or {}), 1, -1 do
     local row = seam.projectiles[index]
     if row[2] < 0 then
-      row[2] = self._kinds[-row[2]]
-      if row[2] == nil then table.remove(seam.projectiles, index) end
+      local first = self._kinds[-row[2]]
+      row[2], row[4] = mhfu.addr.OWN_PROJECTILE_KIND, row[4] + (first or 0)
+      if first == nil then table.remove(seam.projectiles, index) end
     end
   end
   local next_move = move.after and self.moves[move.after]
@@ -1005,11 +1006,19 @@ local function put(address, bin)
   end
 end
 
-local places = {}   -- place of an own projectile kind -> the port that has it
+local places = {}   -- place of an own projectile kind, from 1 -> the port that has it
 
---- Writes the port's own projectile kinds (mhfu_port.projectiles) into the quest's tables, each in a
---- place no other port with a live monster holds; `_kinds` has the game's number for each. One
---- without a place does not fly.
+--- The first of `needs` free places in a row.
+local function free(needs)
+  local first = 1
+  for place = 1, mhfu.addr.OWN_PROJECTILES do
+    if places[place] ~= nil then first = place + 1 end
+    if place - first + 1 == needs then return first end
+  end
+end
+
+--- Writes the port's own projectile kinds (mhfu_port.projectiles), each in places no other port with a
+--- live monster holds; `_kinds` has the variant each starts at. One without a place does not fly.
 function Port:_own_kinds()
   self._kinds = {}
   local own = self.own_projectiles
@@ -1018,33 +1027,23 @@ function Port:_own_kinds()
     local holder = port.ports[name]
     if holder == nil or holder == self or holder.ent == 0 then places[place] = nil end
   end
-  local base = mhfu.reserve("projectiles", own.size)
+  local step = own.step
+  local base = mhfu.reserve("projectiles", step * mhfu.addr.OWN_PROJECTILES)
   for index, kind in ipairs(own.kinds) do
-    local at = 1
-    while places[at] ~= nil do at = at + 1 end
-    local place = base and own.places[at]
-    if place then
-      places[at] = self.name
-      local number, record, set = place[1], place[2], place[3]
-      local volumes = base + (at - 1) * (#kind.volumes // 2)
-      put(volumes, unhex(kind.volumes))
-      mhfu.write_u32(own.sets + 4 * set, volumes)
-      record = own.records[1] + own.records[2] * record
-      put(record, unhex(kind.record))
-      mhfu.write_u8(record + own.records[3], set)
-      for cell, step, data in kind.cells:gmatch("(%x+) (%d+) (%x+)") do
-        put(tonumber(cell, 16) + tonumber(step) * number, unhex(data))
-      end
-      record = base + own.own[1] + own.own[2] * (at - 1)
-      put(record, unhex(kind.own))
-      mhfu.write_u8(record, number)   -- its KIND
-      mhfu.projectile_own(base + own.own[1], number)
-      self._kinds[index] = number
-      log("[port:%s] projectile '%s' is the game's kind %d", self.name, kind.name, number)
+    local bin = unhex(kind.own)
+    local needs = (#bin + step - 1) // step
+    local at = base and free(needs)
+    if at then
+      for place = at, at + needs - 1 do places[place] = self.name end
+      put(base + step * (at - 1), bin)
+      self._kinds[index] = mhfu.addr.OWN_PROJECTILE_PARTS * (at - 1)
     else
-      log("[port:%s] projectile '%s' does not fly: no kind left for it", self.name, kind.name)
+      log("[port:%s] projectile '%s' does not fly: no place left for it", self.name, kind.name)
     end
   end
+  if base == nil then return end
+  for cell, data in own.cells:gmatch("(%x+) (%x+)") do put(tonumber(cell, 16), unhex(data)) end
+  mhfu.projectile_own(base, mhfu.addr.OWN_PROJECTILE_KIND)
 end
 
 local function live(address, length)

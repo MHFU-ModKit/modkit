@@ -510,9 +510,9 @@ def problems(
         keys = len(keys_of(curve(port_manifest, name, layout)))
         if keys > KEYS:
             out.append(f"{where}: the clip's turn has {keys} keys, a move holds {KEYS}")
-    if (own := len(port_manifest.projectile_kinds)) > len(projectiles.PLACES):
-        most = len(projectiles.PLACES)
-        out.append(f"projectile_kinds: {own} of the port's own, the game has room for {most}")
+    if (own := projectiles.places(port_manifest)) > projectiles.PLACES:
+        most = projectiles.PLACES
+        out.append(f"projectile_kinds: they take {own} places with their patterns, of {most}")
     if own and effect_meshes is not None and effect_meshes < projectiles.MESHES:
         out.append(
             f"projectile_kinds: they draw {projectiles.MESHES} meshes of the PAC's effect model, "

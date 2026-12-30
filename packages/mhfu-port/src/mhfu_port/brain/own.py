@@ -82,6 +82,7 @@ from ..manifest import (
     ProjectileKind,
     Shot,
     Steer,
+    Strike,
     Swing,
     own_name,
     pair_of,
@@ -133,6 +134,8 @@ FLOOR = 0.25
 0.30 or more, measured (27 on 8 is 0.297); the best that does not is 0.12."""
 WHOLE = 0.95
 """The overlap from which a donor record that hurts nobody plays as the host's own."""
+AHEAD = 4
+"""AI frames before its first strike that a pattern is launched: it is there in the second."""
 ANY_BONE = 1
 """What a projectile leaves that starts at a height over the monster's place."""
 SAMPLES = 100_000
@@ -976,6 +979,7 @@ class Derivation:
         the frame's own pose, MHFU from the one before."""
         shots = {} if self.manifest.brain is None else self.manifest.brain.projectiles
         out: list[Projectile] = []
+        strikes: dict[str, list[Launch]] = {}
         for launch in step.launches:
             what = f"the donor's projectile {launch.key}"
             if (shot := shots.get(launch.key)) is None:
@@ -983,6 +987,12 @@ class Derivation:
                 self.find("warning", "P3_OWN_LAUNCH", text)
                 continue
             flight = self.flights().get(launch.key) if shot.kind is None else None
+            if flight is not None and flight.fuse:
+                if shot.mesh is None and flight.record.power:
+                    self.find("warning", "P3_OWN_LAUNCH", f"{what} has no mesh: left out")
+                else:
+                    strikes.setdefault(launch.key, []).append(launch)
+                continue
             bone = shot.bone
             if bone is None and launch.bone is not None:
                 bone = self.matcher().binding.joint_of.get(launch.bone)
@@ -1018,10 +1028,38 @@ class Derivation:
                     swing=0.0 if flight is None else flight.swing,
                 )
             )
+        for key, launches in strikes.items():
+            if pattern := self._pattern(launches, shots[key], step, off, played):
+                out.append(pattern)
         if len(out) > room:
             text = f"{len(out)} projectiles on one clip, the move player has room for {room}"
             self.find("warning", "P3_OWN_LAUNCH", f"{text}: the last are left out")
         return out[:room]
+
+    def _pattern(
+        self, launches: Sequence[Launch], shot: Shot, step: Step, off: int, played: tuple[int, int]
+    ) -> Projectile | None:
+        """The step's strikes of one kind as the one projectile that makes them."""
+        first, strikes = launches[0], []
+        for launch in launches:
+            frame = round(launch.frame) - off
+            if launch.yaw is None or launch.distance is None:
+                text = f"the walk cannot tell where the donor's projectile {launch.key} strikes"
+                self.find("warning", "P3_OWN_LAUNCH", f"{text}: left out")
+            elif played[0] <= frame <= played[1]:
+                angle = round((launch.yaw * 360 / p3motion.TURN + 180) % 360 - 180, 2)
+                strikes.append(Strike(frame, round(launch.distance, 2), angle))
+        if not strikes:
+            return None
+        strikes.sort(key=lambda strike: strike.frame)
+        ahead = strikes[0].frame - round(AHEAD * KEY_STEP * step.speed_at(first.frame))
+        return Projectile(
+            frame=max(played[0], ahead),
+            bone=shot.bone or ANY_BONE,
+            kind=self._own_kind(first, shot, self.flights()[first.key]),
+            label=f"MHP3rd projectile {first.key}",
+            strikes=strikes,
+        )
 
     def _own_kind(self, launch: Launch, shot: Shot, flight: Flight) -> str:
         """The name of the own kind that flies and hits as the donor's `launch` does, but for its
@@ -1030,20 +1068,21 @@ class Derivation:
         kinds = self.manifest.projectile_kinds
         if name in kinds:
             return name
-        hits = family(flight.record)
-        power = 0 if hits == "roar" else max(1, round(flight.record.power * self._scale()))
+        dealt = flight.record.power
+        power = max(1, round(dealt * self._scale())) if dealt else 0
         if flight.status:
             text = f"the donor's projectile {launch.key} leaves an element or a status: left out"
             self.find("info", "P3_OWN_LAUNCH", text)
         radius = max(volume.radius for volume in flight.volumes)
         self._visible(launch, shot.mesh, radius)
+        half = p3projectiles.HALVES
         kind = ProjectileKind(
             speed=round(math.hypot(flight.ahead, flight.rise), 3),
             gravity=round(flight.gravity, 3),
             radius=radius,
             power=min(power, 0xFF),
-            hits="hit" if hits == "hit" else "weak",
-            lasts=flight.record.length,
+            hits=p3projectiles.HURTS.get(flight.record.kind, "hit" if power else "weak"),
+            lasts=flight.record.length // (half if flight.fuse else 1),
             offset=None if launch.offset is None else list(launch.offset),
             mesh=shot.mesh,
             look=shot.look,
@@ -1053,6 +1092,8 @@ class Derivation:
             height=flight.height,
             hover=flight.hover,
             swing_frames=flight.swing_frames,
+            fuse=flight.fuse,
+            waits=max(0, flight.record.start // half - flight.fuse) if flight.fuse else 0,
         )
         for other, held in kinds.items():
             if dataclasses.replace(held, label="") == kind:

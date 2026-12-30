@@ -486,6 +486,8 @@ def launcher(**fields: object) -> int:
 
 FLIES = launcher(object_class=5)
 CIRCLES = launcher(object_class=40, kind=p3motion.A3)
+STANDS = launcher(object_class=3)
+AROUND = launcher(around=p3motion.A1)
 
 
 @pytest.mark.parametrize(
@@ -494,12 +496,33 @@ CIRCLES = launcher(object_class=40, kind=p3motion.A3)
         (FLIES, True, Launch(5, 49, 40.0, 12, (0.0, 20.0, 0.0), -0x1000, 0x2000)),
         (FLIES, False, Launch(5, 49, 40.0)),
         (CIRCLES, True, Launch(40, 49, 40.0, yaw=49)),
+        (STANDS, True, Launch(3, 49, 40.0)),
     ],
 )
 def test_a_launch(target, block, found):
     tick = at_frame_40(lambda assembler: launch(assembler, target, block))
     step = one_step(plan_of_ticks(first_phase, tick))
     assert step.launches == (found,) and found.key == f"{found.object_class},49"
+
+
+def test_a_launch_stands_at_the_monsters_place():
+    def tick(assembler: Asm) -> None:
+        assembler(asm.addu("a0", "s0", "zero"), asm.addiu("a1", "s0", p3motion.X))
+        assembler(asm.li("a2", 13))
+        assembler.call(STANDS)
+
+    step = one_step(plan_of_ticks(first_phase, at_frame_40(tick)))
+    assert step.launches == (Launch(3, 13, 40.0, yaw=0, distance=0.0),)
+
+
+def test_a_launch_stands_round_the_monster():
+    def tick(assembler: Asm) -> None:
+        assembler(asm.addu("a0", "s0", "zero"), asm.li("a1", 0x2000), asm.li("a2", 15))
+        assembler(asm.lui("at", 0x44A2), asm.mtc1("at", 12))
+        assembler.call(AROUND)
+
+    step = one_step(plan_of_ticks(first_phase, at_frame_40(tick)))
+    assert step.launches == (Launch(40, 15, 40.0, yaw=0x2000, distance=1296.0),)
 
 
 def test_a_heading_is_to_the_yaw_its_frame_ends_at():

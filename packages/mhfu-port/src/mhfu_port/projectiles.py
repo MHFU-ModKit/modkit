@@ -1,23 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""A port's own projectile kinds: rows of the game's tables by kind, written over kinds that no
-monster fires, so the game's own fly on as they were.
+"""A port's own projectile kinds: records the framework flies them by (projectile.h), all as the
+one kind of the game that no monster fires, so the game's own fly on as they were.
 
     module(manifest, effect_slots, game)   # what `<port>_moves.lua` carries of them
 
-`mhfu_port.lua` picks the place of each at run time, so two ports of a quest get different ones,
-and writes the cells there: all of a row is read by kind number at the moment it is used. A row
-draws as one of the game's kinds does (`LOOKS`), flies, lands and hits as `PLAIN`, and takes speed,
-gravity, power and reach from its `ProjectileKind`. What the game has no cell for, the framework
-does (projectile.h) by the kind's OWN_PROJECTILE record: how it swings, hovers and goes out, its
-splashes, and which of the game's kinds it draws and ends as (`IMPACTS`).
+`mhfu_port.lua` picks the place of each at run time, so two ports of a quest get different ones, and
+writes the kind's row of the game's tables, the same for all: it flies, lands and hits as `PLAIN`.
+The rest is in the OWN_PROJECTILE: which of the game's kinds it is drawn and ends as (`LOOKS`,
+`IMPACTS`), and all that its `ProjectileKind` says.
 """
 
 from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
 from mhfu import addresses, hitbox, hitzone
@@ -25,9 +23,32 @@ from mhfu.addresses import Address
 from mhfu.files import GAME_TASK, Extracted
 from mhfu.memory import Image, Memory
 
-from .manifest import SPLASHES, SWINGS, Impact, Look, Manifest, Projectile, ProjectileKind, swings
+from .manifest import (
+    PATTERNS,
+    SPLASHES,
+    SWINGS,
+    Hits,
+    Impact,
+    Look,
+    Manifest,
+    Projectile,
+    ProjectileKind,
+    Strike,
+    patterns,
+    swings,
+)
 
-__all__ = ["IMPACTS", "LOOKS", "MESHES", "PLACES", "drawn", "module", "numbers", "variant"]
+__all__ = [
+    "IMPACTS",
+    "LOOKS",
+    "MESHES",
+    "PLACES",
+    "drawn",
+    "module",
+    "numbers",
+    "places",
+    "variant",
+]
 
 PLAIN = 17
 """The game's kind an own one behaves as: gravity, ends on floor, wall and hunter."""
@@ -54,44 +75,39 @@ MESHES = 3
 """The meshes of the effect model an own kind and its impact draw at most, but for its own."""
 
 
-class Place(NamedTuple):
-    """What of the game's an own kind takes: a kind nothing spawns, with an attack record and a
-    pointer to a volume set that nothing else uses."""
+PLACES: int = addresses.OWN_PROJECTILES
+"""The OWN_PROJECTILEs of a quest, all its ports together."""
+RECORD = 1
+"""The attack record the kind's variants start at, one the game has for each: it reads the set of
+volumes that one names before the framework writes the kind's own."""
 
-    kind: int
-    record: int
-    set: int
-
-
-_FIRST_SET = (addresses.PROJECTILE_RECORDS - addresses.PROJECTILE_SETS) // 4
-"""The records start where the sets' pointers end, and the first is unused: room for six more."""
-PLACES = tuple(
-    Place(kind, record, _FIRST_SET + index)
-    for index, (kind, record) in enumerate(((14, 47), (29, 68)))
-)
-"""The kinds no monster fires that are drawn: code of the game that no table steers never shows
-kind 10, and draws 20 and 35 without the shooter's model and 37 in part."""
-
-_VOLUMES = 2 * hitzone.STRIDE
-"""A place's part of the block: one sphere and the sentinel; the records follow."""
-_RECORDS = _VOLUMES * addresses.OWN_PROJECTILES
-_OWN = struct.Struct(f"<4B2H{SWINGS}f2f")
+_OWN = struct.Struct(f"<4B4H5f{SWINGS}f{PATTERNS}H2f")
 """An OWN_PROJECTILE up to its splashes."""
-_SPLASH = struct.Struct("<2H2f")
+_SPLASH = struct.Struct("<I4H")
+_SIZE_ONE = 0x100
+"""A splash's size of 1."""
+_STRIKE = struct.Struct("<3H")
 _AT_NODE = 126
 """The bone of a volume at the node's own position."""
-_DRAWN = (
+_LIKE_PLAIN = (
     addresses.PROJECTILE_KIND_PARTS,
     addresses.PROJECTILE_KIND_HALF_1,
     addresses.PROJECTILE_KIND_LAST,
     addresses.PROJECTILE_KIND_HALF_3,
     addresses.PROJECTILE_KIND_HALF_4,
     addresses.PROJECTILE_KIND_MESH,
-    addresses.PROJECTILE_INIT_CASES,
-    addresses.PROJECTILE_SPIN_CASES,
+    addresses.PROJECTILE_FRAME_CASES,
 )
 _STEP = {"s16": 2, "ptr": 4, "f32": 4, "vec3": 12}
-_HOST_KIND = {"hit": 2, "weak": 1}
+_HOST_KIND: dict[Hits, int] = {
+    "hit": 2,
+    "weak": 1,
+    "wind": 6,
+    "gale": 5,
+    "tremor": 20,
+    "quake": 19,
+}
+"""ATTACK_RECORD.KIND; the last four hold a hunter for 47, 72, 40 and 80 frames, measured."""
 
 
 def numbers(port_manifest: Manifest) -> dict[str, int]:
@@ -100,10 +116,14 @@ def numbers(port_manifest: Manifest) -> dict[str, int]:
 
 
 def variant(port_manifest: Manifest, shot: Projectile) -> int:
-    """What the spawn of a move's projectile says beside its kind: an own kind's swing."""
-    if isinstance(shot.kind, int) or not shot.swing:
+    """What the spawn of a move's projectile says beside its kind: which swing or pattern."""
+    if isinstance(shot.kind, int):
         return shot.variant
-    return 1 + SPLASHES + swings(port_manifest, shot.kind).index(shot.swing)
+    if shot.strikes:
+        return 1 + SPLASHES + patterns(port_manifest, shot.kind).index(shot.strikes)
+    if shot.swing:
+        return 1 + SPLASHES + swings(port_manifest, shot.kind).index(shot.swing)
+    return 0
 
 
 def drawn(port_manifest: Manifest) -> dict[str, tuple[float, float, float]]:
@@ -124,54 +144,111 @@ def _most(swing: float, frames: int) -> float:
     return 2 * swing * math.sin(math.pi / (2 * frames))
 
 
-def _own(port_manifest: Manifest, name: str, effect_slots: Mapping[str, int]) -> bytes:
-    """Its OWN_PROJECTILE, whose KIND the runtime fills in."""
+def tint(port_manifest: Manifest, mesh: str | None) -> int:
+    """What an effect mesh is drawn multiplied by, as the GE has it: red in the low byte."""
+    shown = port_manifest.effect_meshes.get(mesh or "")
+    return int.from_bytes(bytes.fromhex(shown.tint), "little") if shown else 0xFFFFFF
+
+
+def _pattern(strikes: Sequence[Strike]) -> bytes:
+    turn = 0x10000
+    rows = [
+        (strike.frame, round(strike.angle * turn / 360) % turn, round(strike.distance))
+        for strike in strikes
+    ]
+    return b"".join(_STRIKE.pack(*row) for row in (*rows, (0xFFFF, 0, 0)))
+
+
+def _mesh(kind: ProjectileKind, game_task: Memory, effect_slots: Mapping[str, int]) -> int:
+    if kind.mesh is not None:
+        return effect_slots[kind.mesh]
+    return game_task.u16(addresses.PROJECTILE_KIND_MESH + 2 * LOOKS[kind.look].kind)
+
+
+def _own(
+    port_manifest: Manifest, name: str, game_task: Memory, effect_slots: Mapping[str, int]
+) -> bytes:
+    """Its OWN_PROJECTILE, with the patterns behind it."""
     kind, sizes = port_manifest.projectile_kinds[name], drawn(port_manifest)
     most = [_most(swing, kind.swing_frames) for swing in swings(port_manifest, name)]
+    behind, starts = b"", []
+    for strikes in patterns(port_manifest, name):
+        starts.append(addresses.OWN_PROJECTILE.step + len(behind))
+        behind += _pattern(strikes)
+    hits = kind.fuse + kind.waits
     out = _OWN.pack(
-        0,
         LOOKS[kind.look].kind,
         IMPACTS[kind.impact],
-        0,
-        kind.life,
-        kind.swing_frames,
+        kind.fuse,
+        kind.turns,
+        hits + kind.lasts - 1 if kind.fuse else kind.life,
+        hits,
+        _mesh(kind, game_task, effect_slots),
+        (kind.fuse if kind.mesh else 0) if kind.fuse else kind.swing_frames,
+        kind.speed,
+        kind.gravity,
+        *(kind.offset or (0.0, 0.0, 0.0)),
         *most,
         *[0.0] * (SWINGS - len(most)),
+        *starts,
+        *[0] * (PATTERNS - len(starts)),
         kind.height,
         kind.hover,
     )
     for splash in kind.splashes:
         factor = sizes.get(splash.mesh, (1.0,))[0]  # what the build made the mesh smaller by
+        sizes_at = [
+            min(0xFFFF, round(size * factor * _SIZE_ONE)) for size in (splash.start, splash.end)
+        ]
         out += _SPLASH.pack(
-            effect_slots[splash.mesh], splash.frames, splash.start * factor, splash.end * factor
+            tint(port_manifest, splash.mesh) | splash.frames << 24,
+            effect_slots[splash.mesh],
+            *sizes_at,
+            0,
         )
-    return out.ljust(addresses.OWN_PROJECTILE.step, b"\0")
+    out = out.ljust(addresses.OWN_PROJECTILE.TINT, b"\0")
+    out += struct.pack("<I", tint(port_manifest, kind.mesh))
+    sphere = hitzone.pack(_AT_NODE, 0, 1, 0, 0, kind.radius, (0.0, 0.0, 0.0))
+    out += _record(kind, game_task) + sphere
+    return out + hitzone.SENTINEL[: addresses.OWN_PROJECTILE.step - len(out)] + behind
 
 
-def _record(kind: ProjectileKind, like: bytes) -> bytes:
-    """Its volume set is the place's, which the runtime fills in."""
-    image = Image(like, 0)
+def places(port_manifest: Manifest) -> int:
+    """How many of the `PLACES` the port's kinds take."""
+    step = addresses.OWN_PROJECTILE.step
+    behind = [
+        sum(_STRIKE.size * (len(strikes) + 1) for strikes in patterns(port_manifest, name))
+        for name in port_manifest.projectile_kinds
+    ]
+    return sum(1 + math.ceil(size / step) for size in behind)
+
+
+def _record(kind: ProjectileKind, game_task: Memory) -> bytes:
+    step = addresses.ATTACK_RECORD.step
+    (number,) = struct.unpack(
+        "<h", game_task.read(addresses.PROJECTILE_KIND_RECORD + 2 * RECORD_LIKE, 2)
+    )
+    image = Image(game_task.read(addresses.PROJECTILE_RECORDS + step * number, step), 0)
     record = hitbox.Attack(image, 0, 0)
     record.lead, record.unknown_01, record.power = 0, kind.lasts, kind.power
     record.kind = _HOST_KIND[kind.hits]
     return record.raw
 
 
-def _cells(kind: ProjectileKind, game_task: Memory, effect_slots: Mapping[str, int]) -> str:
-    """Its row as `table step bytes` in hex, decimal and hex: they go to table + step * the kind."""
+def _cells(game_task: Memory) -> str:
+    """The kind's row as `address bytes` in hex."""
 
     def like(table: Address, number: int) -> bytes:
         return game_task.read(table + _step(table) * number, _step(table))
 
-    row = {table: like(table, LOOKS[kind.look].kind) for table in _DRAWN}
-    row[addresses.PROJECTILE_FRAME_CASES] = like(addresses.PROJECTILE_FRAME_CASES, PLAIN)
+    row = {table: like(table, PLAIN) for table in _LIKE_PLAIN}
     row[addresses.PROJECTILE_HIT_CASES] = like(addresses.PROJECTILE_HIT_CASES, BURSTS)
-    if kind.mesh is not None:
-        row[addresses.PROJECTILE_KIND_MESH] = struct.pack("<h", effect_slots[kind.mesh])
-    row[addresses.PROJECTILE_KIND_SPEED] = struct.pack("<f", kind.speed)
-    row[addresses.PROJECTILE_KIND_GRAVITY] = struct.pack("<f", kind.gravity)
-    row[addresses.PROJECTILE_KIND_START] = struct.pack("<3f", *(kind.offset or (0.0, 0.0, 0.0)))
-    return ",".join(f"{int(table):x} {_step(table)} {data.hex()}" for table, data in row.items())
+    row[addresses.PROJECTILE_KIND_RECORD] = struct.pack("<h", RECORD)
+    row[addresses.PROJECTILE_KIND_SPEED] = struct.pack("<f", 1.0)
+    row[addresses.PROJECTILE_KIND_GRAVITY] = struct.pack("<f", 0.0)
+    row[addresses.PROJECTILE_KIND_START] = struct.pack("<3f", 0.0, 0.0, 0.0)
+    kind = addresses.OWN_PROJECTILE_KIND
+    return ",".join(f"{table + _step(table) * kind:x} {data.hex()}" for table, data in row.items())
 
 
 def module(
@@ -181,29 +258,11 @@ def module(
     if not port_manifest.projectile_kinds:
         return None
     game_task = game.overlay(GAME_TASK)
-    step = addresses.ATTACK_RECORD.step
-    records = int(addresses.PROJECTILE_RECORDS)
-    (number,) = struct.unpack(
-        "<h", game_task.read(addresses.PROJECTILE_KIND_RECORD + 2 * RECORD_LIKE, 2)
-    )
-    like = game_task.read(records + step * number, step)
-    kinds = []
-    for name, kind in port_manifest.projectile_kinds.items():
-        sphere = hitzone.pack(_AT_NODE, 0, 1, 0, 0, kind.radius, (0.0, 0.0, 0.0))
-        kinds.append(
-            {
-                "name": name,
-                "cells": _cells(kind, game_task, effect_slots),
-                "record": _record(kind, like).hex(),
-                "volumes": (sphere + hitzone.SENTINEL).hex(),
-                "own": _own(port_manifest, name, effect_slots).hex(),
-            }
-        )
     return {
-        "size": _RECORDS + addresses.OWN_PROJECTILE.step * addresses.OWN_PROJECTILES,
-        "places": [list(place) for place in PLACES],
-        "records": [records, step, int(addresses.ATTACK_RECORD.VOLUME_SET)],
-        "sets": int(addresses.PROJECTILE_SETS),
-        "own": [_RECORDS, addresses.OWN_PROJECTILE.step],
-        "kinds": kinds,
+        "step": addresses.OWN_PROJECTILE.step,
+        "cells": _cells(game_task),
+        "kinds": [
+            {"name": name, "own": _own(port_manifest, name, game_task, effect_slots).hex()}
+            for name in port_manifest.projectile_kinds
+        ],
     }

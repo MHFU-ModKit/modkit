@@ -15,6 +15,8 @@ mhfu_projectile_\name\()_case:
     nop
     .endm
 
+    projectile_case init, $s0
+    projectile_case spin, $s4
     projectile_case motion, $s4
     projectile_case land, $s4
 

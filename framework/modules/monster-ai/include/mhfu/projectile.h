@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* Projectile kinds of a port's own: rows of the game's tables by kind whose motion, landing,
- * drawing and impact cases lead here (projectile_cases.S), told by a mhfu_own_projectile_t each. */
+/* Projectile kinds of a port's own. To the game all are MHFU_OWN_PROJECTILE_KIND, whose cases lead
+ * here (projectile_cases.S); a node's VARIANT says which mhfu_own_projectile_t it is. */
 #ifndef MHFU_PROJECTILE_H
 #define MHFU_PROJECTILE_H
 
@@ -21,9 +21,8 @@ typedef struct {
     uint8_t     _0E[MHFU_PROJECTILE_NODE_OWNER - 0x0E];
     uint32_t    owner;
     uint8_t     alive;
-    uint8_t     _15[MHFU_PROJECTILE_NODE_SET_INDEX - 0x15];
-    uint8_t     set_index;
-    uint8_t     _27[MHFU_PROJECTILE_NODE_VOLUMES - 0x27];
+    uint8_t     _15[MHFU_PROJECTILE_NODE_RECORD - 0x15];
+    uint32_t    record[MHFU_ATTACK_RECORD_SIZE / 4];
     uint32_t    volumes;
     uint8_t     _38[MHFU_PROJECTILE_NODE_POSITION - 0x38];
     mhfu_vec3_t position;
@@ -37,34 +36,53 @@ typedef struct {
     uint32_t    yaw;
     uint8_t     _98[MHFU_PROJECTILE_NODE_VELOCITY - 0x98];
     mhfu_vec3_t velocity;
-    uint8_t     _AC[MHFU_PROJECTILE_NODE_CLOCK - 0xAC];
+    uint8_t     _AC[MHFU_PROJECTILE_NODE_GRAVITY - 0xAC];
+    float       gravity;
+    uint8_t     _B8[MHFU_PROJECTILE_NODE_CLOCK - 0xB8];
     int16_t     clock;
-    uint8_t     _C4[MHFU_PROJECTILE_NODE_SCALE - 0xC4];
-    mhfu_vec3_t scale;
+    uint8_t     _C4[MHFU_PROJECTILE_NODE_BONE - 0xC4];
+    int16_t     bone;
+    uint8_t     _11A[MHFU_PROJECTILE_NODE_SCALE - 0x11A];
+    union {
+        mhfu_vec3_t scale;
+        struct { uint32_t clip, next; } pattern; /* the owner's clip, the strike to come */
+    };
 } mhfu_projectile_node_t;
 
 /* struct PROJECTILE_SPLASH */
 typedef struct {
-    uint16_t mesh, frames;
-    float    start, end;
+    uint32_t tint_frames; /* TINT, and FRAMES in the high byte */
+    uint16_t mesh, start, end, _unused;
 } mhfu_projectile_splash_t;
+
+/* struct PROJECTILE_STRIKE */
+typedef struct { uint16_t frame, angle, distance; } mhfu_projectile_strike_t;
 
 /* struct OWN_PROJECTILE */
 typedef struct {
-    uint8_t  kind, look, impact, _pad;
-    uint16_t life, swing_frames;
-    float    swings[MHFU_OWN_PROJECTILE_SWINGS_COUNT];
-    float    height, hover;
+    uint8_t     look, impact, fuse, turns;
+    uint16_t    life, hits, mesh, swing_frames;
+    float       speed, gravity;
+    mhfu_vec3_t offset;
+    float       swings[MHFU_OWN_PROJECTILE_SWINGS_COUNT];
+    uint16_t    patterns[MHFU_OWN_PROJECTILE_PATTERNS_COUNT];
+    float       height, hover;
     mhfu_projectile_splash_t splashes[MHFU_OWN_PROJECTILE_SPLASHES_COUNT];
+    uint32_t    tint;
+    uint32_t    record[MHFU_ATTACK_RECORD_SIZE / 4];
+    uint8_t     volumes[MHFU_OWN_PROJECTILE_SIZE - MHFU_OWN_PROJECTILE_VOLUME];
 } mhfu_own_projectile_t;
 
-/* Leads the cases of the game's `kind` here; `own` is MHFU_OWN_PROJECTILES records, the same for
- * every kind, that stay. Each quest loads the tables anew. */
+/* Leads the cases of the game's `kind` here; `own` is MHFU_OWN_PROJECTILES records that stay. Each
+ * quest loads the tables anew. */
 void mhfu_projectile_own(const mhfu_own_projectile_t *own, uint32_t kind);
 
 /* The cases: each does its part and returns the address in the game to go on at. */
 uint32_t mhfu_projectile_motion(mhfu_projectile_node_t *node);
 uint32_t mhfu_projectile_land(mhfu_projectile_node_t *node);
+/* The game's case of the kind it is drawn as: its parts as it starts, and how they turn. */
+uint32_t mhfu_projectile_init(const mhfu_projectile_node_t *node);
+uint32_t mhfu_projectile_spin(const mhfu_projectile_node_t *node);
 /* `step`: what the drawing is at, 1 the shadow; `color`: ABGR. The mesh in the high word. */
 uint64_t mhfu_projectile_draw(const mhfu_projectile_node_t *node, uint32_t *step, uint32_t *color);
 uint32_t mhfu_projectile_impact(mhfu_projectile_node_t *node, uint32_t place);

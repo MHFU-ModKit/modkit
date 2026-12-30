@@ -123,7 +123,7 @@ def put(
             bank.images.append(donated.images[image])
         while len(model.meshes) <= places[name]:
             model.meshes.append(pmo.Mesh([], [0], lighting=mesh.GLOW_LIGHTING, blend=_BLEND))
-        model.meshes[places[name]] = _mesh(model, made, image_at, wanted[name].glow)
+        model.meshes[places[name]] = _mesh(model, made, image_at, wanted[name])
     entries = list(host.entries)
     entries[EFFECT_MODEL], entries[EFFECT_TEXTURES] = model.to_bytes(), bank.to_bytes()
     return Placed(Pac(entries, host.align, host.tail), places)
@@ -134,8 +134,9 @@ def _ready(parts: Sequence[Part], effect: EffectMesh, drawn: Size) -> _Mesh:
     out = _Mesh()
     farthest = [1.0, 1.0]
     for part in parts:
-        shift = [math.floor(min(axis)) for axis in zip(*part.uvs, strict=True)]
-        uvs = [(across - shift[0], down - shift[1]) for across, down in part.uvs]
+        moved = [(across + effect.shift[0], down + effect.shift[1]) for across, down in part.uvs]
+        whole = [math.floor(min(axis)) for axis in zip(*moved, strict=True)]
+        uvs = [(across - whole[0], down - whole[1]) for across, down in moved]
         farthest = [
             max(so_far, *axis)
             for so_far, axis in zip(farthest, zip(*uvs, strict=True), strict=True)
@@ -169,10 +170,11 @@ def _widen(model: pmo.Pmo, parts: Sequence[Part]) -> None:
         vertices.position = quantize(positions, model.scale, vertices.vtype.layout.position)
 
 
-def _mesh(model: pmo.Pmo, made: _Mesh, image_at: Mapping[int, int], glow: bool) -> pmo.Mesh:
+def _mesh(model: pmo.Pmo, made: _Mesh, image_at: Mapping[int, int], effect: EffectMesh) -> pmo.Mesh:
     worn = sorted({image_at[part.texture] for part in made.parts})
     first = len(model.materials)
-    model.materials += [pmo.Material(mesh.COLOR, mesh.GLOW_SHADOW, texture) for texture in worn]
+    tint = int.from_bytes(bytes.fromhex(effect.tint), "little")
+    model.materials += [pmo.Material(mesh.COLOR, tint, texture) for texture in worn]
     return pmo.Mesh(
         [
             mesh.rigid_group(part, model.scale, worn.index(image_at[part.texture]))
@@ -181,5 +183,5 @@ def _mesh(model: pmo.Pmo, made: _Mesh, image_at: Mapping[int, int], glow: bool) 
         list(range(first, len(model.materials))),
         made.uv_scale,
         mesh.GLOW_LIGHTING,
-        mesh.GLOW_BLEND if glow else _BLEND,
+        mesh.GLOW_BLEND if effect.glow else _BLEND,
     )
