@@ -274,7 +274,7 @@ class Quest(View):
 
     timer = u32(addresses.QUEST.TIMER)
     records = ptr(addresses.QUEST.RECORDS)
-    group_count = u32(addresses.QUEST.GROUP_COUNT)
+    objective_count = u8(addresses.QUEST.OBJECTIVE_COUNT)
 
     @property
     def targets(self) -> list[QuestTarget]:

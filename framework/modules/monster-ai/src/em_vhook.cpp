@@ -2128,15 +2128,14 @@ extern "C" int mhfu_em_sever_gate(int pct)
 /* ent is a big monster, so its species vtable may take the latch. The vtable band alone passes
  * any species, a Popo's too, and the first spawn seen took the latch. A big monster is one of the
  * framework's species list (a port's host, which a swap may spawn under another target's record)
- * or of the quest's target groups (the ADD path's groups too). */
+ * or of the quest's target groups that hold a monster. */
 static int latches(uint32_t ent)
 {
     if (mhfu_entity_is_bigmonster(ent)) return 1;
     const uint8_t species = mhfu_mem_read_u8(ent + MHFU_ENTITY_SPECIES);
-    uint32_t groups = mhfu_mem_read_u32(MHFU_QUEST_SINGLETON + MHFU_QUEST_GROUP_COUNT);
-    if (groups > MHFU_QUEST_TARGETS_COUNT) groups = MHFU_QUEST_TARGETS_COUNT;
-    for (uint32_t group = 0; group < groups; group++) {
+    for (uint32_t group = 0; group < MHFU_QUEST_TARGETS_COUNT; group++) {
         const uint32_t target_address = MHFU_QUEST_SINGLETON + MHFU_QUEST_TARGETS + group * MHFU_QUEST_TARGET_SIZE;
+        if ((int8_t)mhfu_mem_read_u8(target_address + MHFU_QUEST_TARGET_COUNT) <= 0) continue;
         if ((mhfu_mem_read_u32(target_address + MHFU_QUEST_TARGET_EM_ID) & 0xFF) == species) return 1;
     }
     return 0;
