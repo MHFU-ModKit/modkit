@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* The event bridge: each mhfu.on_<event> (lua/meta/mhfu.d.lua) stores fn and subscribes a C
- * trampoline (owner lua_host); game-thread events run their Lua on the exec thread (marshal.h). */
+ * trampoline (owner lua_host), which runs fn on the exec thread (marshal.h). */
 #include "mhfu/ai.h"
 #include "mhfu/events.h"
 #include "mhfu/hooks.h"
@@ -34,81 +34,16 @@ static const char *err_text(lua_State *L)
     return lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "(not a string)";
 }
 
-/* Push the picker ctx table (mhfu.PickCtx). */
-static void push_action_ctx(lua_State *L, uint32_t entity, uint8_t type,
-                            uint8_t slot, uint16_t input)
-{
-    lua_createtable(L, 0, 4);
-    lua_pushinteger(L, (lua_Integer)entity);   lua_setfield(L, -2, "entity");
-    lua_pushinteger(L, type);               lua_setfield(L, -2, "type");
-    lua_pushinteger(L, slot);               lua_setfield(L, -2, "slot");
-    lua_pushinteger(L, input);              lua_setfield(L, -2, "input");
-}
+/* ---- an event's way into Lua ---- */
 
-/* ---- requests: game-thread events marshal, poll-thread events enter directly ---- */
-enum { REQ_NONE = 0, REQ_INPUT, REQ_DECIDED, REQ_SLOT, REQ_OVERLAY, REQ_QUEST,
-       REQ_ACTIONSEL };
-
-static const char *const request_names[] = {
-    "?", "action_input", "action_decided", "slot_picked", "overlay_loaded",
-    "quest_targets_building", "action",
-};
-
-/* ---- one request's Lua, run by lua_pcall so an allocation failure is an error, not a
- * panic that would park the exec thread with the game thread still waiting ---- */
-
+/* Under lua_pcall, so an allocation failure is an error, not a panic that would park the exec
+ * thread with the event's thread still waiting. */
 static int run_request(lua_State *L)
 {
     mhfu_lua_req_t *request = (mhfu_lua_req_t *)lua_touserdata(L, 1);
-    switch (request->kind) {
-    case REQ_INPUT:
-        lua_rawgeti(L, LUA_REGISTRYINDEX, input_ref);
-        push_action_ctx(L, request->entity, request->mtype, request->slot, (uint16_t)request->input);
-        lua_call(L, 1, 1);
-        if (lua_isnumber(L, -1)) request->output = (uint16_t)lua_tointeger(L, -1);
-        break;
-    case REQ_DECIDED:
-        lua_rawgeti(L, LUA_REGISTRYINDEX, decided_ref);
-        push_action_ctx(L, request->entity, request->mtype, request->slot, request->aux);
-        lua_pushinteger(L, (lua_Integer)request->input);
-        lua_call(L, 2, 1);
-        if (lua_isnumber(L, -1)) request->output = (uint32_t)lua_tointeger(L, -1);
-        break;
-    case REQ_ACTIONSEL:
-        lua_rawgeti(L, LUA_REGISTRYINDEX, action_ref);
-        lua_createtable(L, 0, 3);
-        lua_pushinteger(L, (lua_Integer)request->entity); lua_setfield(L, -2, "entity");
-        lua_pushinteger(L, request->mtype);               lua_setfield(L, -2, "type");
-        lua_pushinteger(L, (lua_Integer)request->input);     lua_setfield(L, -2, "action_id");
-        lua_call(L, 1, 1);
-        if (lua_isnumber(L, -1)) request->output = (uint32_t)lua_tointeger(L, -1);
-        break;
-    case REQ_SLOT:
-        lua_rawgeti(L, LUA_REGISTRYINDEX, slot_ref);
-        lua_createtable(L, 0, 4);
-        lua_pushinteger(L, (lua_Integer)request->entity); lua_setfield(L, -2, "entity");
-        lua_pushinteger(L, request->mtype);               lua_setfield(L, -2, "type");
-        lua_pushinteger(L, request->slot);                lua_setfield(L, -2, "slot");
-        lua_pushinteger(L, request->aux);                 lua_setfield(L, -2, "count");
-        lua_pushinteger(L, (lua_Integer)request->input);
-        lua_call(L, 2, 1);
-        if (lua_isnumber(L, -1)) {
-            lua_Integer picked_slot = lua_tointeger(L, -1);
-            if (picked_slot >= 0 && picked_slot < (lua_Integer)request->aux) request->output = (uint8_t)picked_slot;   /* else a crash */
-        }
-        break;
-    case REQ_OVERLAY:
-        lua_rawgeti(L, LUA_REGISTRYINDEX, overlay_ref);
-        lua_call(L, 0, 0);
-        break;
-    case REQ_QUEST:
-        lua_rawgeti(L, LUA_REGISTRYINDEX, quest_ref);
-        lua_pushinteger(L, (lua_Integer)request->entity);
-        lua_call(L, 1, 0);
-        break;
-    default:
-        break;
-    }
+    lua_rawgeti(L, LUA_REGISTRYINDEX, *request->handler);
+    lua_call(L, request->push(L, request), 1);
+    if (lua_isnumber(L, -1)) request->output = (uint32_t)lua_tointeger(L, -1);
     return 0;
 }
 
@@ -119,118 +54,170 @@ void mhfu_lua_serve(mhfu_lua_req_t *request)
     lua_pushcfunction(L, run_request);
     lua_pushlightuserdata(L, request);
     if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
-        mhfu_log("[lua_host] %s err: %s", request_names[request->kind], err_text(L));
+        mhfu_log("[lua_host] %s err: %s", request->event, err_text(L));
         lua_pop(L, 1);
         request->output = request->input;
     }
     mhfu_lua_leave();
 }
 
-static uint32_t marshal(int kind, uint32_t entity, uint8_t mtype,
-                        uint8_t slot, uint16_t aux, uint32_t input_value)
+uint32_t mhfu_lua_fire(const char *event, const int *handler, mhfu_lua_push_fn push,
+                       const void *context, uint32_t input)
 {
+    if (*handler == LUA_NOREF) return input;
     mhfu_lua_req_t request;
-    request.kind   = kind;
-    request.entity = entity;
-    request.mtype  = mtype;
-    request.slot   = slot;
-    request.aux    = aux;
-    request.input  = input_value;
+    request.event   = event;
+    request.handler = handler;
+    request.push    = push;
+    request.context = context;
+    request.input   = input;
     return mhfu_lua_marshal(&request);
 }
 
-/* ---- trampolines ---- */
+/* ---- trampolines, each after its handler's arguments ---- */
+
+void mhfu_lua_set_int(lua_State *L, const char *name, lua_Integer value)
+{
+    lua_pushinteger(L, value);
+    lua_setfield(L, -2, name);
+}
+
+/* the picker's ctx table (mhfu.PickCtx) */
+static void push_pick(lua_State *L, uint32_t entity, uint8_t type, uint8_t slot, uint16_t input)
+{
+    lua_createtable(L, 0, 4);
+    mhfu_lua_set_int(L, "entity", (lua_Integer)entity);
+    mhfu_lua_set_int(L, "type", type);
+    mhfu_lua_set_int(L, "slot", slot);
+    mhfu_lua_set_int(L, "input", input);
+}
+
+static int push_decided(lua_State *L, const mhfu_lua_req_t *request)
+{
+    const mhfu_bigmonster_action_decided_ctx_t *ctx =
+        (const mhfu_bigmonster_action_decided_ctx_t *)request->context;
+    push_pick(L, ctx->entity_ptr, ctx->monster_type, ctx->slot, ctx->vt8_input);
+    lua_pushinteger(L, (lua_Integer)request->input);
+    return 2;
+}
 
 static uint32_t tramp_decided(const mhfu_bigmonster_action_decided_ctx_t *ctx,
                               uint32_t engine_value)
 {
-    if (decided_ref == LUA_NOREF) return engine_value;
-    return marshal(REQ_DECIDED, ctx->entity_ptr, ctx->monster_type, ctx->slot,
-                   ctx->vt8_input, engine_value);
+    return mhfu_lua_fire("action_decided", &decided_ref, push_decided, ctx, engine_value);
+}
+
+static int push_input(lua_State *L, const mhfu_lua_req_t *request)
+{
+    const mhfu_bigmonster_action_input_ctx_t *ctx =
+        (const mhfu_bigmonster_action_input_ctx_t *)request->context;
+    push_pick(L, ctx->entity_ptr, ctx->monster_type, ctx->slot, (uint16_t)request->input);
+    return 1;
 }
 
 static uint16_t tramp_input(const mhfu_bigmonster_action_input_ctx_t *ctx, uint16_t current)
 {
-    if (input_ref == LUA_NOREF) return current;
-    return (uint16_t)marshal(REQ_INPUT, ctx->entity_ptr, ctx->monster_type,
-                             ctx->slot, 0, current);
+    return (uint16_t)mhfu_lua_fire("action_input", &input_ref, push_input, ctx, current);
+}
+
+static int push_action(lua_State *L, const mhfu_lua_req_t *request)
+{
+    const mhfu_bigmonster_action_ctx_t *ctx =
+        (const mhfu_bigmonster_action_ctx_t *)request->context;
+    lua_createtable(L, 0, 3);
+    mhfu_lua_set_int(L, "entity", (lua_Integer)ctx->entity_ptr);
+    mhfu_lua_set_int(L, "type", ctx->monster_type);
+    mhfu_lua_set_int(L, "action_id", (lua_Integer)request->input);
+    return 1;
 }
 
 /* fires at the executor's entry */
 static uint32_t tramp_action(const mhfu_bigmonster_action_ctx_t *ctx, uint32_t a1)
 {
-    if (action_ref == LUA_NOREF) return a1;
-    return marshal(REQ_ACTIONSEL, ctx->entity_ptr, ctx->monster_type, 0, 0, a1);
+    return mhfu_lua_fire("action", &action_ref, push_action, ctx, a1);
+}
+
+static int push_slot(lua_State *L, const mhfu_lua_req_t *request)
+{
+    const mhfu_bigmonster_slot_picked_ctx_t *ctx =
+        (const mhfu_bigmonster_slot_picked_ctx_t *)request->context;
+    lua_createtable(L, 0, 4);
+    mhfu_lua_set_int(L, "entity", (lua_Integer)ctx->entity_ptr);
+    mhfu_lua_set_int(L, "type", ctx->monster_type);
+    mhfu_lua_set_int(L, "slot", ctx->original_slot);
+    mhfu_lua_set_int(L, "count", ctx->action_count);
+    lua_pushinteger(L, (lua_Integer)request->input);
+    return 2;
 }
 
 static uint8_t tramp_slot(const mhfu_bigmonster_slot_picked_ctx_t *ctx, uint8_t current)
 {
-    if (slot_ref == LUA_NOREF) return current;
-    return (uint8_t)marshal(REQ_SLOT, ctx->entity_ptr, ctx->monster_type,
-                            ctx->original_slot, ctx->action_count, current);
+    uint32_t picked = mhfu_lua_fire("slot_picked", &slot_ref, push_slot, ctx, current);
+    return picked < ctx->action_count ? (uint8_t)picked : current;   /* else a crash */
 }
+
+static int push_nothing(lua_State *, const mhfu_lua_req_t *) { return 0; }
 
 static void tramp_overlay(const mhfu_ai_overlay_loaded_ctx_t *ctx)
 {
-    (void)ctx;
-    if (overlay_ref == LUA_NOREF) return;
-    marshal(REQ_OVERLAY, 0, 0, 0, 0, 0);
+    mhfu_lua_fire("overlay_loaded", &overlay_ref, push_nothing, ctx, 0);
 }
 
-static void tramp_spawn(const mhfu_bigmonster_spawn_ctx_t *ctx)
+static int push_spawn(lua_State *L, const mhfu_lua_req_t *request)
 {
-    if (spawn_ref == LUA_NOREF || !mhfu_lua_enter()) return;   /* poll thread = direct */
-    lua_State *L = mhfu_lua_vm;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, spawn_ref);
+    const mhfu_bigmonster_spawn_ctx_t *ctx = (const mhfu_bigmonster_spawn_ctx_t *)request->context;
     lua_pushinteger(L, (lua_Integer)ctx->entity_ptr);
     lua_pushinteger(L, ctx->monster_type);
     lua_pushinteger(L, ctx->slot);
     lua_pushinteger(L, ctx->initial_hp);
-    if (lua_pcall(L, 4, 0, 0) != LUA_OK) {
-        mhfu_log("[lua_host] spawn err: %s", err_text(L));
-        lua_pop(L, 1);
-    }
-    mhfu_lua_leave();
+    return 4;
+}
+
+static void tramp_spawn(const mhfu_bigmonster_spawn_ctx_t *ctx)
+{
+    mhfu_lua_fire("spawn", &spawn_ref, push_spawn, ctx, 0);
+}
+
+static int push_death(lua_State *L, const mhfu_lua_req_t *request)
+{
+    const mhfu_bigmonster_death_ctx_t *ctx = (const mhfu_bigmonster_death_ctx_t *)request->context;
+    lua_pushinteger(L, (lua_Integer)ctx->entity_ptr);
+    lua_pushinteger(L, ctx->monster_type);
+    lua_pushinteger(L, ctx->slot);
+    return 3;
 }
 
 static void tramp_death(const mhfu_bigmonster_death_ctx_t *ctx)
 {
-    if (death_ref == LUA_NOREF || !mhfu_lua_enter()) return;
-    lua_State *L = mhfu_lua_vm;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, death_ref);
-    lua_pushinteger(L, (lua_Integer)ctx->entity_ptr);
-    lua_pushinteger(L, ctx->monster_type);
-    lua_pushinteger(L, ctx->slot);
-    if (lua_pcall(L, 3, 0, 0) != LUA_OK) {
-        mhfu_log("[lua_host] death err: %s", err_text(L));
-        lua_pop(L, 1);
-    }
-    mhfu_lua_leave();
+    mhfu_lua_fire("death", &death_ref, push_death, ctx, 0);
 }
 
-/* poll thread */
-static void tramp_damaged(const mhfu_bigmonster_damaged_ctx_t *ctx)
+static int push_damaged(lua_State *L, const mhfu_lua_req_t *request)
 {
-    if (damaged_ref == LUA_NOREF || !mhfu_lua_enter()) return;
-    lua_State *L = mhfu_lua_vm;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, damaged_ref);
+    const mhfu_bigmonster_damaged_ctx_t *ctx =
+        (const mhfu_bigmonster_damaged_ctx_t *)request->context;
     lua_pushinteger(L, (lua_Integer)ctx->entity_ptr);
     lua_pushinteger(L, ctx->monster_type);
     lua_pushinteger(L, ctx->amount);
     lua_pushinteger(L, ctx->hp);
     lua_pushinteger(L, ctx->slot);
-    if (lua_pcall(L, 5, 0, 0) != LUA_OK) {
-        mhfu_log("[lua_host] damaged err: %s", err_text(L));
-        lua_pop(L, 1);
-    }
-    mhfu_lua_leave();
+    return 5;
 }
 
-/* the quest-load thread is a game thread, so this one marshals too */
+static void tramp_damaged(const mhfu_bigmonster_damaged_ctx_t *ctx)
+{
+    mhfu_lua_fire("damaged", &damaged_ref, push_damaged, ctx, 0);
+}
+
+static int push_quest(lua_State *L, const mhfu_lua_req_t *request)
+{
+    lua_pushinteger(L, (lua_Integer)((const mhfu_quest_ctx_t *)request->context)->quest);
+    return 1;
+}
+
 static void tramp_quest(const mhfu_quest_ctx_t *ctx)
 {
-    if (quest_ref == LUA_NOREF) return;
-    marshal(REQ_QUEST, (uint32_t)ctx->quest, 0, 0, 0, 0);
+    mhfu_lua_fire("quest_targets_building", &quest_ref, push_quest, ctx, 0);
 }
 
 /* ---- the registrars ---- */

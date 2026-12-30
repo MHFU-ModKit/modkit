@@ -28,13 +28,19 @@ int      mhfu_lua_vm_open(void);          /* the state on the slab; -1 on failur
 void     mhfu_lua_vm_close(void);
 unsigned mhfu_lua_slab_live(void);
 unsigned mhfu_lua_slab_largest(void);    /* the largest free block: what one allocation can get */
-/* Every entry into the VM, from any thread, sits between these; 0 = VM down. */
+/* Every entry into the VM sits between these, on a thread with MHFU_LUA_STACK; 0 = VM down. */
 int      mhfu_lua_enter(void);
 void     mhfu_lua_leave(void);
 
 /* --- the event bridge (events.cpp); the exec thread in marshal.h --- */
 /* Runs one marshalled request's Lua; the exec thread's server. */
 void mhfu_lua_serve(mhfu_lua_req_t *request);
+/* Runs an event's handler on the exec thread, whatever thread the event comes on; returns the
+ * number it answers, or input. */
+uint32_t mhfu_lua_fire(const char *event, const int *handler, mhfu_lua_push_fn push,
+                       const void *context, uint32_t input);
+/* Sets the integer field name of the table at the top of the stack. */
+void mhfu_lua_set_int(lua_State *L, const char *name, lua_Integer value);
 
 /* Sets mhfu.addr on the table at the top of the stack (addr.cpp). */
 void mhfu_lua_addr_install(lua_State *L);

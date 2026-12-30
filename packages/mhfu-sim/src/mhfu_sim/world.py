@@ -95,8 +95,8 @@ def _s32(value: int) -> int:
 
 
 def _label(event: str) -> str:
-    """The event's name in the host's error lines (events.cpp request_names,
-    bind_monster_events.cpp event_names)."""
+    """The event's name in the host's error lines (what events.cpp and bind_monster_events.cpp
+    pass mhfu_lua_fire)."""
     for prefix in ("on_", "bigmonster_", "ai_"):
         event = event.removeprefix(prefix)
     return event
@@ -395,8 +395,8 @@ class World:
         return self._python(outcome[1]) if len(outcome) > 1 else None
 
     def _ctx(self, event: str, name: str, fields: dict[str, Any]) -> dict[str, Any]:
-        """The table the host builds for a callback's class parameter (events.cpp run_request,
-        bind_monster_events.cpp push_event): an optional field only when given."""
+        """The table the host builds for a callback's class parameter (the push functions of
+        events.cpp and bind_monster_events.cpp): an optional field only when given."""
         ctx = {}
         for field in self._types.fields(name):
             if field.name in fields:

@@ -5,11 +5,9 @@ deep nesting is an error, never a write past the stack (mods/lua_host/stack.cpp)
 
 import ctypes
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
 
-FRAMEWORK = Path(__file__).parents[1]
 SMALL, LARGE = 64 * 1024, 1024 * 1024
 SPARE = 2048
 """Bytes at the stack's end no script may reach."""
@@ -32,21 +30,9 @@ Run = Callable[..., tuple[str, int]]
 
 
 @pytest.fixture(scope="module")
-def run(host_lib: Callable[..., ctypes.CDLL]) -> Run:
+def run(lua_lib: Callable[..., ctypes.CDLL]) -> Run:
     """run(source, size, limited) -> (what it returns or fails with, stack bytes never reached)"""
-    lua = sorted(str(path.relative_to(FRAMEWORK)) for path in FRAMEWORK.glob("third_party/lua/*.c"))
-    lib = host_lib(
-        "mods/lua_host/stack.cpp",
-        "tests/stack_host.cpp",
-        *lua,
-        flags=(
-            "-w",
-            "-DLUA_USE_LONGJMP",
-            f"-I{FRAMEWORK / 'third_party/lua'}",
-            "-include",
-            str(FRAMEWORK / "src/third_party.h"),
-        ),
-    )
+    lib = lua_lib("mods/lua_host/stack.cpp", "tests/stack_host.cpp")
     lib.host_run.restype = ctypes.c_char_p
     lib.host_run.argtypes = [
         ctypes.c_char_p,
