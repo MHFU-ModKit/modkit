@@ -429,8 +429,7 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib.mhfu_em_host_brain.argtypes = [ctypes.c_uint32]
     lib.mhfu_em_host_latch.argtypes = [ctypes.c_uint32]
     lib.mhfu_em_host_latches.argtypes = [ctypes.c_uint32]
-    lib.host_groups.argtypes = [ctypes.c_uint32]
-    lib.host_target.argtypes = [ctypes.c_int, ctypes.c_uint32]
+    lib.host_target.argtypes = [ctypes.c_int, ctypes.c_uint32, ctypes.c_int]
     lib.host_big.argtypes = [ctypes.c_uint32]
     lib.mhfu_em_host_spawn.argtypes = [ctypes.c_uint32]
     lib.mhfu_em_var.argtypes = [ctypes.c_int]
@@ -2593,34 +2592,24 @@ def latches(game: Game, species: int) -> int:
 
 
 def test_only_a_target_species_latches(game: Game) -> None:
-    game.lib.host_groups(1)
-    game.lib.host_target(0, TIGREX_ID)
+    game.lib.host_target(0, TIGREX_ID, 1)
     assert latches(game, TIGREX_ID) == 1 and latches(game, POPO_ID) == 0
 
 
-def test_every_target_group_counts(game: Game) -> None:
-    game.lib.host_groups(2)
-    game.lib.host_target(0, TIGREX_ID)
-    game.lib.host_target(1, 0x4D)
+def test_the_second_group_of_a_pair_counts(game: Game) -> None:
+    game.lib.host_target(0, TIGREX_ID, 1)
+    game.lib.host_target(1, 0x4D, 1)
     assert latches(game, 0x4D) == 1 and latches(game, POPO_ID) == 0
 
 
-def test_a_group_past_the_count_does_not_count(game: Game) -> None:
-    game.lib.host_groups(1)
-    game.lib.host_target(0, TIGREX_ID)
-    game.lib.host_target(1, POPO_ID)  # stale: the count is 1
+@pytest.mark.parametrize("members", [0, -1])
+def test_a_group_without_monsters_does_not_count(game: Game, members: int) -> None:
+    game.lib.host_target(1, POPO_ID, members)  # stale
     assert latches(game, POPO_ID) == 0
 
 
-def test_a_wild_group_count_stops_at_the_groups_there_are(game: Game) -> None:
-    game.lib.host_groups(0xFFFFFFFF)
-    game.lib.host_target(0, TIGREX_ID)
-    assert latches(game, TIGREX_ID) == 1 and latches(game, POPO_ID) == 0
-
-
 def test_a_host_spawned_under_another_target_latches(game: Game) -> None:
-    game.lib.host_groups(1)
-    game.lib.host_target(0, 0x4D)  # a swap's record names the replaced species
+    game.lib.host_target(0, 0x4D, 1)  # a swap's record names the replaced species
     game.lib.host_big(1)
     assert latches(game, TIGREX_ID) == 1
     game.lib.host_big(0)

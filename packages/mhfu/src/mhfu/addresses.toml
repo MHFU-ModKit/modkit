@@ -121,6 +121,10 @@ QUEST_TIMER_INIT = { eu = 0x088655E4, type = "code", doc = "stores 90000 into QU
 BUILD_TARGETS_CALL = { eu = 0x08869EEC, type = "code", doc = "call site of BUILD_TARGETS; where the framework edits the quest monster list" }
 BUILD_TARGETS = { eu = 0x0886D4D8, type = "fn", doc = "buildTargets(quest, 2): fills QUEST.TARGETS from the parsed big-monster list" }
 QUEST_DATA_BUFFER = { eu = 0x08A5C440, type = "bytes", doc = "the parsed quest data (struct QUEST_DATA) QUEST.RECORDS points at" }
+SPECIES_OVERLAY_FILE = { eu = 0x09AB31C8, type = "fn", doc = "game_task: (species) -> the engine file id of the AI overlay it needs, 0xFFFF = none; a quest start loads one for a wave", tools = true }
+QUEST_CIPHER_FACTORS = { eu = 0x089B4EE8, type = "u32[4]", doc = "a quest file's cipher: halfword i is XORed with value * factor^(i/4+1) mod modulus of lane i%4, the value the file's halfword i%4 (0: the factor)", tools = true }
+QUEST_CIPHER_MODULI = { eu = 0x089B4EF8, type = "u32[4]", doc = "the four moduli of QUEST_CIPHER_FACTORS", tools = true }
+QUEST_SALT = { eu = 0x089B4F08, type = "u8[16]", doc = "hashed after a decoded quest; its SHA-1 is stored in the file", tools = true }
 QUEST_PTR = { eu = 0x08A62C7C, type = "ptr", doc = "Quest::objectPtr, points at QUEST_SINGLETON" }
 QUEST_TIMER_MIRROR = { eu = 0x09A050F8, type = "u32", doc = "second quest-timer cell, off by one from QUEST.TIMER; write both to hold the clock" }
 QUEST_SINGLETON = { eu = 0x09A05DC0, type = "bytes", doc = "Quest singleton (struct QUEST), at a fixed address in EU" }
@@ -611,7 +615,10 @@ size = 0x8A8
 [struct.QUEST.fields]
 TIMER = { offset = 0x10, type = "u32", doc = "quest time left in frames at 30 Hz; 90000 = 50 minutes" }
 RECORDS = { offset = 0x50, type = "ptr", doc = "parsed quest data (struct QUEST_DATA)" }
-GROUP_COUNT = { offset = 0x67C, type = "u32", doc = "number of big-monster target groups; the engine caps it at 2" }
+OBJECTIVE_COUNT = { offset = 0x67C, type = "u8", doc = "objectives to meet to clear the quest, from the file; the framework never writes it" }
+OBJECTIVES = { offset = 0x728, type = "QUEST_OBJECTIVE[2]", doc = "the main objectives still to meet, copied from the file at quest begin with flag 0x10 set; a kill counts only for its EM_ID" }
+OBJECTIVES_BASE = { offset = 0x738, type = "QUEST_OBJECTIVE[2]", doc = "the main objectives as copied, kept whole" }
+SUB_OBJECTIVES = { offset = 0x74C, type = "QUEST_OBJECTIVE[2]", doc = "the sub-objectives still to meet, with the file's flags; a kill's are exactly 1" }
 TARGETS = { offset = 0x768, type = "QUEST_TARGET[2]", doc = "the big-monster target groups, filled at quest begin" }
 AREA_TABLES = { offset = 0x718, type = "ptr", doc = "u32[] of offsets from RECORDS to the quest's area lists (QUEST_AREA_ROW rows), one per variant: three, then 0" }
 
@@ -630,14 +637,22 @@ size = 0x2C
 RECORD = { offset = 0x00, type = "ptr", doc = "the group's first monster record (struct QUEST_RECORD)" }
 EM_ID = { offset = 0x14, type = "u32", doc = "emId of that record in the low byte; byte k is the emId of member k" }
 MEMBER_FLAGS = { offset = 0x19, type = "u8[5]", doc = "one byte per member; meaning unknown, the framework writes 1 when it fills a group" }
-COUNT = { offset = 0x1E, type = "u16", doc = "monsters in this group" }
+COUNT = { offset = 0x1E, type = "u16", doc = "monsters in this group; the engine reads the low byte as s8 and takes a group above 0" }
+
+[struct.QUEST_OBJECTIVE]
+tools = true
+doc = "one objective copied into QUEST"
+size = 0x08
+[struct.QUEST_OBJECTIVE.fields]
+FLAGS = { offset = 0x00, type = "u32", doc = "the kind: 0x1 hunts EM_ID, 0x8004 weakens it, 0x2 delivers the item EM_ID" }
+EM_ID = { offset = 0x04, type = "u16", doc = "a monster's species, or an item id, by FLAGS" }
 
 [struct.QUEST_DATA]
 doc = "parsed quest data buffer QUEST.RECORDS points at; list, record and header offsets are relative to it"
+size = 0x6800
 [struct.QUEST_DATA.fields]
 LIST_A = { offset = 0x14, type = "u32", doc = "offset of the big-monster list (QUEST_LIST_NODE rows, ended by HEADER == 0)" }
-SCRATCH_RECORD = { offset = 0x1C00, type = "bytes", doc = "framework-owned: 0x40-byte fabricated monster record in the unused tail" }
-SCRATCH_HEADER = { offset = 0x1C40, type = "bytes", doc = "framework-owned: 0x10-byte fabricated monster header in the unused tail" }
+SCRATCH = { offset = 0x6700, type = "bytes", doc = "framework-owned: rows it grows, past the longest quest file; the buffer is not cleared between quests" }
 
 [struct.QUEST_LIST_NODE]
 doc = "one row of the big-monster list in QUEST_DATA"
@@ -649,23 +664,22 @@ HEADER = { offset = 0x08, type = "u32", doc = "monster-header offset from QUEST_
 RECORD = { offset = 0x0C, type = "u32", doc = "monster-record offset from QUEST_DATA" }
 
 [struct.QUEST_MONSTER_HEADER]
-doc = "monster header in QUEST_DATA a QUEST_LIST_NODE.HEADER points at"
+doc = "the species of one QUEST_LIST_NODE row, in QUEST_DATA"
 size = 0x10
 [struct.QUEST_MONSTER_HEADER.fields]
-EM_ID = { offset = 0x00, type = "u16", doc = "emId, the same as the record's; the u16 after it is 0" }
-FILL = { offset = 0x04, type = "u8[12]", doc = "0xFF in every byte" }
+EM_IDS = { offset = 0x00, type = "u32[4]", doc = "the records' species, 0xFFFFFFFF = none" }
 
 [struct.QUEST_RECORD]
-doc = "one monster record in QUEST_DATA; only EM_ID and the spawn position are species-neutral"
-size = 0x40
+doc = "one monster record in QUEST_DATA; a row's lie back to back, ended by an EM_ID of 0xFFFF"
+size = 0x3C
 [struct.QUEST_RECORD.fields]
 EM_ID = { offset = 0x00, type = "u16", doc = "emId in the low byte (the ENTITY.SPECIES namespace)" }
-MODEL = { offset = 0x05, type = "u8", doc = "model/class index (species-specific)" }
-HP_PERCENT = { offset = 0x08, type = "u32", doc = "HP scale in percent (species-specific)" }
-ID = { offset = 0x1C, type = "u16", doc = "record id or hash (species-specific)" }
+HP_CLASS = { offset = 0x05, type = "u8", doc = "HP class; the spawn adds -1 to +2 and multiplies the species' base" }
+START_AREA = { offset = 0x08, type = "u32", doc = "the area the monster starts in" }
+SPAWN_YAW = { offset = 0x1C, type = "u16", doc = "the way it faces at the spawn" }
 SPAWN_X = { offset = 0x20, type = "f32", doc = "spawn x; the monster spawns exactly here" }
 SPAWN_Z = { offset = 0x28, type = "f32", doc = "spawn z" }
-FLAGS = { offset = 0x32, type = "u16", doc = "flags (species-specific)" }
+SAVED_HP = { offset = 0x32, type = "u16", doc = "remembered HP; the engine writes it" }
 
 [struct.QUEST_CARD]
 doc = "browsed quest card at QUEST_CARD_TEXT; every field is NUL-terminated text"

@@ -59,12 +59,12 @@ uint32_t mhfu_host_usec(void) { return 0; }
 void mhfu_event_fire(mhfu_event_id_t, const void *) {}
 int mhfu_entity_is_bigmonster(uint32_t) { return (int)g_big_answer; }
 
-/* the quest's target groups: count of them, group holding species em_id */
-void host_groups(uint32_t count) { memcpy(g_quest + MHFU_QUEST_GROUP_COUNT, &count, 4); }
-void host_target(int group, uint32_t em_id)
+/* the quest's target group: members monsters, the first of species em_id */
+void host_target(int group, uint32_t em_id, int members)
 {
-    memcpy(g_quest + MHFU_QUEST_TARGETS + group * MHFU_QUEST_TARGET_SIZE + MHFU_QUEST_TARGET_EM_ID,
-           &em_id, 4);
+    uint8_t *target = g_quest + MHFU_QUEST_TARGETS + group * MHFU_QUEST_TARGET_SIZE;
+    memcpy(target + MHFU_QUEST_TARGET_EM_ID, &em_id, 4);
+    target[MHFU_QUEST_TARGET_COUNT] = (uint8_t)members;
 }
 void host_big(uint32_t answer) { g_big_answer = answer; }
 

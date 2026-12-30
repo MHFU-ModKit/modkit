@@ -121,14 +121,16 @@ def test_quest(ram):
 def test_quest_records(ram):
     data = MONSTER
     ram.write_u32(data + addresses.QUEST_DATA.LIST_A, 0x100)
-    for index, record in enumerate([0x200, 0x240]):
+    step = addresses.QUEST_RECORD.step
+    for index, (first, species) in enumerate([(0x200, (0x46, 0x47)), (0x300, (0x48,))]):
         node = data + 0x100 + index * addresses.QUEST_LIST_NODE.size
-        ram.write_u32(node + addresses.QUEST_LIST_NODE.HEADER, 0x300)
-        ram.write_u32(node + addresses.QUEST_LIST_NODE.RECORD, record)
-        ram.write_u16(data + record + addresses.QUEST_RECORD.EM_ID, 0x46 + index)
+        ram.write_u32(node + addresses.QUEST_LIST_NODE.HEADER, 0x400)
+        ram.write_u32(node + addresses.QUEST_LIST_NODE.RECORD, first)
+        for place, em_id in enumerate((*species, 0xFFFF)):
+            ram.write_u16(data + first + place * step + addresses.QUEST_RECORD.EM_ID, em_id)
     quest = Game(ram).quest
     quest.records = data
-    assert [monster_record.em_id for monster_record in quest.data.monsters()] == [0x46, 0x47]
+    assert [monster_record.em_id for monster_record in quest.data.monsters()] == [0x46, 0x47, 0x48]
 
 
 def test_species(ram):
