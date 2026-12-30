@@ -175,12 +175,27 @@ frames = 10
 start = 0.2         # its size, times the mesh's own, at first and at last
 end = 1.5
 
+[projectile_kinds.orb.trail]      # a mesh it leaves behind, time after time
+mesh = "spark"      # or a number of the game's own effect model, there in every quest
+every = 6           # frames from one to the next
+life = 11           # how long each shows, 8 * every at most; it fades over the second half
+start = 1.0         # its size, as a splash's
+end = 1.5
+tint = "FFC800"
+opacity = 0.7
+glow = true         # drawn additively
+rides = false       # true: it stays on the projectile
+faces = true        # the camera; false: it points the way the projectile was sent
+
 [[moves.throw.projectile]]
 frame = 58
 bone = 1
 kind = "orb"
 swing = -600.0      # four different ones to a kind
 ```
+
+In `[brain.projectiles]` the trail is read from the donor's effect unless a `trail` is given; `life = 0`
+is none.
 
 A kind with a `fuse` strikes instead of flying, and `strikes` says where, all as one of the move's
 projectiles. They stop when the move's clip ends or is cut short:

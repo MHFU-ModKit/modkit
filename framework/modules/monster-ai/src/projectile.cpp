@@ -12,6 +12,7 @@
 typedef mhfu_projectile_node_t node_t;
 typedef mhfu_own_projectile_t own_t;
 typedef mhfu_projectile_splash_t splash_t;
+typedef mhfu_projectile_trail_t trail_t;
 
 #define AT(type, field, name) static_assert(offsetof(type, field) == MHFU_##name, #name)
 AT(node_t, kind, PROJECTILE_NODE_KIND);
@@ -29,13 +30,22 @@ AT(node_t, gravity, PROJECTILE_NODE_GRAVITY);
 AT(node_t, clock, PROJECTILE_NODE_CLOCK);
 AT(node_t, bone, PROJECTILE_NODE_BONE);
 AT(node_t, scale, PROJECTILE_NODE_SCALE);
+AT(node_t, trail, PROJECTILE_NODE_TRAIL);
+static_assert(sizeof(node_t) <= MHFU_PROJECTILE_NODE_SIZE, "PROJECTILE_NODE");
 AT(splash_t, end, PROJECTILE_SPLASH_END);
 static_assert(MHFU_PROJECTILE_SPLASH_TINT == 0 && MHFU_PROJECTILE_SPLASH_FRAMES == 3, "splash_t.tint_frames");
 static_assert(sizeof(splash_t) == MHFU_PROJECTILE_SPLASH_SIZE, "PROJECTILE_SPLASH");
+static_assert(MHFU_PROJECTILE_TRAIL_TINT == 0 && MHFU_PROJECTILE_TRAIL_ALPHA == 3, "trail_t.tint_alpha");
+AT(trail_t, end, PROJECTILE_TRAIL_END);
+AT(trail_t, life, PROJECTILE_TRAIL_LIFE);
+AT(trail_t, rides, PROJECTILE_TRAIL_RIDES);
+AT(trail_t, faces, PROJECTILE_TRAIL_FACES);
+static_assert(sizeof(trail_t) == MHFU_PROJECTILE_TRAIL_SIZE, "PROJECTILE_TRAIL");
 AT(own_t, life, OWN_PROJECTILE_LIFE);
 AT(own_t, swings, OWN_PROJECTILE_SWINGS);
 AT(own_t, patterns, OWN_PROJECTILE_PATTERNS);
 AT(own_t, splashes, OWN_PROJECTILE_SPLASHES);
+AT(own_t, trail, OWN_PROJECTILE_TRAIL);
 AT(own_t, tint, OWN_PROJECTILE_TINT);
 AT(own_t, volumes, OWN_PROJECTILE_VOLUME);
 static_assert(sizeof(own_t) == MHFU_OWN_PROJECTILE_SIZE, "OWN_PROJECTILE");
@@ -47,7 +57,11 @@ static_assert(1 + SPLASHES + MHFU_OWN_PROJECTILE_SWINGS_COUNT == PARTS, "OWN_PRO
 static const uint32_t PLAIN = 17; /* the game's kind that only flies and falls */
 static const uint8_t ACTIVE = 2;  /* PROJECTILE_NODE.ALIVE that hits */
 static const int FADES = 12;      /* the frames it goes out over, as MHP3rd's orbs */
-static const uint32_t STEP_SHADOW = 1, STEP_NOTHING = 2;
+static const uint32_t STEP_THING = 0, STEP_SHADOW = 1, STEP_NOTHING = 2;
+static const int TRAIL = MHFU_PROJECTILE_NODE_TRAIL_COUNT;
+static const uint32_t FACING = 0xC80; /* in the object CAM_FACING_PTR names */
+static const uint32_t GE_DEPTH_MASK = 0xE7000000u; /* noaddr: the command that stops writes of the depth */
+static const uint32_t ROLL = 0x9E37;  /* a golden cut of a turn: no two of a trail lie alike */
 
 #ifndef MHFU_HOST
 #define MEMORY(address) ((const void *)(uintptr_t)(address))
@@ -135,6 +149,58 @@ static uint32_t pattern(node_t *node, const own_t *own, uint32_t index)
     return MHFU_PROJECTILE_MOTION_END;
 }
 
+/* the clock at which number `index` of the trail is left, one that is out before the node fades */
+static int left_at(const own_t *own, int index)
+{
+    const int clock = 1 + index * own->trail.every;
+    return own->life && clock + own->trail.life > own->life ? 0 : clock;
+}
+
+static void leave_trail(node_t *node, const own_t *own)
+{
+    if (!own->trail.life || own->trail.rides) return;
+    const int index = (node->clock - 1) / own->trail.every;
+    if (left_at(own, index) == node->clock) node->trail[index % TRAIL] = node->position;
+}
+
+/* 1: what is drawn next hides nothing behind it, 0: it does again */
+static void see_through(uint32_t masked)
+{
+    uint32_t *next = (uint32_t *)MEMORY(MHFU_GE_LIST_PTR);
+    *(uint32_t *)MEMORY(*next) = GE_DEPTH_MASK | masked;
+    *next += 4;
+}
+
+static void trail(const node_t *node, const own_t *own, const mhfu_vec3_t *here, uint32_t model, uint32_t textures)
+{
+    const trail_t *trail = &own->trail;
+    float sine, cosine;
+    mhfu_steer_sincos((uint16_t)node->yaw, &sine, &cosine);
+    const float ahead[] = {cosine, 0, -sine, 0, 0, 1, 0, 0, sine, 0, cosine, 0};
+    const float *axes = trail->faces ? (const float *)MEMORY(mhfu_mem_read_u32(MHFU_CAM_FACING_PTR) + FACING) : ahead;
+    float room[16 + 3];
+    float *place = (float *)(((uintptr_t)room + 15) & ~(uintptr_t)15);
+    int index = (node->clock - 1) / trail->every;
+    for (int count = 0; count < TRAIL && index >= 0; count++, index--) {
+        const int born = left_at(own, index), age = node->clock - born;
+        if (!born) continue;
+        if (age >= trail->life) break;
+        mhfu_steer_sincos((uint16_t)((uint32_t)index * ROLL), &sine, &cosine);
+        const float size = ((float)trail->start + (float)((trail->end - trail->start) * age) / (float)trail->life) * (1.0f / 0x100);
+        const mhfu_vec3_t *at = trail->rides ? here : &node->trail[index % TRAIL];
+        for (int axis = 0; axis < 4; axis++) {
+            place[axis] = size * (cosine * axes[axis] + sine * axes[4 + axis]);
+            place[4 + axis] = size * (cosine * axes[4 + axis] - sine * axes[axis]);
+            place[8 + axis] = size * axes[8 + axis];
+            place[12 + axis] = axis < 3 ? (&at->x)[axis] : 1.0f;
+        }
+        const int left = 2 * (trail->life - age);
+        const uint32_t alpha = (trail->tint_alpha >> 24) * (uint32_t)(left < trail->life ? left : trail->life) / trail->life;
+        mhfu_call(MHFU_PROJECTILE_DRAW_MESH, (uint32_t)(uintptr_t)node, model, textures, (uint32_t)(uintptr_t)place,
+                  alpha << 24 | (trail->tint_alpha & 0xFFFFFF), trail->blend, trail->mesh);
+    }
+}
+
 uint32_t mhfu_projectile_motion(node_t *node)
 {
     const own_t *own = own_of(node);
@@ -167,6 +233,7 @@ uint32_t mhfu_projectile_motion(node_t *node)
         node->position.x += left * cosine;
         node->position.z -= left * sine;
     }
+    leave_trail(node, own);
     return case_of(MHFU_PROJECTILE_MOTION_CASES, PLAIN);
 }
 
@@ -186,11 +253,18 @@ uint32_t mhfu_projectile_land(node_t *node)
 uint32_t mhfu_projectile_init(const node_t *node) { return case_of(MHFU_PROJECTILE_INIT_CASES, own_of(node)->look); }
 uint32_t mhfu_projectile_spin(const node_t *node) { return case_of(MHFU_PROJECTILE_SPIN_CASES, own_of(node)->look); }
 
-uint64_t mhfu_projectile_draw(const node_t *node, uint32_t *step, uint32_t *color)
+uint64_t mhfu_projectile_draw(const node_t *node, uint32_t *step, uint32_t *color, uint32_t model,
+                              uint32_t textures, uint32_t shared_model, uint32_t shared_textures)
 {
-    if (*step == STEP_SHADOW) *step = STEP_NOTHING; /* it would stay on the ground */
     const own_t *own = own_of(node);
     const uint32_t part = part_of(node);
+    if (*step == STEP_THING && own->trail.life && node->clock > 0 && !own->fuse && part - 1 >= SPLASHES) {
+        const bool shared = own->trail.shared;
+        see_through(1);
+        trail(node, own, (const mhfu_vec3_t *)(step + 4), shared ? shared_model : model, shared ? shared_textures : textures);
+        see_through(0);
+    }
+    if (*step == STEP_SHADOW) *step = STEP_NOTHING; /* it would stay on the ground */
     uint32_t mesh = own->mesh, frames = own->life, tint = own->tint;
     if (part - 1 < SPLASHES) {
         mesh = own->splashes[part - 1].mesh;

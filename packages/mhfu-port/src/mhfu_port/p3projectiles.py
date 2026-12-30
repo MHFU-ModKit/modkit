@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from mhfu.em.moveset import Walker, known
 from mhfu.files import Extracted
+from mhfu.mips import Code
 from mhfu.overlay import Overlay
+from rabbitizer import RegGprO32 as Gpr
 
 from .manifest import Hits
 from .p3hits import RECORD, RECORD_SET, RECORD_SIZE, Record, Volume, volume_set
@@ -33,6 +36,7 @@ RECORDS = 0x09D84810  # noaddr: MHP3rd game_task, an attack record per kind
 SETS = 0x09D84F10  # noaddr: the volume sets the records index
 VELOCITIES = 0x09D85C60  # noaddr: per kind, what its node leaves with (x, y up, z ahead, 0)
 GRAVITIES = 0x09D86060  # noaddr: per kind, what each frame adds to it
+FLYING_STARTS = 0x09D38F94  # noaddr: (node), the first state of a node of the class
 STANDING = 3
 """The object class that stands where it is made and only pushes: wind and tremors."""
 STANDING_KINDS = 21
@@ -42,6 +46,7 @@ ORB = 40
 """The object class of the Zinogre's thunder: some of its kinds circle out over the ground."""
 ORB_KINDS = 17
 ORB_BEHAVIOURS = 0x09D87F00  # noaddr: a byte per kind, what its node does
+ORB_STARTS = 0x09D51C2C  # noaddr: as FLYING_STARTS; its NODE_KIND holds the behaviour
 CIRCLES = 2
 """The behaviour of a kind that has an `ORB_ROW`."""
 STRIKES = 5
@@ -61,6 +66,8 @@ ORB_FALL = 0x09DA9010  # noaddr: what it sinks a frame until then
 ORB_SWING_FRAMES = 0x09DA8FFC  # noaddr: how long it goes out and back
 ORB_LIFE = 0x09D520E0  # noaddr: the low half of the instruction that holds its last frame
 VECTOR = struct.Struct("<4f")
+NODE_KIND = 0x0D
+ATTACH_EFFECT = 0x09C09428  # noaddr: game_sub (package, effect, ...), plays it on a node
 STATUS = 0x0C
 """A record's element or status (u32) and its amount (f32)."""
 
@@ -96,6 +103,8 @@ class Flight:
     """The frames after which it fades; 0: it flies until it hits."""
     fuse: int = 0
     """The frame it goes off where it stands; 0: it flies."""
+    effects: tuple[int, ...] = ()
+    """What plays on it, of the monster's effect package (`p3effects`)."""
 
     def leaves(self) -> float:
         """The degrees above the launch's own angle it starts at."""
@@ -110,13 +119,28 @@ def _hits(ovl: Overlay, records: int, sets: int, index: int) -> _Hits:
     return _Hits(record, volume_set(ovl, ovl.u32(sets + 4 * record.volumes)), status)
 
 
+def _played(ovl: Overlay, starts: int) -> Callable[[int], tuple[int, ...]]:
+    """By NODE_KIND, the effects the function at `starts` plays on its node."""
+    code = Code(ovl, ovl.text)
+    walker = Walker(code, {ATTACH_EFFECT: "effect"}, guards=False, args=(Gpr.a1,))
+
+    def played(kind: int) -> tuple[int, ...]:
+        sites = walker.run(starts, facts=known({NODE_KIND: kind}))
+        numbers = (site.args[0] for site in sites)
+        return tuple(dict.fromkeys(number for number in numbers if isinstance(number, int)))
+
+    return played
+
+
 def _straight(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
+    played = _played(ovl, FLYING_STARTS)
     for kind in range(KINDS):
         side, rise, ahead, _ = ovl.unpack(VECTOR, VELOCITIES + VECTOR.size * kind)
         push = ovl.unpack(VECTOR, GRAVITIES + VECTOR.size * kind)
         if side or ahead <= 0 or push[0] or push[2]:
             continue
-        yield kind, Flight(ahead, rise, push[1], *_hits(ovl, RECORDS, SETS, kind))
+        hits = _hits(ovl, RECORDS, SETS, kind)
+        yield kind, Flight(ahead, rise, push[1], *hits, effects=played(kind))
 
 
 def _standing(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
@@ -126,6 +150,7 @@ def _standing(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
 
 
 def _thunder(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
+    effects = _played(ovl, ORB_STARTS)(CIRCLES)
     for kind, behaviour in enumerate(ovl.read(ORB_BEHAVIOURS, ORB_KINDS)):
         if behaviour == STRIKES:
             hits = _hits(ovl, ORB_RECORDS, ORB_SETS, behaviour)
@@ -146,6 +171,7 @@ def _thunder(ovl: Overlay) -> Iterator[tuple[int, Flight]]:
                 height=ovl.f32(ORB_HEIGHT),
                 hover=ovl.f32(ORB_HOVER),
                 life=ovl.u16(ORB_LIFE),
+                effects=effects,
             ),
         )
 

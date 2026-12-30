@@ -25,11 +25,12 @@ from mhfu_port.manifest import (
     Steer,
     Strike,
     Swing,
+    Trail,
 )
 from mhfu_port.mesh import Part
 from mhfu_port.p3hits import Hit, Length, Note, Plan, Step, Turn
 from mhfu_port.p3projectiles import Flight
-from mhfu_port.testing import brain_text, manifest_head, table_text
+from mhfu_port.testing import brain_text, effect_package, manifest_head, table_text
 
 PORTS = checkout.ports()
 Pair = tuple[int, int]
@@ -81,7 +82,7 @@ class Fake:
         self.hits = SimpleNamespace(records=[])
         self.table = None  # no spare records to hand out
         self.binding = SimpleNamespace(joint_of={})
-        self.effects = None
+        self.effects, self.package = None, b""
         self.bind = np.zeros((0, 3))
         self.handed = tuple(hand)
 
@@ -856,6 +857,48 @@ def test_orbs_that_swing_apart_are_one_kind():
 def test_how_a_launch_hits(donor, power, hits):
     _, kinds, _ = flown(donor)
     assert kinds["p3_5_49"].hits == hits and (kinds["p3_5_49"].power >= 1) == bool(power)
+
+
+def left_behind(shot: Shot, meshes: dict[str, EffectMesh] | None = None, **package: int):
+    """The trail, the effect meshes and the findings of a donor whose effect 0 has the part."""
+    derivation, said = fresh()
+    derivation.matcher().package = effect_package(**package)
+    derivation.manifest.effect_meshes = meshes or {}
+    donor = dataclasses.replace(flight(), effects=(0,))
+    name = derivation._own_kind(BALL, shot, donor)
+    return (
+        derivation.manifest.projectile_kinds[name].trail,
+        derivation.manifest.effect_meshes,
+        said(),
+    )
+
+
+TRAIL = Trail(
+    "p3_effect_3", 6, 12, start=2.0, end=3.0, tint="0A141E", opacity=0.78, glow=True, faces=True
+)
+
+
+def test_a_trail_is_the_donors():
+    trail, meshes, found = left_behind(Shot())
+    assert trail == TRAIL and meshes["p3_effect_3"].source == 3 and found == []
+    held = {"big": EffectMesh(3, size=2.0), "flakes": EffectMesh(3, slot=2, glow=True)}
+    trail, meshes, _ = left_behind(Shot(), dict(held))
+    assert trail == dataclasses.replace(TRAIL, mesh="flakes") and meshes == held
+    trail, _, _ = left_behind(Shot(), every=1)
+    assert trail is not None and trail.life == 8
+
+
+def test_a_shared_sprite_is_the_games_haze_and_said():
+    trail, meshes, ((level, _, text),) = left_behind(Shot(), model=0)
+    assert trail is not None and trail.mesh == own.HAZE and meshes == {}
+    assert trail.end == round(3 * own.HAZE_SIZE, 3)
+    assert trail.opacity == round(200 / 255 * own.HAZE_OPACITY, 2)
+    assert level == "info" and "shared sprite 3" in text
+
+
+@pytest.mark.parametrize("mine", [Trail(life=0), Trail(74)])
+def test_a_trail_of_the_file_wins(mine):
+    assert left_behind(Shot(trail=mine)) == (mine, {}, [])
 
 
 def test_a_status_is_left_out_and_said():

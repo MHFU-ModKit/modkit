@@ -8,6 +8,7 @@ text = manifest_head(model=5248) + table_text("clips.charge", source=61)
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -51,6 +52,7 @@ __all__ = [
     "ZINOGRE_UPS",
     "assert_zinogre_charge_timing",
     "brain_text",
+    "effect_package",
     "entered_pairs",
     "manifest_head",
     "model_pac",
@@ -146,6 +148,35 @@ def brain_text(donor: int, entry: str, pairs: Mapping[str, Any], splice: str = "
     return table_text("brain", donor=donor, splice=splice, entry=entry) + table_text(
         "brain.pairs", **pairs
     )
+
+
+def effect_package(
+    *, every: int = 6, count: int = 0, model: int = 6, moves: int = 4, flags: int = 0x4001
+) -> bytes:
+    """An MHP3rd effect package of one effect: a part that plays once and is first, then one of
+    mesh 3 for 12 frames, twice as big and growing by a half, its alpha 50, then 100, then 0."""
+    ends = struct.pack("<f", -1)
+    tracks = [
+        struct.pack("<6f", 0, 50, 6, 100, 12, 0) + ends,
+        struct.pack("<I4Bi", 0, 10, 20, 30, 0xFF, -1),
+        struct.pack("<2I", 0, 3),
+        ends,
+        ends,
+        struct.pack("<8f", 0, 1, 1, 1, 24, 2, 2, 2) + ends,
+        ends,
+        ends,
+    ]
+    head = struct.pack("<16x9I12x", 0x30, *map(len, tracks))
+    head += struct.pack("<HBxI4xI16x3f4x", 12, model, moves, flags, 0.5, 0.5, 0.5)
+    part = head + b"".join(tracks)
+    records = b"".join(
+        struct.pack("<6h4x3f", 0, 0, *row, 4, 4, 4).ljust(0x50, b"\0")
+        for row in ((0, 0, 1, 1), (1, 0, every, count))
+    )
+    parts = 4 + 4 * 3 + 8 + len(records)
+    offsets = struct.pack("<4I8x", 3, 0, parts, parts + len(part))
+    effect = offsets + records + part + part
+    return struct.pack("<3I", 1, 12 + len(effect), 12) + effect
 
 
 def skeleton() -> Skeleton:

@@ -74,8 +74,10 @@ __all__ = [
     "Source",
     "Steer",
     "Swing",
+    "TRAIL_HOLDS",
     "TURNS",
     "Target",
+    "Trail",
     "Turn",
     "UNLIMITED_DIST",
     "check",
@@ -135,6 +137,10 @@ HANDS = 2 * (addresses.EM_OWN.HAND.count or 0)
 SPLASHES: int = addresses.OWN_PROJECTILE.SPLASHES.count or 0
 SWINGS: int = addresses.OWN_PROJECTILE.SWINGS.count or 0
 PATTERNS: int = addresses.OWN_PROJECTILE.PATTERNS.count or 0
+TRAIL_HOLDS: int = addresses.PROJECTILE_NODE.TRAIL.count or 0
+"""How many places of its trail a projectile remembers."""
+SHARED_MESHES = 153
+"""The meshes of the effect model every quest of the game has."""
 """What an own projectile kind holds of each."""
 FRAMES = range(0x8000)
 """An own projectile kind's frames: the game counts a projectile's in 15 bits."""
@@ -355,6 +361,30 @@ class Splash:
 
 
 @dataclass
+class Trail:
+    """What an own projectile kind leaves behind as it flies: one mesh, time after time."""
+
+    mesh: str | int = 0
+    """One of `Manifest.effect_meshes`, or a number of the game's own effect model, file 6093."""
+    every: int = 5
+    """Frames from one to the next."""
+    life: int = 10
+    """How long each shows; it fades over the second half. 0: no trail."""
+    start: float = 1.0
+    end: float = 1.0
+    """Its size, times the mesh's own, at first and at last."""
+    tint: str = "FFFFFF"
+    """The colour its texture is multiplied by, RRGGBB."""
+    opacity: float = 1.0
+    glow: bool = False
+    """Drawn additively, as fire: black adds nothing."""
+    rides: bool = False
+    """It stays on the projectile, not where it was left."""
+    faces: bool = True
+    """The camera; else it points the way the projectile was sent."""
+
+
+@dataclass
 class ProjectileKind:
     """A kind of the port's own beside the game's, which stay as they are (`projectiles`)."""
 
@@ -393,6 +423,7 @@ class ProjectileKind:
     """How long after that a strike hits, for `lasts` frames."""
     turns: bool = False
     """The angles of its `Projectile.strikes` go with the yaw it is launched at."""
+    trail: Trail | None = None
 
 
 @dataclass
@@ -413,6 +444,8 @@ class Shot:
     impact: Impact = "none"
     splashes: list[Splash] = field(default_factory=list, metadata=keyed("splash"))
     """As in `ProjectileKind`, for an own kind."""
+    trail: Trail | None = None
+    """As there; None: what the donor's effect leaves behind."""
 
 
 @dataclass
@@ -754,6 +787,7 @@ Target = Pair | str
 Plays = Target | list[Target]
 """A `[brain.pairs]` value: one target, or several played in order."""
 _PAIR = re.compile(r"(\d+),(\d+)")
+_TINT = re.compile("[0-9A-Fa-f]{6}")
 _OWN_NAME = re.compile(r"p3_(\d+)_(\d+)(?:_|$)")
 
 
@@ -1308,9 +1342,10 @@ def _brain(brain: Brain) -> None:
         _need(_PAIR.fullmatch(key) is not None, where, "is class,kind")
         _projectile(shot, where)
         _need(
-            shot.kind is None or (shot.look, shot.impact, shot.splashes) == ("still", "none", []),
+            shot.kind is None
+            or (shot.look, shot.impact, shot.splashes, shot.trail) == ("still", "none", [], None),
             where,
-            "look, impact and splash are an own kind's: leave out kind",
+            "look, impact, splash and trail are an own kind's: leave out kind",
         )
         _need(shot.bone is None or 0 < shot.bone <= 0xFF, where, "bone is 1..255")
 
@@ -1363,13 +1398,30 @@ def _splashes(splashes: list[Splash], port_manifest: Manifest, where: str) -> No
         _need(0 <= min(splash.start, splash.end), at, "start and end are 0 or more")
 
 
+def _trail(trail: Trail | None, port_manifest: Manifest, where: str) -> None:
+    if trail is None or not trail.life:
+        return
+    at, known = f"{where}.trail", port_manifest.effect_meshes
+    if isinstance(trail.mesh, str):
+        _need(trail.mesh in known, at, f"no effect_meshes.{trail.mesh}")
+    else:
+        _need(0 <= trail.mesh < SHARED_MESHES, at, f"mesh is 0..{SHARED_MESHES - 1} of the game's")
+    _need(0 < trail.every <= 0xFF and 0 < trail.life <= 0xFF, at, "every and life are 1..255")
+    most = TRAIL_HOLDS * trail.every
+    _need(trail.life <= most, at, f"life is {most} at most, {TRAIL_HOLDS} at a time")
+    _need(0 <= min(trail.start, trail.end), at, "start and end are 0 or more")
+    _need(max(trail.start, trail.end) < 0x100, at, "start and end are under 256")
+    _need(_TINT.fullmatch(trail.tint) is not None, at, "tint is RRGGBB")
+    _need(0 < trail.opacity <= 1, at, "opacity is over 0, 1 at most")
+
+
 def _effect_meshes(port_manifest: Manifest) -> None:
     held: dict[int, str] = {}
     for name, effect in port_manifest.effect_meshes.items():
         where = f"effect_meshes.{name}"
         _need(effect.source >= 0, where, "source is 0 or more")
         _need(effect.size > 0, where, "size is over 0")
-        _need(re.fullmatch("[0-9A-Fa-f]{6}", effect.tint) is not None, where, "tint is RRGGBB")
+        _need(_TINT.fullmatch(effect.tint) is not None, where, "tint is RRGGBB")
         _need(len(effect.shift) == 2, where, "shift is u, v")
         if effect.slot is not None:
             _need(effect.slot in BYTE, where, f"slot is 0..{BYTE[-1]}")
@@ -1384,6 +1436,9 @@ def _effect_meshes(port_manifest: Manifest) -> None:
         where = f"projectile_kinds.{name}"
         _projectile_kind(kind, where)
         _splashes(kind.splashes, port_manifest, where)
+        _trail(kind.trail, port_manifest, where)
+        gone = kind.trail is None or not kind.trail.life
+        _need(gone or not kind.fuse, where, "a strike has no trail")
         ways = len(swings(port_manifest, name))
         _need(not ways or kind.swing_frames > 0, where, "its projectiles' swing needs swing_frames")
         _need(ways <= SWINGS, where, f"its projectiles have {ways} swings, a kind {SWINGS}")
@@ -1408,6 +1463,7 @@ def _effect_meshes(port_manifest: Manifest) -> None:
         shots = port_manifest.brain.projectiles
         for key, shot in shots.items():
             _splashes(shot.splashes, port_manifest, f"brain.projectiles.{key}")
+            _trail(shot.trail, port_manifest, f"brain.projectiles.{key}")
         fired += [(f"brain.projectiles.{key}", shot) for key, shot in shots.items()]
     for where, projectile in fired:
         worn = projectile.mesh

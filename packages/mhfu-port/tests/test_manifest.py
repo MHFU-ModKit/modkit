@@ -273,6 +273,8 @@ def test_brain_projectiles():
             SHOT.replace("kind = 15\n", "[[brain.projectiles.'5,49'.splash]]\nmesh = 'ring'\n"),
             "no effect_meshes.ring",
         ),
+        (SHOT + "trail = {}\n", "are an own kind's: leave out kind"),
+        (SHOT.replace("kind = 15", "trail = { mesh = 'ring' }"), "no effect_meshes.ring"),
         (SHOT.replace("kind = 15", "look = 'odd'"), "look"),
     ],
 )
@@ -284,6 +286,7 @@ def test_brain_projectile_refused(text, why):
 FLYING = "[projectile_kinds.ball]\nspeed = 90.0\nmesh = 'snow'\n"
 SNOW = "[effect_meshes.snow]\nsource = 1\n"
 SPLASH = "[[projectile_kinds.ball.splash]]\nmesh = 'snow'\n"
+TRAIL = "[projectile_kinds.ball.trail]\n"
 THROW = (
     "[clips.a]\nslot = 7\n[moves.throw]\nclip = 'a'\n"
     "[[moves.throw.projectile]]\nframe = 5\nbone = 3\nkind = 'ball'\n"
@@ -318,6 +321,14 @@ def test_own_projectile_kinds():
         (SNOW + "tint = 'blue'\n", "tint is RRGGBB"),
         (SNOW + "shift = [0.5]\n", "shift is u, v"),
         (FLYING + "hits = 'tremor'\n", "tremor has no power"),
+        (FLYING + SNOW + TRAIL + "mesh = 'none'\n", "no effect_meshes.none"),
+        (FLYING + SNOW + TRAIL + "mesh = 153\n", "mesh is 0..152"),
+        (FLYING + SNOW + TRAIL + "every = 0\n", "every and life are 1..255"),
+        (FLYING + SNOW + TRAIL + "every = 2\nlife = 17\n", "life is 16 at most"),
+        (FLYING + SNOW + TRAIL + "end = 256.0\n", "under 256"),
+        (FLYING + SNOW + TRAIL + "tint = 'red'\n", "tint is RRGGBB"),
+        (FLYING + SNOW + TRAIL + "opacity = 0.0\n", "opacity is over 0"),
+        (FLYING + "fuse = 9\n" + SNOW + TRAIL, "a strike has no trail"),
         (FLYING + SPLASH + "frames = 0\n" + SNOW, "frames is 1..255"),
         (FLYING + SPLASH + "end = -1\n" + SNOW, "start and end are 0 or more"),
         (FLYING + SPLASH * 4 + SNOW, "shows 3 splashes"),
@@ -332,6 +343,12 @@ def test_own_projectile_kinds():
 def test_own_projectile_kind_refused(text, why):
     with pytest.raises(manifest.ManifestError, match=why):
         manifest.loads(_with(text))
+
+
+def test_a_life_of_none_is_no_trail():
+    port_manifest = manifest.loads(_with(FLYING + SNOW + TRAIL + "life = 0\nmesh = 'none'\n"))
+    assert port_manifest.projectile_kinds["ball"].trail == manifest.Trail("none", life=0)
+    assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
 
 
 def test_an_own_kinds_swings_have_an_end():
