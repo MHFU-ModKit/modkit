@@ -77,6 +77,14 @@ def _flies(places: Floats) -> bool:
     return bool(moved.any() and itself[moved].all())
 
 
+def _over(nodes: Sequence[np.void], now: np.void) -> bool:
+    """`now` is no longer the attack of `nodes`, which has hit, has ended and stands elsewhere."""
+    if not nodes or nodes[-1]["state"] != ENDED:
+        return False
+    hit = any(node["state"] == ACTIVE for node in nodes)
+    return hit and bool(_apart(nodes[-1]["places"][0, :3], now["places"][0, :3]))
+
+
 def _apart(left: Floats, right: Floats) -> NDArray[np.bool_]:
     return np.asarray(np.linalg.norm(left - right, axis=-1) > STILL)
 
@@ -179,7 +187,7 @@ class Side(ABC):
 
     def _lives(self, rows: Rows) -> list[list[tuple[int, int]]]:
         """Each of the monster's attacks as the frames it is there and its place in their lists:
-        one is the same as long as its address is taken."""
+        one is the same as long as its address is taken, and not by the next."""
         nodes = rows["nodes"]
         if nodes[:, -1]["owner"].any():
             raise ValueError("more attacks at once than the bench reads")
@@ -190,7 +198,11 @@ class Side(ABC):
             there = {int(held[frame, spot]): int(spot) for spot in np.flatnonzero(mine)}
             lives += [running.pop(gone) for gone in running.keys() - there.keys()]
             for address, spot in there.items():
-                running.setdefault(address, []).append((frame, spot))
+                life = running.setdefault(address, [])
+                if _over([nodes[at] for at in life], nodes[frame, spot]):
+                    lives.append(life)
+                    running[address] = life = []
+                life.append((frame, spot))
         return sorted([*lives, *running.values()])
 
     def _hit(self, row: np.void, node: np.void, size: float) -> Floats:

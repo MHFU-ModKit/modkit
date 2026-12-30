@@ -20,7 +20,7 @@ from mhp_formats.skeleton import Bone, Skeleton
 PORTS = checkout.ports()
 BUILT = {
     "brute_tigrex": "5e7e83f9955cabe50e28f7173061ea215c5a525ffed750d220678a99d29e29ba",
-    "zinogre": "d65e157cd0e1f709b49b31bc6b6809f52df8d8c4f075035756fa20bc6541ddc8",
+    "zinogre": "aacc7b9e8c06cffd7a33fbc72d4059469e3715a50e4e1c759b5d010a191d4bc3",
 }
 """sha256 of each manifest's build: changes only with an intended change to the port."""
 HEAD = '[port]\nname = "t"\nhost_species = 75\npac = "t.bin"\n[source]\nmodel = 5248\n'
