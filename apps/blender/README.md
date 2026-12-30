@@ -76,11 +76,10 @@ model PAC. An untouched monster comes out byte for byte.
 ## Push to Game
 
 Push to Game in the MHFU tab exports into the memory stick's inject folder,
-`PSP/PLUGINS/mhfu_framework/inject/`, with the source as the `.orig` the framework recognises the
-loaded file by; the file id comes from the imported `file_NNNNN` name. A PAC of the source's size
-replaces the file in place (`file_NNNNN.bin`), a larger one takes the relocate path
-(`file_NNNNN_grown.bin`). A Lua mod loads it; the report gives the call. The memory stick is the
-extension's preference, else `$MHFU_MEMSTICK`, else PPSSPP's default folder.
+`PSP/PLUGINS/mhfu_framework/inject/`, as `file_NNNNN.bin`; the file id comes from the imported
+`file_NNNNN` name. A Lua mod loads it; the report gives the call. It shows when the game next
+loads the monster. The memory stick is the extension's preference, else `$MHFU_MEMSTICK`, else
+PPSSPP's default folder.
 
 ## Tests
 

@@ -90,19 +90,11 @@ class Placed(NamedTuple):
     path: str
     file_id: int
     """The extracted file the PAC replaces; the engine's id is one more."""
-    grown: bool
-    """Larger than the source: the relocate path, not an overwrite in place."""
 
     @property
     def lua(self) -> str:
         """The framework call a Lua mod makes to load it."""
-        where = f"ms0:/PSP/{inject.INJECT_SUBDIR}/"
-        engine = self.file_id + 1
-        if self.grown:
-            orig = where + inject.orig_filename(self.file_id)
-            name = where + inject.relocate_filename(self.file_id)
-            return f'mhfu.inject_relocate({engine}, "{name}", "{orig}")'
-        return f'mhfu.inject_register({engine}, "{where}{inject.inject_filename(self.file_id)}")'
+        return inject.lua_call(self.file_id, inject.inject_filename(self.file_id))
 
 
 def skeleton(model: Model, joints: ArrayLike) -> Skeleton:
@@ -145,8 +137,8 @@ def write(
 
 def place(data: bytes, model: Model, root: str | None = None, file_id: int | None = None) -> Placed:
     """Write `data`, an export of `model`, into the memory stick's inject folder (`root` as
-    `inject.memstick` takes it): the source's size replaces the file in place, a larger one goes
-    the relocate path. The file id comes from the source's `file_NNNNN` name unless given."""
+    `inject.memstick` takes it). The file id comes from the source's `file_NNNNN` name unless
+    given."""
     if model.game != MHFU or model.pac is None:
         raise ExportError("an MHP3rd model reaches the game as a port: build it from a manifest")
     if len(data) < len(model.pac):
@@ -156,9 +148,7 @@ def place(data: bytes, model: Model, root: str | None = None, file_id: int | Non
         folder = inject.default_inject_dir(True, root)
     except (ValueError, FileNotFoundError) as error:
         raise ExportError(str(error)) from None
-    grown = len(data) > len(model.pac)
-    put = inject.write_relocate_bytes if grown else inject.write_inject_bytes
-    return Placed(put(data, fid, folder, orig=model.pac), fid, grown)
+    return Placed(inject.write_inject_bytes(data, fid, folder), fid)
 
 
 # MHFU

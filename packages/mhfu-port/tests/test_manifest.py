@@ -491,7 +491,7 @@ def test_minimal():
 
 def test_derived():
     port = manifest.loads(MINIMAL).port
-    assert (port.host_frame, port.fid, port.orig) == (6185, 6186, "file_06185.bin.orig")
+    assert port.host_frame == 6185
 
 
 def test_source_override():

@@ -345,7 +345,7 @@ function mhfu.quest_first_monster(quest) end
 function mhfu.load_relocated_overlay(path, run_inits) end
 
 ---Serves the file at path for engine file file_id: when the game loads that file into one of its
----file slots (monster, stage and NPC model PACs), it gets these bytes. A file larger than the
+---file slots (big and small monster, stage and NPC model PACs), it gets these bytes. A file larger than the
 ---game's is taken only for monster and stage PACs in a quest that still has the room, else the
 ---game's own is loaded and framework.log says so. An edited file shows at its next load.
 ---

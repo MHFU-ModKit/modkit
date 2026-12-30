@@ -109,6 +109,14 @@ from `.luarc.json` at the repo root; `mhfu.addr` needs `make -C framework
 build/gen/addresses.gen.lua` once. Outside this repo, add `framework/lua/meta`, `framework/lua/lib`
 and each `framework/modules/<module>/meta` (and `port-runtime/lib`) to `workspace.library`.
 
+## Files of your own
+
+`mhfu.inject_register(file_id, path)` serves a file of yours when the game loads the one it
+stands in for: big and small monster PACs, stage PACs and NPC model PACs. A monster or stage PAC
+may be larger than the game's while the quest has the room; an NPC PAC may not. A file that is
+missing or does not fit leaves the game's own, and `framework.log` says so. `mhfu inject` places
+a file and prints the call.
+
 ## Moves of a port's own
 
 `mhfu.move_play(ent, { entry = 46, attacks = { { 56, 6 } } })` plays executor entry 46 as a

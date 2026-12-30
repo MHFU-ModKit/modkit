@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """`mhfu hitzones`, `mhfu hitboxes`: where a big monster is hit and where it hits, from its
-overlay and game_task.ovl. `mhfu inject`: hand a finished file to the framework's live
-injection."""
+overlay and game_task.ovl. `mhfu inject`: hand a finished file to the framework to serve."""
 
 from __future__ import annotations
 
@@ -33,15 +32,10 @@ def register(sub: Subparsers) -> None:
     parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
     parser.set_defaults(run=hitboxes)
 
-    parser = sub.add_parser(
-        "inject", help="place a finished file for the framework's live injection"
-    )
+    parser = sub.add_parser("inject", help="place a finished file for the framework to serve")
     parser.add_argument("file_id", type=int, help="extracted file id it replaces")
     parser.add_argument("pac", type=Path, help="the finished file")
-    parser.add_argument("--relocate", action="store_true", help="it is larger than the original")
     parser.add_argument("--dir", type=Path, help="inject directory (default: the memory stick's)")
-    parser.add_argument("--orig", type=Path, help="the pristine file (default: from the game)")
-    parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
     parser.set_defaults(run=place)
 
 
@@ -196,17 +190,6 @@ def _verify_hitboxes(game: files.Extracted) -> int:
 
 
 def place(args: argparse.Namespace) -> int:
-    data = args.pac.read_bytes()
-    if args.orig:
-        orig = args.orig.read_bytes()
-    else:
-        orig = files.Extracted.find(args.data).read(args.file_id)
-    if not args.relocate and len(data) > len(orig):
-        raise ValueError(
-            f"{args.pac} is larger than file {args.file_id} ({len(data)} > {len(orig)} bytes):"
-            " use --relocate"
-        )
-    write = inject.write_relocate_bytes if args.relocate else inject.write_inject_bytes
-    path = write(data, args.file_id, args.dir, orig=orig)
-    print(f"{path}  (+ {inject.inject_filename(args.file_id)}{inject.ORIG})")
+    path = inject.write_inject_bytes(args.pac.read_bytes(), args.file_id, args.dir)
+    print(f"{path}\n{inject.lua_call(args.file_id, inject.inject_filename(args.file_id))}")
     return 0
