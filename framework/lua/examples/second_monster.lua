@@ -11,7 +11,7 @@
 -- quest_add_monster works only from on_quest_targets_building: it gives the monster a target
 -- group of its own, so the engine provisions it fully and it deals damage. A quest holds two
 -- groups, so two damaging big monsters is the ceiling. The quest has one AI overlay, the first
--- monster's, so the added one must be the same species; the framework knows only the Tigrex.
+-- monster's, so this adds the same species.
 --
 -- Don't move, resize or re-flag them every tick to make them show up: that is what breaks a big
 -- monster's fighting. One out of your section is invisible until it roams in. Lua mods share

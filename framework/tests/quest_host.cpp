@@ -62,6 +62,5 @@ mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t, const mhfu_hook_target_t *) { r
 extern "C" {
 uint8_t *host_ram(uint32_t address) { return to_host(address, 1); }
 const char *host_log(void) { return g_log.c_str(); }
-void host_new_quest(void) { g_add_quest = 0; g_add_count = 0; }
-void host_reset(void) { memset(g_arena.data(), 0, g_arena.size()); g_log.clear(); host_new_quest(); }
+void host_reset(void) { memset(g_arena.data(), 0, g_arena.size()); g_log.clear(); }
 }

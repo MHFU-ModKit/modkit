@@ -94,7 +94,7 @@ kind = "call"
 when = "quiet"
 code = "eboot"
 thread = "game"
-stub = "wrap.pre_call_post"
+stub = "wrap.pre_call"
 args = 2
 module = "framework"
 
