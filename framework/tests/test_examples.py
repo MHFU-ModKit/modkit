@@ -113,9 +113,9 @@ def test_ported_brute_reports_section_changes(world: World) -> None:
 
 def test_ported_brute_loads_on_mhfu_port(world: World) -> None:
     load_example(world, "ported_brute")
-    ((fid, pac, orig),) = world.calls("inject_relocate")
+    ((fid, pac),) = world.calls("inject_register")
     assert fid == 6186
-    assert pac.endswith("/brute_tigrex.bin") and orig.endswith("/file_06185.bin.orig")
+    assert pac.endswith("/brute_tigrex.bin")
 
 
 def test_ported_zinogre_dashes_at_a_far_hunter(world: World) -> None:

@@ -149,7 +149,7 @@ def test_the_moves_load_first(world: World, tmp_path: Path) -> None:
 
 def test_api_version(world: World) -> None:
     world.lua.execute("mhfu.api_version = 0")
-    with pytest.raises(LuaError, match=r"api_version >= 18"):
+    with pytest.raises(LuaError, match=r"api_version >= 21"):
         world.lua.execute('require("mhfu_port")')
 
 

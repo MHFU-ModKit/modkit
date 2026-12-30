@@ -34,7 +34,6 @@
 #   args                    argument registers the hooked function or the stub receives
 #   module                  who installs it: framework, monster-ai, village-npc or mods/<name>
 #   jit_cold = "why"        a code row written now: why the JIT has not translated it yet
-#   direct = "file"         still installed by that file's direct call, until checked on a real PSP
 
 # --- quest events (src/core/anchors.cpp) ---
 
@@ -99,29 +98,30 @@ stub = "wrap.pre_call_post"
 args = 2
 module = "framework"
 
-# --- model injection (src/core/inject.cpp) ---
+# --- files from the memory stick (src/core/inject.cpp) ---
 
-[hook.get_subresource]
-site = "GET_SUBRESOURCE"
-displaced = [0x27BDFFF0, 0xAFBF000C]
-kind = "detour"
+[hook.file_size]
+site = "FILE_SYSTEM_VTABLE"
+slot = "FILE_SYSTEM.SIZE"
+original = "FILE_SIZE"
+kind = "vtable"
 when = "now"
-code = "eboot"
+code = "data"
 thread = "game"
-stub = "wrap.pre_detour"
+stub = "wrap.call_only"
 args = 2
 module = "framework"
-jit_cold = "patched as a mod registers an edit, which mods do as they load at boot, before the first model load"
 
-[hook.model_setup]
-site = "MODEL_SETUP"
-displaced = [0x27BDFFE0, 0xAFBF001C]
-kind = "detour"
-when = "overlay_load"
-code = "overlay"
+[hook.file_load_async]
+site = "FILE_SYSTEM_VTABLE"
+slot = "FILE_SYSTEM.LOAD_ASYNC"
+original = "FILE_LOAD_ASYNC"
+kind = "vtable"
+when = "now"
+code = "data"
 thread = "game"
-stub = "wrap.pre_detour"
-args = 1
+stub = "wrap.call_only"
+args = 7
 module = "framework"
 
 # --- joint fix (src/core/joint_fix.cpp) ---
@@ -136,35 +136,6 @@ thread = "construction"
 stub = "joint_fix"
 args = 3
 module = "framework"
-
-# --- real-PSP volatile interposer (src/core/volatile_interposer.cpp) ---
-# import stubs: the loader resolves the second word to a syscall
-
-[hook.volatile_lock]
-site = "VOLATILE_LOCK"
-displaced = [0x03E00008, 0x00000000]
-kind = "word"
-when = "now"
-code = "eboot"
-thread = "game"
-stub = "function"
-args = 3
-module = "framework"
-jit_cold = "real PSP only, where nothing is translated"
-direct = "src/core/volatile_interposer.cpp"
-
-[hook.volatile_unlock]
-site = "VOLATILE_UNLOCK"
-displaced = [0x03E00008, 0x00000000]
-kind = "word"
-when = "now"
-code = "eboot"
-thread = "game"
-stub = "function"
-args = 1
-module = "framework"
-jit_cold = "real PSP only, where nothing is translated"
-direct = "src/core/volatile_interposer.cpp"
 
 # --- monster_nameplates (mods/monster_nameplates/mod.cpp) ---
 

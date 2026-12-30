@@ -93,7 +93,6 @@ class Hook:
     callee: str | None = None
     displaced: tuple[int, ...] = ()
     jit_cold: str | None = None
-    direct: str | None = None
 
     @property
     def symbol(self) -> str:
@@ -126,7 +125,7 @@ class Hook:
 
 
 _FIELDS = frozenset(field.name for field in fields(Hook)) - {"name"}
-_REQUIRED = _FIELDS - {"slot", "original", "callee", "displaced", "jit_cold", "direct"}
+_REQUIRED = _FIELDS - {"slot", "original", "callee", "displaced", "jit_cold"}
 
 
 def _check(hook: Hook) -> None:

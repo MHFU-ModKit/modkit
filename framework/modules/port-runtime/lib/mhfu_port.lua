@@ -34,8 +34,8 @@
 --
 -- More: framework/README.md (Lua mods); a port's clips and moves: ports/README.md.
 
-if (mhfu.api_version or 0) < 18 then
-  error("mhfu_port needs mhfu.api_version >= 18, this framework has "
+if (mhfu.api_version or 0) < 21 then
+  error("mhfu_port needs mhfu.api_version >= 21, this framework has "
         .. tostring(mhfu.api_version or 0))
 end
 
@@ -255,9 +255,8 @@ end
 --
 --   name    identifier, also the hot-reload key
 --   species host species id the port rides on (mhfu.MON_TIGREX)
---   pac     ported PAC filename under the framework's inject/ directory
---   orig    the original PAC it replaces, same directory
---   fid     cosmetic file id for the injector (matching is by content)
+--   pac     ported PAC filename under the framework's inject/ directory; it stands in for the
+--           host species' model PAC (mhfu.inject_register)
 --   replace list of quest monster ids to swap for `species`
 --   clips   name -> executor a1, the port's own animation vocabulary; by default every clip of
 --           its source, from the module `mhfu-port inject` writes (port.layout)
@@ -375,10 +374,10 @@ function port.define(spec)
   if spec.pac and not port._once["inject:" .. spec.name] then
     port._once["inject:" .. spec.name] = true
     local dir  = spec.inject_dir or "ms0:/PSP/PLUGINS/mhfu_framework/inject"
-    local ok = mhfu.inject_relocate(spec.fid, dir .. "/" .. spec.pac,
-                                    dir .. "/" .. spec.orig)
-    log("[port:%s] inject_relocate %s fid=%d '%s'", spec.name,
-        ok and "OK" or "FAILED", spec.fid, spec.pac)
+    local fid  = mhfu.addr.MONSTER_PAC + mhfu.addr.ENGINE_SKEW + spec.species
+    local ok = mhfu.inject_register(fid, dir .. "/" .. spec.pac)
+    log("[port:%s] inject_register %s fid=%d '%s'", spec.name,
+        ok and "OK" or "FAILED", fid, spec.pac)
   end
 
   port.ports[spec.name] = self

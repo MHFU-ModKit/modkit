@@ -113,15 +113,12 @@ def test_no_site_installs_around_the_table() -> None:
         for path, text in SOURCES.items()
         if path.suffix != ".h" and INSTALL_CALL.search(text)
     }
-    assert callers - {"src/core/hooks.cpp"} == {hook.direct for hook in TABLE if hook.direct}
+    assert callers - {"src/core/hooks.cpp"} == set()
 
 
 @pytest.mark.parametrize("hook", _rows(), ids=_ids)
 def test_a_row_is_installed_by_its_module(hook: tool.Hook) -> None:
     users = {path for path, text in SOURCES.items() if re.search(rf"\b{hook.symbol}\b", text)}
-    if hook.direct:
-        assert not users
-        return
     module = FRAMEWORK / MODULE_DIRS.get(hook.module, hook.module)
     assert users and all(path.is_relative_to(module) for path in users)
 

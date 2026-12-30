@@ -702,8 +702,8 @@ CANCELLED = { offset = 0x08, type = "u32", doc = "the load's cancel flag, the wo
 [struct.FILE_SYSTEM]
 doc = "slots of FILE_SYSTEM_VTABLE"
 [struct.FILE_SYSTEM.fields]
-SIZE = { offset = 0x18, type = "fn", doc = "holds FILE_SIZE" }
-LOAD_ASYNC = { offset = 0x34, type = "fn", doc = "holds FILE_LOAD_ASYNC" }
+SIZE = { offset = 0x18, type = "ptr", doc = "holds FILE_SIZE" }
+LOAD_ASYNC = { offset = 0x34, type = "ptr", doc = "holds FILE_LOAD_ASYNC" }
 
 [struct.RESOURCE_MANAGER]
 doc = "the heap of RESOURCE_MANAGER_PTR: a list of blocks, and an index of the tagged ones"

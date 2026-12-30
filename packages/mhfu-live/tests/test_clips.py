@@ -216,7 +216,7 @@ def test_deploy(tmp_path):
     mods = stick / "PLUGINS/mhfu_framework/mods"
     rider = (mods / "zin_rig.lua").read_text()
     assert "species = 75, replace = { 77 }" in rider
-    assert 'orig = "file_06185.bin.orig"' in rider and "fid = 6186, moves = {}, rules = {}" in rider
+    assert 'pac = "zin.bin", moves = {}, rules = {}' in rider
     with pytest.raises(FileNotFoundError, match="zin_moves.lua"):
         clips.deploy("zin", stick=stick, brain=True)
     (lib / "zin_moves.lua").write_text("return {}\n")

@@ -47,8 +47,6 @@ uint32_t *mhfu_cave_alloc(int insn_count);   /* bump allocator; 0 if exhausted *
 void mhfu_hook_init(void);
 /* 1 while code row id's site holds what the row displaces (a call row: `jal callee`). */
 int  mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t base);
-/* One word written now, for the direct sites hooks.toml names. */
-mhfu_hook_rc_t mhfu_hook_word(uint32_t addr, uint32_t word, const char *owner);
 /* Every owner's patches, on module stop. */
 void mhfu_hook_release_all(void);
 /* Lands the queued patches whose words match; call only on a JIT-cold screen. */
@@ -94,18 +92,8 @@ int  mhfu_joint_fix_emit(uint32_t *out, int cap, uint32_t skel_word);
 /* --- extra RAM (xram.cpp) --- */
 /* First word of a PAC's skeleton sub; the joint builder reads a bone count after it. */
 #define MHFU_SKELETON_MAGIC 0xC0000000u
-/* Picks the injection scratch region once: the emulator's raw extra RAM or the real PSP's
- * volatile partition. */
+/* Picks the raw window once: the emulator's extra RAM, or none. */
 void mhfu_xram_init(void);
-/* Quest exit: unlocks our volatile lock and drops the entries staged in it. */
-void mhfu_xram_release(void);
-
-/* --- real-PSP volatile interposer (volatile_interposer.cpp) --- */
-/* Repoints the game's volatile Lock/Unlock import stubs to our wrappers; real PSP only,
- * idempotent. */
-void mhfu_vol_install(void);
-/* Drains the Lock/Unlock call log; poll thread, skipped while ms0 I/O is unsafe. */
-void mhfu_vol_flush(void);
 
 #ifdef __cplusplus
 } /* extern "C" */

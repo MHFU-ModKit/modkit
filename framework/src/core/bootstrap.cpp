@@ -103,7 +103,6 @@ static int framework_main(SceSize args, void *argp)
     reserve_self_memory();
     log_modules();
 
-    /* before any model registers */
     mhfu_xram_init();
     /* before any mod allocates (the Lua slab would land on it) */
     reserve_stage_scratch();
