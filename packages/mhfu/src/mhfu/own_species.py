@@ -94,6 +94,8 @@ class Event(NamedTuple):
 
 @dataclass(frozen=True)
 class Load:
+    """A load of the byte at ENTITY.SPECIES."""
+
     module: str
     address: int
 
@@ -108,6 +110,8 @@ class Table:
 
 @dataclass
 class Found:
+    """What the game's modules say a second number needs."""
+
     loads: list[Load] = field(default_factory=list)
     """The loads that have to read ENTITY.FAMILY."""
     tables: list[Table] = field(default_factory=list)
@@ -118,6 +122,8 @@ class Found:
 
 
 class Analysis:
+    """The modules' code, followed from a load of the number to what uses it."""
+
     def __init__(self, modules: Mapping[str, Eboot | Overlay]) -> None:
         self.modules = modules
         self.memory = Space(list(modules.values()))
@@ -140,12 +146,14 @@ class Analysis:
         return sorted(out)
 
     def function(self, name: str, address: int) -> range:
+        """The addresses of the function around `address`."""
         starts = self.starts[name]
         index = bisect.bisect_right(starts, address)
         stop = starts[index] if index < len(starts) else self.modules[name].text.stop
         return range(starts[index - 1], stop)
 
     def module_of(self, target: int, caller: str) -> str | None:
+        """The module a call to `target` lands in, the caller's first."""
         for name in (caller, *self.modules):
             if target in self.modules[name].text:
                 return name
@@ -165,6 +173,7 @@ class Analysis:
     # --- following one load ---
 
     def follow(self, load: Load) -> frozenset[Event]:
+        """Every use of the number `load` reads."""
         where = self.function(load.module, load.address)
         seeds = {load.address: frozenset({_NUMBER})}
         events, returned = self.walk(load.module, where.start, {}, seeds)
@@ -641,6 +650,7 @@ def _factory(analysis: Analysis) -> Table:
 
 
 def analyse(game: Extracted) -> Found:
+    """The loads and tables of a second species number, from the extracted game."""
     code = game.code()
     analysis = Analysis({name: code[name] for name in MODULES})
     found, direct = Found(), list[Event]()
