@@ -8,6 +8,7 @@
  * species of -1. The k-th record of a row goes into target group k.
  */
 #include "mhfu/quest.h"
+#include "mhfu/call.h"
 #include "mhfu/hooks.h"
 #include "mhfu/memory.h"
 #include "mhfu/log.h"
@@ -21,6 +22,10 @@
 #define RECORDS_MAX  8
 #define RECORD_END   0xFFFFu
 #define ROW_MONSTERS ((int)MHFU_QUEST_TARGETS_COUNT)
+#define NO_OVERLAY   0xFFFFu
+/* The second word of the engine's species -> overlay function: li v1, 0x53. The first one may
+ * hold the emulator's block marker. */
+#define OVERLAY_FN_WORD 0x24030053u
 
 /* The scratch: a tag, the grown row (its records and the end), the row's header. */
 #define SCRATCH_TAG    0x51534D4Du   /* the scratch is ours, from this quest or an earlier one */
@@ -81,7 +86,62 @@ template <typename Visit> static void each_monster(mhfu_quest_t quest, Visit vis
     });
 }
 
-static void retag_entries(uint32_t entries, int sub, uint32_t from, uint32_t to)
+/* A quest start loads one species overlay for a wave, so two monsters of it may need at most one
+ * between them: with two the second one's AI script is empty and the game hangs. */
+static int one_overlay(const uint32_t *species, int count)
+{
+    uint32_t file = NO_OVERLAY, owner = 0;
+    for (int place = 0; place < count; place++) {
+        uint32_t needed = mhfu_call(MHFU_SPECIES_OVERLAY_FILE, species[place]) & 0xFFFFu;
+        if (needed == NO_OVERLAY) continue;
+        if (file != NO_OVERLAY && needed != file) {
+            mhfu_log("[quest] 0x%02x and 0x%02x need two AI overlays in one wave; nothing changed",
+                     (unsigned)owner, (unsigned)species[place]);
+            return 0;
+        }
+        file = needed;
+        owner = species[place];
+    }
+    return 1;
+}
+
+/* The function is game_task's, which runs the quest begin. */
+static int overlay_known(void)
+{
+    if (mhfu_mem_read_u32(MHFU_SPECIES_OVERLAY_FILE + 4) == OVERLAY_FN_WORD) return 1;
+    mhfu_log("[quest] no quest is being built; the list is left as it is");
+    return 0;
+}
+
+/* The species of the row at node, up to RECORDS_MAX. */
+static int row_species(mhfu_quest_t quest, uint32_t node, uint32_t *species)
+{
+    int count = 0;
+    uint32_t record;
+    while (count < RECORDS_MAX && (record = row_record(quest, node, count)) != 0)
+        species[count++] = species_at(record);
+    return count;
+}
+
+/* 0 when a wave would need two overlays once old_species is new_species. */
+static int replace_fits(mhfu_quest_t quest, uint32_t old_species, uint32_t new_species)
+{
+    int fits = 1;
+    each_row(quest, [&](uint32_t node) {
+        uint32_t species[RECORDS_MAX];
+        int count = row_species(quest, node, species), changes = 0;
+        for (int place = 0; place < count; place++) {
+            if (species[place] != old_species) continue;
+            species[place] = new_species;
+            changes = 1;
+        }
+        if (changes) fits = one_overlay(species, count);
+        return !fits;
+    });
+    return fits;
+}
+
+static void retag_entries(uint32_t entries, int sub, uint32_t old_species, uint32_t new_species)
 {
     for (int index = 0; index < (int)MHFU_QUEST_OBJECTIVES_COUNT; index++) {
         uint32_t entry = entries + (uint32_t)index * MHFU_QUEST_OBJECTIVE_SIZE;
@@ -89,18 +149,18 @@ static void retag_entries(uint32_t entries, int sub, uint32_t from, uint32_t to)
         int hunts = sub ? flags == SUB_GOAL_KILL
                         : (flags & GOAL_KILL_MASK) == GOAL_KILL
                               || (flags & GOAL_WEAKEN) == GOAL_WEAKEN;
-        if (hunts && mhfu_mem_read_u16(entry + MHFU_QUEST_OBJECTIVE_EM_ID) == from)
-            mhfu_mem_write_u16(entry + MHFU_QUEST_OBJECTIVE_EM_ID, (uint16_t)to);
+        if (hunts && mhfu_mem_read_u16(entry + MHFU_QUEST_OBJECTIVE_EM_ID) == old_species)
+            mhfu_mem_write_u16(entry + MHFU_QUEST_OBJECTIVE_EM_ID, (uint16_t)new_species);
     }
 }
 
 /* The quest begin has copied the objectives before buildTargets, so the copies are what counts.
  * The other kinds name an item in EM_ID. */
-static void retag_objectives(mhfu_quest_t quest, uint32_t from, uint32_t to)
+static void retag_objectives(mhfu_quest_t quest, uint32_t old_species, uint32_t new_species)
 {
-    retag_entries(quest + MHFU_QUEST_OBJECTIVES, 0, from, to);
-    retag_entries(quest + MHFU_QUEST_OBJECTIVES_BASE, 0, from, to);
-    retag_entries(quest + MHFU_QUEST_SUB_OBJECTIVES, 1, from, to);
+    retag_entries(quest + MHFU_QUEST_OBJECTIVES, 0, old_species, new_species);
+    retag_entries(quest + MHFU_QUEST_OBJECTIVES_BASE, 0, old_species, new_species);
+    retag_entries(quest + MHFU_QUEST_SUB_OBJECTIVES, 1, old_species, new_species);
 }
 
 /* 0 when something else wrote the scratch; else it is ours and clear. */
@@ -146,12 +206,13 @@ extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t quest,
                                                      mhfu_monster_type_t from_species,
                                                      mhfu_monster_type_t to_species)
 {
-    if (!is_species(to_species)) return MHFU_HOOK_BADARG;
-    const uint32_t from = (uint32_t)from_species, to = (uint32_t)to_species;
+    if (!is_species(to_species) || !overlay_known()) return MHFU_HOOK_BADARG;
+    const uint32_t old_species = (uint32_t)from_species, new_species = (uint32_t)to_species;
+    if (!replace_fits(quest, old_species, new_species)) return MHFU_HOOK_BADARG;
     int replaced = 0;
     each_monster(quest, [&](uint32_t record) {
-        if (species_at(record) != from) return;
-        mhfu_mem_write_u16(record + MHFU_QUEST_RECORD_EM_ID, (uint16_t)to);
+        if (species_at(record) != old_species) return;
+        mhfu_mem_write_u16(record + MHFU_QUEST_RECORD_EM_ID, (uint16_t)new_species);
         replaced++;
     });
     if (!replaced) return MHFU_HOOK_BADARG;
@@ -161,12 +222,13 @@ extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t quest,
                           + mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER);
         for (uint32_t slot = 0; slot < MHFU_QUEST_MONSTER_HEADER_EM_IDS_COUNT; slot++) {
             uint32_t cell = header + MHFU_QUEST_MONSTER_HEADER_EM_IDS + 4 * slot;
-            if (mhfu_mem_read_u32(cell) == from) mhfu_mem_write_u32(cell, to);
+            if (mhfu_mem_read_u32(cell) == old_species) mhfu_mem_write_u32(cell, new_species);
         }
         return false;
     });
-    retag_objectives(quest, from, to);
-    mhfu_log("[quest] replaced %d of 0x%02x -> 0x%02x", replaced, (unsigned)from, (unsigned)to);
+    retag_objectives(quest, old_species, new_species);
+    mhfu_log("[quest] replaced %d of 0x%02x -> 0x%02x", replaced, (unsigned)old_species,
+             (unsigned)new_species);
     return MHFU_HOOK_OK;
 }
 
@@ -174,7 +236,7 @@ extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t quest,
 extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monster_type_t id,
                                                  float x, float z)
 {
-    if (!is_species(id)) return MHFU_HOOK_BADARG;
+    if (!is_species(id) || !overlay_known()) return MHFU_HOOK_BADARG;
     uint32_t node = list_a(quest);
     if (!node || !mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER)) return MHFU_HOOK_BADARG;
     int held = 0;
@@ -184,6 +246,11 @@ extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monste
         mhfu_log("[quest] add: the row holds %d monsters; no room for another", held);
         return MHFU_HOOK_NOSPACE;
     }
+
+    uint32_t species[RECORDS_MAX + 1];
+    int count = row_species(quest, node, species);
+    species[count++] = (uint32_t)id;
+    if (!one_overlay(species, count)) return MHFU_HOOK_BADARG;
 
     uint32_t rec_base = mhfu_mem_read_u32(quest + MHFU_QUEST_RECORDS);
     uint32_t scratch = rec_base + MHFU_QUEST_DATA_SCRATCH;

@@ -291,6 +291,8 @@ function mhfu.quest_has(quest, species) end
 
 ---Every from_species of the quest becomes to_species, in the list and in the objectives that hunt
 ---it; HP class, start area and direction stay the quest's. False if the quest has none.
+---A wave loads one species AI overlay: replace and add are false, and change nothing, when a wave
+---would need two.
 ---
 ---```lua
 ---mhfu.on_quest_targets_building(function(quest)

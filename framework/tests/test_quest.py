@@ -14,6 +14,7 @@ from modkit_testing import scripts
 
 FRAMEWORK = Path(__file__).parents[1]
 tool = scripts.load(FRAMEWORK / "tools" / "hooks.py")
+harness = scripts.load(FRAMEWORK / "tests" / "harness.py")
 TABLE = addresses.table()
 DATA = TABLE.structs["QUEST_DATA"]
 QUEST = TABLE.structs["QUEST"].fields
@@ -27,12 +28,22 @@ BUFFER = int(addresses.QUEST_DATA_BUFFER)
 SCRATCH = BUFFER + DATA.fields["SCRATCH"]
 LIST, HEADERS, RECORDS = 0x200, 0x400, 0x800
 OK, NOSPACE, BADARG = 0, -2, -3
-TIGREX, GIADROME, RATHIAN = 75, 77, 1
+TIGREX, GIADROME, RATHIAN, RATHALOS = 75, 77, 1, 11
+PLAIN = 76  # needs no overlay, as the Giadrome
 NONE = 0xFFFFFFFF
+NO_OVERLAY = 0xFFFF
+OVERLAYS = {TIGREX: 1, RATHIAN: 2, RATHALOS: 2}
+"""The synthetic answers of the engine's function: the others need none, the Rath pair share one."""
+OVERLAY_FN = int(addresses.SPECIES_OVERLAY_FILE)
+OVERLAY_CALL = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_uint32)
+
+
+def needs(species: int) -> int:
+    return OVERLAYS.get(species, NO_OVERLAY)
 
 
 class Game:
-    def __init__(self, lib: ctypes.CDLL) -> None:
+    def __init__(self, lib: ctypes.CDLL, overlay: Callable[[int], int] = needs) -> None:
         self.lib = lib
         lib.host_ram.restype = ctypes.c_void_p
         lib.host_log.restype = ctypes.c_char_p
@@ -45,6 +56,13 @@ class Game:
         for name in ("monster_count", "has", "first_monster", "replace_monster"):
             getattr(lib, f"mhfu_quest_{name}").restype = ctypes.c_int
         lib.host_reset()
+        self.answer = OVERLAY_CALL(overlay)
+        lib.host_overlays(self.answer)
+        self.resident()
+
+    def resident(self, word: int = 0x24030053) -> None:
+        """game_task in memory: the word quest.cpp looks for before it calls into it."""
+        self.write(OVERLAY_FN + 4, struct.pack("<I", word))
 
     def write(self, address: int, data: bytes) -> None:
         ctypes.memmove(self.lib.host_ram(address), data, len(data))
@@ -197,7 +215,7 @@ def test_an_empty_list(game: Game) -> None:
     [
         [[record(GIADROME, 3)]],
         [[record(GIADROME, 3)], [record(RATHIAN, 4)], [record(GIADROME, 5)]],
-        [[record(RATHIAN, 3), record(GIADROME, 4)]],
+        [[record(PLAIN, 3), record(GIADROME, 4)]],
         [[record(GIADROME, 3), record(GIADROME, 4)]],
     ],
     ids=["one", "waves", "second record", "twice"],
@@ -265,6 +283,64 @@ def test_sub_objectives(game: Game, flags: int, hunts: bool) -> None:
     assert game.goals("SUB_OBJECTIVES")[0] == (flags, RATHIAN)
 
 
+# --- one AI overlay to a wave ---
+
+
+def test_a_wave_takes_a_monster_that_needs_no_overlay(game: Game) -> None:
+    game.load(quest_file([record(GIADROME)]))
+    assert game.add(TIGREX) == OK and game.rows()[0][0][:2] == (GIADROME, TIGREX)
+
+
+def test_a_wave_refuses_a_second_overlay(game: Game) -> None:
+    game.load(quest_file([record(TIGREX)]))
+    before = game.read(BUFFER, DATA.size)
+    assert game.add(RATHIAN) == BADARG and game.read(BUFFER, DATA.size) == before
+    assert "0x4b and 0x01" in game.log
+
+
+def test_two_species_of_one_overlay_share_a_wave(game: Game) -> None:
+    game.load(quest_file([record(RATHIAN)]))
+    assert game.add(RATHALOS) == OK
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [[record(RATHIAN), record(RATHALOS)]],
+        [[record(RATHIAN)], [record(RATHIAN), record(RATHALOS)]],
+    ],
+    ids=["pair", "a later wave"],
+)
+def test_replace_refuses_all_waves_when_one_would_need_two(
+    game: Game, rows: list[list[bytes]]
+) -> None:
+    game.load(quest_file(*rows))
+    game.set_goals("OBJECTIVES", [(0x11, RATHIAN)])
+    before = game.read(BUFFER, DATA.size)
+    assert game.replace(RATHIAN, TIGREX) == BADARG
+    assert game.read(BUFFER, DATA.size) == before and game.goals("OBJECTIVES")[0] == (0x11, RATHIAN)
+    assert "0x4b and 0x0b" in game.log
+
+
+def test_replace_both_of_a_pair_one_after_the_other(game: Game) -> None:
+    game.load(quest_file([record(RATHIAN), record(RATHIAN)]))
+    assert game.replace(RATHIAN, TIGREX) == OK and game.rows()[0][0][:2] == (TIGREX, TIGREX)
+
+
+def test_replace_of_one_by_a_monster_without_overlay(game: Game) -> None:
+    game.load(quest_file([record(RATHIAN), record(RATHALOS)]))
+    assert game.replace(RATHIAN, GIADROME) == OK
+
+
+@pytest.mark.parametrize("word", [0, 0x68000000])
+def test_nothing_changes_without_game_task(game: Game, word: int) -> None:
+    game.load(quest_file([record(GIADROME)]))
+    game.resident(word)
+    before = game.read(BUFFER, DATA.size)
+    assert game.replace(GIADROME, TIGREX) == BADARG and game.add(TIGREX) == BADARG
+    assert game.read(BUFFER, DATA.size) == before
+
+
 # --- add ---
 
 
@@ -292,7 +368,7 @@ def test_add_keeps_the_spawn_point_at_zero(game: Game) -> None:
 
 
 def test_add_refuses_a_full_row(game: Game) -> None:
-    game.load(quest_file([record(TIGREX), record(RATHIAN)]))
+    game.load(quest_file([record(TIGREX), record(GIADROME)]))
     before = game.read(BUFFER, DATA.size)
     assert game.add(GIADROME) == NOSPACE
     assert game.read(BUFFER, DATA.size) == before
@@ -300,7 +376,7 @@ def test_add_refuses_a_full_row(game: Game) -> None:
 
 def test_one_add_per_quest(game: Game) -> None:
     game.load(quest_file([record(TIGREX)]))
-    assert game.add(GIADROME) == OK and game.add(RATHIAN) == NOSPACE
+    assert game.add(GIADROME) == OK and game.add(GIADROME) == NOSPACE
     assert game.count() == 2
 
 
@@ -359,6 +435,33 @@ def quests(mhfu_data: Path) -> list[bytes]:
     return list(quest_files(files.Extracted.find(mhfu_data)))
 
 
+@pytest.fixture(scope="module")
+def overlay_of(mhfu_data: Path) -> Callable[[int], int]:
+    """The engine's own function, run from the game_task overlay."""
+    code = files.Extracted.find(mhfu_data).overlay(files.GAME_TASK).read(OVERLAY_FN, 0x300)
+    machine = harness.Mips(size=0)
+    machine.map(OVERLAY_FN, len(code))
+    machine.unicorn.mem_write(OVERLAY_FN, code)
+    end = 0x1000
+    machine.map(end, 4)
+    answers: dict[int, int] = {}
+
+    def overlay(species: int) -> int:
+        if species not in answers:
+            machine.set_reg("a0", species)
+            machine.set_reg("ra", end)
+            machine.run(OVERLAY_FN, end)
+            answers[species] = machine.reg("v0") & 0xFFFF
+        return answers[species]
+
+    return overlay
+
+
+@pytest.fixture
+def disc(quest_lib: ctypes.CDLL, overlay_of: Callable[[int], int]) -> Game:
+    return Game(quest_lib, overlay_of)
+
+
 HUNTS = {0x1, 0x201, 0x18004}
 """The main objective kinds of the files that hunt their id; 0x2 delivers an item."""
 
@@ -392,48 +495,72 @@ def test_every_quest_file_ends_before_the_scratch(quests: list[bytes]) -> None:
     assert max(map(len, quests)) + 0x10 <= DATA.fields["SCRATCH"]  # the salt is written after it
 
 
-def test_replace_every_monster_of_every_quest(game: Game, quests: list[bytes]) -> None:
-    subs = 0
+def fits(overlay_of: Callable[[int], int], species: Sequence[int]) -> bool:
+    return len({overlay_of(one) for one in species} - {NO_OVERLAY}) <= 1
+
+
+def test_every_wave_of_the_disc_needs_one_overlay(
+    quests: list[bytes], overlay_of: Callable[[int], int]
+) -> None:
+    waves = [[species_of(one) for one in records] for body in quests for _, records in parse(body)]
+    assert all(fits(overlay_of, wave) for wave in waves)
+    assert any(len({overlay_of(one) for one in wave}) > 1 for wave in waves)
+
+
+def test_replace_every_monster_of_every_quest(
+    disc: Game, quests: list[bytes], overlay_of: Callable[[int], int]
+) -> None:
+    subs = refused = 0
     for body in quests:
         before_rows = parse(body)
         monsters = [species_of(one) for _, records in before_rows for one in records]
         for old in dict.fromkeys(monsters):
-            new = next(
-                species for species in (TIGREX, GIADROME, RATHIAN) if species not in monsters
-            )
-            begin(game, body)
-            assert game.count() == len(monsters) and game.first() == monsters[0]
-            goals = hunted(game)
-            assert game.replace(old, new) == OK
-            swapped = [new if species == old else species for species in monsters]
-            after = [species_of(one) for _, records in game.rows() for one in records]
-            assert after == swapped and game.has(new) and not game.has(old)
+            new = next(one for one in (TIGREX, GIADROME, RATHIAN) if one not in monsters)
+            begin(disc, body)
+            assert disc.count() == len(monsters) and disc.first() == monsters[0]
+            goals = hunted(disc)
+            held = disc.read(BUFFER, DATA.size)
+            waves = [[species_of(one) for one in records] for _, records in before_rows]
+            swapped = [[new if one == old else one for one in wave] for wave in waves]
+            if not all(fits(overlay_of, wave) for wave in swapped):
+                assert disc.replace(old, new) == BADARG
+                assert disc.read(BUFFER, DATA.size) == held and hunted(disc) == goals
+                refused += 1
+                continue
+            assert disc.replace(old, new) == OK
+            assert [[species_of(one) for one in records] for _, records in disc.rows()] == swapped
+            assert disc.has(new) and not disc.has(old)
             for (header, records), (old_header, old_records) in zip(
-                game.rows(), before_rows, strict=True
+                disc.rows(), before_rows, strict=True
             ):
                 assert header == tuple(new if one == old else one for one in old_header)
                 assert [one[2:] for one in records] == [one[2:] for one in old_records]
-            assert hunted(game) == [
+            assert hunted(disc) == [
                 (name, index, new if species == old else species) for name, index, species in goals
             ]
             subs += any(name == "SUB_OBJECTIVES" and one == old for name, _, one in goals)
-    assert subs  # some sub-objective hunts a monster of its quest
+    assert subs and refused  # some sub-objective hunts its quest's monster, some pair refuses
 
 
-def test_add_to_every_quest(game: Game, quests: list[bytes]) -> None:
+@pytest.mark.parametrize("new", [TIGREX, GIADROME])
+def test_add_to_every_quest(
+    disc: Game, quests: list[bytes], overlay_of: Callable[[int], int], new: int
+) -> None:
     for body in quests:
         rows = parse(body)
-        begin(game, body)
-        goals = hunted(game)
-        status = game.add(TIGREX)
+        begin(disc, body)
+        goals = hunted(disc)
+        status = disc.add(new)
         if not rows or not rows[0][1]:  # no big monster to copy
             assert status == BADARG
         elif len(rows[0][1]) > 1:
             assert status == NOSPACE
+        elif not fits(overlay_of, [species_of(rows[0][1][0]), new]):
+            assert status == BADARG and disc.rows() == rows
         else:
             assert status == OK
             first = rows[0][1][0]
-            clone = struct.pack("<H", TIGREX) + first[2:]
-            assert game.rows()[0][1] == [first, clone] and game.rows()[1:] == rows[1:]
-            assert game.rows()[0][0] == (species_of(first), TIGREX, NONE, NONE)
-        assert hunted(game) == goals
+            clone = struct.pack("<H", new) + first[2:]
+            assert disc.rows()[0][1] == [first, clone] and disc.rows()[1:] == rows[1:]
+            assert disc.rows()[0][0] == (species_of(first), new, NONE, NONE)
+        assert hunted(disc) == goals
