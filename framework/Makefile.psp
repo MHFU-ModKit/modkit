@@ -64,7 +64,7 @@ $(foreach dir,$(MODULE_DIRS),$(eval \
 # goes before the SDK libs, or its kernel calls resolve from psp-gcc's trailing -lpspuser and
 # psp-fixup-imports finds ThreadManForUser split ("stubs out of order")
 LIBS = $(PSPSDK)/lib/prxexports.o -lm -Wl,--start-group -lpthreadglue -lpthread -lcglue -lc \
-       -Wl,--end-group -lpspsdk -lpspuser -lpspusb -lpspnet -lpspnet_apctl
+       -Wl,--end-group -lpspsdk -lpspuser
 # the prebuilt libc uses small data; without GP threshold 0 the link overflows R_MIPS_GPREL16
 GP0  = -Wl,-G,0 -Wl,--gc-sections
 

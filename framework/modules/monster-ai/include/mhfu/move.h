@@ -41,14 +41,13 @@
  * MHFU_MOVE_WAIT AI frames, unless the call FORCEs it. One asked for while the tail cut waits for
  * its drop (mhfu/em_vhook.h) starts after the drop, forced or not.
  *
- * A reaction can be replaced by a move (mhfu_move_react): the engine's own reaction runs up to
- * its enter-action (FLINCH_PARTS counters, pending damage into HP), which then enters the move's
- * carrier instead; the move plays from the next AI step.
+ * A brain rule on the flinch (mhfu_em_rule) replaces the reaction with a move: the engine's own
+ * reaction runs up to its enter-action (FLINCH_PARTS counters, pending damage into HP), which then
+ * enters the move's carrier instead; the move plays from the next AI step.
  *
  * It runs on em_vhook's slot-29 step (mhfu_em_step), so the species must be wrapped
- * (mhfu_em_installed); the step is in from the species' spawn. A brain rule on the flinch
- * (mhfu_em_rule) takes the reaction replacement over. The calls only write the move block: safe
- * from any thread. */
+ * (mhfu_em_installed); the step is in from the species' spawn. The calls only write the move
+ * block: safe from any thread. */
 #ifndef MHFU_MOVE_H
 #define MHFU_MOVE_H
 
@@ -135,11 +134,6 @@ enum { MHFU_MOVE_IDLE, MHFU_MOVE_ENTERING, MHFU_MOVE_PLAYING, MHFU_MOVE_AFTER, M
 
 #define MHFU_MOVE_WAIT 450      /* AI frames a move waits for the monster's notice to run */
 
-/* mhfu_move_react kinds */
-enum {
-    MHFU_REACT_FLINCH,        /* em75's flinch pairs (4, 0|1|5|6|8) in an AI frame with FLINCH_MASK */
-};
-
 /* struct MOVE_STATE in addresses.toml */
 typedef struct {
     uint32_t magic, started, pending;
@@ -159,10 +153,10 @@ typedef struct {
     uint32_t ended_frame[MHFU_MOVE_MAX_ATTACKS];
     uint8_t  ended_state[MHFU_MOVE_MAX_ATTACKS];
     mhfu_steer_state_t steer;
-    mhfu_move_t react;                    /* the move that replaces REACT_KIND on REACT_ENTITY */
+    mhfu_move_t react;                    /* the move that replaces the flinch of REACT_ENTITY */
     mhfu_steer_spec_t react_steer;
     uint32_t react_entity;                /* 0: no reaction is replaced */
-    uint8_t  react_kind, react_parts, react_part, _pad2;  /* FLINCH_MASK and MOST_DAMAGED_PART */
+    uint8_t  react_parts, react_part, _pad2[2];  /* FLINCH_MASK and MOST_DAMAGED_PART */
     uint32_t reactions;                   /* reactions replaced */
     uint32_t react_seen;                  /* mhfu_em_react_hits taken */
     uint32_t react_pair;                  /* the replaced enter-action: (mode<<16)|(main<<8)|sub */
@@ -204,12 +198,6 @@ uint32_t mhfu_move_target_pos(uint32_t entity);
 uint16_t mhfu_move_yaw(uint32_t entity);
 /* The angle to the target from that, in YAW units, + to its left. */
 int16_t mhfu_move_angle(uint32_t entity);
-
-/* Replaces reaction `kind` of entity with mv (and steer, NULL for none) from the next one on, until
- * called again or a brain rule on the flinch is installed; mv NULL stops it. 0 while nothing is
- * wrapped. */
-int  mhfu_move_react(int kind, uint32_t entity, const mhfu_move_t *move,
-                     const mhfu_steer_spec_t *steer);
 
 #ifdef __cplusplus
 }

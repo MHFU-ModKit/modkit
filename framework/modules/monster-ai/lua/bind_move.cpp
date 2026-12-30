@@ -388,25 +388,6 @@ int lb_em_move(lua_State *L)
     return 1;
 }
 
-static const char *const REACTS[] = {"flinch", NULL};
-
-int lb_move_react(lua_State *L)
-{
-    int kind = luaL_checkoption(L, 1, NULL, REACTS);
-    uint32_t entity = (uint32_t)luaL_checkinteger(L, 2);
-    if (lua_isnoneornil(L, 3)) {
-        lua_pushboolean(L, mhfu_move_react(kind, entity, NULL, NULL));
-        return 1;
-    }
-    luaL_checktype(L, 3, LUA_TTABLE);
-    mhfu_move_t move;
-    spec_of(L, 3, &move);
-    mhfu_steer_spec_t spec;
-    steer_of(L, 3, &spec);
-    lua_pushboolean(L, mhfu_move_react(kind, entity, &move, &spec));
-    return 1;
-}
-
 int lb_move_stop(lua_State *L)
 {
     mhfu_move_stop();

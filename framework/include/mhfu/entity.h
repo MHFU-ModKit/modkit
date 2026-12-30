@@ -33,9 +33,7 @@ void        mhfu_entity_set_pos(uint32_t ent, mhfu_vec3_t position);  /* and the
 uint16_t    mhfu_entity_yaw(uint32_t ent);
 void        mhfu_entity_set_yaw(uint32_t ent, uint16_t yaw);
 uint8_t     mhfu_entity_ai_state(uint32_t ent);                /* byte at ENTITY.ANIM_SPEED; 2 = engaged */
-void        mhfu_entity_set_ai_state(uint32_t ent, uint8_t state);
 int         mhfu_entity_engaged(uint32_t ent);                 /* ENGAGE >= 0.5 */
-void        mhfu_entity_set_engaged(uint32_t ent, int engaged);
 uint16_t    mhfu_entity_section(uint32_t ent);
 void        mhfu_entity_set_section(uint32_t ent, uint16_t section);
 
@@ -43,27 +41,10 @@ void        mhfu_entity_set_section(uint32_t ent, uint16_t section);
  * MHFU_VISIBILITY_GATE checks, SECTION and FLAGS bit 0x8000. */
 void mhfu_entity_make_visible(uint32_t ent, uint16_t section);
 
-/* Engage target the way the engine does, in one go: PURSUIT, ENGAGE = 1.0, ai state 2 and
- * TARGET_ACQUIRED. For where the engine's own target resolver finds nothing. */
-void mhfu_entity_force_aggro(uint32_t ent, mhfu_vec3_t target);
-
 /* Same-species clone into scratch RAM: a deep copy with its self-pointers rebased, spliced
  * onto the update chain and into a free registry slot, calm. It shares the source's model
  * and overlay, so that species must be resident. Returns the clone, or 0. */
 uint32_t mhfu_entity_clone(uint32_t src);
-
-/* Collision nodes. An entity damages the player only with a node in the list
- * MHFU_COLLISION_TEST walks, and a clone gets none of its own. */
-
-/* Copy a native's node tmpl for ent, link both ways and put it at the list head. A nonzero
- * uid also becomes the node's id and is registered with the player (16 at most); a large id
- * crashes the engine, which indexes by it. Call once per clone. */
-uint32_t mhfu_entity_node_clone(uint32_t tmpl, uint32_t ent, uint16_t uid);
-uint32_t mhfu_entity_node(uint32_t ent);             /* COMBAT_NODE, or 0 */
-int      mhfu_entity_node_linked(uint32_t node);     /* reachable from the list head */
-int      mhfu_entity_node_relink(uint32_t node);     /* re-insert after a section change; 1 if it did */
-void     mhfu_entity_node_sync(uint32_t node, uint32_t ent);   /* copy ent's position */
-void     mhfu_entity_node_detach(uint32_t node);     /* before teardown: a dangling node crashes */
 
 #ifdef __cplusplus
 } /* extern "C" */

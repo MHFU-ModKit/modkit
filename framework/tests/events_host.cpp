@@ -90,21 +90,6 @@ uint32_t host_fire(int event, uint32_t value)
     case MHFU_EVENT_AI_OVERLAY_LOADED:
         ((mhfu_ai_overlay_loaded_cb_t)callback)(nullptr);
         return 0;
-    case MHFU_EVENT_BIGMONSTER_SLOT_PICKED: {
-        mhfu_bigmonster_slot_picked_ctx_t ctx = {};
-        ctx.entity_ptr = ENTITY; ctx.monster_type = SPECIES;
-        ctx.original_slot = 1; ctx.action_count = 4;
-        return ((mhfu_bigmonster_slot_picked_cb_t)callback)(&ctx, (uint8_t)value);
-    }
-    case MHFU_EVENT_BIGMONSTER_ACTION_INPUT: {
-        mhfu_bigmonster_action_input_ctx_t ctx = {};
-        ctx.entity_ptr = ENTITY; ctx.monster_type = SPECIES; ctx.slot = 2;
-        return ((mhfu_bigmonster_action_input_cb_t)callback)(&ctx, (uint16_t)value);
-    }
-    case MHFU_EVENT_BIGMONSTER_ACTION_DECIDED: {
-        mhfu_bigmonster_action_decided_ctx_t ctx = {ENTITY, SPECIES, 2, 1007};
-        return ((mhfu_bigmonster_action_decided_cb_t)callback)(&ctx, value);
-    }
     case MHFU_EVENT_BIGMONSTER_ACTION: {
         mhfu_bigmonster_action_ctx_t ctx = {ENTITY, SPECIES, (uint16_t)value};
         return ((mhfu_bigmonster_action_cb_t)callback)(&ctx, value);

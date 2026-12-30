@@ -70,7 +70,7 @@ def test_every_section_has_an_example() -> None:
     documented = {name for name, _ in EXAMPLES}
     bare = [section for section, funcs in sections().items() if not funcs & documented]
     assert not bare
-    assert len(sections()) >= 19
+    assert len(sections()) >= 16
 
 
 def test_examples_are_plain_ascii() -> None:

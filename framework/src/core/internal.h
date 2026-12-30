@@ -72,9 +72,6 @@ void mhfu_ai_on_monster_spawn(int slot, uint32_t entity, uint8_t type, uint16_t 
 void mhfu_ai_poll_death(void);
 /* The hooks the registry installs for an event's first subscriber; <0 on failure. */
 int  mhfu_ai_install_overlay_loaded(void);
-int  mhfu_ai_install_slot_picked(void);
-int  mhfu_ai_install_picker(void);       /* ACTION_INPUT and ACTION_DECIDED */
-int  mhfu_ai_install_ai_step(void);
 int  mhfu_ai_install_action(void);
 /* handler(buffer, bytes) for every DATA.BIN chunk once it is decrypted, on the game thread, from the
  * overlay loader hook (installed here); <0 when the listeners are full or the hook failed. */
@@ -109,13 +106,6 @@ void mhfu_xram_release(void);
 void mhfu_vol_install(void);
 /* Drains the Lock/Unlock call log; poll thread, skipped while ms0 I/O is unsafe. */
 void mhfu_vol_flush(void);
-
-/* --- capture (capture.cpp) --- */
-/* Low-fps framebuffer capture to ms0: or host0:; nothing is allocated until started. */
-int  mhfu_capture_set(int enabled);                             /* 1 start, 0 stop; returns running */
-int  mhfu_capture_status(int *frames, int *kilobytes, int *err);  /* returns active (0/1) */
-/* ignored while active */
-void mhfu_capture_configure(int scale, int interval_ms, const char *path);
 
 #ifdef __cplusplus
 } /* extern "C" */

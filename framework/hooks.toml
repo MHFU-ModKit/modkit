@@ -75,28 +75,6 @@ stub = "wrap.call_post"
 args = 3
 module = "framework"
 
-[hook.slot_picked]
-site = "SLOT_LOOP"
-displaced = [0x00111180, 0x02421021]
-kind = "detour"
-when = "quiet"
-code = "eboot"
-thread = "ai"
-stub = "wrap.pre_detour"
-args = 0
-module = "framework"
-
-[hook.bigmonster_slot_picked]
-site = "BIGMON_SLOT_LOOP"
-displaced = [0x8EA30640, 0x24040002]
-kind = "detour"
-when = "overlay_load"
-code = "overlay"
-thread = "ai"
-stub = "wrap.pre_detour"
-args = 0
-module = "framework"
-
 [hook.action]
 site = "ACTION_EXECUTOR"
 displaced = [0x27BDFFC0, 0xAFBF002C]
@@ -106,65 +84,6 @@ code = "overlay"
 thread = "ai"
 stub = "wrap.pre_detour"
 args = 4
-module = "framework"
-
-[hook.ai_step]
-site = "AI_TICK"
-displaced = [0x27BDFFE0, 0xAFBF000C]
-kind = "detour"
-when = "quiet"
-code = "eboot"
-thread = "ai"
-stub = "wrap.pre_detour"
-args = 1
-module = "framework"
-
-[hook.popo_pick_action]
-site = "POPO_VTABLE"
-slot = "MONSTER_VTABLE.PICK_ACTION"
-original = "ACTION_PICKER"
-kind = "vtable"
-when = "now"
-code = "data"
-thread = "ai"
-stub = "wrap.pre_call_post"
-args = 2
-module = "framework"
-
-[hook.anteka_pick_action]
-site = "ANTEKA_VTABLE"
-slot = "MONSTER_VTABLE.PICK_ACTION"
-original = "ACTION_PICKER"
-kind = "vtable"
-when = "now"
-code = "data"
-thread = "ai"
-stub = "wrap.pre_call_post"
-args = 2
-module = "framework"
-
-[hook.tigrex_pick_action]
-site = "TIGREX_VTABLE"
-slot = "MONSTER_VTABLE.PICK_ACTION"
-original = "ACTION_PICKER"
-kind = "vtable"
-when = "now"
-code = "data"
-thread = "ai"
-stub = "wrap.pre_call_post"
-args = 2
-module = "framework"
-
-[hook.giadrome_pick_action]
-site = "GIADROME_VTABLE"
-slot = "MONSTER_VTABLE.PICK_ACTION"
-original = "ACTION_PICKER"
-kind = "vtable"
-when = "now"
-code = "data"
-thread = "ai"
-stub = "wrap.pre_call_post"
-args = 2
 module = "framework"
 
 # --- quest targets (src/core/quest.cpp) ---
@@ -246,20 +165,6 @@ args = 1
 module = "framework"
 jit_cold = "real PSP only, where nothing is translated"
 direct = "src/core/volatile_interposer.cpp"
-
-# --- lua_host (mods/lua_host/combat.cpp) ---
-
-[hook.combat_processor]
-site = "MONSTER_MANAGER_SINGLETON"
-slot = "MONSTER_MANAGER.PROCESSOR"
-original = "MONSTER_PROCESSOR"
-kind = "vtable"
-when = "now"
-code = "data"
-thread = "game"
-stub = "wrap.call_post"
-args = 1
-module = "mods/lua_host"
 
 # --- monster_nameplates (mods/monster_nameplates/mod.cpp) ---
 
