@@ -674,12 +674,12 @@ doc = "one monster record in QUEST_DATA; a row's lie back to back, ended by an E
 size = 0x3C
 [struct.QUEST_RECORD.fields]
 EM_ID = { offset = 0x00, type = "u16", doc = "emId in the low byte (the ENTITY.SPECIES namespace)" }
-MODEL = { offset = 0x05, type = "u8", doc = "HP class, whatever the species" }
-HP_PERCENT = { offset = 0x08, type = "u32", doc = "the area the monster starts in" }
-ID = { offset = 0x1C, type = "u16", doc = "spawn yaw" }
+HP_CLASS = { offset = 0x05, type = "u8", doc = "HP class; the spawn adds -1 to +2 and multiplies the species' base" }
+START_AREA = { offset = 0x08, type = "u32", doc = "the area the monster starts in" }
+SPAWN_YAW = { offset = 0x1C, type = "u16", doc = "the way it faces at the spawn" }
 SPAWN_X = { offset = 0x20, type = "f32", doc = "spawn x; the monster spawns exactly here" }
 SPAWN_Z = { offset = 0x28, type = "f32", doc = "spawn z" }
-FLAGS = { offset = 0x32, type = "u16", doc = "remembered HP; the engine writes it" }
+SAVED_HP = { offset = 0x32, type = "u16", doc = "remembered HP; the engine writes it" }
 
 [struct.QUEST_CARD]
 doc = "browsed quest card at QUEST_CARD_TEXT; every field is NUL-terminated text"

@@ -256,14 +256,17 @@ class QuestData(View):
     list_a = u32(addresses.QUEST_DATA.LIST_A)
 
     def monsters(self, limit: int = 64) -> list[QuestRecord]:
-        """The big-monster records, in list order."""
+        """The big-monster records, wave by wave."""
         first, stride = self.base + self.list_a, addresses.QUEST_LIST_NODE.step
-        out = []
+        out: list[QuestRecord] = []
         for index in range(limit):
             node = QuestListNode(self.mem, first + index * stride)
             if node.header == 0:
                 break
-            out.append(QuestRecord(self.mem, self.base + node.record))
+            record = QuestRecord(self.mem, self.base + node.record)
+            while node.record and record.em_id != 0xFFFF and len(out) < limit:
+                out.append(record)
+                record = QuestRecord(self.mem, record.base + addresses.QUEST_RECORD.step)
         return out
 
 
