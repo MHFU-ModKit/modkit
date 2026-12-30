@@ -29,7 +29,7 @@ CAP = 1024  # a builder's place where the PRX's size is not exported
 USER = int(addresses.USER_RAM)
 RAM = (USER, int(addresses.USER_RAM_END) - USER)
 PRE, POST, CALL, BRAIN = (USER + 0x400000 + 0x100 * index for index in range(4))
-ORIGINAL, CALLER, VTABLE, SKEL = (USER + 0x410000 + 0x10000 * index for index in range(4))
+ORIGINAL, CALLER, VTABLE = (USER + 0x410000 + 0x10000 * index for index in range(3))
 TEST_SITES = {
     "SLOT": USER + 0x450000,
     "CALL_SITE": USER + 0x460000,
@@ -43,7 +43,6 @@ REGISTERS = {
     **{reg: DATA + 0x1000 * index for index, reg in enumerate(asm.GPRS) if reg != "zero"},
     "sp": STACK,
 }
-JOINT_SCRATCH = ("t0", "t1", "t2", "t3", "t4", "t5")  # joint_fix.cpp: written before read
 DELAY = asm.addiu("s3", "s3", 1)  # the word after a one-word patch: its J's delay slot
 # rabbitizer's doesStore misses the VFPU stores
 VFPU_STORES = {
@@ -127,7 +126,6 @@ def lib(host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFact
     sources = [
         FRAMEWORK / "src/core/hooks.cpp",
         FRAMEWORK / "src/core/wrap.cpp",
-        FRAMEWORK / "src/core/joint_fix.cpp",
         FRAMEWORK / "modules/monster-ai/src/em_vhook_stubs.cpp",
         FRAMEWORK / "tests/hooks_host.cpp",
         gen / "shim.cpp",
@@ -209,11 +207,7 @@ def _target(lib: ctypes.CDLL, hook: Any, at: Any, cap: int) -> Target:
     if at is not None:
         fields |= {"at": at, "cap": cap}
     if "at" in helpers:
-        fields["inputs"] = (
-            SKEL
-            if hook.stub == "joint_fix"
-            else lib.contract_em_inputs(CONFIG, RET, BRAIN, MOVES, CHARGE)
-        )
+        fields["inputs"] = lib.contract_em_inputs(CONFIG, RET, BRAIN, MOVES, CHARGE)
     return Target(**fields)
 
 
@@ -292,9 +286,6 @@ def _contract(lib: ctypes.CDLL, hook: Any, built: Built, brain: bool = True) -> 
                 words = [asm.jal(CALL), asm.NOP]
         else:
             keeps = harness.EVERY
-        if hook.stub == "joint_fix":
-            end = int(addresses.JOINT_BUILDER_RESUME)
-            keeps = tuple(reg for reg in harness.EVERY if reg not in JOINT_SCRATCH)
         unpatched = {built.site: words}
         patched |= {built.site: built.patch + words[len(built.patch) :]}
     helpers: dict[int, int | None] = {

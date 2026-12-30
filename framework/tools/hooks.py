@@ -67,7 +67,6 @@ WRAPS = {
 # the stubs that are no wrap shape: the C builder (mhfu_hook_build_fn) hooks.cpp calls for each
 BUILDERS = {
     "function": "mhfu_hook_function",
-    "joint_fix": "mhfu_joint_fix_build",
     "em_vhook.ai": "mhfu_em_build_ai",
     "em_vhook.act": "mhfu_em_build_act",
     "em_vhook.events": "mhfu_em_build_events",

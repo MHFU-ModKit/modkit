@@ -29,7 +29,7 @@
 #   stub                    the stub's shape, which hooks.cpp builds from the site's helpers:
 #                           wrap.<shape> (wrap.h; a slot's wrapper calls what the slot held,
 #                           call_only the site's function instead), or a builder that
-#                           tools/hooks.py maps to its C function: joint_fix, em_vhook.<slot>, or
+#                           tools/hooks.py maps to its C function: em_vhook.<slot>, or
 #                           function (the site's C function, with the hooked one's ABI)
 #   args                    argument registers the hooked function or the stub receives
 #   module                  who installs it: framework, monster-ai, village-npc or mods/<name>
@@ -122,19 +122,6 @@ code = "data"
 thread = "game"
 stub = "wrap.call_only"
 args = 7
-module = "framework"
-
-# --- joint fix (src/core/joint_fix.cpp) ---
-
-[hook.joint_fix]
-site = "JOINT_BUILDER_HOOK"
-displaced = [0x00C09021]
-kind = "word"
-when = "quiet"
-code = "eboot"
-thread = "construction"
-stub = "joint_fix"
-args = 3
 module = "framework"
 
 # --- monster_nameplates (mods/monster_nameplates/mod.cpp) ---

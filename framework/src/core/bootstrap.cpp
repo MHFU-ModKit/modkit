@@ -110,7 +110,6 @@ static int framework_main(SceSize args, void *argp)
     for (const mhfu_module_init_fn *init = __start_mhfu_module_inits;
          init < __stop_mhfu_module_inits; init++)
         (*init)();
-    mhfu_joint_fix_init();
 
     start_thread("mhfu_spawn_poll", mhfu_event_spawn_poll_thread);
     start_thread("mhfu_deferred", mhfu_hook_deferred_thread);

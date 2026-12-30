@@ -80,15 +80,6 @@ int  mhfu_ai_on_chunk(mhfu_chunk_fn handler);
 /* The buildTargets wrapper, queued for the first QUEST_TARGETS_BUILDING subscriber. */
 int  mhfu_quest_install_targets(void);
 
-/* --- joint fix (joint_fix.cpp) --- */
-void mhfu_joint_fix_init(void);
-/* The skeleton the joint builder gets when the engine passes it a bad one: the relocated
- * PAC's skeleton sub, or 0 for none. */
-void mhfu_joint_fix_skeleton(uint32_t skel);
-/* The stub's words into out (cap words), loading the skeleton from skel_word; the word
- * count, or 0 when it does not fit. Pure, for the host test. */
-int  mhfu_joint_fix_emit(uint32_t *out, int cap, uint32_t skel_word);
-
 /* --- extra RAM (xram.cpp) --- */
 /* First word of a PAC's skeleton sub; the joint builder reads a bone count after it. */
 #define MHFU_SKELETON_MAGIC 0xC0000000u

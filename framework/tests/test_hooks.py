@@ -18,7 +18,7 @@ tool = scripts.load(Path(__file__).parents[1] / "tools" / "hooks.py")
 Status = tool.Status
 PRE, POST = 0x4000, 0x4400  # helpers by address; the host build never calls them
 X, Y, D, S, B, SLOT, CALLEE = 0x100, 0x200, 0x300, 0x400, 0x500, 0x8, 0x1000
-P, Q, J, ORIGINAL, SKEL = 0x600, 0x700, 0x800, 0x2000, 0x3000
+P, Q, J, ORIGINAL, INPUTS = 0x600, 0x700, 0x800, 0x2000, 0x3000
 PICKER = int(addresses.ACTION_PICKER)  # the original of the "picker" row
 SW_RA = 0xAFBF001C  # sw ra, 0x1c(sp)
 ADDIU_SP = 0x27BDFFE0  # addiu sp, sp, -0x20
@@ -41,6 +41,17 @@ STATUS_SHIM = '#include "mhfu/hooks.h"\n' + "".join(
     f'extern "C" int status_{name.lower()}(void) {{ return MHFU_HOOK_{name}; }}\n'
     for name in Status.__members__
 )
+# stands for a row's own builder: the inputs word, then NOPs, into the row's place
+BUILDER_SHIM = """
+#include "hooks.gen.h"
+extern "C" uint32_t mhfu_em_build_query(uint32_t /*original*/, const mhfu_hook_target_t *target)
+{
+    if (target->cap < 8) return 0;
+    for (int index = 0; index < target->cap; index++) target->at[index] = 0;
+    target->at[0] = (uint32_t)(uintptr_t)target->inputs;
+    return (uint32_t)(uintptr_t)target->at;
+}
+"""
 
 
 def _row(site: str, kind: str, when: str, **fields: Any) -> dict[str, Any]:
@@ -67,7 +78,7 @@ TABLE = tool.parse(
             "slot_p": PLAIN_SLOT,
             "slot_q": _row("TEST_Q", "vtable", "now", slot="TEST.NONE", stub=PRE_CALL_POST),
             "picker": {**PLAIN_SLOT, "original": "ACTION_PICKER"},
-            "joint": _row("TEST_J", "word", "now", displaced=[3], stub="joint_fix"),
+            "built": _row("TEST_J", "word", "now", displaced=[3], stub="em_vhook.query"),
         }
     }
 )
@@ -130,6 +141,7 @@ def lib(host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFact
     (gen / "hooks.gen.h").write_text(tool.render_ids(TABLE), encoding="utf-8")
     (gen / "hooks.gen.inc").write_text(tool.render_rows(TABLE), encoding="utf-8")
     (gen / "status.cpp").write_text(STATUS_SHIM, encoding="utf-8")
+    (gen / "builder.cpp").write_text(BUILDER_SHIM, encoding="utf-8")
     header = addresses.RENDER["c"](addresses.table()) + "".join(
         f"#define MHFU_TEST_{name} {value:#x}u\n" for name, value in DEFINES.items()
     )
@@ -138,9 +150,9 @@ def lib(host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFact
     sources = [
         framework / "src/core/hooks.cpp",
         framework / "src/core/wrap.cpp",
-        framework / "src/core/joint_fix.cpp",
         framework / "tests/hooks_host.cpp",
         gen / "status.cpp",
+        gen / "builder.cpp",
     ]
     host_compile(sources, "-shared", "-fPIC", "-O1", f"-I{gen}", "-o", str(out), header=header)
     lib = ctypes.CDLL(str(out))
@@ -151,7 +163,6 @@ def lib(host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFact
     lib.host_last_wrapper.restype = u32
     lib.host_cave.restype = u32
     lib.host_cave.argtypes = [ctypes.POINTER(ctypes.POINTER(u32))]
-    lib.mhfu_joint_fix_emit.argtypes = [ctypes.POINTER(u32), ctypes.c_int, u32]
     lib.host_log_drain.argtypes = [ctypes.c_char_p]
     lib.mhfu_hook_install.argtypes = [ctypes.c_int, ctypes.POINTER(Target)]
     lib.mhfu_hook_address.restype = u32
@@ -329,17 +340,15 @@ def test_a_slot_wrapper_built_in_place(hooks: Hooks) -> None:
 
 def test_a_builder_row_builds_in_its_place(hooks: Hooks) -> None:
     buffer, address = _place(20)
-    assert hooks.install("joint", b"a", at=buffer, cap=20, inputs=SKEL) == Status.OK
-    emitted = (ctypes.c_uint32 * 20)()
-    count = hooks.mhfu_joint_fix_emit(emitted, 20, SKEL)
+    assert hooks.install("built", b"a", at=buffer, cap=20, inputs=INPUTS) == Status.OK
     assert hooks.peek(J) == [asm.j(address)]
-    assert list(buffer) == list(emitted[:count]) + [asm.NOP] * (20 - count)
+    assert list(buffer) == [INPUTS] + [asm.NOP] * 19
 
 
 def test_a_builder_that_does_not_fit_is_refused(hooks: Hooks) -> None:
     buffer, _ = _place(4)
     hooks.poke(J, 3)
-    assert hooks.install("joint", b"a", at=buffer, cap=4, inputs=SKEL) == Status.NOSPACE
+    assert hooks.install("built", b"a", at=buffer, cap=4, inputs=INPUTS) == Status.NOSPACE
     assert hooks.peek(J) == [3]
 
 
@@ -368,10 +377,10 @@ def test_release_all_restores_every_owner(hooks: Hooks) -> None:
         ("call", b"a", {"pre": PRE, "call": 0xA0}),
         ("detour_now", b"a", {"pre": PRE, "at": "place", "cap": WRAP_WORDS}),
         ("slot_p", b"a", {"pre": PRE, "post": POST, "at": "place", "cap": WRAP_WORDS - 1}),
-        ("slot_p", b"a", {"pre": PRE, "post": POST, "inputs": SKEL}),
-        ("joint", b"a", {"at": "place", "cap": 16}),
-        ("joint", b"a", {"cap": 16, "inputs": SKEL}),
-        ("joint", b"a", {"at": "place", "inputs": SKEL}),
+        ("slot_p", b"a", {"pre": PRE, "post": POST, "inputs": INPUTS}),
+        ("built", b"a", {"at": "place", "cap": 16}),
+        ("built", b"a", {"cap": 16, "inputs": INPUTS}),
+        ("built", b"a", {"at": "place", "inputs": INPUTS}),
         ("word_now", b"a", {"call": 0xA0, "at": "place", "cap": 16}),
     ],
 )
