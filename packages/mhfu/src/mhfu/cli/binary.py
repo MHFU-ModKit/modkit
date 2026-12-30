@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""`mhfu dis|xref|switch|reloc`: the game's code, read from BOOT.BIN or an overlay file."""
+"""`mhfu dis|xref|switch|reloc|own-species`: the game's code, from BOOT.BIN or an overlay."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import files, reloc
+from .. import files, own_species, reloc
 from ..eboot import Eboot
 from ..mips import Code, instructions
 from ..overlay import Overlay
@@ -49,6 +49,13 @@ def register(sub: Subparsers) -> None:
     parser.set_defaults(run=switch)
 
     parser = sub.add_parser(
+        "own-species", help="render the loads and tables a second species number needs"
+    )
+    parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+    parser.add_argument("-o", "--output", type=Path, help="write here instead of stdout")
+    parser.set_defaults(run=sites)
+
+    parser = sub.add_parser(
         "reloc",
         help="move an overlay by DELTA bytes (a multiple of 0x10000)",
         epilog="A negative DELTA goes after --: mhfu reloc em75 -o out.bin -- -0x60000",
@@ -60,6 +67,15 @@ def register(sub: Subparsers) -> None:
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
     parser.set_defaults(run=move)
+
+
+def sites(args: argparse.Namespace) -> int:
+    text = own_species.render(own_species.analyse(files.Extracted.find(args.data)))
+    if args.output is None:
+        print(text, end="")
+    else:
+        args.output.write_text(text, encoding="utf-8")
+    return 0
 
 
 def _overlay_id(spec: str) -> int:
