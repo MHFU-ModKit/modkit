@@ -24,7 +24,9 @@ from .manifest import (
     MOST_BLEND,
     OWN,
     ROWS,
+    SHARED_MESHES,
     SKINS,
+    TRAIL_HOLDS,
     TURNS,
     Attack,
     AttackWindow,
@@ -49,6 +51,7 @@ from .manifest import (
     Steer,
     Swing,
     Target,
+    Trail,
     Turn,
 )
 
@@ -64,6 +67,18 @@ _MAIN = st.sampled_from(MAIN_STATES)
 _PAIR = st.tuples(_MAIN, _BYTE)
 _BONE = st.none() | st.integers(1, 0xFF)
 _LOOK, _IMPACT = (st.sampled_from(get_args(names)) for names in (Look, Impact))
+_TRAIL = st.builds(
+    Trail,
+    st.integers(0, SHARED_MESHES - 1),
+    every=st.integers(2, 0xFF),
+    life=st.integers(0, 2 * TRAIL_HOLDS),
+    start=st.integers(0, 3).map(float),
+    tint=st.sampled_from(("FFFFFF", "0A8CFF")),
+    opacity=st.sampled_from((0.5, 1.0)),
+    glow=st.booleans(),
+    rides=st.booleans(),
+    faces=st.booleans(),
+)
 _SHOT = st.builds(
     Shot,
     _BYTE,
@@ -71,7 +86,7 @@ _SHOT = st.builds(
     _BONE,
     st.integers(-90, 90),
     st.integers(-179, 179),
-) | st.builds(Shot, bone=_BONE, look=_LOOK, impact=_IMPACT)
+) | st.builds(Shot, bone=_BONE, look=_LOOK, impact=_IMPACT, trail=st.none() | _TRAIL)
 _FLIGHT_FRAMES = st.integers(0, 0x7FFF)
 _PROJECTILE_KIND = st.builds(
     ProjectileKind,
@@ -88,6 +103,7 @@ _PROJECTILE_KIND = st.builds(
     height=st.integers(0, 400).map(float),
     hover=st.integers(0, 400).map(float),
     swing_frames=_FLIGHT_FRAMES,
+    trail=st.none() | _TRAIL,
 )
 _BREAK = 3
 

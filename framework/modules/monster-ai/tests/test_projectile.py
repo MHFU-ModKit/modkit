@@ -22,7 +22,12 @@ SWING = 1 + SPLASHES
 """The part of the first swing or pattern."""
 CLIP = 0x1111
 TINT = (10, 20, 30)
+HERE = (7.0, 8.0, 9.0)
+"""Where the game draws the projectile."""
 RECORD = bytes(range(1, 0x19))
+OWN_MODEL, SHARED_MODEL = (0x100, 0x200), (0x300, 0x400)
+"""Each a model and its textures."""
+TRAIL_ALPHA, TRAIL_MESH, EVERY, TRAIL_LIFE, BLEND = 200, 9, 5, 12, 2
 PATTERNS = (((66, 0x4000, 400), (106, 0, 300), (107, 0x8000, 200)), ((80, 0, 100),))
 """Frame, angle, distance."""
 
@@ -36,11 +41,12 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     )
     u32, pointer, real = ctypes.c_uint32, ctypes.c_void_p, ctypes.c_float
     lib.mhfu_projectile_own.argtypes = [pointer, u32]
-    lib.mhfu_projectile_draw.argtypes = [pointer, pointer, pointer]
+    lib.mhfu_projectile_draw.argtypes = [pointer, pointer, pointer, u32, u32, u32, u32]
     lib.mhfu_projectile_draw.restype = ctypes.c_uint64
     lib.host_reset.argtypes = [pointer, *[real] * 5]
     lib.host_call.restype = u32
     lib.host_place.restype = real
+    lib.host_draw.restype = pointer
     lib.host_clip.argtypes = [u32, real]
     for name in ("init", "spin", "motion", "land", "impact"):
         case = getattr(lib, f"mhfu_projectile_{name}")
@@ -82,6 +88,9 @@ class Flying:
             struct.pack_into(
                 "<3B B 3H", records, splash, *TINT, FRAMES, SPLASH_MESH + index, 0x100, 0x300
             )
+        if "trail" in said:
+            shows = (TRAIL_MESH, 0x80, 0x180, EVERY, TRAIL_LIFE, BLEND, *said["trail"])
+            struct.pack_into("<4B3H6B", records, at + OWN.TRAIL, *TINT, TRAIL_ALPHA, *shows)
         struct.pack_into("<3B", records, at + OWN.TINT, *TINT)
         records[at + OWN.RECORD : at + OWN.VOLUME] = RECORD
         for index, strikes in enumerate(PATTERNS):
@@ -118,11 +127,21 @@ class Flying:
     def draw(self, clock: int, step: int = 0) -> tuple[int, int, int, int | None]:
         """The mesh, where it goes on, the step after and the alpha, if it set one."""
         self.put(NODE.CLOCK, "h", clock)
-        at, color = ctypes.c_uint32(step), ctypes.c_uint32(0x12345678)
-        out = self.lib.mhfu_projectile_draw(self.node, ctypes.byref(at), ctypes.byref(color))
+        job = struct.pack("<I12x3f", step, *HERE)
+        at, color = ctypes.create_string_buffer(job), ctypes.c_uint32(0x12345678)
+        out = self.lib.mhfu_projectile_draw(
+            self.node, at, ctypes.byref(color), *OWN_MODEL, *SHARED_MODEL
+        )
         alpha = None if color.value == 0x12345678 else color.value >> 24
         assert alpha is None or color.value.to_bytes(4, "little")[:3] == bytes(TINT)
-        return out >> 32, out & 0xFFFFFFFF, at.value, alpha
+        return out >> 32, out & 0xFFFFFFFF, struct.unpack_from("<I", at.raw)[0], alpha
+
+    def trail(self) -> list[tuple[Any, ...]]:
+        """What the last draw left behind: model, textures, color, blend, mesh and the matrix."""
+        return [
+            struct.unpack("<5I16f", ctypes.string_at(self.lib.host_draw(index), 84))
+            for index in range(self.lib.host_draws())
+        ]
 
     def calls(self) -> list[tuple[int, ...]]:
         return [
@@ -224,6 +243,74 @@ def test_a_life_ends_it_faded(lib):
 def test_no_shadow_is_drawn(lib):
     ball = Flying(lib)
     assert [ball.draw(3, step)[2] for step in (0, 1, 2)] == [0, 2, 2]
+
+
+def fly(ball: Flying, until: int) -> list[tuple[Any, ...]]:
+    """Its trail once it has been there `until` frames, a unit up the x axis each."""
+    for clock in range(1, until + 1):
+        ball.put(NODE.POSITION, "3f", float(clock), 0.0, 0.0)
+        ball.put(NODE.CLOCK, "h", clock)
+        ball.lib.mhfu_projectile_motion(ball.node)
+    ball.draw(until)
+    return ball.trail()
+
+
+def test_a_trail_stays_where_it_was_left(lib):
+    parts = fly(Flying(lib, trail=(0, 0, 1)), 22)  # left at 1, 6, 11, 16 and 21, there for 12
+    assert [part[5 + 12] for part in parts] == [21.0, 16.0, 11.0]
+    assert {part[0:2] + part[3:5] for part in parts} == {(*OWN_MODEL, BLEND, TRAIL_MESH)}
+    ages = (1, 6, 11)
+    sizes = [math.hypot(*part[5:8]) for part in parts]
+    assert sizes == pytest.approx(
+        [(0x80 + int(0x100 * age / 12)) / 0x100 for age in ages], abs=0.01
+    )
+    assert [part[2] >> 24 for part in parts] == [200, 200, 200 * 2 // 12]
+    assert all(part[2].to_bytes(4, "little")[:3] == bytes(TINT) for part in parts)
+
+
+def test_a_trail_faces_the_camera_and_turns(lib):
+    first, second, _ = fly(Flying(lib, trail=(0, 0, 1)), 22)
+    for part in (first, second):
+        side, above, ahead = part[5:8], part[9:12], part[13:16]
+        assert ahead[1:] == (0, 0) and ahead[0] > 0 and side[0] == above[0] == 0
+        assert sum(one * other for one, other in zip(side, above, strict=True)) == pytest.approx(
+            0, abs=1e-5
+        )
+        assert (part[8], part[12], part[16], part[20]) == (0, 0, 0, 1)
+    ways = [math.atan2(part[6], part[7]) for part in (first, second)]
+    assert abs(ways[0] - ways[1]) > 0.1
+
+
+def test_a_trail_may_ride_and_be_the_games(lib):
+    ball = Flying(lib, trail=(1, 1, 1))
+    assert [part[17:20] for part in fly(ball, 22)] == [HERE] * 3
+    ball.draw(22)
+    assert {part[0:2] for part in ball.trail()} == {SHARED_MODEL}
+
+
+def test_a_trail_may_point_the_way_it_flies(lib):
+    ball = Flying(lib, trail=(0, 1, 0))
+    ball.put(NODE.YAW, "I", 0x4000)  # along x
+    for part in fly(ball, 22):
+        size, side, above = math.hypot(*part[13:16]), part[5:8], part[9:12]
+        assert part[13:16] == pytest.approx((size, 0, 0), abs=1e-5)
+        assert side[0] == above[0] == pytest.approx(0, abs=1e-5)
+
+
+def test_a_trail_is_gone_before_its_projectile(lib):
+    ball = Flying(lib, trail=(0, 0, 1), life=LIFE)
+    left = [len(fly(ball, clock)) for clock in range(LIFE - 15, LIFE + 1)]
+    assert left[0] == 3 and left[-4:] == [0] * 4 and left == sorted(left, reverse=True)
+
+
+@pytest.mark.parametrize(
+    ("part", "step", "said"),
+    [(1, 0, {}), (0, 1, {}), (0, 0, {"fuse": FUSE}), (SWING, 0, {"fuse": FUSE})],
+)
+def test_only_what_flies_has_a_trail(lib, part, step, said):
+    other = Flying(lib, part=part, trail=(0, 0, 1), **said)
+    other.draw(3, step)
+    assert other.trail() == []
 
 
 def test_an_impact_leaves_its_splashes(lib):

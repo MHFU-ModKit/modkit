@@ -47,6 +47,8 @@ typedef struct {
         mhfu_vec3_t scale;
         struct { uint32_t clip, next; } pattern; /* the owner's clip, the strike to come */
     };
+    uint8_t     _13C[MHFU_PROJECTILE_NODE_TRAIL - 0x13C];
+    mhfu_vec3_t trail[MHFU_PROJECTILE_NODE_TRAIL_COUNT];
 } mhfu_projectile_node_t;
 
 /* struct PROJECTILE_SPLASH */
@@ -54,6 +56,13 @@ typedef struct {
     uint32_t tint_frames; /* TINT, and FRAMES in the high byte */
     uint16_t mesh, start, end, _unused;
 } mhfu_projectile_splash_t;
+
+/* struct PROJECTILE_TRAIL */
+typedef struct {
+    uint32_t tint_alpha; /* TINT, and ALPHA in the high byte */
+    uint16_t mesh, start, end;
+    uint8_t  every, life, blend, shared, rides, faces;
+} mhfu_projectile_trail_t;
 
 /* struct PROJECTILE_STRIKE */
 typedef struct { uint16_t frame, angle, distance; } mhfu_projectile_strike_t;
@@ -68,6 +77,7 @@ typedef struct {
     uint16_t    patterns[MHFU_OWN_PROJECTILE_PATTERNS_COUNT];
     float       height, hover;
     mhfu_projectile_splash_t splashes[MHFU_OWN_PROJECTILE_SPLASHES_COUNT];
+    mhfu_projectile_trail_t trail;
     uint32_t    tint;
     uint32_t    record[MHFU_ATTACK_RECORD_SIZE / 4];
     uint8_t     volumes[MHFU_OWN_PROJECTILE_SIZE - MHFU_OWN_PROJECTILE_VOLUME];
@@ -83,8 +93,11 @@ uint32_t mhfu_projectile_land(mhfu_projectile_node_t *node);
 /* The game's case of the kind it is drawn as: its parts as it starts, and how they turn. */
 uint32_t mhfu_projectile_init(const mhfu_projectile_node_t *node);
 uint32_t mhfu_projectile_spin(const mhfu_projectile_node_t *node);
-/* `step`: what the drawing is at, 1 the shadow; `color`: ABGR. The mesh in the high word. */
-uint64_t mhfu_projectile_draw(const mhfu_projectile_node_t *node, uint32_t *step, uint32_t *color);
+/* `step`: what the drawing is at, 1 the shadow, and from its fifth word on where; `color`: ABGR.
+ * The owner's effect model and its textures, then the one all share. The mesh in the high word. */
+uint64_t mhfu_projectile_draw(const mhfu_projectile_node_t *node, uint32_t *step, uint32_t *color,
+                              uint32_t model, uint32_t textures, uint32_t shared_model,
+                              uint32_t shared_textures);
 uint32_t mhfu_projectile_impact(mhfu_projectile_node_t *node, uint32_t place);
 
 #ifdef __cplusplus

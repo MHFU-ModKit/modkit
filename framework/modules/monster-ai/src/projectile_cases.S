@@ -20,12 +20,17 @@ mhfu_projectile_\name\()_case:
     projectile_case motion, $s4
     projectile_case land, $s4
 
-    /* 0x10(s3) the step, 0x2D8(sp) the colour, s6 the mesh */
+    /* 0x10(s3) the step, 0x2D8(sp) the colour, s2 and s5 the owner's effect model and textures, s7
+     * and fp those all share, s6 the mesh */
     .globl mhfu_projectile_draw_case
     .type mhfu_projectile_draw_case, @function
 mhfu_projectile_draw_case:
     move    $a0, $s4
     addiu   $a1, $s3, 0x10
+    move    $a3, $s2
+    move    $8, $s5
+    move    $9, $s7
+    move    $10, $fp
     jal     mhfu_projectile_draw
     addiu   $a2, $sp, 0x2D8
     jr      $v0

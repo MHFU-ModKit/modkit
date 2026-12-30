@@ -33,7 +33,9 @@ from .manifest import (
     Manifest,
     Projectile,
     ProjectileKind,
+    Splash,
     Strike,
+    Trail,
     patterns,
     swings,
 )
@@ -84,8 +86,11 @@ volumes that one names before the framework writes the kind's own."""
 _OWN = struct.Struct(f"<4B4H5f{SWINGS}f{PATTERNS}H2f")
 """An OWN_PROJECTILE up to its splashes."""
 _SPLASH = struct.Struct("<I4H")
+_TRAIL = struct.Struct("<I3H6B")
 _SIZE_ONE = 0x100
-"""A splash's size of 1."""
+"""A splash's or a trail's size of 1."""
+_BLENDS, _GLOWS = 1, 2
+"""PROJECTILE_TRAIL.BLEND."""
 _STRIKE = struct.Struct("<3H")
 _AT_NODE = 126
 """The bone of a volume at the node's own position."""
@@ -147,7 +152,39 @@ def _most(swing: float, frames: int) -> float:
 def tint(port_manifest: Manifest, mesh: str | None) -> int:
     """What an effect mesh is drawn multiplied by, as the GE has it: red in the low byte."""
     shown = port_manifest.effect_meshes.get(mesh or "")
-    return int.from_bytes(bytes.fromhex(shown.tint), "little") if shown else 0xFFFFFF
+    return _red_first(shown.tint) if shown else 0xFFFFFF
+
+
+def _red_first(color: str) -> int:
+    return int.from_bytes(bytes.fromhex(color), "little")
+
+
+def _sizes(shown: Splash | Trail, factor: float) -> tuple[int, int]:
+    """Its size at first and at last; `factor`: what the build made the mesh smaller by."""
+    start, end = (
+        min(0xFFFF, round(size * factor * _SIZE_ONE)) for size in (shown.start, shown.end)
+    )
+    return start, end
+
+
+def _trail(
+    trail: Trail | None, effect_slots: Mapping[str, int], sizes: Mapping[str, tuple[float, ...]]
+) -> bytes:
+    """Its PROJECTILE_TRAIL, zeros without one."""
+    if trail is None or not trail.life:
+        return bytes(_TRAIL.size)
+    own = isinstance(trail.mesh, str)
+    return _TRAIL.pack(
+        _red_first(trail.tint) | max(1, round(trail.opacity * 0xFF)) << 24,
+        effect_slots[trail.mesh] if isinstance(trail.mesh, str) else trail.mesh,
+        *_sizes(trail, sizes.get(str(trail.mesh), (1.0,))[0] if own else 1.0),
+        trail.every,
+        trail.life,
+        _GLOWS if trail.glow else _BLENDS,
+        not own,
+        trail.rides,
+        trail.faces,
+    )
 
 
 def _pattern(strikes: Sequence[Strike]) -> bytes:
@@ -196,17 +233,14 @@ def _own(
         kind.hover,
     )
     for splash in kind.splashes:
-        factor = sizes.get(splash.mesh, (1.0,))[0]  # what the build made the mesh smaller by
-        sizes_at = [
-            min(0xFFFF, round(size * factor * _SIZE_ONE)) for size in (splash.start, splash.end)
-        ]
         out += _SPLASH.pack(
             tint(port_manifest, splash.mesh) | splash.frames << 24,
             effect_slots[splash.mesh],
-            *sizes_at,
+            *_sizes(splash, sizes.get(splash.mesh, (1.0,))[0]),
             0,
         )
-    out = out.ljust(addresses.OWN_PROJECTILE.TINT, b"\0")
+    out = out.ljust(addresses.OWN_PROJECTILE.TRAIL, b"\0")
+    out += _trail(kind.trail, effect_slots, sizes)
     out += struct.pack("<I", tint(port_manifest, kind.mesh))
     sphere = hitzone.pack(_AT_NODE, 0, 1, 0, 0, kind.radius, (0.0, 0.0, 0.0))
     out += _record(kind, game_task) + sphere

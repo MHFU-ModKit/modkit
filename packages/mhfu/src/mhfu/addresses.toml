@@ -78,6 +78,7 @@ CAM_OFFSET = { eu = 0x09998E10, type = "vec3", doc = "camera view vector (look-a
 CAM_EYE = { eu = 0x09998EC0, type = "vec3", doc = "quest orbit-camera eye (orbit struct +0x40); the village never writes it" }
 CAM_PIVOT = { eu = 0x09998ED0, type = "vec3", doc = "quest orbit-camera pivot; eye = pivot + rotation * offset" }
 CAM_VIEW_MATRIX = { eu = 0x099998B0, type = "f32[16]", doc = "camera view matrix the HUD projects world points with (column-major)" }
+CAM_FACING_PTR = { eu = 0x089CBBE4, type = "ptr", tools = true, doc = "the camera's object; from +0xC80 on the three axes, vec4 each, of a mesh that faces it" }
 CAM_PROJ_MATRIX = { eu = 0x09999930, type = "f32[16]", doc = "camera projection matrix, paired with CAM_VIEW_MATRIX" }
 
 # --- HUD ---
@@ -242,6 +243,7 @@ PROJECTILE_CHILD = { eu = 0x09B73670, type = "fn", tools = true, doc = "(PROJECT
 PROJECTILE_PICK_RECORD = { eu = 0x09B77C58, type = "fn", tools = true, doc = "(PROJECTILE_NODE, owner): a projectile's first state, ATTACK_TABLE_SETTER with the record of its kind and variant; ALIVE is 1 again" }
 PROJECTILE_MOTION_END = { eu = 0x09B7B2B0, type = "code", tools = true, doc = "behind the last of PROJECTILE_MOTION_CASES: the node has not moved" }
 PROJECTILE_LAND_END = { eu = 0x09B7E16C, type = "code", tools = true, doc = "behind the last of PROJECTILE_LAND_CASES: the node flies on" }
+PROJECTILE_DRAW_MESH = { eu = 0x09B80E20, type = "fn", tools = true, doc = "(PROJECTILE_NODE, model, textures, f32[16]* place, color ABGR, blend, mesh): puts one mesh of an effect model in the frame; blend 1 by its alpha, 2 adds" }
 PROJECTILE_DRAW_COLORED = { eu = 0x09B76BB4, type = "code", tools = true, doc = "in the PROJECTILE_DRAW_CASES of 17 and 34, past the colour each sets at 0x2D8($sp): the mesh $s6 at PROJECTILE_NODE.SIZE" }
 ATTACK_SPAWNERS_END = { eu = 0x09B66B00, type = "code", doc = "end of the ATTACK_SPAWNERS run" }
 REACTION_CHECK = { eu = 0x09AC7908, type = "fn", doc = "(entity, out): applies PENDING_DAMAGE while HIT_PENDING and returns the reaction a species AI step enters: 0 none, 2 dead, 12 flinch, 14 hit only, 15/16 damage types 26..30; when the cut counter (FLINCH_PARTS[8]) reaches 0 it asks OBJ_VTABLE.CUT_GATE, and a refusal puts the counter back to 1" }
@@ -872,6 +874,7 @@ GRAVITY = { offset = 0xB4, type = "f32", doc = "what a frame adds to VELOCITY's 
 CLOCK = { offset = 0xC2, type = "s16", doc = "AI frames it has been there, 1 as it first moves" }
 BONE = { offset = 0x118, type = "s16", doc = "the owner's bone it left" }
 SCALE = { offset = 0x130, type = "vec3", doc = "what its mesh is drawn multiplied by" }
+TRAIL = { offset = 0x160, type = "vec3[8]", doc = "an own kind's: the places its trail was left at, the newest over the oldest. The game keeps a kind's second to fourth part here, and an own one has one" }
 
 [struct.PROJECTILE_SPLASH]
 tools = true
@@ -884,6 +887,23 @@ MESH = { offset = "next", type = "u16", doc = "of the owner's effect model" }
 START = { offset = "next", type = "u16", doc = "its size at first, 0x100 the mesh's own" }
 END = { offset = "next", type = "u16", doc = "and at last" }
 UNUSED = { offset = "next", type = "u16", doc = "0" }
+
+[struct.PROJECTILE_TRAIL]
+tools = true
+doc = "what a flying own projectile leaves behind: one mesh, time after time, as long as the projectile is there"
+size = "auto"
+[struct.PROJECTILE_TRAIL.fields]
+TINT = { offset = 0x0, type = "u8[3]", doc = "red, green and blue its texture is multiplied by" }
+ALPHA = { offset = "next", type = "u8", doc = "how much of it shows until half its LIFE; then it fades" }
+MESH = { offset = "next", type = "u16", doc = "of the owner's effect model, or of the one all share" }
+START = { offset = "next", type = "u16", doc = "its size at first, 0x100 the mesh's own" }
+END = { offset = "next", type = "u16", doc = "and at last" }
+EVERY = { offset = "next", type = "u8", doc = "AI frames from one to the next" }
+LIFE = { offset = "next", type = "u8", doc = "how long each shows, at most as many EVERY as PROJECTILE_NODE.TRAIL holds; 0: no trail" }
+BLEND = { offset = "next", type = "u8", doc = "PROJECTILE_DRAW_MESH's" }
+SHARED = { offset = "next", type = "u8", doc = "1: MESH is of the game's own effect model, there in every quest" }
+RIDES = { offset = "next", type = "u8", doc = "1: it stays on the projectile, 0: where it was left" }
+FACES = { offset = "next", type = "u8", doc = "1: it faces the camera, 0: it points the way the projectile was sent" }
 
 [struct.PROJECTILE_STRIKE]
 tools = true
@@ -915,6 +935,7 @@ PATTERNS = { offset = "next", type = "u16[4]", doc = "a strike's, by PROJECTILE_
 HEIGHT = { offset = "next", type = "f32", doc = "units above the owner's place it starts at, times the owner's size; 0: where the spawn puts it" }
 HOVER = { offset = "next", type = "f32", doc = "units above the floor it stays; 0: it lands" }
 SPLASHES = { offset = "next", type = "PROJECTILE_SPLASH[3]", doc = "what shows where it hits" }
+TRAIL = { offset = "next", type = "PROJECTILE_TRAIL", doc = "what it leaves behind as it flies" }
 TINT = { offset = "next", type = "u32", doc = "what MESH is drawn multiplied by as it fades, red in the low byte; 0xFFFFFF: nothing" }
 RECORD = { offset = "next", type = "ATTACK_RECORD", doc = "what it hits with; VOLUME_SET is not read" }
 VOLUME = { offset = "next", type = "HIT_VOLUME", doc = "where it hits" }

@@ -75,7 +75,7 @@ def test_an_own_kinds_record():
     assert struct.unpack_from("<2f", record, own.HEIGHT) == (350.0, 120.0)
     drawn = projectiles.drawn(_throwing())["orb"][0]
     white = 0xFFFFFF
-    assert [*struct.iter_unpack("<I4H", record[own.SPLASHES : own.TINT])] == [
+    assert [*struct.iter_unpack("<I4H", record[own.SPLASHES : own.TRAIL])] == [
         (white | 9 << 24, 8, 0x80, 0x200, 0),
         (white | 10 << 24, 7, 0, round(drawn * 0x100), 0),
         (0, 0, 0, 0, 0),
@@ -87,6 +87,41 @@ def test_an_own_kinds_record():
     assert walked is not None and [(each.bone, each.radius) for each in walked.volumes] == [
         (126, 100.0)
     ]
+
+
+TRAIL = """
+[projectile_kinds.orb.trail]
+mesh = {mesh}
+every = 6
+life = 11
+start = 0.5
+end = 2.0
+tint = "0A8CFF"
+opacity = 0.5
+glow = {glow}
+"""
+
+
+@pytest.mark.parametrize(
+    ("mesh", "glow", "packed"),
+    [
+        ('"ring"', "true", (8, 0x80, 0x200, 6, 11, 2, 0, 0, 1)),
+        ("77", "false", (77, 0x80, 0x200, 6, 11, 1, 1, 0, 1)),
+    ],
+)
+def test_a_trails_record(mesh, glow, packed):
+    own = addresses.OWN_PROJECTILE
+    record = _own(manifest.loads(KINDS + TRAIL.format(mesh=mesh, glow=glow)))
+    assert len(record) == own.size
+    assert struct.unpack("<I3H6B", record[own.TRAIL : own.TINT]) == (0x80FF8C0A, *packed)
+    assert not any(_own(_throwing())[own.TRAIL : own.TINT])
+
+
+def test_a_trail_of_a_mesh_the_game_draws_bigger():
+    trail = TRAIL.format(mesh='"orb"', glow="false")
+    record, factor = _own(manifest.loads(KINDS + trail)), projectiles.drawn(_throwing())["orb"][0]
+    sizes = struct.unpack_from("<2H", record, addresses.OWN_PROJECTILE.TRAIL + 6)
+    assert sizes == (round(0.5 * factor * 0x100), round(2 * factor * 0x100))
 
 
 def test_a_tint_is_red_first():
@@ -209,6 +244,7 @@ def test_a_donors_flights(p3rd):
     assert ball.leaves() == pytest.approx(12.53, abs=0.01)
     assert ball.gravity < 0 and ball.volumes[0].shape == "sphere"
     assert flights["5,50"].status and not ball.status
+    assert (ball.effects, flights["5,13"].effects) == ((0,), (8, 9))
     assert all(each.record.length and each.volumes for each in flights.values())
 
 
@@ -238,4 +274,5 @@ def test_a_donors_orbs(p3rd):
     for orb in orbs.values():
         assert (orb.ahead, orb.rise, orb.gravity) == (70, -30, 0)
         assert (orb.height, orb.hover, orb.life, orb.swing_frames) == (350, 120, 56, 30)
+        assert orb.effects == (17,)
         assert orb.record.power == 50 and [each.radius for each in orb.volumes] == [130]

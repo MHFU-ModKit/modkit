@@ -19,7 +19,7 @@ from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
 from mhp_formats.tmh import Tmh
 
-from . import constraints, effects, mesh, motion, projectiles, records, retarget, travel
+from . import constraints, effects, mesh, motion, p3effects, projectiles, records, retarget, travel
 from . import layout as layouts
 from . import rig as rigs
 from . import skin as skins
@@ -66,6 +66,8 @@ class Donor:
     """Its moveset by MHP3rd id (`motion.clip_id`)."""
     effects: effects.Effects | None = None
     """What its projectiles are drawn from."""
+    effect_package: bytes = b""
+    """What `p3effects` reads."""
 
 
 @dataclass(frozen=True)
@@ -152,6 +154,7 @@ def donor(port_manifest: Manifest, data: Data) -> Donor:
         textures=next((entry for entry in entries if Tmh.sniff(entry)), None),
         clips=motion.moveset(data.p3rd.read(port_manifest.source.anim)),
         effects=effects.from_p3rd(pac) if port_manifest.effect_meshes else None,
+        effect_package=entries[p3effects.PACKAGE] if len(entries) > p3effects.PACKAGE else b"",
     )
 
 

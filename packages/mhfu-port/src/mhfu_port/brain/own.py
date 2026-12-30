@@ -61,6 +61,7 @@ from .. import (
     layout,
     moves,
     p3charge,
+    p3effects,
     p3hits,
     p3motion,
     p3projectiles,
@@ -73,9 +74,11 @@ from ..manifest import (
     MOST_BLEND,
     MOVE_ATTACKS,
     OWN_MOVES,
+    TRAIL_HOLDS,
     AttackWindow,
     Brain,
     Clip,
+    EffectMesh,
     Manifest,
     Move,
     Projectile,
@@ -84,6 +87,7 @@ from ..manifest import (
     Steer,
     Strike,
     Swing,
+    Trail,
     own_name,
     pair_of,
     ways_of,
@@ -138,6 +142,10 @@ AHEAD = 4
 """AI frames before its first strike that a pattern is launched: it is there in the second."""
 ANY_BONE = 1
 """What a projectile leaves that starts at a height over the monster's place."""
+HAZE = 77
+"""The smoke of the game's own effect model, for the sprites of MHP3rd's: its file is not known."""
+HAZE_SIZE = 0.026
+"""What makes HAZE as wide as such a sprite: 10 units, measured on a film of Volvidon's spit."""
 SAMPLES = 100_000
 """Points the overlap of two volume sets is sampled at."""
 MAX_RATE = 0xFFFF
@@ -184,7 +192,7 @@ class Matcher:
             build.donor(port_manifest, data),
             build.host(port_manifest, data),
         )
-        self.effects = donor_source.effects
+        self.effects, self.package = donor_source.effects, donor_source.effect_package
         rec = build.record_map(donor_source, port_manifest.build)
         self.binding = build.bound(port_manifest.build, donor_source, host_source, rec)
         self.bind = fk.Rig.from_skeleton(self.binding.rig.skeleton).bind_joints
@@ -1094,11 +1102,49 @@ class Derivation:
             swing_frames=flight.swing_frames,
             fuse=flight.fuse,
             waits=max(0, flight.record.start // half - flight.fuse) if flight.fuse else 0,
+            trail=shot.trail or self._trail(launch, flight),
         )
         for other, held in kinds.items():
             if dataclasses.replace(held, label="") == kind:
                 return other
         kinds[name] = dataclasses.replace(kind, label=f"MHP3rd projectile {launch.key}")
+        return name
+
+    def _trail(self, launch: Launch, flight: Flight) -> Trail | None:
+        """What the donor's effect leaves behind, a mesh of its own as an effect mesh more."""
+        left = None if flight.fuse else p3effects.trail(self.matcher().package, flight.effects)
+        if left is None:
+            return None
+        mesh: str | int = HAZE
+        factor = HAZE_SIZE
+        if left.model == p3effects.OWN:
+            mesh, factor = self._effect_mesh(left.mesh), 1.0
+        else:
+            text = (
+                f"the donor's projectile {launch.key} leaves the shared sprite {left.mesh} behind"
+            )
+            self.find("info", "P3_OWN_LAUNCH", f"{text}: shown as the game's haze")
+        return Trail(
+            mesh=mesh,
+            every=left.every,
+            life=min(left.life, TRAIL_HOLDS * left.every, 0xFF),
+            start=round(left.start * factor, 3),
+            end=round(left.end * factor, 3),
+            tint=bytes(left.color).hex().upper(),
+            opacity=max(0.01, round(left.alpha / 0xFF, 2)),
+            glow=left.glows,
+            rides=left.rides,
+            faces=left.faces,
+        )
+
+    def _effect_mesh(self, source: int) -> str:
+        """The name of the donor's mesh `source` as it is; one the port's file has serves."""
+        held = self.manifest.effect_meshes
+        for name, effect in held.items():
+            if dataclasses.replace(effect, slot=None, glow=False, label="") == EffectMesh(source):
+                return name
+        name = f"p3_effect_{source}"
+        held[name] = EffectMesh(source, label="left behind by a projectile")
         return name
 
     def _visible(self, launch: Launch, name: str | None, radius: float) -> None:
