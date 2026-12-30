@@ -41,6 +41,7 @@ class Opcode(IntEnum):
     OFFSETADDR = 0x13
     ORIGIN = 0x14
     FFACE = 0x9B
+    ZWRITEDISABLE = 0xE7
 
 
 class Prim(IntEnum):
