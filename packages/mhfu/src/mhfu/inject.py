@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import files
+from . import addresses
 
 if TYPE_CHECKING:
     from ppsspp_debug import Lane
@@ -204,7 +204,8 @@ def inject_filename(file_id: int) -> str:
 def lua_call(file_id: int, name: str) -> str:
     """The framework call a Lua mod makes to serve `name` of the inject directory in place of
     extracted file `file_id`."""
-    return f'mhfu.inject_register({files.engine_id(file_id)}, "{MS0}/{INJECT_SUBDIR}/{name}")'
+    engine_file = file_id + int(addresses.ENGINE_SKEW)
+    return f'mhfu.inject_register({engine_file}, "{MS0}/{INJECT_SUBDIR}/{name}")'
 
 
 def _atomic_write(dst: Path, data: bytes) -> None:
