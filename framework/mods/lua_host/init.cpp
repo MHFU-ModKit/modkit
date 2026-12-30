@@ -5,7 +5,6 @@
 #include <pspctrl.h>
 #include <pspthreadman.h>
 
-#include "mhfu/inject.h"
 #include "mhfu/log.h"
 #include "mhfu/mod.h"
 #include "mhfu/world.h"
@@ -106,8 +105,7 @@ static void call_tick(void)
     mhfu_lua_leave();
 }
 
-/* Injection at 10 Hz, to catch the raw model buffer before the overlay
- * transform reads it; held log lines, mhfu_tick and hot reload every fifth pass (2 Hz). */
+/* 10 Hz; held log lines, mhfu_tick and hot reload every fifth pass (2 Hz). */
 static int worker(SceSize args, void *argp)
 {
     (void)args; (void)argp;
@@ -118,7 +116,6 @@ static int worker(SceSize args, void *argp)
         mhfu_status_beat(MHFU_FW_THREAD_LUA_HOST);
         if (!mhfu_world_village_roam()) g_roamed = 0;
         else if (g_roamed < ROAM_SETTLED) g_roamed++;
-        mhfu_inject_tick();
         if (++sub >= MHFU_HOST_TICK_PASSES) {
             sub = 0;
             if (mhfu_world_ms0_io_safe()) mhfu_log_flush_held();   /* lines held through a load */

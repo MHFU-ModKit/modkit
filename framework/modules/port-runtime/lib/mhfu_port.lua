@@ -34,8 +34,8 @@
 --
 -- More: framework/README.md (Lua mods); a port's clips and moves: ports/README.md.
 
-if (mhfu.api_version or 0) < 18 then
-  error("mhfu_port needs mhfu.api_version >= 18, this framework has "
+if (mhfu.api_version or 0) < 21 then
+  error("mhfu_port needs mhfu.api_version >= 21, this framework has "
         .. tostring(mhfu.api_version or 0))
 end
 
@@ -192,7 +192,7 @@ Port.__index = Port
 
 -- What a redefine keeps: the spawn event that bound `ent` will not fire again (ent = 0 would stop
 -- the brain), and the hit tables in the game belong to the entity, not to the declaration.
-local KEEP = { "ent", "_hit_id", "_hit_last" }
+local KEEP = { "ent", "_in_seam", "_hit_id", "_hit_last" }
 
 --- A port's clips, name -> executor entry, from mods/lib/<name>_clips.lua: `mhfu-port inject`
 --- generates it from the manifest with the PAC, so the two agree. Empty, logged once, without it.
@@ -255,9 +255,9 @@ end
 --
 --   name    identifier, also the hot-reload key
 --   species host species id the port rides on (mhfu.MON_TIGREX)
---   pac     ported PAC filename under the framework's inject/ directory
---   orig    the original PAC it replaces, same directory
---   fid     cosmetic file id for the injector (matching is by content)
+--   pac     ported PAC filename under the framework's inject/ directory; it stands in for the
+--           host species' model PAC (mhfu.inject_register); while the game has another model
+--           loaded (refused, unreadable, not registered, another port's), the port attaches nothing
 --   replace list of quest monster ids to swap for `species`
 --   clips   name -> executor a1, the port's own animation vocabulary; by default every clip of
 --           its source, from the module `mhfu-port inject` writes (port.layout)
@@ -327,6 +327,9 @@ function port.define(spec)
     _sever_below = spec.sever_below or made.sever_below,   -- the tail cuts only below this HP percent
     _natural_rage = spec.natural_rage ~= false and made.natural_rage ~= false,
     replace = spec.replace or {},
+    _file   = spec.pac and mhfu.addr.MONSTER_PAC + mhfu.addr.ENGINE_SKEW + spec.species,
+    _path   = spec.pac and (spec.inject_dir or "ms0:/PSP/PLUGINS/mhfu_framework/inject")
+              .. "/" .. spec.pac,
     ent     = 0,
     clip    = nil,      -- currently latched executor a1, nil = hands off
     scripted = nil,     -- the pair move scripted now (port:play), by name
@@ -372,13 +375,16 @@ function port.define(spec)
   end
   for _, rule_spec in ipairs(spec.rules or made.rules or {}) do self:rule(rule_spec) end
 
-  if spec.pac and not port._once["inject:" .. spec.name] then
-    port._once["inject:" .. spec.name] = true
-    local dir  = spec.inject_dir or "ms0:/PSP/PLUGINS/mhfu_framework/inject"
-    local ok = mhfu.inject_relocate(spec.fid, dir .. "/" .. spec.pac,
-                                    dir .. "/" .. spec.orig)
-    log("[port:%s] inject_relocate %s fid=%d '%s'", spec.name,
-        ok and "OK" or "FAILED", spec.fid, spec.pac)
+  if spec.pac then
+    local key = "inject:" .. spec.name
+    local registered = port._once[key]
+    if not registered or registered.path ~= self._path then
+      registered = { path = self._path, ok = mhfu.inject_register(self._file, self._path) }
+      port._once[key] = registered
+      log("[port:%s] inject_register %s file=%d '%s'", spec.name,
+          registered.ok and "OK" or "FAILED", self._file, spec.pac)
+    end
+    self._unregistered = not registered.ok
   end
 
   port.ports[spec.name] = self
@@ -775,11 +781,24 @@ function Port:_seam_charge()
   return seam
 end
 
+--- Lets the monster go: both channels back to the engine, and what _arm_native put on the seam
+--- off it.
+function Port:_take_off()
+  self.ent = 0
+  self:release()
+  if not self._in_seam then return end
+  self._in_seam, self.own = false, nil
+  if mhfu.em_clear ~= nil then mhfu.em_clear() end   -- claims, rules, gate, rage, fatigue, charge
+  if mhfu.em_moves_clear ~= nil then mhfu.em_moves_clear() end
+  if mhfu.em_tip ~= nil then mhfu.em_tip({}) end
+  if mhfu.em_look ~= nil then mhfu.em_look(nil) end
+end
+
 --- Install every claim, rule and the tail tip on the seam. Runs on the first tick the seam
 --- is live for this port, and again after a redefine (hot reload). Idempotent:
 --- the table is rewritten slot by slot, unused slots cleared.
 function Port:_arm_native()
-  self._native_armed = true
+  self._native_armed, self._in_seam = true, true
   local names = {}
   for name, move in pairs(self.moves) do if claim_of(move) then names[#names + 1] = name end end
   table.sort(names)
@@ -1213,10 +1232,25 @@ local function hit_tick(handle)
       intact and ", already in place" or "", #plan._w, size, id)
 end
 
--- The monster is the port's from here on. A new one is a new quest's: its seam starts empty.
+-- Whether the model the port's behaviour is made for is the one the game loaded.
+local function model_in(handle)
+  return handle._file == nil or mhfu.inject_served(handle._file, handle._path)
+end
+
+-- The monster is the port's from here on, unless the game's own model is in. A new one is a new
+-- quest's: its seam starts empty.
 local function adopt(handle, ent)
-  handle.ent = ent
+  if not model_in(handle) then
+    if handle._declined ~= ent then
+      handle._declined = ent
+      log("[port:%s] its model is not the one loaded: the port stays off 0x%08X", handle.name, ent)
+    end
+    handle:_take_off()
+    return false
+  end
+  handle.ent, handle._declined = ent, nil
   handle._native_armed = false
+  return true
 end
 
 -- ------------------------------------------------------------- events
@@ -1245,7 +1279,8 @@ mhfu.on_quest_targets_building(function(quest)
   if quest == 0 then return end
   for name, handle in pairs(port.ports) do
     handle._hit_last = nil        -- the quest's first hit apply logs as first contact
-    for _, victim in ipairs(handle.replace) do
+    handle._declined, handle._in_seam = nil, false   -- the framework empties the seam itself
+    for _, victim in ipairs(handle._unregistered and {} or handle.replace) do
       if mhfu.quest_has(quest, victim) then
         local ok = mhfu.quest_replace_monster(quest, victim, handle.species)
         log("[port:%s] swap %d -> %d %s", name, victim, handle.species,
@@ -1257,8 +1292,7 @@ end)
 
 mhfu.on_bigmonster_spawn(function(ent, monster_type, slot, health)
   for name, handle in pairs(port.ports) do
-    if monster_type == handle.species and handle.ent == 0 then
-      adopt(handle, ent)
+    if monster_type == handle.species and handle.ent == 0 and adopt(handle, ent) then
       log("[port:%s] SPAWN ent=0x%08X slot=%d hp=%d sec=%d pos=(%d,%d,%d)",
           name, ent, slot, health, mhfu.read_u16(ent + OFF_SECTION),
           math.floor(read_float(ent + OFF_POS)), math.floor(read_float(ent + OFF_POS + 4)),
@@ -1396,10 +1430,13 @@ function mhfu_tick()
   for _, handle in pairs(port.ports) do
     handle._tick = g_tick
     -- no entity but one of the species is live: adopt it (a missed spawn event, or a reload)
+    if handle.ent ~= 0 and not model_in(handle) then
+      handle:_take_off()
+    end
     if handle.ent == 0 then
       local live_entities = mhfu.entities_of_type(handle.species)
-      if live_entities and live_entities[1] and live_entities[1] ~= 0 then
-        adopt(handle, live_entities[1])
+      if live_entities and live_entities[1] and live_entities[1] ~= 0
+         and adopt(handle, live_entities[1]) then
         log("[port:%s] adopted live_entities entity 0x%08X (no spawn event)", handle.name, handle.ent)
       end
     end

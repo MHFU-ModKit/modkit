@@ -94,6 +94,12 @@ COLLISION_WORLD_PTR = { eu = 0x09C18FD0, type = "ptr", doc = "pointer to the col
 COLLISION_TEST = { eu = 0x09C41E58, type = "fn", doc = "per-frame hit test: walks COLLISION_WORLD.LIST_HEAD; an entity without a listed node deals no damage" }
 COMBAT_REGISTER = { eu = 0x09C42F00, type = "fn", doc = "(node, monster, attacker): links node and entity (COMBAT_NODE, COMBAT_LINK, COMBAT_ENGAGED, COMBAT_REGISTERED) on a hit" }
 
+# --- file loading ---
+FILE_SYSTEM_VTABLE = { eu = 0x089BABAC, type = "vtable", doc = "the file system object's vtable (struct FILE_SYSTEM); every file load goes through its slots" }
+FILE_SIZE = { eu = 0x0884ED24, type = "fn", doc = "(file system, engine file id) -> the file's size in bytes, a RAM table of pairs first, else the disc's sectors" }
+FILE_LOAD_ASYNC = { eu = 0x0884EF0C, type = "fn", doc = "(file system, engine file id, buffer, size or -1, notify, *cancelled, flag): queues the read; is_loading is true until it is done" }
+RESOURCE_MANAGER_PTR = { eu = 0x09A0B540, type = "ptr", doc = "pointer to the heap the loaded files live in (struct RESOURCE_MANAGER)" }
+
 # --- entity vtables ---
 PLAYER_STRUCT_VTABLE = { eu = 0x089BAB08, type = "vtable", doc = "vtable of PLAYER_STRUCT and its six same-class character slots" }
 PLAYER_ENTITY_VTABLE = { eu = 0x089BAF3C, type = "vtable", doc = "vtable of the player combat entity PLAYER_ENTITY in the village" }
@@ -160,13 +166,9 @@ SCRIPT_RESOURCE_REGISTER = { eu = 0x08890144, type = "fn", doc = "registerScript
 STREAM_POLL = { eu = 0x088901E0, type = "fn", doc = "streaming-completion poll (ctx vt[0x38]) that every load barrier spins on" }
 GET_SUBRESOURCE = { eu = 0x088B89B0, type = "fn", doc = "get_subresource(pkg, type): a sub-file of a package; the big-monster model load calls it on the raw PAC before the overlay restructures it" }
 BIGMON_SETUP = { eu = 0x088B996C, type = "fn", doc = "big-monster setup state machine (vt+0x10): registers the AI-script resources, then spins on STREAM_POLL" }
-JOINT_BUILDER = { eu = 0x088DC40C, type = "fn", doc = "builds an entity's joint array (entity, bone array, skeleton blob)" }
-JOINT_BUILDER_HOOK = { eu = 0x088DC444, type = "code", doc = "JOINT_BUILDER after its prologue (move s2, a2); the joint-fix patch site" }
-JOINT_BUILDER_RESUME = { eu = 0x088DC44C, type = "code", doc = "JOINT_BUILDER_HOOK past the displaced word and its delay slot; the joint fix resumes here" }
+JOINT_BUILDER = { eu = 0x088DC40C, type = "fn", doc = "builds the comrade's joint array (entity, bone array, skeleton blob)" }
 RESOURCE_REQUEST = { eu = 0x088DDBD8, type = "fn", doc = "request(ctx, slot, file_id, size): queues a file load into a RESOURCE_TABLE slot" }
 RESOURCE_LOADED = { eu = 0x088DDF10, type = "fn", doc = "(ctx, slot): polls whether a RESOURCE_REQUEST slot has loaded" }
-VOLATILE_LOCK = { eu = 0x0890E0B0, type = "fn", doc = "import stub for sceKernelVolatileMemLock; the game locks at quest depart and never unlocks" }
-VOLATILE_UNLOCK = { eu = 0x0890E0B8, type = "fn", doc = "import stub for sceKernelVolatileMemUnlock" }
 STREAM_CTX_PTR = { eu = 0x089CC434, type = "ptr", doc = "the streaming context STREAM_POLL loads first and dispatches through (its vt[0x38])" }
 SCRIPT_RESOURCE_CTX = { eu = 0x08A631A0, type = "ptr", doc = "streaming context big-monster setup passes to SCRIPT_RESOURCE_REGISTER" }
 RESOURCE_TABLE = { eu = 0x09A4F0D0, type = "ptr", doc = "pointer to the resident-file table (RESOURCE_SLOT rows); also the ctx for RESOURCE_REQUEST" }
@@ -352,7 +354,7 @@ FRAMEWORK_PRX = { eu = 0x09D65000, type = "bytes", doc = "where PPSSPP loads mhf
 PRX_STACK_GUARD = { eu = 0x09D88000, type = "bytes", doc = "framework-owned 16 KB block reserved when the PRX image cannot be: where the engine's construction-thread stack meets the PRX" }
 CLI_BRIDGE_BLOCK = { eu = 0x0A7F0000, type = "bytes", doc = "framework-owned command block (struct CLI_BRIDGE) the debug CLI writes; needs memory=64" }
 CLONE_POOL = { eu = 0x0A800000, type = "bytes", doc = "framework-owned entity-clone pool in the extra-RAM window, up to EXTRA_RAM_END" }
-INJECT_XRAM = { eu = 0x0B000000, type = "bytes", doc = "framework-owned model-inject scratch in the extra-RAM window (emulator only); a relocated PAC lands at its start" }
+INJECT_XRAM = { eu = 0x0B000000, type = "bytes", doc = "start of the extra-RAM window (emulator only) the framework stages files into: AI scripts, village NPC PACs" }
 EXTRA_RAM_END = { eu = 0x0C000000, type = "bytes", doc = "first address past the extra-RAM window (PPSSPP memory=64)" }
 
 # --- AI script (script/disassembler) ---
@@ -611,13 +613,22 @@ TIMER = { offset = 0x10, type = "u32", doc = "quest time left in frames at 30 Hz
 RECORDS = { offset = 0x50, type = "ptr", doc = "parsed quest data (struct QUEST_DATA)" }
 GROUP_COUNT = { offset = 0x67C, type = "u32", doc = "number of big-monster target groups; the engine caps it at 2" }
 TARGETS = { offset = 0x768, type = "QUEST_TARGET[2]", doc = "the big-monster target groups, filled at quest begin" }
+AREA_TABLES = { offset = 0x718, type = "ptr", doc = "u32[] of offsets from RECORDS to the quest's area lists (QUEST_AREA_ROW rows), one per variant: three, then 0" }
+
+[struct.QUEST_AREA_ROW]
+doc = "one area of a quest's area list; AREA 0 ends the list"
+size = 0x10
+[struct.QUEST_AREA_ROW.fields]
+AREA = { offset = 0x00, type = "u32", doc = "stage number (AREA_INDEX)" }
+MONSTERS = { offset = 0x08, type = "u32", doc = "offset from QUEST.RECORDS of u32[4] species, 0xFFFFFFFF = none; 0 or 0xFFFFFFFF = no small monsters" }
+SPAWNS = { offset = 0x0C, type = "u32", doc = "offset from QUEST.RECORDS of the area's spawns" }
 
 [struct.QUEST_TARGET]
 doc = "one big-monster target group in QUEST.TARGETS"
 size = 0x2C
 [struct.QUEST_TARGET.fields]
 RECORD = { offset = 0x00, type = "ptr", doc = "the group's first monster record (struct QUEST_RECORD)" }
-EM_ID = { offset = 0x14, type = "u32", doc = "emId of that record" }
+EM_ID = { offset = 0x14, type = "u32", doc = "emId of that record in the low byte; byte k is the emId of member k" }
 MEMBER_FLAGS = { offset = 0x19, type = "u8[5]", doc = "one byte per member; meaning unknown, the framework writes 1 when it fills a group" }
 COUNT = { offset = 0x1E, type = "u16", doc = "monsters in this group" }
 
@@ -682,6 +693,35 @@ size = 0x0C
 FLAGS = { offset = 0x00, type = "u16", doc = "0x0002 = loaded" }
 FILE_ID = { offset = 0x02, type = "u16", doc = "engine file id (extracted id + 1); 0xFFFF = free" }
 DATA = { offset = 0x04, type = "ptr", doc = "the file's raw buffer; a big-monster PAC lands here before the overlay restructures it" }
+CANCELLED = { offset = 0x08, type = "u32", doc = "the load's cancel flag, the word FILE_LOAD_ASYNC gets the address of" }
+
+[struct.FILE_SYSTEM]
+doc = "slots of FILE_SYSTEM_VTABLE"
+[struct.FILE_SYSTEM.fields]
+SIZE = { offset = 0x18, type = "ptr", doc = "holds FILE_SIZE" }
+LOAD_ASYNC = { offset = 0x34, type = "ptr", doc = "holds FILE_LOAD_ASYNC" }
+
+[struct.RESOURCE_MANAGER]
+doc = "the heap of RESOURCE_MANAGER_PTR: a list of blocks, and an index of the tagged ones"
+[struct.RESOURCE_MANAGER.fields]
+NODES = { offset = 0x04, type = "ptr", doc = "the first block's node (struct HEAP_NODE)" }
+BLOCKS = { offset = 0x83C030, type = "RESOURCE_BLOCK[512]", doc = "the index of the allocated blocks" }
+
+[struct.RESOURCE_BLOCK]
+doc = "one row of RESOURCE_MANAGER.BLOCKS"
+size = 0x0C
+[struct.RESOURCE_BLOCK.fields]
+TAG = { offset = 0x00, type = "u32", doc = "what the block is for; 0xFFFFFFFF = free row" }
+ADDRESS = { offset = 0x04, type = "ptr", doc = "the block's buffer" }
+BYTES = { offset = 0x08, type = "u32", doc = "the bytes asked for" }
+
+[struct.HEAP_NODE]
+doc = "the node in front of every heap block, the block's buffer HEAP_NODE.size bytes past it"
+size = 0x20
+[struct.HEAP_NODE.fields]
+NEXT = { offset = 0x00, type = "ptr", doc = "the next node, 0 at the end" }
+USED = { offset = 0x10, type = "u32", doc = "the block's size with its node, in units of 16 bytes" }
+FREE = { offset = 0x14, type = "u32", doc = "free space behind the block, in units of 16 bytes" }
 
 [struct.SPECIES]
 doc = "one SPECIES_TABLE row; fields past the stride are parallel tables at the same stride; map-wide, read only"
@@ -1466,6 +1506,12 @@ BEATS = { offset = "next", type = "u32[FW_THREAD]", doc = "passes per framework 
 EVENTS = { offset = "next", type = "u32[FW_EVENT]", doc = "dispatches per framework event; one that skips an event nobody subscribes to does not count it" }
 
 [const]
+ENGINE_SKEW = { value = 1, doc = "an engine file id minus the extracted file number" }
+MONSTER_PAC = { value = 6110, doc = "a species' model PAC is the extracted file MONSTER_PAC + species" }
+STAGE_PAC = { value = 5807, doc = "st<NNN>.pac is the extracted file STAGE_PAC + NNN" }
+RESOURCE_SLOTS = { value = 43, doc = "rows of the resident-file table RESOURCE_TABLE points at" }
+PREFETCH_SLOT_FIRST = { value = 21, doc = "first resident-file row of the area read-ahead; its blocks have no heap index row" }
+PREFETCH_SLOT_LAST = { value = 42, doc = "last resident-file row of the area read-ahead" }
 SCREEN_BOOT = { value = 0, doc = "SCREEN_STATE: the logos, the language menu and the village, which read alike: tell them apart by SCENE_OBJECT" }
 SCREEN_MENU = { value = 1, doc = "SCREEN_STATE: the main menu, character select and a zone load; code patches take here, the JIT is cold" }
 SCREEN_INTRO = { value = 2, doc = "SCREEN_STATE: the attract movie the title cycles into" }

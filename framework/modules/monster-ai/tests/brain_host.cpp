@@ -31,6 +31,12 @@ int brain_host_unpatch(const uint8_t *file, const brain_view_t *view, uint32_t l
 {
     return brain_unpatch_row(file, view, load, row);
 }
+int brain_host_follow(int refused, const uint8_t *file, const brain_view_t *view, uint32_t load,
+                      uint8_t *row, uint32_t address, uint32_t buffer, uint32_t bytes,
+                      uint32_t *mask)
+{
+    return brain_follow_row(refused, file, view, load, row, address, buffer, bytes, mask);
+}
 uint32_t brain_host_in_image(const uint8_t *row, uint32_t load, uint32_t size)
 {
     return brain_row_words(row, load, size);

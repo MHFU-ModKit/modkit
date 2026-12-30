@@ -57,11 +57,8 @@ def commands(
 def test_port(request, mhfu_data, tmp_path, name):  # named here: game data has the longer timeout
     for command in commands(request, mhfu_data, MANIFESTS[name], tmp_path):
         assert main(command) == 0
-    original = manifest.load(MANIFESTS[name]).port.orig  # the host's own file, beside the port's
     hashes = {
-        file.name: hashlib.sha256(file.read_bytes()).hexdigest()
-        for file in tmp_path.iterdir()
-        if file.name != original
+        file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in tmp_path.iterdir()
     }
     rows = "".join(f'\n"{file}" = "{digest}"' for file, digest in sorted(hashes.items()))
     assert hashes == GOLDEN[name], f'["{name}"]{rows}'

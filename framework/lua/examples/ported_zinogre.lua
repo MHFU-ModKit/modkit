@@ -22,8 +22,6 @@ require("mhfu_port").mod("ported_zinogre", function(port)
     species = mhfu.MON_TIGREX,
     replace = { mhfu.MON_GIADROME },
     pac = "zinogre.bin",
-    orig = "file_06185.bin.orig",
-    fid = 6186,
   }
 
   local last = -GAP

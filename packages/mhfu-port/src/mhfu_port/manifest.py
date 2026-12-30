@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Generic, Literal, NamedTuple, TypeVar
 
 import tomli_w
-from mhfu import addresses, files, hitzone, inject, steering
+from mhfu import addresses, files, hitzone, steering
 from mhfu.codec import Codec, key_of, keyed
 from mhfu_ai_script import vars as script_vars
 
@@ -169,16 +169,6 @@ class Port:
     def host_frame(self) -> int:
         """Extracted file id of the host's model PAC."""
         return files.monster_pac(self.host_species)
-
-    @property
-    def fid(self) -> int:
-        """The file id the engine asks for when it loads `host_frame`."""
-        return files.engine_id(self.host_frame)
-
-    @property
-    def orig(self) -> str:
-        """Name of the pristine `host_frame` in the inject directory."""
-        return inject.orig_filename(self.host_frame)
 
 
 @dataclass

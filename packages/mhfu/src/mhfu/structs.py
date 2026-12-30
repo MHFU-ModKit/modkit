@@ -14,8 +14,9 @@ from enum import IntEnum
 from . import addresses
 from .addresses import Struct
 from .entries import input_action
-from .files import em_label
+from .files import em_label, monster_pac
 from .memory import Image, Memory
+from .resources import resident_files
 from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u8s, u16, u16s, u32, u32s, vec3
 
 __all__ = [
@@ -39,6 +40,7 @@ __all__ = [
     "Screen",
     "Species",
     "TARGET_GROUPS",
+    "pac_end",
 ]
 
 assert addresses.QUEST.TARGETS.count  # an array
@@ -554,6 +556,16 @@ class BigMonster(Entity):
         return block.node, block.phase, block.end, block.speed
 
     @property
+    def pac(self) -> tuple[int, int]:
+        """Where the model PAC of its species lies, as (address, end by the PAC's own header);
+        (0, 0) while it is not resident."""
+        slot = resident_files(self.mem).get(monster_pac(self.species))
+        if slot is None:
+            return 0, 0
+        address = slot.data
+        return address, address + pac_end(self.mem.read(address, 4 + 8 * PAC_ENTRIES))
+
+    @property
     def severed(self) -> bool:
         """The tail is cut (SEVERED bit 0, which em75's tail-cut reaction sets)."""
         return bool(self.mem.u8(self.base + addresses.ENTITY.SEVERED) & 1)
@@ -574,6 +586,17 @@ class BigMonster(Entity):
     @cut_counter.setter
     def cut_counter(self, value: int) -> None:
         self.mem.write(self._cut_counter_at, struct.pack("<h", value))
+
+
+PAC_ENTRIES = 64
+"""More entries than a model PAC has."""
+
+
+def pac_end(head: bytes) -> int:
+    """The first byte past the last entry of the PAC that starts with `head`."""
+    count = min(struct.unpack_from("<I", head)[0], (len(head) - 4) // 8)
+    rows = (struct.unpack_from("<II", head, 4 + 8 * index) for index in range(count))
+    return int(max((off + size for off, size in rows if size), default=4 + 8 * count))
 
 
 class Joint(View):

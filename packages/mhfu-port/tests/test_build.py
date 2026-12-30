@@ -173,7 +173,6 @@ def test_cli(data, tmp_path):
     port_manifest = manifest.load(toml)
     port = port_manifest.port
     assert (tmp_path / port.pac).read_bytes() == out.read_bytes()
-    assert (tmp_path / port.orig).read_bytes() == data.mhfu.read(port.host_frame)
     for module in (
         layout.module_name(port_manifest),
         layout.turns_module_name(port_manifest),

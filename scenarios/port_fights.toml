@@ -44,6 +44,7 @@ area = "free"
 series = [
     "port.clearance",
     "port.clip_player",
+    "port.pac",
     "port.slot_actions",
     "port.drawn",
     "moves.started",

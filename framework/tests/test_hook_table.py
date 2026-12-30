@@ -30,7 +30,7 @@ VTABLE = {
     "code": "data",
     "stub": "wrap.call_post",
 }
-WORD = {**DETOUR, "kind": "word", "displaced": [0x27BDFFE0], "stub": "joint_fix"}
+WORD = {**DETOUR, "kind": "word", "displaced": [0x27BDFFE0], "stub": "em_vhook.query"}
 CALL = {
     **{key: DETOUR[key] for key in ("when", "code", "thread", "args", "module")},
     "site": "OVERLAY_LOAD_CALL",
@@ -55,7 +55,7 @@ def _parse(**rows: dict[str, Any]) -> list[Any]:
         ({**VTABLE, "slot": None}, "slot"),
         ({**DETOUR, "callee": "MODEL_SETUP"}, "callee"),
         ({**DETOUR, "stub": "wrap.call_post"}, "wrap shape"),
-        ({**DETOUR, "stub": "joint_fix"}, "wrap shape"),
+        ({**DETOUR, "stub": "em_vhook.query"}, "wrap shape"),
         ({**DETOUR, "stub": "wrap.magic"}, "no wrap shape and no builder"),
         ({**VTABLE, "stub": "wrap.pre_detour"}, "a builder or a wrap shape that calls"),
         ({**WORD, "stub": "wrap.pre_call"}, "a builder or a wrap shape that calls"),
@@ -135,9 +135,9 @@ def test_an_original_is_rendered() -> None:
 
 
 def test_the_ids_declare_the_builders_the_rows_name() -> None:
-    ids = tool.render_ids(_parse(model_setup=WORD, em_brain=VTABLE, joint=WORD))
+    ids = tool.render_ids(_parse(model_setup=WORD, em_brain=VTABLE, built=WORD))
     assert ids.count("mhfu_hook_build_fn") == 1
-    assert "mhfu_hook_build_fn mhfu_joint_fix_build;" in ids
+    assert "mhfu_hook_build_fn mhfu_em_build_query;" in ids
 
 
 def test_main_writes_both_files(tmp_path: Path) -> None:

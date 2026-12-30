@@ -1,428 +1,335 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /*
- * Live model injection: the engine builds a big monster from our edited PAC instead of
- * the one it loaded, with no disk edits.
+ * A file on the memory stick stands in for one of the game's (mhfu/inject.h). Two slots of the
+ * file system's vtable are swapped: the size the game asks for before it takes a heap block, and
+ * the load into that block. A file larger than the game's is granted only where the whole quest
+ * still fits (inject_plan.h).
  *
- * Every raw sub-resource reaches the EBOOT parsers through get_subresource(pkg, type),
- * called on the raw PAC before the overlay restructures it. A detour there either
- * redirects pkg to a grown PAC (relocate) or overwrites the raw buffer in place (same
- * size). Both match by content against the original file, so no file id is needed.
+ * A registration's path holds for a whole plan: a changed one waits for the next.
+ *
+ * Only a load the DataManager queues into one of its slots is replaced: it marks the slot ready
+ * once the file system says it is not loading, which a load that never queued satisfies. Every
+ * other load, and every failure, goes to the game's function with its own arguments.
  */
+#include <stdio.h>             /* snprintf */
+#include <string.h>
+
+#include "mhfu/events.h"
+#include "mhfu/hooks.h"
 #include "mhfu/inject.h"
 #include "mhfu/log.h"
-#include "mhfu/world.h"        /* mhfu_world_ms0_io_safe */
-#include "mhfu/ai.h"           /* mhfu_on_ai_overlay_loaded */
-#include "mhfu/events.h"
 #include "internal.h"
-#include "xram.h"
+#include "inject_plan.h"
 #include "addresses.gen.h"
 #include "hooks.gen.h"
 
+typedef uint32_t (*size_fn)(uint32_t self, uint32_t file);
+typedef uint32_t (*load_fn)(uint32_t self, uint32_t file, uint32_t buffer, uint32_t size,
+                            uint32_t notify, uint32_t cancelled, uint32_t flag);
+
+#ifndef MHFU_HOST
 #include <pspiofilemgr.h>
-#include <psputils.h>          /* sceKernelDcacheWritebackRange */
-#include <string.h>
-#include <stdio.h>             /* snprintf */
+#include <pspthreadman.h>
+#include <psputils.h>          /* sceKernelDcache* */
+#define GAME_FILE_SIZE ((size_fn)MHFU_FILE_SIZE)
+#define GAME_LOAD_ASYNC ((load_fn)MHFU_FILE_LOAD_ASYNC)
+static uint32_t word_at(uint32_t address) { return *(volatile uint32_t *)address; }
+static uint8_t *bytes_at(uint32_t address) { return (uint8_t *)address; }
+#else
+#include "inject_host.h"       /* the tests' file calls */
+#define GAME_FILE_SIZE mhfu_host_file_size
+#define GAME_LOAD_ASYNC mhfu_host_load_async
+static uint32_t word_at(uint32_t address) { return *mhfu_host_word(address); }
+static uint8_t *bytes_at(uint32_t address) { return (uint8_t *)mhfu_host_word(address); }
+#endif
 
-static const char k_owner[] = "mhfu_inject";
+#define OWNER "mhfu_inject"
+#define ENTRIES 8
+#define PIECE 0x10000u
+#define SMALLEST 0x40u
 
-#define DESCR_MAX      0x200u        /* resource-table rows the engine scans */
+enum { LOAD_NONE = 0, LOAD_OURS, LOAD_GAMES };
 
-inject_entry_t  mhfu_inject_tab[MHFU_INJECT_MAX];
-static int      g_getsub_hooked;
-static int      g_model_armed;          /* overlay and section events subscribed */
-static uint32_t g_joint_skel;           /* the skeleton handed to the joint fix, 0 none */
+typedef struct {
+    uint32_t file;             /* engine file id, 0 = free */
+    uint32_t plan;             /* the plan the answer is of */
+    uint32_t answer;           /* the size asked for in that plan */
+    uint8_t  loaded;           /* logged once with the thread's state */
+    uint8_t  outcome;          /* of the last load, LOAD_* */
+    char     path[160];        /* the game thread's */
+    char     pending[160];     /* a changed path, taken at the next plan */
+    volatile uint8_t changed;  /* pending is whole */
+} entry_t;
 
-static inline uint32_t rd32(uint32_t address) { return *(volatile uint32_t *)address; }
-static inline int gmem_ok(uint32_t address)
+static entry_t  g_entries[ENTRIES];
+static uint32_t g_plan;        /* 0 = none yet; a new one at every quest's targets */
+static uint32_t g_base;        /* the plan's heap bytes, 0 = not measured */
+static uint32_t g_fallback;    /* the file whose game load is being queued: its size is the game's */
+static uint8_t  g_hooked;      /* both slots are ours */
+static uint8_t  g_foreign;     /* a foreign caller is logged once */
+static void   (*g_listener)(uint32_t file);
+
+static entry_t *find(uint32_t file)
 {
-    return address >= MHFU_MAIN_RAM && address < MHFU_USER_RAM_END;
-}
-
-static void install_model_setup_hook(void);
-
-/* Clears what entry last loaded, keeping its registration and its xram blocks, which a bump
- * allocator cannot free and the next read reuses. */
-static void reset_entry(inject_entry_t *entry)
-{
-    if (g_joint_skel && entry->edited && g_joint_skel - entry->edited < entry->edited_capacity) {
-        mhfu_joint_fix_skeleton(0);
-        g_joint_skel = 0;
-    }
-    entry->primed = 0; entry->file_size = 0; entry->nsubs = 0; entry->has_diff = 0;
-    entry->redirects = 0; entry->ready = 0; entry->tried = 0;
-}
-
-static inject_entry_t *find_entry(uint32_t file_id)
-{
-    for (int table_index = 0; table_index < MHFU_INJECT_MAX; table_index++)
-        if (mhfu_inject_tab[table_index].used && mhfu_inject_tab[table_index].file_id == file_id)
-            return &mhfu_inject_tab[table_index];
+    for (int index = 0; index < ENTRIES; index++)
+        if (file && g_entries[index].file == file) return &g_entries[index];
     return 0;
 }
 
-/* file_id's entry, or a free one claimed for it; 0 when the table is full. */
-static inject_entry_t *claim_entry(uint32_t file_id)
+static void settle(entry_t *entry, uint8_t outcome)
 {
-    inject_entry_t *entry = find_entry(file_id);
-    if (entry) return entry;
-    for (int table_index = 0; table_index < MHFU_INJECT_MAX; table_index++) {
-        entry = &mhfu_inject_tab[table_index];
-        if (entry->used) continue;
-        reset_entry(entry);
-        entry->used = 1;
-        entry->file_id = file_id;
-        entry->path[0] = 0;
-        return entry;
-    }
-    mhfu_log("[inject] table full");
-    return 0;
+    entry->outcome = outcome;
+    if (g_listener) g_listener(entry->file);
 }
 
-/* Sub table of the PAC in entry->edited: u32 count, then (off, size) pairs. */
-static void parse_subs(inject_entry_t *entry)
+/* The bytes of path, 0 when it is missing. */
+static uint32_t path_size(const char *path)
 {
-    entry->nsubs = 0;
-    if (!entry->edited || entry->file_size < 8) return;
-    uint32_t sub_count = rd32(entry->edited);
-    if (sub_count > MHFU_MAX_SUBS) sub_count = MHFU_MAX_SUBS;
-    for (uint32_t sub_index = 0; sub_index < sub_count; sub_index++) {
-        uint32_t off  = rd32(entry->edited + 4 + sub_index * 8);
-        uint32_t size = rd32(entry->edited + 8 + sub_index * 8);
-        if (off == 0 || size == 0 || off + size > entry->file_size) {
-            entry->subs[sub_index].off = entry->subs[sub_index].size =
-                entry->subs[sub_index].magic = 0;
-            entry->nsubs = sub_index + 1;
-            continue;
-        }
-        entry->subs[sub_index].off   = off;
-        entry->subs[sub_index].size  = size;
-        entry->subs[sub_index].magic = rd32(entry->edited + off);
-        entry->nsubs = sub_index + 1;
-    }
+    SceIoStat stat;
+    memset(&stat, 0, sizeof(stat));
+    return sceIoGetstat(path, &stat) < 0 ? 0 : (uint32_t)stat.st_size;
 }
 
-/* Same-size edit: the edit and <path>.orig, which identifies the species so a look-alike
- * monster never matches. 0 once the edit is ready to apply. */
-static int read_file(inject_entry_t *entry)
+/* What the plan sums for a file: a granted entry's size, else the game's. */
+static uint32_t planned_bytes(void *context, uint32_t file, int *grown)
 {
-    entry->has_diff = 0;                         /* no overwrite from a half-read buffer */
-    entry->file_size = mhfu_xram_read(entry->path, &entry->edited, &entry->edited_capacity);
-    if (!entry->file_size) return -1;
-    parse_subs(entry);
-
-    char orig_edit_path[176];
-    snprintf(orig_edit_path, sizeof(orig_edit_path), "%s.orig", entry->path);
-    uint32_t orig_bytes = mhfu_xram_read(orig_edit_path, &entry->original, &entry->original_capacity);
-    if (!orig_bytes) {
-        mhfu_log("[inject] no usable %s: the edit is not applied", orig_edit_path);
-        return -2;
-    }
-    if (orig_bytes != entry->file_size) {
-        mhfu_log("[inject] %s is %uB, the edit %uB: a same-size edit only (else inject_relocate)",
-                 orig_edit_path, (unsigned)orig_bytes, (unsigned)entry->file_size);
-        return -3;
-    }
-
-    for (uint32_t offset = 0; offset + 4 <= entry->file_size; offset += 4) {
-        uint32_t edit_word = rd32(entry->edited + offset), orig_word = rd32(entry->original + offset);
-        if (edit_word != orig_word) {
-            entry->has_diff = 1;
-            entry->diff_off = offset; entry->diff_orig = orig_word; entry->diff_edit = edit_word;
-            break;
-        }
-    }
-    if (!entry->has_diff) {
-        mhfu_log("[inject] WARNING edit == orig (no geometry change?)");
-        return -4;
-    }
-    mhfu_log("[inject] diff fingerprint @+0x%X orig=0x%08X edit=0x%08X",
-             (unsigned)entry->diff_off, (unsigned)entry->diff_orig, (unsigned)entry->diff_edit);
-    return 0;
+    const entry_t *entry = find(file);
+    const uint32_t game = GAME_FILE_SIZE((uint32_t)(uintptr_t)context, file);
+    if (!entry || entry->plan != g_plan) return game;
+    *grown = entry->answer > game;
+    return entry->answer;
 }
 
-/* Reads a same-size edit when forced or when its size or mtime changed; 0 on a new
- * read, 1 when unchanged, <0 on failure. */
-static int refresh(inject_entry_t *entry, int force)
+/* The size this plan gives entry: its file's where that is larger and the quest still fits it,
+ * else the game's; never less, the game's own file must fit where ours is refused. */
+static uint32_t decide(const entry_t *entry, uint32_t self, uint32_t game)
 {
-    SceIoStat file_stat;
-    memset(&file_stat, 0, sizeof(file_stat));
-    if (sceIoGetstat(entry->path, &file_stat) < 0) return -1;
-    if (!force && entry->primed && entry->st_size == file_stat.st_size
-        && memcmp(&entry->st_mtime, &file_stat.sce_st_mtime, sizeof(ScePspDateTime)) == 0)
-        return 1;
-    entry->st_size = file_stat.st_size; entry->st_mtime = file_stat.sce_st_mtime; entry->primed = 1;
-    if (read_file(entry) != 0) return -2;
-    mhfu_log("[inject] loaded edit file=%u (%uB, %d subs), applied on the game thread",
-             (unsigned)entry->file_id, (unsigned)entry->file_size, entry->nsubs);
-    install_model_setup_hook();              /* the overlay may have loaded before the file */
-    return 0;
+    const uint32_t ours = path_size(entry->path);
+    if (ours < SMALLEST || ours <= game) return game;
+    if (!g_base) g_base = inject_plan_base(word_at);
+    const inject_need_t need = inject_plan_need(word_at, planned_bytes, (void *)(uintptr_t)self,
+                                                word_at(MHFU_QUEST_PTR), entry->file, ours);
+    const int granted = need.counted && need.groups + need.area <= g_base;
+    mhfu_log("[inject] plan file %u: ours %u, game %u, base %u, groups %u, area %u: %s",
+             (unsigned)entry->file, (unsigned)ours, (unsigned)game, (unsigned)g_base,
+             (unsigned)need.groups, (unsigned)need.area,
+             granted ? "granted" : need.counted ? "refused" : "refused, not a file of this quest");
+    return granted ? ours : game;
 }
 
-/* If buf is a registered file's raw PAC and still pristine (256-byte header and the
- * diff word match the original), overwrite all of it with the edit. 1 on overwrite. */
-static int try_overwrite_buffer(uint32_t buffer)
+/* FILE_SYSTEM.SIZE. The answer is fixed at the first ask of a plan: the game copies that many
+ * bytes out of its prefetch cache later. */
+static uint32_t file_size(uint32_t self, uint32_t file)
 {
-    if (!gmem_ok(buffer)) return 0;
-    for (int table_index = 0; table_index < MHFU_INJECT_MAX; table_index++) {
-        inject_entry_t *entry = &mhfu_inject_tab[table_index];
-        if (!entry->used || entry->relocate || !entry->has_diff) continue;
-        if (!gmem_ok(buffer + entry->file_size - 1)) continue;
-        uint32_t compare_bytes = entry->file_size < 256 ? entry->file_size : 256;
-        /* not our species */
-        if (memcmp((const void *)buffer, (const void *)entry->original, compare_bytes) != 0) continue;
-        uint32_t cur = rd32(buffer + entry->diff_off);
-        if (cur == entry->diff_edit) return 0;     /* already our edit */
-        if (cur != entry->diff_orig) continue;     /* mid-write or someone else's */
-        memcpy((void *)buffer, (const void *)entry->edited, entry->file_size);
-        sceKernelDcacheWritebackRange((void *)buffer, entry->file_size);
-        entry->hits++;
-        mhfu_log("[inject] OVERWROTE raw buffer file=%u @0x%08X (%uB)",
-                 (unsigned)entry->file_id, (unsigned)buffer, (unsigned)entry->file_size);
-        return 1;
+    file &= 0xFFFF;
+    const uint32_t game = GAME_FILE_SIZE(self, file);
+    entry_t *entry = find(file);
+    if (!entry || file == g_fallback || !g_plan || !inject_plan_open(word_at)) return game;
+    if (entry->plan != g_plan) {
+        const uint32_t answer = decide(entry, self, game);
+        entry->answer = answer;
+        entry->plan = g_plan;
+    }
+    return entry->answer > game ? entry->answer : game;
+}
+
+/* The DataManager slot whose load this is, -1 for another caller's. */
+static int slot_of(uint32_t cancelled, uint32_t buffer)
+{
+    const uint32_t table = word_at(MHFU_RESOURCE_TABLE);
+    for (int slot = 0; table && slot < (int)MHFU_RESOURCE_SLOTS; slot++) {
+        const uint32_t row = table + (uint32_t)slot * MHFU_RESOURCE_SLOT_SIZE;
+        if (cancelled == row + MHFU_RESOURCE_SLOT_CANCELLED)
+            return word_at(row + MHFU_RESOURCE_SLOT_DATA) == buffer ? slot : -1;
+    }
+    return -1;
+}
+
+/* The bytes the heap block at buffer was asked for, 0 when the index has no row for it. */
+static uint32_t block_bytes(uint32_t buffer)
+{
+    const uint32_t blocks = word_at(MHFU_RESOURCE_MANAGER_PTR) + MHFU_RESOURCE_MANAGER_BLOCKS;
+    for (int index = 0; index < (int)MHFU_RESOURCE_MANAGER_BLOCKS_COUNT; index++) {
+        const uint32_t row = blocks + (uint32_t)index * MHFU_RESOURCE_BLOCK_SIZE;
+        if (word_at(row + MHFU_RESOURCE_BLOCK_ADDRESS) == buffer
+            && word_at(row + MHFU_RESOURCE_BLOCK_TAG) != 0xFFFFFFFFu)
+            return word_at(row + MHFU_RESOURCE_BLOCK_BYTES);
     }
     return 0;
 }
 
-extern "C" void mhfu_inject_relocate_ready(inject_entry_t *entry, uint32_t address, uint32_t cap,
-                                           uint32_t size)
+/* length bytes of file into buffer: first up to a 64-byte boundary (a heap block is only 16-byte
+ * aligned), then pieces. 0 on a short read. */
+static int read_pieces(SceUID file, uint32_t buffer, uint32_t length)
 {
-    entry->edited = address; entry->edited_capacity = cap; entry->file_size = size;
-    entry->ready = 1; entry->tried = 0;
-    parse_subs(entry);
-    for (int sub_index = 0; sub_index < entry->nsubs; sub_index++) {
-        if (entry->subs[sub_index].magic != MHFU_SKELETON_MAGIC) continue;
-        g_joint_skel = address + entry->subs[sub_index].off;
-        mhfu_joint_fix_skeleton(g_joint_skel);
-        break;
+    uint32_t piece = (64u - (buffer & 63u)) & 63u;
+    if (!piece) piece = PIECE;
+    while (length) {
+        const uint32_t bytes = piece < length ? piece : length;
+        if (sceIoRead(file, bytes_at(buffer), bytes) != (int)bytes) return 0;
+        buffer += bytes;
+        length -= bytes;
+        piece = PIECE;
     }
-}
-
-/* Still registered: staged again at its next use. */
-extern "C" void mhfu_inject_relocate_drop(inject_entry_t *entry)
-{
-    reset_entry(entry);
-    entry->edited = 0; entry->edited_capacity = 0;
-}
-
-/* Stages a relocate entry's grown PAC into xram; on a real PSP this is where volatile
- * gets locked. One attempt until the entry is released. 1 once ready. */
-static int stage_relocate(inject_entry_t *entry)
-{
-    if (entry->ready) return 1;
-    if (entry->tried) return 0;
-    /* keeps a new block on failure */
-    uint32_t grown_bytes = mhfu_xram_read(entry->path, &entry->edited, &entry->edited_capacity);
-    if (!grown_bytes) {
-        entry->tried = 1;
-        mhfu_xram_log("[realhw] relocate STAGE FAILED file=%u (volatile lock/read?) -> native",
-                      (unsigned)entry->file_id);
-        return 0;
-    }
-    mhfu_inject_relocate_ready(entry, entry->edited, entry->edited_capacity, grown_bytes);
-    mhfu_log("[inject] RELOCATE staged file=%u grown=%uB@0x%08X",
-             (unsigned)entry->file_id, (unsigned)grown_bytes, (unsigned)entry->edited);
-    mhfu_xram_log("[realhw] relocate STAGED file=%u grown=%uB@0x%08X",
-                  (unsigned)entry->file_id, (unsigned)grown_bytes, (unsigned)entry->edited);
     return 1;
 }
 
-/* If a0 is a relocate species' raw buffer (its first 256 bytes equal the original's),
- * point a0 at the grown PAC. 1 if redirected. */
-static int try_redirect_pkg(mhfu_regs_t *regs)
+/* The path's file into buffer of room bytes: its length, or 0 with why not in *why and its
+ * length in *length. */
+static uint32_t read_into(const char *path, uint32_t buffer, uint32_t room, uint32_t *length,
+                          const char **why)
 {
-    uint32_t a0 = regs->a0;
-    if (!gmem_ok(a0) || !gmem_ok(a0 + 255)) return 0;
-    for (int table_index = 0; table_index < MHFU_INJECT_MAX; table_index++) {
-        inject_entry_t *entry = &mhfu_inject_tab[table_index];
-        if (!entry->used || !entry->relocate || entry->orig_size < 0x40) continue;
-        if (memcmp((const void *)a0, entry->orig_hdr, 256) != 0) continue; /* not our species */
-        if (!stage_relocate(entry)) continue;   /* failed: the engine uses the native PAC */
-        regs->a0 = entry->edited;
-        if (entry->redirects == 0) {
-            mhfu_log("[inject] RELOCATE redirect file=%u a0 0x%08X -> 0x%08X (grown %uB)",
-                     (unsigned)entry->file_id, (unsigned)a0, (unsigned)entry->edited,
-                     (unsigned)entry->file_size);
-            mhfu_xram_log("[realhw] redirect FIRED file=%u a0=0x%08X -> 0x%08X grown=%uB",
-                          (unsigned)entry->file_id, (unsigned)a0, (unsigned)entry->edited,
-                          (unsigned)entry->file_size);
+    *length = 0;
+    const SceUID file = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (file < 0) { *why = "no file"; return 0; }
+    *length = (uint32_t)sceIoLseek(file, 0, PSP_SEEK_END);
+    sceIoLseek(file, 0, PSP_SEEK_SET);
+    *why = *length < SMALLEST ? "too short" : *length > room ? "longer than the room" : 0;
+    if (!*why) {
+        sceKernelDcacheWritebackInvalidateRange(bytes_at(buffer), room);
+        if (!read_pieces(file, buffer, *length)) {
+            *why = "short read";
+            /* what was read goes out of the cache before the game loads into the block */
+            sceKernelDcacheWritebackInvalidateRange(bytes_at(buffer), room);
         }
-        entry->redirects++;
-        return 1;
     }
+    sceIoClose(file);
+    return *why ? 0 : *length;
+}
+
+static void log_loaded(entry_t *entry, uint32_t length, uint32_t buffer)
+{
+    char state[64] = "";
+#ifndef MHFU_HOST
+    if (!entry->loaded) {
+        SceKernelThreadInfo info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        sceKernelReferThreadStatus(0, &info);
+        snprintf(state, sizeof(state), " (thread %s, %d stack free)", info.name,
+                 sceKernelCheckThreadStack());
+    }
+#endif
+    entry->loaded = 1;
+    mhfu_log("[inject] file %u: %u bytes from %s at 0x%08X%s", (unsigned)entry->file,
+             (unsigned)length, entry->path, (unsigned)buffer, state);
+}
+
+/* FILE_SYSTEM.LOAD_ASYNC. A replaced file is read here and nothing is queued. */
+static uint32_t load_async(uint32_t self, uint32_t file, uint32_t buffer, uint32_t size,
+                           uint32_t notify, uint32_t cancelled, uint32_t flag)
+{
+    entry_t *entry = find(file & 0xFFFF);
+    if (entry && buffer) {
+        const int slot = slot_of(cancelled, buffer);
+        if (slot >= 0) {
+            const uint32_t game = GAME_FILE_SIZE(self, file & 0xFFFF);
+            /* the prefetch slots' cache is the file system's own room: what it was told */
+            uint32_t room = slot >= (int)MHFU_PREFETCH_SLOT_FIRST && slot <= (int)MHFU_PREFETCH_SLOT_LAST
+                                ? file_size(self, file)
+                                                         : block_bytes(buffer);
+            if (!room) room = game;
+            uint32_t length;
+            const char *why;
+            if (read_into(entry->path, buffer, room, &length, &why)) {
+                const uint32_t end = room < game ? room : game;
+                if (end > length) memset(bytes_at(buffer + length), 0, end - length);
+                sceKernelDcacheWritebackRange(bytes_at(buffer), room);
+                log_loaded(entry, length, buffer);
+                settle(entry, LOAD_OURS);
+                return 1;   /* as the game's own: the load was taken */
+            }
+            mhfu_log("[inject] file %u FAILED: %s, ours %u, room %u: the game's own file is loaded",
+                     (unsigned)entry->file, why, (unsigned)length, (unsigned)room);
+            settle(entry, LOAD_GAMES);
+        } else {
+            if (!g_foreign)
+                mhfu_log("[inject] file %u is loaded by no DataManager slot: left to the game",
+                         (unsigned)entry->file);
+            g_foreign = 1;
+        }
+        g_fallback = entry->file;   /* a size of -1 is asked for again while it is queued */
+    }
+    const uint32_t result =
+        GAME_LOAD_ASYNC(self, file, buffer, size, notify, cancelled, flag);
+    g_fallback = 0;
+    return result;
+}
+
+static void targets_building(const mhfu_quest_ctx_t * /*ctx*/)
+{
+    if (!++g_plan) g_plan = 1;
+    g_base = 0;
+    for (int index = 0; index < ENTRIES; index++) {
+        entry_t *entry = &g_entries[index];
+        if (!entry->changed) continue;
+        entry->changed = 0;
+        memcpy(entry->path, entry->pending, sizeof(entry->path));
+        entry->outcome = LOAD_NONE;
+        entry->loaded = 0;
+    }
+}
+
+/* Both slots or neither. */
+static int install(void)
+{
+    if (g_hooked) return 0;
+    const mhfu_hook_target_t size_target = {
+        .owner = OWNER, .call = (uint32_t)(uintptr_t)&file_size};
+    const mhfu_hook_target_t load_target = {
+        .owner = OWNER, .call = (uint32_t)(uintptr_t)&load_async};
+    const mhfu_hook_rc_t sized = mhfu_hook_install(MHFU_HOOK_FILE_SIZE, &size_target);
+    const mhfu_hook_rc_t loaded = sized == MHFU_HOOK_OK
+        ? mhfu_hook_install(MHFU_HOOK_FILE_LOAD_ASYNC, &load_target) : sized;
+    mhfu_hook_rc_t planned = loaded;
+    if (loaded == MHFU_HOOK_OK)
+        planned = mhfu_on_quest_targets_building(targets_building, 0, OWNER);
+    mhfu_log("[inject] file system hooks rc=%d/%d/%d", (int)sized, (int)loaded, (int)planned);
+    if (planned != MHFU_HOOK_OK) {
+        mhfu_hook_release(OWNER);
+        return -3;
+    }
+    g_hooked = 1;
     return 0;
-}
-
-/* get_subresource(pkg a0, type a1), game thread. EBOOT code, so no overlay-timing race. */
-static void subresource_pre(mhfu_regs_t *regs)
-{
-    if (try_redirect_pkg(regs)) return;
-    try_overwrite_buffer(regs->a0);
-}
-
-static void install_getsub_hook(void)
-{
-    if (g_getsub_hooked) return;
-    const mhfu_hook_target_t target = {.owner = k_owner, .pre = subresource_pre};
-    mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_GET_SUBRESOURCE, &target);
-    g_getsub_hooked = (status == MHFU_HOOK_OK);
-    mhfu_log("[inject] get_subresource detour @0x%08X rc=%d", MHFU_GET_SUBRESOURCE, (int)status);
-}
-
-/* Overwrite any registered file's raw buffer in the resource table; count overwritten. */
-static int scan_descriptor_overwrite(void)
-{
-    uint32_t base = rd32(MHFU_RESOURCE_TABLE);
-    if (!gmem_ok(base)) return 0;
-    int overwritten_count = 0;
-    for (uint32_t slot = 0; slot < DESCR_MAX; slot++) {
-        uint32_t ent = base + slot * MHFU_RESOURCE_SLOT_SIZE;
-        if (!gmem_ok(ent)) break;
-        uint32_t buffer = rd32(ent + MHFU_RESOURCE_SLOT_DATA);
-        if (!gmem_ok(buffer)) continue;
-        overwritten_count += try_overwrite_buffer(buffer);
-    }
-    return overwritten_count;
-}
-
-/* Game-thread entry detour on the model-setup function, which reads the raw buffer every
- * frame. On its first call after a section load the buffer is pristine, so the overwrite
- * lands before the body transforms it. A worker-thread copy races the GE list builder and
- * crashes. */
-static void model_setup_pre(mhfu_regs_t * /*regs*/)
-{
-    scan_descriptor_overwrite();
-}
-
-/* Overlay code: patched only while it holds the original prologue, i.e. while the overlay
- * is loaded and JIT-cold, and only once a same-size edit is ready. */
-static void install_model_setup_hook(void)
-{
-    int any = 0;
-    for (int table_index = 0; table_index < MHFU_INJECT_MAX; table_index++)
-        if (mhfu_inject_tab[table_index].used && mhfu_inject_tab[table_index].has_diff) {
-            any = 1;
-            break;
-        }
-    if (!any) return;
-    static int s_last_status = 1;               /* log each change, not every section */
-    const mhfu_hook_target_t target = {.owner = k_owner, .pre = model_setup_pre};
-    mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_MODEL_SETUP, &target);
-    if ((int)status != s_last_status)
-        mhfu_log("[inject] model-setup detour @0x%08X rc=%d", MHFU_MODEL_SETUP, (int)status);
-    s_last_status = (int)status;
-}
-
-/* The overlay just loaded, JIT-cold: install the detour. */
-static void overlay_loaded(const mhfu_ai_overlay_loaded_ctx_t * /*ctx*/)
-{
-    install_model_setup_hook();
-}
-
-/* A section roam can re-translate the patch away: re-arm on each section entry. */
-static void section_entered(const mhfu_map_section_ctx_t * /*ctx*/)
-{
-    install_model_setup_hook();
 }
 
 int mhfu_inject_register(uint32_t file_id, const char *path)
 {
-    if (!path || !path[0]) return -1;
-    inject_entry_t *entry = claim_entry(file_id);
-    if (!entry) return -2;
-    /* read it afresh */
-    if (entry->relocate || strcmp(entry->path, path) != 0) reset_entry(entry);
-    entry->relocate = 0;
-    snprintf(entry->path, sizeof(entry->path), "%s", path);
-
-    install_getsub_hook();
-    /* The detour keeps the raw buffer on our edit; it cannot fix the render alone. */
-    if (!g_model_armed) {
-        int loaded_status = mhfu_on_ai_overlay_loaded(overlay_loaded, 0, k_owner);
-        int section_status = mhfu_on_map_section_entered(section_entered, 0, k_owner);
-        if (loaded_status || section_status)
-            mhfu_log("[inject] model-setup events rc=%d/%d", loaded_status, section_status);
-        g_model_armed = 1;
+    if (!path || !path[0] || !file_id || file_id > 0xFFFF
+        || strlen(path) >= sizeof(g_entries[0].path))
+        return -1;
+    entry_t *entry = find(file_id);
+    for (int index = 0; index < ENTRIES && !entry; index++)
+        if (!g_entries[index].file) entry = &g_entries[index];
+    if (!entry) {
+        mhfu_log("[inject] table full, file %u refused", (unsigned)file_id);
+        return -2;
     }
-    mhfu_log("[inject] register file=%u path=%s", (unsigned)file_id, entry->path);
+    const int status = install();
+    if (status) return status;
+    entry->changed = 0;                 /* off while pending is written */
+    if (entry->file != file_id) {
+        memcpy(entry->path, path, strlen(path) + 1);
+        entry->file = file_id;          /* last: the game thread finds it whole */
+    } else if (strcmp(entry->path, path)) {
+        memcpy(entry->pending, path, strlen(path) + 1);
+        entry->changed = 1;
+    }
+    mhfu_log("[inject] registered file %u %s", (unsigned)file_id, path);
     return 0;
 }
 
-/* Keeps only the original's 256-byte header for the match. The emulator stages the
- * grown PAC now; the real PSP defers it so volatile stays free for savedata. */
-int mhfu_inject_register_relocate(uint32_t file_id, const char *grown_path,
-                                  const char *orig_path)
+int mhfu_inject_served(uint32_t file_id, const char *path)
 {
-    if (!grown_path || !orig_path) return -1;
-    inject_entry_t *entry = claim_entry(file_id);
-    if (!entry) return -2;
-    reset_entry(entry);
-    snprintf(entry->path, sizeof(entry->path), "%s", grown_path);
-
-    SceUID orig_file = sceIoOpen(orig_path, PSP_O_RDONLY, 0);
-    if (orig_file < 0) {
-        entry->used = 0;
-        mhfu_log("[inject] reloc orig open FAILED %s", orig_path);
-        return -3;
-    }
-    int header_bytes = sceIoRead(orig_file, entry->orig_hdr, (int)sizeof(entry->orig_hdr));
-    SceOff orig_bytes = sceIoLseek(orig_file, 0, PSP_SEEK_END);
-    sceIoClose(orig_file);
-    if (header_bytes != (int)sizeof(entry->orig_hdr) || orig_bytes < 0x40) {
-        entry->used = 0; mhfu_log("[inject] reloc orig header short %s", orig_path); return -3;
-    }
-    entry->relocate = 1;
-    entry->orig_size = (uint32_t)orig_bytes;
-
-    install_getsub_hook();
-
-    if (!mhfu_xram_mode) mhfu_xram_init();
-    if (mhfu_xram_mode == XRAM_VOLATILE) {
-        mhfu_log("[inject] RELOCATE register (lazy/volatile) file=%u grown=%s orig=%s (%uB)",
-                 (unsigned)file_id, grown_path, orig_path, (unsigned)orig_bytes);
-        mhfu_xram_log("[realhw] relocate REGISTERED (lazy) file=%u grown=%s orig_size=%uB,"
-                      " volatile deferred to quest", (unsigned)file_id, grown_path,
-                      (unsigned)orig_bytes);
-        return 0;
-    }
-    if (!stage_relocate(entry)) {
-        entry->used = 0;
-        mhfu_log("[inject] reloc eager stage FAILED");
-        return -3;
-    }
-    mhfu_log("[inject] RELOCATE register file=%u grown=%uB@0x%08X orig=%uB",
-             (unsigned)file_id, (unsigned)entry->file_size, (unsigned)entry->edited,
-             (unsigned)orig_bytes);
-    return 0;
+    const entry_t *entry = find(file_id);
+    return entry && entry->outcome == LOAD_OURS && !strcmp(entry->path, path);
 }
 
-/* Worker tick: keep each same-size edit fresh in xram, re-read when the file changes.
- * The overwrite itself runs on the game thread. */
-void mhfu_inject_tick(void)
+int mhfu_inject_refused(uint32_t file_id)
 {
-    if (!mhfu_world_ms0_io_safe()) return;   /* sceIoGetstat is ms0 I/O */
-    for (int table_index = 0; table_index < MHFU_INJECT_MAX; table_index++) {
-        inject_entry_t *entry = &mhfu_inject_tab[table_index];
-        if (entry->used && !entry->relocate) refresh(entry, 0);
-    }
+    const entry_t *entry = find(file_id);
+    return entry && entry->outcome == LOAD_GAMES;
 }
 
-uint32_t mhfu_inject_now(uint32_t file_id)
-{
-    inject_entry_t *entry = find_entry(file_id);
-    if (!entry) return 0;
-    if (entry->relocate) {
-        /* restaged into its block now on the emulator, at its next use on a real PSP */
-        reset_entry(entry);
-        if (mhfu_xram_mode == XRAM_RAW && !stage_relocate(entry)) return 0;
-        return entry->hits;
-    }
-    if (refresh(entry, 1) != 0) return 0;
-    return entry->hits;
-}
-
-uint32_t mhfu_inject_locate(uint32_t file_id)
-{
-    inject_entry_t *entry = find_entry(file_id);
-    return entry ? entry->hits : 0;
-}
+void mhfu_inject_on_load(void (*listener)(uint32_t file_id)) { g_listener = listener; }

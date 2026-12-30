@@ -20,7 +20,7 @@ from mhfu import addresses
 KINDS = ("vtable", "word", "call", "detour")
 WHENS = ("now", "quiet", "overlay_load")
 CODES = ("data", "eboot", "overlay")
-THREADS = ("game", "ai", "construction", "boot")
+THREADS = ("game", "ai", "boot")
 HEADER = Path(__file__).parents[1] / "include" / "mhfu" / "hooks.h"
 
 
@@ -67,7 +67,6 @@ WRAPS = {
 # the stubs that are no wrap shape: the C builder (mhfu_hook_build_fn) hooks.cpp calls for each
 BUILDERS = {
     "function": "mhfu_hook_function",
-    "joint_fix": "mhfu_joint_fix_build",
     "em_vhook.ai": "mhfu_em_build_ai",
     "em_vhook.act": "mhfu_em_build_act",
     "em_vhook.events": "mhfu_em_build_events",
@@ -93,7 +92,6 @@ class Hook:
     callee: str | None = None
     displaced: tuple[int, ...] = ()
     jit_cold: str | None = None
-    direct: str | None = None
 
     @property
     def symbol(self) -> str:
@@ -126,7 +124,7 @@ class Hook:
 
 
 _FIELDS = frozenset(field.name for field in fields(Hook)) - {"name"}
-_REQUIRED = _FIELDS - {"slot", "original", "callee", "displaced", "jit_cold", "direct"}
+_REQUIRED = _FIELDS - {"slot", "original", "callee", "displaced", "jit_cold"}
 
 
 def _check(hook: Hook) -> None:

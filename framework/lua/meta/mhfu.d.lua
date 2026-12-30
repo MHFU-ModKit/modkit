@@ -13,7 +13,7 @@ mhfu = {}
 ---The API's version, raised whenever a declaration here changes; a mod that needs something added
 ---in version N checks `mhfu.api_version >= N`. A removal raises it too, so a mod tests the
 ---function itself (`if mhfu.x then`).
-mhfu.api_version = 20
+mhfu.api_version = 21
 
 -- log, memory and world state (bind_memory.cpp) ----------------------------------------------
 
@@ -332,7 +332,7 @@ function mhfu.quest_monster_count(quest) end
 ---@return integer
 function mhfu.quest_first_monster(quest) end
 
--- relocated overlays and model injection (bind_inject.cpp) -----------------------------------
+-- relocated overlays and served files (bind_inject.cpp) -----------------------------------
 -- file_id is the engine's file id: the extracted file number + 1.
 
 ---Loads a second em*.ovl at a fresh address, relocated, bss zeroed; once per session, and not
@@ -344,8 +344,11 @@ function mhfu.quest_first_monster(quest) end
 ---@return integer? delta
 function mhfu.load_relocated_overlay(path, run_inits) end
 
----Replaces a big-monster PAC as the game loads it, with no disk edit: the PAC at path overwrites
----the raw buffer that byte-matches <path>.orig (same size), again whenever the file changes.
+---Serves the file at path for engine file file_id: when the game loads that file into one of its
+---file slots (big and small monster, stage and NPC model PACs), it gets these bytes. A file
+---larger than the game's is taken only for monster and stage PACs in a quest that still has the
+---room, else the game's own is loaded and framework.log says so. An edited file shows at its next
+---load; another path for a file already registered holds from the next quest.
 ---
 ---```lua
 ---local ok = mhfu.inject_register(6186, "ms0:/PSP/PLUGINS/mhfu_framework/inject/tigrex.bin")
@@ -356,24 +359,17 @@ function mhfu.load_relocated_overlay(path, run_inits) end
 ---@return boolean ok
 function mhfu.inject_register(file_id, path) end
 
----inject_register for a PAC larger than the engine's buffer: the load reads grown_path from extra
----RAM instead, and orig_path (the unedited PAC) recognises the engine's buffer.
+---Whether the last load of engine file file_id gave the file at path. False before any load, when
+---the file is registered with another path or not at all, and after a load that gave the game's
+---own (a refusal or a failure): what belongs to the served file then stays off.
+---
+---```lua
+---if not mhfu.inject_served(6186, "ms0:/PSP/PLUGINS/mhfu_framework/inject/tigrex.bin") then return end
+---```
 ---@param file_id integer
----@param grown_path string
----@param orig_path string
----@return boolean ok
-function mhfu.inject_relocate(file_id, grown_path, orig_path) end
-
----Re-reads file_id's PAC now, ignoring its mtime; returns the overwrites so far, 0 if file_id is
----unknown or the read failed.
----@param file_id integer
----@return integer
-function mhfu.inject_now(file_id) end
-
----The overwrites of file_id so far, 0 if it is unknown.
----@param file_id integer
----@return integer
-function mhfu.inject_locate(file_id) end
+---@param path string as given to inject_register
+---@return boolean served
+function mhfu.inject_served(file_id, path) end
 
 -- input (bind_input.cpp) ---------------------------------------------------------------------
 

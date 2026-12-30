@@ -2,8 +2,8 @@
 
 Ports Monster Hunter Portable 3rd big monsters into Monster Hunter Freedom Unite (EU). A port
 rides an MHFU monster, the host: it keeps the host's AI and replaces its model PAC with the
-donor's own skeleton, skinned model, textures and moveset. The framework injects that PAC into
-the running game.
+donor's own skeleton, skinned model, textures and moveset. The framework serves that PAC when
+the game loads the host's.
 
 Builds donors whose animation-record offset is pinned in `records.OFFSET`: the Brute Tigrex and
 the Zinogre, both on the Tigrex. A port's animations come across; its AI is the host's, and the

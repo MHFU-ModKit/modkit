@@ -668,6 +668,8 @@ function mhfu.em_sever_gate(percent) end
 ---container is staged in PPSSPP's 64 MB raw window, else (a real PSP, PPSSPP's 32 MB mode) in a
 ---user-partition block; the installs keep at most 256 KB of blocks for the session. Reads the
 ---Memory Stick: call it while mods load.
+---While the file `inject_register` serves as that species' model was not the one loaded (refused or
+---unreadable), the row is native again.
 ---
 ---```lua
 ---local row, err = mhfu.brain_install("ms0:/PSP/PLUGINS/mhfu_framework/inject/em75.mhai")

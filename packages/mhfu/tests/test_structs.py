@@ -4,7 +4,7 @@ import math
 import struct
 
 import pytest
-from mhfu import addresses
+from mhfu import addresses, files
 from mhfu.files import em_label
 from mhfu.memory import Image
 from mhfu.structs import (
@@ -233,3 +233,17 @@ def test_own_moves_tag_the_move_the_player_runs(ram):
     own = EmMoves(ram, MONSTER)
     own.tag_slot, own.plays, own.chained = NO_OWN_MOVE, 5, 2
     assert (own.tag_slot, own.plays, own.chained) == (0xFF, 5, 2)
+
+
+def test_a_monsters_pac_is_found_by_its_species(ram):
+    entity = BigMonster(ram, MONSTER)
+    entity.species = 0x4B
+    table, buffer = MONSTER + 0x2000, MONSTER + 0x3000
+    ram.write_u32(addresses.RESOURCE_TABLE, table)
+    free = struct.pack("<HHII", 0, 0xFFFF, 0, 0)
+    ram.write(table, free * addresses.RESOURCE_SLOTS)
+    assert entity.pac == (0, 0)
+    loaded = struct.pack("<HHII", 2, files.engine_id(files.monster_pac(0x4B)), buffer, 0)
+    ram.write(table + 9 * addresses.RESOURCE_SLOT.step, loaded)
+    ram.write(buffer, struct.pack("<7I", 3, 0x20, 0x100, 0, 0, 0x120, 0x30))
+    assert entity.pac == (buffer, buffer + 0x150)

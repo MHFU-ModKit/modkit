@@ -286,8 +286,11 @@ class MHFU_OT_push(bpy.types.Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         report(self, out)
-        how = "relocated: larger than the source" if placed.grown else "in place"
-        self.report({"INFO"}, f"{placed.path} ({how}); a Lua mod loads it: {placed.lua}")
+        self.report(
+            {"INFO"},
+            f"{placed.path}; a Lua mod loads it: {placed.lua}. It shows when the game next loads"
+            " the monster.",
+        )
         return {"FINISHED"}
 
 

@@ -71,8 +71,8 @@ PSP/PLUGINS/mhfu_framework/
 
 `plugin.ini` for PPSSPP is [`plugin.ini`](plugin.ini), the one copy; the release bundle and
 `mhfu scenario run` ship it. PPSSPP ignores a file without both sections (the addresses are EU
-only). Its `memory = 64` gives the emulated PSP the extra RAM that model injection, entity clones,
-relocated overlays and the debug shell's bridge live in.
+only). Its `memory = 64` gives the emulated PSP the extra RAM that village NPC models, entity
+clones, relocated overlays and the debug shell's bridge live in.
 
 On a real PSP under PRO CFW, `seplugins/game.txt` names `mhfu_boot.prx` instead:
 
@@ -108,6 +108,18 @@ An editor with the Lua language server (VS Code's Lua extension) gets completion
 from `.luarc.json` at the repo root; `mhfu.addr` needs `make -C framework
 build/gen/addresses.gen.lua` once. Outside this repo, add `framework/lua/meta`, `framework/lua/lib`
 and each `framework/modules/<module>/meta` (and `port-runtime/lib`) to `workspace.library`.
+
+## Files of your own
+
+`mhfu.inject_register(file_id, path)` serves a file of yours when the game loads the one it
+stands in for: big and small monster PACs, stage PACs and NPC model PACs. A monster or stage PAC
+may be larger than the game's while the quest has the room; an NPC PAC may not. In a quest with
+three monsters in one group a larger third one needs more room than it takes, and some quests
+refuse it. A file that is missing or does not fit leaves the game's own, and `framework.log` says
+so. A larger file counts from a quest built after its registration, and a changed path from the
+next quest. When the first registration of a session comes from a mod added in the village, and no
+mod listens for quest targets yet, that can take until a title or menu screen has passed. `mhfu inject` places
+a file and prints the call.
 
 ## Moves of a port's own
 
