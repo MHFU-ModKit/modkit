@@ -53,7 +53,11 @@ def test_app_tokens_are_narrow_and_use_the_client_id() -> None:
 
 def test_please_holds_no_workflow_permissions() -> None:
     assert JOBS["please"]["permissions"] == {}
-    assert "prs" not in JOBS["please"]["outputs"]
+
+
+def test_please_hands_nothing_on() -> None:
+    """Its outputs hold every open release PR's text, more than a step's environment takes."""
+    assert "outputs" not in JOBS["please"]
 
 
 def test_skips_without_the_app() -> None:
