@@ -311,7 +311,6 @@ int mhfu_inject_register(uint32_t file_id, const char *path)
     entry->changed = 0;                 /* off while pending is written */
     if (entry->file != file_id) {
         memcpy(entry->path, path, strlen(path) + 1);
-        entry->plan = 0;
         entry->file = file_id;          /* last: the game thread finds it whole */
     } else if (strcmp(entry->path, path)) {
         memcpy(entry->pending, path, strlen(path) + 1);

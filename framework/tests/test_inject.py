@@ -467,6 +467,20 @@ def test_first_asked_first_served(inject: Inject) -> None:
     assert inject.lib.host_file_size(species_file(76)) == SIZES[76]
 
 
+def test_a_second_file_counts_the_first_at_its_granted_size(inject: Inject) -> None:
+    fill_sizes(inject, SIZES, {})
+    inject.quest([[75], [76]])
+    inject.in_quest()
+    for species, size in ((75, 2_000_000), (76, 700_000)):
+        inject.file(bytes(size), f"ms0:/{species}.bin")
+        assert inject.register(species_file(species), f"ms0:/{species}.bin") == 0
+    one = block(2_000_000) + block(SIZES[76]) + UNLISTED + SMALL
+    inject.heap((one + 50_000) // 16 * 16)
+    inject.lib.host_new_plan()
+    assert inject.lib.host_file_size(species_file(75)) == 2_000_000
+    assert inject.lib.host_file_size(species_file(76)) == SIZES[76]
+
+
 @pytest.mark.parametrize("data", [None, b"tiny", bytes(1000)])
 def test_never_less_than_the_games(inject: Inject, data: bytes | None) -> None:
     quest_for(inject, [[75]], 2_000_000)
