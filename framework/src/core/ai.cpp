@@ -6,6 +6,7 @@
 #include "mhfu/ai.h"
 #include "mhfu/log.h"
 #include "mhfu/entity.h"
+#include "mhfu/memory.h"
 #include "addresses.gen.h"
 #include "internal.h"
 #include "hooks.gen.h"
@@ -16,13 +17,14 @@
 
 /* --- big-monster predicate ------------------------------------------------------------ */
 
+/* The engine's own bit of the species row, which a claimed number's copied row carries. */
 extern "C" int mhfu_entity_is_bigmonster(uint32_t entity_ptr)
 {
-    /* A species allowlist; the quest's target list would be exact. */
     if (!entity_ptr) return 0;
-    uint8_t monster_type = mhfu_entity_monster_type(entity_ptr);
-    if (monster_type == MHFU_MONSTER_TIGREX || monster_type == MHFU_MONSTER_GIADROME) return 1;
-    return 0;
+    const uint32_t species = mhfu_entity_monster_type(entity_ptr);
+    if (species >= MHFU_SPECIES_TABLE_COUNT) return 0;
+    const uint32_t row = MHFU_SPECIES_TABLE + species * MHFU_SPECIES_STRIDE;
+    return (mhfu_mem_read_u32(row + MHFU_SPECIES_FLAGS) & MHFU_SPECIES_FLAG_BIG) != 0;
 }
 
 /* --- dispatcher: copies the event's handlers and calls them through their type --------- */

@@ -749,6 +749,7 @@ FREE = { offset = 0x14, type = "u32", doc = "free space behind the block, in uni
 doc = "one SPECIES_TABLE row; fields past the stride are parallel tables at the same stride; map-wide, read only"
 stride = 0x1D0
 [struct.SPECIES.fields]
+FLAGS = { offset = 0x24C, type = "u32", doc = "bit SPECIES_FLAG_BIG: a big monster; SPAWN copies bits 0, 2, 3 to ENTITY.FLAGS bits 1 to 3" }
 COOLDOWNS = { offset = 0x00, type = "ptr", doc = "cooldown and max-duration timer table" }
 WEIGHTS = { offset = 0x04, type = "ptr", doc = "action selection weight table" }
 ACTION_LIST = { offset = 0x0C, type = "ptr", doc = "action descriptors (u16 id, u16 duration) ending at id 0xFFFF; not valid for Tigrex" }
@@ -1529,6 +1530,7 @@ EVENTS = { offset = "next", type = "u32[FW_EVENT]", doc = "dispatches per framew
 
 [const]
 OVERLAY_MAGIC = { value = 0x336F574D, doc = "the first word of an overlay file, MWo3; its load address, text and data sizes follow" }
+SPECIES_FLAG_BIG = { value = 0x1, doc = "SPECIES.FLAGS: set for every species in a quest's big-monster rows, no small one" }
 OWN_SPECIES = { value = 0x48, doc = "the species number a mod claims; unused by the game" }
 OWN_SPECIES_FAMILY = { value = 0x4B, doc = "the species whose code a claimed number runs: the Tigrex" }
 ENGINE_SKEW = { value = 1, doc = "an engine file id minus the extracted file number" }

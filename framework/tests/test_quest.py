@@ -518,6 +518,19 @@ def fits(overlay_of: Callable[[int], int], species: Sequence[int]) -> bool:
     return len({overlay_of(one) for one in species} - {NO_OVERLAY}) <= 1
 
 
+def test_the_big_monster_bit_is_the_discs_big_rows(quests: list[bytes], mhfu_data: Path) -> None:
+    overlay = files.Extracted.find(mhfu_data).overlay(files.GAME_TASK)
+    row, flags = addresses.SPECIES_TABLE, addresses.SPECIES.FLAGS
+    flagged = {
+        species
+        for species in range(row.count)
+        if overlay.read(row + species * addresses.SPECIES.stride + flags, 1)[0]
+        & addresses.SPECIES_FLAG_BIG
+    }
+    placed = {species_of(one) for body in quests for _, records in parse(body) for one in records}
+    assert flagged == placed
+
+
 def test_every_wave_of_the_disc_needs_one_overlay(
     quests: list[bytes], overlay_of: Callable[[int], int]
 ) -> None:
