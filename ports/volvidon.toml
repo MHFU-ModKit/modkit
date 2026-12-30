@@ -50,6 +50,9 @@ donor = 44
 fatigue = true
 flinch = true
 
+[brain.projectiles."3,13"]
+label = "the tremor of its landing"
+
 [brain.projectiles."5,50"]
 mesh = "spit"
 label = "the spit"

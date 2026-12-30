@@ -1215,15 +1215,14 @@ mesh = "orb"
 [brain.projectiles."40,7"]
 mesh = "orb"
 
-[[deviation]]
-pair = [
-    7,
-    94,
+[brain.projectiles."40,15"]
+mesh = "warning"
+label = "the lightning"
+splash = [
+    { mesh = "bolt", frames = 9, start = 1.0, end = 1.1 },
+    { mesh = "branches", frames = 12, start = 1.0, end = 1.3 },
+    { mesh = "flash", frames = 8, start = 0.8, end = 1.4 },
 ]
-measures = [
-    "missing_hit",
-]
-reason = "its hits are bolts that strike round it, objects of their own MHFU has nothing like"
 
 [[deviation]]
 pair = [
@@ -1258,36 +1257,41 @@ measures = [
 ]
 reason = "it ends with its back exactly to the target, where the original's next side turns on a rounding too: 1 degree or 10 units more and it goes the other way"
 
-[[deviation]]
-pair = [
-    7,
-    113,
-]
-measures = [
-    "missing_hit",
-]
-reason = "its hits are bolts that strike round it, objects of their own MHFU has nothing like"
-
-[[deviation]]
-pair = [
-    7,
-    114,
-]
-measures = [
-    "missing_hit",
-]
-reason = "its hits are bolts that strike round it, objects of their own MHFU has nothing like"
-
-[[deviation]]
-pair = [
-    7,
-    115,
-]
-measures = [
-    "missing_hit",
-]
-reason = "its hits are bolts that strike round it, objects of their own MHFU has nothing like"
-
 [effect_meshes.orb]
 source = 14
 glow = true
+
+[effect_meshes.warning]
+source = 1
+size = 2.0
+glow = true
+tint = "008CFF"
+shift = [
+    0.0,
+    0.3,
+]
+
+[effect_meshes.bolt]
+source = 19
+glow = true
+tint = "A0F0FF"
+shift = [
+    0.0,
+    0.15,
+]
+
+[effect_meshes.branches]
+source = 9
+size = 0.6
+glow = true
+tint = "A0F0FF"
+shift = [
+    0.0,
+    0.3,
+]
+
+[effect_meshes.flash]
+source = 15
+size = 3.5
+glow = true
+tint = "C0F8FF"
