@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* mhfu.on_bigmonster_<event> over the monster events (mhfu/monster_events.h); declared in
- * meta/monster-ai.d.lua. They arrive on the registry poll thread, which enters the VM directly. */
+ * meta/monster-ai.d.lua. */
 #include "mhfu/events.h"
 #include "mhfu/hooks.h"
 #include "mhfu/log.h"
@@ -16,44 +16,31 @@ static Ref kind_handler[KINDS];
 
 static const char *const *const event_names = mhfu_monster_event_names;
 
-static void set_int(lua_State *L, const char *name, lua_Integer value)
-{
-    lua_pushinteger(L, value);
-    lua_setfield(L, -2, name);
-}
-
 /* the mhfu.MonsterEvent table */
-static void push_event(lua_State *L, const mhfu_monster_event_ctx_t *context)
+static int push_event(lua_State *L, const mhfu_lua_req_t *request)
 {
+    const mhfu_monster_event_ctx_t *context = (const mhfu_monster_event_ctx_t *)request->context;
     const mhfu_monster_event_t *event = &context->ev;
     lua_createtable(L, 0, 11);
-    set_int(L, "entity", (lua_Integer)event->entity);
+    mhfu_lua_set_int(L, "entity", (lua_Integer)event->entity);
     lua_pushstring(L, event_names[event->kind - MHFU_MONSTER_NOTICED]);
     lua_setfield(L, -2, "kind");
-    set_int(L, "frame", (lua_Integer)event->frame);
-    set_int(L, "usec", (lua_Integer)event->usec);
-    set_int(L, "delay", (lua_Integer)context->delay);
-    set_int(L, "main", event->main_state);
-    set_int(L, "sub", event->sub_state);
-    set_int(L, "data", event->data);
-    if (event->part != MHFU_MONSTER_NO_PART) set_int(L, "part", event->part);
+    mhfu_lua_set_int(L, "frame", (lua_Integer)event->frame);
+    mhfu_lua_set_int(L, "usec", (lua_Integer)event->usec);
+    mhfu_lua_set_int(L, "delay", (lua_Integer)context->delay);
+    mhfu_lua_set_int(L, "main", event->main_state);
+    mhfu_lua_set_int(L, "sub", event->sub_state);
+    mhfu_lua_set_int(L, "data", event->data);
+    if (event->part != MHFU_MONSTER_NO_PART) mhfu_lua_set_int(L, "part", event->part);
+    return 1;
 }
 
 static void tramp(const mhfu_monster_event_ctx_t *context)
 {
     int kind_index = context->ev.kind - MHFU_MONSTER_NOTICED;
-    if (kind_index < 0 || kind_index >= KINDS || kind_handler[kind_index].reference == LUA_NOREF ||
-        !mhfu_lua_enter())
-        return;
-    lua_State *L = mhfu_lua_vm;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, kind_handler[kind_index].reference);
-    push_event(L, context);
-    if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
-        mhfu_log("[lua_host] %s err: %s", event_names[kind_index],
-                 lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "(not a string)");
-        lua_pop(L, 1);
-    }
-    mhfu_lua_leave();
+    if (kind_index < 0 || kind_index >= KINDS) return;
+    mhfu_lua_fire(event_names[kind_index], &kind_handler[kind_index].reference, push_event,
+                  context, 0);
 }
 
 /* fn at stack index 1 replaces the kind's handler; the trampoline subscribes once */
@@ -97,10 +84,10 @@ int lb_monster_state(lua_State *L)
     lua_pushboolean(L, state.noticing); lua_setfield(L, -2, "noticing");
     lua_pushboolean(L, state.dead);     lua_setfield(L, -2, "dead");
     lua_pushboolean(L, state.severed);  lua_setfield(L, -2, "severed");
-    set_int(L, "main", state.main_state);
-    set_int(L, "sub", state.sub_state);
-    set_int(L, "flinched", state.flinched);
-    set_int(L, "broken", state.broken);
+    mhfu_lua_set_int(L, "main", state.main_state);
+    mhfu_lua_set_int(L, "sub", state.sub_state);
+    mhfu_lua_set_int(L, "flinched", state.flinched);
+    mhfu_lua_set_int(L, "broken", state.broken);
     return 1;
 }
 

@@ -1,14 +1,17 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* Host stand-ins for marshal.cpp's PSP side: semaphores and threads on the C++ runtime, the
- * VM a mutex, and a server that doubles its input while it holds the VM. */
+ * VM a mutex, the log its last line, and a server that doubles its input while it holds the VM. */
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdarg>
+#include <cstdio>
 #include <mutex>
 #include <thread>
 
 #include "../mods/lua_host/marshal.h"
+#include "marshal_host.h"
 
 namespace {
 
@@ -39,8 +42,7 @@ std::mutex       g_vm_mutex;
 std::atomic<int> g_vm_holder{0};
 std::atomic<int> g_release_parked{0};
 
-void vm_enter() { g_vm_mutex.lock(); g_vm_holder = my_tid(); }
-void vm_leave() { g_vm_holder = 0; g_vm_mutex.unlock(); }
+char g_log[256];
 
 enum { KIND_DOUBLE = 1, KIND_PANIC = 2 };
 
@@ -49,7 +51,7 @@ void serve(mhfu_lua_req_t *request)
 {
     vm_enter();
     std::this_thread::sleep_for(std::chrono::microseconds(100));
-    if (request->kind == KIND_PANIC) {   /* as lua_host_panic: unlock, answer, park */
+    if (request->context) {   /* as lua_host_panic: unlock, answer, park */
         vm_leave();
         mhfu_lua_exec_panic();
         while (!g_release_parked) std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -61,11 +63,21 @@ void serve(mhfu_lua_req_t *request)
 
 } /* namespace */
 
-int mhfu_lua_vm_held(void) { return g_vm_holder == my_tid(); }
+void vm_enter() { g_vm_mutex.lock(); g_vm_holder = my_tid(); }
+void vm_leave() { g_vm_holder = 0; g_vm_mutex.unlock(); }
+int  on_exec_thread() { return my_tid() == g_entry_tid; }
+int  mhfu_lua_vm_held(void) { return g_vm_holder == my_tid(); }
 
 extern "C" {
 
-void mhfu_log(const char *, ...) {}
+void mhfu_log(const char *format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(g_log, sizeof(g_log), format, arguments);
+    va_end(arguments);
+}
+const char *host_log(void) { return g_log; }
 
 int sceKernelCreateSema(const char *, unsigned int, int init, int max, void *)
 {
@@ -112,7 +124,7 @@ void host_release_parked(void) { g_release_parked = 1; }
 uint32_t host_marshal(int kind, uint32_t input_value)
 {
     mhfu_lua_req_t request = {};
-    request.kind = kind;
+    request.context = kind == KIND_PANIC ? &g_release_parked : nullptr;
     request.input = input_value;
     return mhfu_lua_marshal(&request);
 }

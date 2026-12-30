@@ -77,6 +77,28 @@ def host_lib(
     return build
 
 
+@pytest.fixture(scope="session")
+def lua_lib(host_lib: Callable[..., ctypes.CDLL]) -> Callable[..., ctypes.CDLL]:
+    """host_lib's build with the vendored Lua as the PRX builds it (src/third_party.h)."""
+    lua = sorted(str(path.relative_to(FRAMEWORK)) for path in FRAMEWORK.glob("third_party/lua/*.c"))
+
+    def build(*sources: str, flags: Sequence[str] = ()) -> ctypes.CDLL:
+        return host_lib(
+            *sources,
+            *lua,
+            flags=(
+                "-w",
+                "-DLUA_USE_LONGJMP",
+                f"-I{FRAMEWORK / 'third_party/lua'}",
+                "-include",
+                str(FRAMEWORK / "src/third_party.h"),
+                *flags,
+            ),
+        )
+
+    return build
+
+
 @pytest.fixture
 def mips() -> type[Any]:
     """The Mips class (tests/harness.py): Mips() is a fresh machine."""

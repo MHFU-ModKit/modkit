@@ -1,6 +1,6 @@
 schema = 1
 name = "events_reach_lua"
-doc = "Two area changes: MAP_SECTION_ENTERED counts, the probe logs each section; a summoned Giadrome's actions reach Lua; calls nested too deep are an error on every thread."
+doc = "Two area changes: MAP_SECTION_ENTERED counts, the probe logs each section; a summoned Giadrome's actions, notice, damage and death reach Lua; calls nested too deep are an error on every thread."
 suites = [
     "smoke",
 ]
@@ -60,6 +60,16 @@ args = [
     "giadrome",
 ]
 
+[[step]]
+at = 34.0
+write = "giadrome.health"
+value = 100
+
+[[step]]
+at = 37.0
+write = "giadrome.health"
+value = 0
+
 [[expect]]
 name = "section events counted"
 at_end = "metric.sections.delta >= 2"
@@ -78,6 +88,30 @@ min = 1
 
 [expect.count]
 log = "\\[probe_events\\] action"
+
+[[expect]]
+name = "the notice reaches Lua"
+after = 28.0
+min = 1
+
+[expect.count]
+log = "\\[probe_events\\] noticed"
+
+[[expect]]
+name = "damage reaches Lua"
+after = 34.0
+min = 1
+
+[expect.count]
+log = "\\[probe_events\\] damaged"
+
+[[expect]]
+name = "death reaches Lua"
+after = 37.0
+min = 1
+
+[expect.count]
+log = "\\[probe_events\\] death"
 
 [[expect]]
 name = "too deep is an error"
