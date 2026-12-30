@@ -3,6 +3,8 @@
 /* A second species number that runs a family's code: the engine takes a monster of that number for
  * the family's, while its table rows, its model file and ENTITY.SPECIES are its own.
  *
+ * Its kills, captures and size records never reach the save; the quest's rewards count them.
+ *
  * One number per game start, and only the Tigrex can be the family. The claim is refused for good
  * once a word of the game differs from the one the load list was made from; ask at each quest. */
 #ifndef MHFU_OWN_SPECIES_H

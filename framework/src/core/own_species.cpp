@@ -77,10 +77,46 @@ static int install_stub(mhfu_hook_id_t id, uint32_t *at)
     return mhfu_hook_install(id, &target) == MHFU_HOOK_OK;
 }
 
-static int choice_landed(void)
+/* The EBOOT rows, all written: the overlay choice and the save adder. */
+static int eboot_landed(void)
 {
-    return !mhfu_hook_pristine(MHFU_HOOK_OWN_CHOOSE_CALL, 0)
-           && !mhfu_hook_pristine(MHFU_HOOK_OWN_CHOOSE_JUMP, 0);
+    static const mhfu_hook_id_t k_rows[] = {MHFU_HOOK_OWN_CHOOSE_CALL,
+                                            MHFU_HOOK_OWN_CHOOSE_JUMP, MHFU_HOOK_OWN_SAVE};
+    for (const mhfu_hook_id_t id : k_rows)
+        if (mhfu_hook_pristine(id, 0)) return 0;
+    return 1;
+}
+
+/* What QUEST_SAVE_ADD adds by species: all 0 for a claimed number while it runs, back after, so
+ * the save, the milestones and the size records never see it, and the rewards after it do. */
+static const uint16_t k_save_columns[] = {MHFU_QUEST_SIZE_MAX, MHFU_QUEST_SIZE_MIN,
+                                          MHFU_QUEST_KILLS, MHFU_QUEST_CAPTURES};
+#define SAVE_COLUMNS (sizeof k_save_columns / sizeof k_save_columns[0])
+static uint16_t g_kept[SAVE_COLUMNS];
+
+static uint32_t save_cell(uint32_t column)
+{
+    return mhfu_mem_read_u32(MHFU_QUEST_PTR) + k_save_columns[column] + 2 * MHFU_OWN_SPECIES;
+}
+
+static void save_pre(mhfu_regs_t *)
+{
+    for (uint32_t column = 0; column < SAVE_COLUMNS; column++) {
+        g_kept[column] = mhfu_mem_read_u16(save_cell(column));
+        mhfu_mem_write_u16(save_cell(column), 0);
+    }
+}
+
+static void save_post(mhfu_regs_t *)
+{
+    for (uint32_t column = 0; column < SAVE_COLUMNS; column++)
+        mhfu_mem_write_u16(save_cell(column), g_kept[column]);
+}
+
+static int install_save(void)
+{
+    const mhfu_hook_target_t target = {.owner = OWNER, .pre = save_pre, .post = save_post};
+    return mhfu_hook_install(MHFU_HOOK_OWN_SAVE, &target) == MHFU_HOOK_OK;
 }
 
 static void refuse(uint32_t address, uint32_t word)
@@ -188,7 +224,7 @@ static void note_header(uint32_t chunk)
         region->end = end;
         /* a game_task loaded before the claim makes monsters with no family byte */
         const region_t *task = &g_region[GAME_TASK];
-        region->patching = g_claimed && !g_refused && choice_landed()
+        region->patching = g_claimed && !g_refused && eboot_landed()
                            && (module == GAME_TASK || !task->end || task->patching);
     }
 }
@@ -220,6 +256,7 @@ static int set_up(const char *path)
     return g_choose && g_build[0] && g_build[1] && mhfu_ai_install_overlay_loaded() == 0
            && install_stub(MHFU_HOOK_OWN_CHOOSE_CALL, g_choose)
            && install_stub(MHFU_HOOK_OWN_CHOOSE_JUMP, g_choose)
+           && install_save()
            && mhfu_inject_register(MHFU_OWN_SPECIES + MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW,
                                    path) == 0;
 }

@@ -145,6 +145,18 @@ stub = "own.family"
 args = 1
 module = "framework"
 
+# the save adder sees nothing of a claimed number
+[hook.own_save]
+site = "QUEST_SAVE_ADD_CALL"
+callee = "QUEST_SAVE_ADD"
+kind = "call"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "wrap.pre_call_post"
+args = 1
+module = "framework"
+
 # --- files from the memory stick (src/core/inject.cpp) ---
 
 [hook.file_size]

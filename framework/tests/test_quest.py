@@ -529,6 +529,7 @@ def test_the_big_monster_bit_is_the_discs_big_rows(quests: list[bytes], mhfu_dat
     }
     placed = {species_of(one) for body in quests for _, records in parse(body) for one in records}
     assert flagged == placed
+    assert addresses.OWN_SPECIES not in placed
 
 
 def test_every_wave_of_the_disc_needs_one_overlay(

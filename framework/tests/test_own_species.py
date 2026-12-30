@@ -26,7 +26,7 @@ MAGIC = int(addresses.OVERLAY_MAGIC)
 CHUNK = 0x20000
 ROWS = tool.load(FRAMEWORK / "hooks.toml")
 ID = {row.name: index for index, row in enumerate(ROWS)}
-CHOICE = (ID["own_choose_call"], ID["own_choose_jump"])
+EBOOT_ROWS = tuple(ID[name] for name in ("own_choose_call", "own_choose_jump", "own_save"))
 # (row, site, callee) of the two writers of the species byte
 WRITERS = [
     (ID["own_family_build"], int(addresses.MONSTER_BUILD_CALL), int(addresses.MONSTER_BUILD)),
@@ -67,7 +67,7 @@ class Game:
         lib.host_log.restype = ctypes.c_char_p
         lib.host_served.restype = ctypes.c_char_p
         lib.host_reset()
-        for row in CHOICE:
+        for row in EBOOT_ROWS:
             lib.host_land(row, 1)
         for row, site, callee in WRITERS:
             lib.host_site(row, site, callee)
@@ -235,13 +235,15 @@ def test_two_quests_in_one_boot(game: Game) -> None:
             check_rows(game, MODULES[name][1], MODULES[name][1] + MODULES[name][2])
 
 
-@pytest.mark.parametrize("claimed, landed", [(False, (1, 1)), (True, (0, 1)), (True, (1, 0))])
+@pytest.mark.parametrize(
+    "claimed, landed", [(False, (1, 1, 1)), (True, (0, 1, 1)), (True, (1, 0, 1)), (True, (1, 1, 0))]
+)
 def test_nothing_is_written_without_a_claim_and_both_wrappers(
-    game: Game, claimed: bool, landed: tuple[int, int]
+    game: Game, claimed: bool, landed: tuple[int, ...]
 ) -> None:
     if claimed:
         game.claim()
-    for row, has in zip(CHOICE, landed, strict=True):
+    for row, has in zip(EBOOT_ROWS, landed, strict=True):
         game.lib.host_land(row, has)
     for name in MODULES:
         game.load(name)
@@ -380,3 +382,43 @@ def test_the_choice_stub_hands_the_family_on(stubs: ctypes.CDLL, mips: type, num
     machine = run_stub(mips, words, {"a0": number}, number, int(addresses.SPECIES_OVERLAY_FILE))
     assert machine.reg("a0") == family_table()[number]
     assert machine.reg("ra") == SITE + 8
+
+
+QUEST = MODULES["game_task"][1] - 0x1000
+COLUMNS = ("SIZE_MAX", "SIZE_MIN", "KILLS", "CAPTURES")
+NEIGHBOURS = (0x3A, 0x47, 0x49, TIGREX)
+
+
+def quest_cell(column: str, number: int) -> int:
+    return QUEST + getattr(addresses.QUEST, column) + 2 * number
+
+
+def counts(game: Game, number: int) -> list[int]:
+    cells = (game.read(quest_cell(column, number), 2) for column in COLUMNS)
+    return [int.from_bytes(cell, "little") for cell in cells]
+
+
+def fill_quest(game: Game) -> dict[int, list[int]]:
+    game.write(int(addresses.QUEST_PTR), QUEST.to_bytes(4, "little"))
+    for number in (OWN, *NEIGHBOURS):
+        for place, column in enumerate(COLUMNS):
+            game.write(quest_cell(column, number), (number * 10 + place + 1).to_bytes(2, "little"))
+    return {number: counts(game, number) for number in (OWN, *NEIGHBOURS)}
+
+
+def test_the_save_adder_sees_nothing_of_the_claimed_number(game: Game) -> None:
+    game.claim()
+    before = fill_quest(game)
+    assert game.lib.host_save_pre()
+    assert counts(game, OWN) == [0, 0, 0, 0]
+    assert {number: counts(game, number) for number in NEIGHBOURS} == {
+        number: before[number] for number in NEIGHBOURS
+    }
+    game.lib.host_save_post()
+    assert {number: counts(game, number) for number in before} == before
+
+
+def test_without_a_claim_the_save_adder_is_not_wrapped(game: Game) -> None:
+    before = fill_quest(game)
+    assert not game.lib.host_save_pre()
+    assert counts(game, OWN) == before[OWN]

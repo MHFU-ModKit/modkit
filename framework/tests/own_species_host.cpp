@@ -21,6 +21,7 @@ static std::string g_log;
 static uint32_t g_cave[64];
 static uint8_t g_hook_fails, g_inject_fails;
 static std::set<int> g_landed;
+static mhfu_wrap_fn g_wrap_pre, g_wrap_post;
 static std::map<int, std::pair<uint32_t, uint32_t>> g_sites;
 #define HOST_PATCHED 0x0C000001u
 static std::string g_served;
@@ -45,6 +46,7 @@ static uint8_t *to_host(uint32_t address, uint32_t bytes)
         if (cell) memcpy(cell, &value, sizeof(value));                            \
     }
 ACCESS(8, uint8_t)
+ACCESS(16, uint16_t)
 ACCESS(32, uint32_t)
 
 void mhfu_log(const char *fmt, ...)
@@ -76,9 +78,10 @@ int mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t) { return !g_landed.count(id)
 /* a row the test gave a site behaves as hooks.cpp: written while the site holds its jal */
 uint32_t mhfu_hook_address(mhfu_hook_id_t id, uint32_t) { return g_sites[id].first; }
 
-mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_target_t *)
+mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_target_t *target)
 {
     if (g_hook_fails) return MHFU_HOOK_CONFLICT;
+    if (target->pre) g_wrap_pre = target->pre, g_wrap_post = target->post;
     if (!g_sites.count(id)) return MHFU_HOOK_OK;
     const uint32_t address = g_sites[id].first, jal = mips_jal(g_sites[id].second);
     if (mhfu_mem_read_u32(address) != jal && mhfu_mem_read_u32(address) != HOST_PATCHED)
@@ -96,8 +99,12 @@ void host_land(int id, int landed) { if (landed) g_landed.insert(id); else g_lan
 void host_site(int id, uint32_t address, uint32_t callee) { g_sites[id] = {address, callee}; }
 void host_fail(int hooks, int inject) { g_hook_fails = hooks; g_inject_fails = inject; }
 const char *host_served(uint32_t *file) { *file = g_served_file; return g_served.c_str(); }
+/* what the save adder's wrapper runs before and after it; 0 while the row is not installed */
+int host_save_pre(void) { if (g_wrap_pre) g_wrap_pre(0); return g_wrap_pre != 0; }
+void host_save_post(void) { if (g_wrap_post) g_wrap_post(0); }
 void host_reset(void)
 {
+    g_wrap_pre = g_wrap_post = 0;
     memset(g_arena.data(), 0, g_arena.size());
     g_log.clear();
     g_served.clear();
