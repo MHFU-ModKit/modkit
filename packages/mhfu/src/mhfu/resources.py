@@ -17,6 +17,8 @@ LOADED = 0x0002
 
 
 class ResourceSlot(View):
+    """One row of the resident-file table."""
+
     struct = addresses.RESOURCE_SLOT
     flags = u16(addresses.RESOURCE_SLOT.FLAGS)
     file_id = u16(addresses.RESOURCE_SLOT.FILE_ID)

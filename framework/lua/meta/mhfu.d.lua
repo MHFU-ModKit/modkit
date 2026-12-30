@@ -361,6 +361,10 @@ function mhfu.inject_register(file_id, path) end
 ---Whether the last load of a registered file gave the file at its path. False before any load, and
 ---after one that gave the game's own (a refusal or a failure): what belongs to the served file
 ---then stays off.
+---
+---```lua
+---if not mhfu.inject_served(6186) then return end
+---```
 ---@param file_id integer
 ---@return boolean served
 function mhfu.inject_served(file_id) end
