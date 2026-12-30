@@ -81,7 +81,8 @@ All at addresses known for that one build (`mhfu_port.brain.frontier_hits`). A v
 
 ## Porting
 
-`mhfu-port frontier` puts the model, textures and clips into a host's PAC (`mhfu_port.frontier`).
+`mhfu-port frontier` puts the model, textures and clips, their keys thinned (`mhfu_port.thinning`),
+into a host's PAC (`mhfu_port.frontier`).
 It refuses a model that breaks an engine rule, whose tail tip fits no tail joint, or that draws an
 untextured material: 28 of the 303. A mesh drawn as a glow is named by hand (`--glow`); section
 0xF0000 marks many of them, but whole bodies too. A slot it leaves empty takes the host's clip when

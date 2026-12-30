@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 from mhfu.files import monster_pac
-from mhfu_port import fk, layout, manifest, motion, travel, verify
+from mhfu_port import build, fk, layout, manifest, motion, travel, verify
 from mhfu_port.model import MHFU, MHP3RD, ModelError
 from mhfu_studio.monster import inputs
 from mhfu_studio.monster.core.scene import Scene, open_scene
@@ -148,14 +148,16 @@ def test_tip(built, name, groups):
     ("name", "joints", "groups", "vertices", "pad"),
     [("zinogre", 51, 181, 4336, 0), ("brute_tigrex", 46, 88, 2862, 1)],
 )
-def test_donor_matches_port(games, built, ports, name, joints, groups, vertices, pad):
+def test_donor_matches_port(games, monkeypatch, ports, name, joints, groups, vertices, pad):
     """The donor read as the porter reads it is the geometry the port carries, and the port
     plays its donor's moveset joint for joint as the game draws it: below its root, about the
     body joint, the donor turned to start facing YAW, standing `ground_lift` higher; within 0.2
-    units, as a rotation key holds a 16384th of a turn."""
+    units, as a rotation key holds a 16384th of a turn, before its clips are thinned."""
+    monkeypatch.setattr(build.thinning, "thin", lambda anim, keep=None: anim)
     port_manifest = manifest.load(ports / f"{name}.toml")
     src = Scene.from_manifest(port_manifest, side="source", data=games)
-    port = Scene.from_bytes(built(name), name, manifest=port_manifest)
+    pac = build.build(port_manifest, games).pac
+    port = Scene.from_bytes(pac, name, manifest=port_manifest)
     host = inputs.host_anim(port_manifest, games)
     lay = layout.for_manifest(port_manifest, inputs.donor_clips(port_manifest, games), host)
     played = layout.clips(lay, {source_clip.slot: source_clip.source for source_clip in src.clips})

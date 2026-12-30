@@ -17,8 +17,9 @@ from .verify import Port, correspondence
 
 __all__ = ["TOLERANCE", "compare", "rest_floor"]
 
-TOLERANCE = 1.0
-"""Units a joint may sit from the donor's and still play the donor's motion."""
+TOLERANCE = 2.0
+"""Units a joint may sit from the donor's and still play the donor's motion; thinning moves it by up
+to 1.6 in the ports here."""
 LINED_UP = 0.8
 """The share of donor bones the correspondence must place before a comparison means anything."""
 IDLE = 1

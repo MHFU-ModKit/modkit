@@ -25,7 +25,7 @@ from mhp_formats.skeleton import Skeleton
 from mhp_formats.tmh import Clut, Tmh, TmhImage
 from PIL import Image
 
-from . import constraints, effects, mesh
+from . import constraints, effects, mesh, thinning
 from .manifest import EffectMesh
 from .mesh import Part, Skinned
 from .rig import Tip, tip_of
@@ -276,8 +276,9 @@ def texture(image: Image.Image) -> TmhImage:
 
 
 def animation(monster: Monster) -> tuple[fu.Anim, list[str]]:
-    """The clips in MHFU's keys, slot for slot, and the ones left out: a clip whose keys have no
-    known meaning or start before frame 0, or that has other tracks than its body part joints."""
+    """The clips in MHFU's keys (thinned, `thinning.thin`), slot for slot, and the ones left out:
+    a clip whose keys have no known meaning or start before frame 0, or that has other tracks than
+    its body part joints."""
     joints = [count for _, count in constraints.runs(monster.skeleton)]
     done: dict[int, Clip | None] = {}
     left_out = []
@@ -309,4 +310,4 @@ def animation(monster: Monster) -> tuple[fu.Anim, list[str]]:
                 left_out.append(f"stream {stream_index} slot {slot}: {why}")
             slots.append(None if why else narrowed)
         streams.append(slots)
-    return fu.Anim(streams), left_out
+    return thinning.thin(fu.Anim(streams)), left_out

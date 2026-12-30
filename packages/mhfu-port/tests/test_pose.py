@@ -127,23 +127,24 @@ def test_host_floor(data):
 
 
 @pytest.mark.parametrize("name", ["brute_tigrex", "zinogre"])
-def test_ports_play_their_donor(data, tmp_path, name):
+def test_ports_play_their_donor(data, monkeypatch, tmp_path, name):
+    """Exactly before thinning, near enough after it."""
     port_manifest = manifest.load(PORTS / f"{name}.toml")
+    path = tmp_path / "port.bin"
+    path.write_bytes(build.build(port_manifest, data).pac)
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    assert main(["pose", str(path), "--manifest", str(PORTS / f"{name}.toml"), *games]) == 0
+
+    monkeypatch.setattr(build.thinning, "thin", lambda anim, keep=None: anim)
     donor_info = build.donor(port_manifest, data)
     out = build.build(port_manifest, data)
-    built = out.pac
-    clips = layout.clips(out.layout, donor_info.clips)
     report = pose.compare(
-        verify.Port(built),
+        verify.Port(out.pac),
         donor_info.skeleton,
-        clips,
+        layout.clips(out.layout, donor_info.clips),
         build.record_map(donor_info, port_manifest.build),
     )
-    assert report.ok and {round(slot_result.lift, 1) for slot_result in report.slots} == {
+    assert report.worst <= 0.5 and {round(slot_result.lift, 1) for slot_result in report.slots} == {
         port_manifest.build.ground_lift
     }
     assert len(report.slots) == len(out.layout.entries) and not report.absent and not report.partial
-    path = tmp_path / "port.bin"
-    path.write_bytes(built)
-    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
-    assert main(["pose", str(path), "--manifest", str(PORTS / f"{name}.toml"), *games]) == 0
