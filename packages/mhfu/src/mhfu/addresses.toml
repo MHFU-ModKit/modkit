@@ -169,8 +169,6 @@ BIGMON_SETUP = { eu = 0x088B996C, type = "fn", doc = "big-monster setup state ma
 JOINT_BUILDER = { eu = 0x088DC40C, type = "fn", doc = "builds the comrade's joint array (entity, bone array, skeleton blob)" }
 RESOURCE_REQUEST = { eu = 0x088DDBD8, type = "fn", doc = "request(ctx, slot, file_id, size): queues a file load into a RESOURCE_TABLE slot" }
 RESOURCE_LOADED = { eu = 0x088DDF10, type = "fn", doc = "(ctx, slot): polls whether a RESOURCE_REQUEST slot has loaded" }
-VOLATILE_LOCK = { eu = 0x0890E0B0, type = "fn", doc = "import stub for sceKernelVolatileMemLock; the game locks at quest depart and never unlocks" }
-VOLATILE_UNLOCK = { eu = 0x0890E0B8, type = "fn", doc = "import stub for sceKernelVolatileMemUnlock" }
 STREAM_CTX_PTR = { eu = 0x089CC434, type = "ptr", doc = "the streaming context STREAM_POLL loads first and dispatches through (its vt[0x38])" }
 SCRIPT_RESOURCE_CTX = { eu = 0x08A631A0, type = "ptr", doc = "streaming context big-monster setup passes to SCRIPT_RESOURCE_REGISTER" }
 RESOURCE_TABLE = { eu = 0x09A4F0D0, type = "ptr", doc = "pointer to the resident-file table (RESOURCE_SLOT rows); also the ctx for RESOURCE_REQUEST" }

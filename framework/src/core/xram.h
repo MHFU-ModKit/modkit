@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /*
- * Private to xram.cpp, npc.cpp and brain.cpp: files staged from the memory stick into memory
- * that outlives a quest.
+ * Private to the framework: files staged from the memory stick into memory that outlives a
+ * quest, and whether there is extra RAM at all.
  */
 #ifndef MHFU_CORE_XRAM_H
 #define MHFU_CORE_XRAM_H
@@ -16,6 +16,9 @@ extern "C" {
 /* Where xram is, picked once by mhfu_xram_init: the emulator's raw window, or none. */
 enum { XRAM_UNDECIDED = 0, XRAM_RAW, XRAM_NONE };
 extern int mhfu_xram_mode;
+
+/* 1 where extra RAM answers at address; asks the hardware only where PPSSPP's memory=64 is. */
+int mhfu_xram_mapped(uint32_t address);
 
 /* path read into a block of its own for good, in the RAW window only: its address and *size, 0
  * when unreadable, out of room or without the window. */

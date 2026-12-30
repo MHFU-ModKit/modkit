@@ -38,13 +38,17 @@ extern "C" void mhfu_xram_init(void)
     }
 }
 
+extern "C" int mhfu_xram_mapped(uint32_t address)
+{
+    mhfu_xram_init();
+    return mhfu_xram_mode == XRAM_RAW && xram_raw_probe(address);
+}
+
 /* A 16-byte-aligned bump allocation from the window; 0 when exhausted or there is none. */
 static uint32_t xram_alloc(uint32_t bytes)
 {
-    mhfu_xram_init();
-    if (mhfu_xram_mode != XRAM_RAW) return 0;
     uint32_t address = (g_xram_bump + 15u) & ~15u;
-    if (address + bytes > MHFU_EXTRA_RAM_END || !xram_raw_probe(address)) return 0;
+    if (address + bytes > MHFU_EXTRA_RAM_END || !mhfu_xram_mapped(address)) return 0;
     g_xram_bump = address + bytes;
     return address;
 }
