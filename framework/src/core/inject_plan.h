@@ -17,8 +17,8 @@
 
 /* The u32 at an aligned game address. */
 typedef uint32_t (*inject_word_fn)(uint32_t address);
-/* The size engine file `file` has now: the game's, or a granted one. */
-typedef uint32_t (*inject_bytes_fn)(void *context, uint32_t file);
+/* The size engine file `file` has now: the game's, or a granted one, which sets *grown. */
+typedef uint32_t (*inject_bytes_fn)(void *context, uint32_t file, int *grown);
 
 enum {
     PLAN_QUEST_SLOT  = 13,      /* RESOURCE_TABLE row of the quest's own files */
@@ -101,18 +101,41 @@ typedef struct {
     int             counted;
 } plan_ask_t;
 
-/* The block of engine file `file`: the candidate's size for the candidate. */
-static inline uint32_t plan_block(plan_ask_t *ask, uint32_t file)
+/* The block of engine file `file`: the candidate's size for the candidate. *grown, when asked,
+ * says it is larger than the game's. */
+static inline uint32_t plan_block(plan_ask_t *ask, uint32_t file, int *grown)
 {
     uint32_t size;
-    if (file == ask->candidate) { ask->counted = 1; size = ask->candidate_bytes; }
-    else size = ask->bytes(ask->context, file);
+    int larger = 0;
+    if (file == ask->candidate) { ask->counted = 1; larger = 1; size = ask->candidate_bytes; }
+    else size = ask->bytes(ask->context, file, &larger);
+    if (grown) *grown = larger;
     return ((size + 15u) & ~15u) + PLAN_BLOCK_OVERHEAD;
 }
 
 static inline uint32_t plan_monster(plan_ask_t *ask, uint32_t species)
 {
-    return plan_block(ask, MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW + species);
+    return plan_block(ask, MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW + species, 0);
+}
+
+/* What a target group holds at most. A swap frees the member before and takes a block of the next
+ * one's size: a grown member past the second also counts the largest of those between, or the
+ * stage could fill the hole (so some quests of three monsters are refused). */
+static inline uint32_t plan_group(plan_ask_t *ask, uint32_t target, int members)
+{
+    uint32_t largest = 0, between = 0, hole = 0;
+    for (int member = 0; member < members && member < PLAN_MEMBERS; member++) {
+        const uint32_t id =
+            plan_byte(ask->word, target + MHFU_QUEST_TARGET_EM_ID + (uint32_t)member);
+        if (id >= PLAN_SPECIES) continue;
+        int grown = 0;
+        const uint32_t size =
+            plan_block(ask, MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW + id, &grown);
+        if (size > largest) largest = size;
+        if (member > 1 && grown) hole = between;
+        if (member && size > between) between = size;
+    }
+    return largest + hole;
 }
 
 /* The blocks of an area's small monsters: those of `row` (4 species, or 0) and the engine's own,
@@ -162,15 +185,7 @@ static inline inject_need_t inject_plan_need(inject_word_fn word, inject_bytes_f
         const uint32_t leader = plan_byte(word, target + MHFU_QUEST_TARGET_EM_ID);
         if (leader == first_species) continue;   /* the engine loads one block for both */
         if (!group) first_species = leader;
-        uint32_t block = 0;
-        for (int member = 0; member < members && member < PLAN_MEMBERS; member++) {
-            const uint32_t id =
-                plan_byte(word, target + MHFU_QUEST_TARGET_EM_ID + (uint32_t)member);
-            if (id >= PLAN_SPECIES) continue;
-            const uint32_t size = plan_monster(&ask, id);
-            if (size > block) block = size;
-        }
-        need.groups += block;
+        need.groups += plan_group(&ask, target, members);
         groups++;
     }
     const int slots = PLAN_MODEL_SLOTS - groups;
@@ -190,7 +205,7 @@ static inline inject_need_t inject_plan_need(inject_word_fn word, inject_bytes_f
             const uint32_t monsters = word(row + MHFU_QUEST_AREA_ROW_MONSTERS);
             const uint32_t list = monsters + 1 >= 2 ? records + monsters : 0;
             const uint32_t total =
-                plan_block(&ask, MHFU_STAGE_PAC + MHFU_ENGINE_SKEW + area)
+                plan_block(&ask, MHFU_STAGE_PAC + MHFU_ENGINE_SKEW + area, 0)
                 + plan_small(&ask, list, slots);
             if (total > need.area) need.area = total;
         }

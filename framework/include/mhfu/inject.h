@@ -18,12 +18,12 @@
 extern "C" {
 #endif
 
-/* Serve the file at path (copied) for engine file file_id. 0, or <0 on a bad argument, a full
- * table or a refused hook. */
+/* Serve the file at path (copied) for engine file file_id. A file already registered takes a
+ * changed path at the next quest. 0, or <0 on a bad argument, a full table or a refused hook. */
 int mhfu_inject_register(uint32_t file_id, const char *path);
 
 /* What the last load of a registered file gave: the two are 0 before any load. */
-int mhfu_inject_served(uint32_t file_id);    /* 1: the file at its path */
+int mhfu_inject_served(uint32_t file_id, const char *path);   /* 1: the file at path */
 int mhfu_inject_refused(uint32_t file_id);   /* 1: the game's own file */
 
 /* listener(file_id) after each load of a registered file, on the game thread; one listener. */

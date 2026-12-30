@@ -4,7 +4,7 @@
 
 import ctypes
 from collections.abc import Callable, Sequence
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 
 import pytest
@@ -29,6 +29,8 @@ MANAGER = TABLE.structs["RESOURCE_MANAGER"].fields
 MONSTER_FILE = int(addresses.MONSTER_PAC) + int(addresses.ENGINE_SKEW)
 STAGE_FILE = int(addresses.STAGE_PAC) + int(addresses.ENGINE_SKEW)
 LARGEST_STAGE, OVERHEAD, QUEST_FILE = 800768, 0x30, 0x17CE
+PREFETCH = (int(addresses.PREFETCH_SLOT_FIRST), int(addresses.PREFETCH_SLOT_LAST))
+WRITEBACK, INVALIDATE = 1, 2
 FELYNE, CAMP, MELYNX = 0x0A, 0x12, 0x4A
 
 QUEST, RECORDS_AT, TABLES_AT = 0x09A00000, 0x09A10000, 0x09A08000  # noaddr
@@ -158,8 +160,15 @@ class Inject:
         count = self.lib.host_heard(out, 64)
         return [(out[index], out[index + 1], out[index + 2]) for index in range(0, count, 3)]
 
-    def state(self, file: int) -> tuple[int, int]:
-        return self.lib.mhfu_inject_served(file), self.lib.mhfu_inject_refused(file)
+    def state(self, file: int, path: str = PATH) -> tuple[int, int]:
+        served = self.lib.mhfu_inject_served(file, path.encode())
+        return served, self.lib.mhfu_inject_refused(file)
+
+    def caches(self) -> list[tuple[int, int, int, int]]:
+        """(kind, address, length, reads before it) of the last load's cache calls."""
+        out = (ctypes.c_uint32 * 64)()
+        count = self.lib.host_caches(out, 64)
+        return [tuple(out[index : index + 4]) for index in range(0, count, 4)]
 
     def log(self) -> str:
         return self.lib.host_log().decode()
@@ -272,6 +281,142 @@ def test_base_is_the_largest_free_block_and_the_slots_own(inject: Inject) -> Non
 def test_open_only_in_a_quest(inject: Inject, file: int, is_open: int) -> None:
     inject.slot(13, file, QUEST_DATA)
     assert inject.lib.host_open() == is_open
+
+
+@pytest.mark.parametrize(("position", "between"), [(0, ()), (1, ()), (2, (76,)), (3, (76, 30))])
+def test_a_grown_member_past_the_second_counts_the_one_it_replaces_too(
+    inject: Inject, position: int, between: tuple[int, ...]
+) -> None:
+    members = [75, 76, 30, 31]
+    fill_sizes(inject, SIZES, {})
+    inject.quest([members])
+    grown = 2_000_000
+    hole = max((block(SIZES[species]) for species in between), default=0)
+    assert inject.need(species_file(members[position]), grown)[0] == block(grown) + hole
+
+
+# --- the plan against the heap ---
+
+
+class Heap:
+    """Address-ordered first fit."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self.blocks: dict[object, tuple[int, int]] = {}
+
+    def take(self, name: object, need: int) -> bool:
+        at = 0
+        for start, size in sorted(self.blocks.values()):
+            if start - at >= need:
+                break
+            at = start + size
+        if at + need > self.size:
+            return False
+        self.blocks[name] = (at, need)
+        return True
+
+
+Area = tuple[int, tuple[int, ...]]
+
+
+def every_load_fits(
+    size_of: Callable[[int], int],
+    groups: list[list[int]],
+    walk: Sequence[int | Area],
+    base: int,
+) -> bool:
+    """The engine's loads over `walk`: a group number swaps that group to its next member, an
+    (area, small monsters) pair changes area."""
+    heap = Heap(base)
+    loaded: list[list[int]] = []
+    for members in groups:
+        if members and not (loaded and members[0] == loaded[0][0]):
+            loaded.append(list(members))
+    for number, members in enumerate(loaded):
+        largest = max(size_of(species_file(species)) for species in members)
+        if not heap.take(("group", number), block(largest)):
+            return False
+    at = [0] * len(loaded)
+    for step in walk:
+        if isinstance(step, int):
+            if step >= len(loaded) or at[step] + 1 >= len(loaded[step]):
+                continue
+            at[step] += 1
+            del heap.blocks["group", step]
+            file = species_file(loaded[step][at[step]])
+            if not heap.take(("group", step), block(size_of(file))):
+                return False
+            continue
+        area, small = step
+        for name in [name for name in heap.blocks if name[0] == "area"]:
+            del heap.blocks[name]
+        present = sorted({*small, CAMP}, key=lambda species: -size_of(species_file(species)))
+        files = [STAGE_FILE + area]
+        files += [species_file(species) for species in present[: 4 - len(loaded)]]
+        for index, file in enumerate(files):
+            if not heap.take(("area", index), block(size_of(file))):
+                return False
+    return True
+
+
+UNIT = 0x8000
+MEMBERS = (75, 76, 33)
+small = st.lists(st.sampled_from([30, 31, 32]), max_size=2).map(tuple)
+areas = st.lists(
+    st.tuples(st.integers(1, 3), small), min_size=1, max_size=3, unique_by=lambda row: row[0]
+)
+
+
+def units(low: int, high: int) -> st.SearchStrategy[int]:
+    return st.integers(low, high).map(lambda count: count * UNIT)
+
+
+@settings(max_examples=600, deadline=None)
+@given(data=st.data())
+def test_after_a_grant_every_load_finds_a_block(
+    inject_lib: ctypes.CDLL, data: st.DataObject
+) -> None:
+    """A grown first or third member, over natives no larger than the one before them, stages up to
+    half the largest and members within the largest stage of each other. A first-fit heap has
+    layouts outside that, which the sum does not bound."""
+    inject = Inject(inject_lib)
+    inject.tables()
+    members = data.draw(st.permutations(MEMBERS), label="members")
+    count = data.draw(st.sampled_from([3, 3, 3, 2, 1]), label="count")
+    groups = [members[:count], data.draw(st.sampled_from([[], [32]]), label="other group")]
+    rows = data.draw(areas, label="areas")
+    game = {species_file(one): data.draw(units(16, 30), label="monster") for one in MEMBERS}
+    ordered = sorted((game[species_file(one)] for one in groups[0]), reverse=True)
+    game |= dict(zip(map(species_file, groups[0]), ordered, strict=True))
+    for one in (30, 31, 32, FELYNE, CAMP):
+        game[species_file(one)] = data.draw(units(1, 4), label="small")
+    game[species_file(MELYNX)] = game[species_file(FELYNE)]
+    for area in (1, 2, 3):
+        game[STAGE_FILE + area] = data.draw(units(1, 12), label="stage")
+    for file, size in game.items():
+        inject.size(file, size)
+    variants = [[(area, list(found) or None) for area, found in rows]]
+    inject.quest(groups, variants)
+    inject.in_quest()
+    bigger = dict(game)
+    place = data.draw(st.sampled_from([0, 2]), label="place")
+    grown = species_file(groups[0][min(place, count - 1)])
+    bigger[grown] += data.draw(units(1, 8), label="growth")
+    inject.lib.host_file(PATH.encode(), bytes(bigger[grown]), bigger[grown])
+    assert inject.register(grown) == 0
+    spare = data.draw(st.integers(0, 200), label="spare") * UNIT // 2
+    base = (most(bigger.__getitem__, groups, variants) + spare) // 16 * 16
+    inject.heap(base)
+    inject.lib.host_new_plan()
+    now = game | {grown: inject.lib.host_file_size(grown)}
+    if now == game:
+        return
+    areas_in = [(area, (FELYNE, *found)) for area, found in rows]
+    for stops in product(areas_in, repeat=len(groups[0])):
+        walk = [step for stop in stops for step in (stop, 0)][:-1]
+        if every_load_fits(game.__getitem__, groups, walk, base):
+            assert every_load_fits(now.__getitem__, groups, walk, base), walk
 
 
 # --- the answers ---
@@ -438,9 +583,11 @@ def test_the_file_is_read_and_nothing_queued(inject: Inject) -> None:
     data = bytes(range(256)) * 600
     cancelled = ready(inject, data)
     inject.lib.host_fill(BUFFER, 0xAA, ROOM)
-    assert inject.load(FILE, BUFFER, cancelled) == 0
+    assert inject.load(FILE, BUFFER, cancelled) == 1
     assert inject.original()[0] == 0
     assert inject.read(BUFFER, ROOM) == data + bytes(ROOM - len(data))
+    reads = len(inject.reads())
+    assert inject.caches() == [(INVALIDATE, BUFFER, ROOM, 0), (WRITEBACK, BUFFER, ROOM, reads)]
     assert f"file {FILE}: {len(data)} bytes from {PATH}" in inject.log()
 
 
@@ -484,11 +631,46 @@ def test_a_file_grown_since_its_size_was_asked(inject: Inject) -> None:
     assert "longer than the room" in inject.log()
 
 
-def test_a_prefetch_slot_has_the_answered_room(inject: Inject) -> None:
-    cancelled = ready(inject, bytes(ROOM), slot=0x15)
-    inject.heap_block(3, BUFFER, ROOM, tag=NONE)
-    assert inject.load(FILE, BUFFER, cancelled) == 0
+def test_what_a_short_read_left_is_out_of_the_cache_before_the_games_load(
+    inject: Inject,
+) -> None:
+    cancelled = ready(inject, bytes(0x2000))
+    inject.lib.host_read_limit(0x1000)
+    inject.load(FILE, BUFFER, cancelled)
+    reads = len(inject.reads())
+    assert inject.caches() == [(INVALIDATE, BUFFER, ROOM, 0), (INVALIDATE, BUFFER, ROOM, reads)]
+
+
+@pytest.mark.parametrize("slot", PREFETCH)
+def test_a_prefetch_slot_has_the_answered_room(inject: Inject, slot: int) -> None:
+    quest_for(inject, [[75]], 2_000_000)
+    assert inject.lib.host_file_size(FILE) == 2_000_000
+    inject.heap_block(3, BUFFER, 0x1000)
+    assert inject.load(FILE, BUFFER, inject.slot(slot, FILE, BUFFER)) == 1
     assert inject.original()[0] == 0
+
+
+def test_a_freed_index_row_is_no_room(inject: Inject) -> None:
+    cancelled = ready(inject, bytes(ROOM + 1))
+    inject.heap_block(3, BUFFER, 2 * ROOM, tag=NONE)
+    assert inject.load(FILE, BUFFER, cancelled) == 0x600D
+    assert "longer than the room" in inject.log()
+
+
+def test_while_the_games_load_is_queued_the_size_is_the_games(inject: Inject) -> None:
+    quest_for(inject, [[75]], 2_000_000)
+    assert inject.lib.host_file_size(FILE) == 2_000_000
+    inject.file(None)
+    inject.heap_block(3, BUFFER, 2_000_000)
+    assert inject.load(FILE, BUFFER, inject.slot(9, FILE, BUFFER)) == 0x600D
+    assert inject.lib.host_size_inside() == SIZES[75]
+    assert inject.lib.host_file_size(FILE) == 2_000_000
+
+
+def test_another_callers_load_leaves_the_outcome(inject: Inject) -> None:
+    hunt(inject, 0)
+    inject.load(FILE, BUFFER, STRAY)
+    assert inject.state(FILE) == SERVED and inject.heard() == [(FILE, *SERVED)]
 
 
 @pytest.mark.parametrize("case", ["another caller", "another buffer", "no buffer", "not ours"])
@@ -543,15 +725,39 @@ def test_a_granted_hunt_after_a_refused_one(inject: Inject) -> None:
     inject.lib.host_new_plan()
     answer = inject.lib.host_file_size(FILE)
     inject.heap_block(3, BUFFER, answer)
-    assert inject.load(FILE, BUFFER, inject.slot(9, FILE, BUFFER)) == 0
+    assert inject.load(FILE, BUFFER, inject.slot(9, FILE, BUFFER)) == 1
     assert inject.state(FILE) == SERVED
     assert inject.heard() == [(FILE, *REFUSED), (FILE, *SERVED)]
 
 
-def test_another_path_forgets_the_last_load(inject: Inject) -> None:
+OTHER = "ms0:/other.bin"
+
+
+def test_registering_again_keeps_the_plans_answer(inject: Inject) -> None:
     hunt(inject, 0)
-    assert inject.register(FILE) == 0 and inject.state(FILE) == SERVED
-    assert inject.register(FILE, "ms0:/other.bin") == 0 and inject.state(FILE) == (0, 0)
+    inject.file(bytes(3_000_000))
+    assert inject.register(FILE) == 0
+    assert inject.lib.host_file_size(FILE) == 2_000_000 and inject.state(FILE) == SERVED
+
+
+def test_another_path_holds_from_the_next_plan(inject: Inject) -> None:
+    hunt(inject, 0)
+    inject.file(bytes(1_500_000), OTHER)
+    assert inject.register(FILE, OTHER) == 0
+    assert inject.lib.host_file_size(FILE) == 2_000_000
+    assert inject.load(FILE, BUFFER, inject.slot(9, FILE, BUFFER)) == 1
+    assert f"2000000 bytes from {PATH}" in inject.log()
+    assert inject.state(FILE) == SERVED and inject.state(FILE, OTHER)[0] == 0
+    inject.lib.host_new_plan()
+    assert inject.state(FILE) == inject.state(FILE, OTHER) == (0, 0)
+    assert inject.lib.host_file_size(FILE) == 1_500_000
+
+
+def test_the_first_path_again_cancels_the_change(inject: Inject) -> None:
+    hunt(inject, 0)
+    assert inject.register(FILE, OTHER) == inject.register(FILE) == 0
+    inject.lib.host_new_plan()
+    assert inject.state(FILE) == SERVED and inject.lib.host_file_size(FILE) == 2_000_000
 
 
 # --- registration ---

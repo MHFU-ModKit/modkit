@@ -26,11 +26,12 @@ static int g_refuse = -1;                          /* the hook row refused */
 static int g_installed, g_released;
 static mhfu_quest_targets_cb_t g_targets;
 static std::vector<uint32_t> g_heard;              /* file, served, refused per load */
+static std::vector<uint32_t> g_caches;             /* kind, address, length, reads before it */
 
 static void heard(uint32_t file)
 {
     g_heard.push_back(file);
-    g_heard.push_back((uint32_t)mhfu_inject_served(file));
+    g_heard.push_back((uint32_t)mhfu_inject_served(file, find(file)->path));
     g_heard.push_back((uint32_t)mhfu_inject_refused(file));
 }
 
@@ -101,8 +102,16 @@ int sceIoRead(SceUID file, void *data, unsigned size)
 }
 
 int sceIoClose(SceUID) { return 0; }
-void sceKernelDcacheWritebackRange(const void *, unsigned) {}
-void sceKernelDcacheWritebackInvalidateRange(const void *, unsigned) {}
+static void cache(uint32_t kind, const void *start, unsigned size)
+{
+    g_caches.push_back(kind);
+    g_caches.push_back(ARENA_BASE + (uint32_t)((const uint8_t *)start - g_arena.data()));
+    g_caches.push_back(size);
+    g_caches.push_back((uint32_t)g_reads.size() / 2);
+}
+
+void sceKernelDcacheWritebackRange(const void *start, unsigned size) { cache(1, start, size); }
+void sceKernelDcacheWritebackInvalidateRange(const void *start, unsigned size) { cache(2, start, size); }
 
 uint32_t mhfu_host_file_size(uint32_t, uint32_t file)
 {
@@ -125,7 +134,7 @@ void host_reset(void)
 {
     g_arena.assign(ARENA_BYTES, 0);
     g_stick.clear(); g_sizes.clear(); g_open.clear(); g_seek.clear(); g_reads.clear();
-    g_log.clear(); g_heard.clear();
+    g_log.clear(); g_heard.clear(); g_caches.clear();
     mhfu_inject_on_load(heard);
     g_original_calls = 0; g_read_limit = -1; g_refuse = -1; g_installed = g_released = 0;
     memset(g_entries, 0, sizeof(g_entries));
@@ -155,7 +164,7 @@ uint32_t host_file_size(uint32_t file) { return file_size(1, file); }
 uint32_t host_load(uint32_t file, uint32_t buffer, uint32_t size, uint32_t notify,
                    uint32_t cancelled, uint32_t flag)
 {
-    g_reads.clear();
+    g_reads.clear(); g_caches.clear();
     return load_async(1, file, buffer, size, notify, cancelled, flag);
 }
 int host_original(uint32_t *arguments)
@@ -169,6 +178,11 @@ int host_reads(uint32_t *out, int cap)
     for (int index = 0; index < (int)g_reads.size() && index < cap; index++)
         out[index] = g_reads[index];
     return (int)g_reads.size();
+}
+int host_caches(uint32_t *out, int cap)
+{
+    for (int index = 0; index < (int)g_caches.size() && index < cap; index++) out[index] = g_caches[index];
+    return (int)g_caches.size();
 }
 const char *host_log(void) { return g_log.c_str(); }
 int host_heard(uint32_t *out, int cap)

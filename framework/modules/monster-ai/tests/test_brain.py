@@ -305,6 +305,32 @@ def test_the_games_model_keeps_the_row_native(lib: ctypes.CDLL, built: Built) ->
     assert follow(0) == patched_count and words_of(row) == expected(built, words, LOAD)
 
 
+def test_the_row_follows_each_load_of_the_species_model(
+    host_lib: Callable[..., ctypes.CDLL], built: Built
+) -> None:
+    wired = host_lib("modules/monster-ai/tests/brain_wired.cpp", flags=(f"-I{MODULE / 'tests'}",))
+    wired.brain_wired_at.restype = ctypes.POINTER(ctypes.c_uint8)
+    row = wired.brain_wired_at(ctypes.c_uint32(built.header_address))
+    native = words_text(built.native())
+    ctypes.memmove(row, native, len(native))
+
+    def words() -> list[int]:
+        return list(struct.unpack(f"<{WORDS}I", ctypes.string_at(row, 4 * WORDS)))
+
+    staged = int(addresses.INJECT_XRAM)
+    installed = wired.brain_wired_install(built.stick, len(built.stick), staged)
+    assert installed == built.prog.row
+    patched = words()
+    assert patched != built.native()
+    model = int(addresses.MONSTER_PAC) + int(addresses.ENGINE_SKEW) + built.prog.row
+    wired.brain_wired_load(model + 1, 1)
+    assert words() == patched
+    wired.brain_wired_load(model, 1)
+    assert words() == built.native()
+    wired.brain_wired_load(model, 0)
+    assert words() == patched
+
+
 # ---- refusing
 
 

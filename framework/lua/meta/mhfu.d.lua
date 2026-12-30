@@ -345,9 +345,10 @@ function mhfu.quest_first_monster(quest) end
 function mhfu.load_relocated_overlay(path, run_inits) end
 
 ---Serves the file at path for engine file file_id: when the game loads that file into one of its
----file slots (big and small monster, stage and NPC model PACs), it gets these bytes. A file larger than the
----game's is taken only for monster and stage PACs in a quest that still has the room, else the
----game's own is loaded and framework.log says so. An edited file shows at its next load.
+---file slots (big and small monster, stage and NPC model PACs), it gets these bytes. A file
+---larger than the game's is taken only for monster and stage PACs in a quest that still has the
+---room, else the game's own is loaded and framework.log says so. An edited file shows at its next
+---load; another path for a file already registered holds from the next quest.
 ---
 ---```lua
 ---local ok = mhfu.inject_register(6186, "ms0:/PSP/PLUGINS/mhfu_framework/inject/tigrex.bin")
@@ -358,16 +359,17 @@ function mhfu.load_relocated_overlay(path, run_inits) end
 ---@return boolean ok
 function mhfu.inject_register(file_id, path) end
 
----Whether the last load of a registered file gave the file at its path. False before any load, and
----after one that gave the game's own (a refusal or a failure): what belongs to the served file
----then stays off.
+---Whether the last load of engine file file_id gave the file at path. False before any load, when
+---the file is registered with another path or not at all, and after a load that gave the game's
+---own (a refusal or a failure): what belongs to the served file then stays off.
 ---
 ---```lua
----if not mhfu.inject_served(6186) then return end
+---if not mhfu.inject_served(6186, "ms0:/PSP/PLUGINS/mhfu_framework/inject/tigrex.bin") then return end
 ---```
 ---@param file_id integer
+---@param path string as given to inject_register
 ---@return boolean served
-function mhfu.inject_served(file_id) end
+function mhfu.inject_served(file_id, path) end
 
 -- input (bind_input.cpp) ---------------------------------------------------------------------
 

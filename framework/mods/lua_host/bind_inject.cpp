@@ -22,7 +22,8 @@ int lb_load_relocated_overlay(lua_State *L)
 
 int lb_inject_served(lua_State *L)
 {
-    lua_pushboolean(L, mhfu_inject_served((uint32_t)luaL_checkinteger(L, 1)));
+    uint32_t id = (uint32_t)luaL_checkinteger(L, 1);
+    lua_pushboolean(L, mhfu_inject_served(id, luaL_checkstring(L, 2)));
     return 1;
 }
 

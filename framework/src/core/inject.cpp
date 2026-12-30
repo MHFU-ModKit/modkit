@@ -6,6 +6,8 @@
  * the load into that block. A file larger than the game's is granted only where the whole quest
  * still fits (inject_plan.h).
  *
+ * A registration's path holds for a whole plan: a changed one waits for the next.
+ *
  * Only a load the DataManager queues into one of its slots is replaced: it marks the slot ready
  * once the file system says it is not loading, which a load that never queued satisfies. Every
  * other load, and every failure, goes to the game's function with its own arguments.
@@ -55,7 +57,9 @@ typedef struct {
     uint32_t answer;           /* the size asked for in that plan */
     uint8_t  loaded;           /* logged once with the thread's state */
     uint8_t  outcome;          /* of the last load, LOAD_* */
-    char     path[160];
+    char     path[160];        /* the game thread's */
+    char     pending[160];     /* a changed path, taken at the next plan */
+    volatile uint8_t changed;  /* pending is whole */
 } entry_t;
 
 static entry_t  g_entries[ENTRIES];
@@ -88,11 +92,13 @@ static uint32_t path_size(const char *path)
 }
 
 /* What the plan sums for a file: a granted entry's size, else the game's. */
-static uint32_t planned_bytes(void *context, uint32_t file)
+static uint32_t planned_bytes(void *context, uint32_t file, int *grown)
 {
     const entry_t *entry = find(file);
-    if (entry && entry->plan == g_plan) return entry->answer;
-    return GAME_FILE_SIZE((uint32_t)(uintptr_t)context, file);
+    const uint32_t game = GAME_FILE_SIZE((uint32_t)(uintptr_t)context, file);
+    if (!entry || entry->plan != g_plan) return game;
+    *grown = entry->answer > game;
+    return entry->answer;
 }
 
 /* The size this plan gives entry: its file's where that is larger and the quest still fits it,
@@ -182,7 +188,11 @@ static uint32_t read_into(const char *path, uint32_t buffer, uint32_t room, uint
     *why = *length < SMALLEST ? "too short" : *length > room ? "longer than the room" : 0;
     if (!*why) {
         sceKernelDcacheWritebackInvalidateRange(bytes_at(buffer), room);
-        if (!read_pieces(file, buffer, *length)) *why = "short read";
+        if (!read_pieces(file, buffer, *length)) {
+            *why = "short read";
+            /* what was read goes out of the cache before the game loads into the block */
+            sceKernelDcacheWritebackInvalidateRange(bytes_at(buffer), room);
+        }
     }
     sceIoClose(file);
     return *why ? 0 : *length;
@@ -216,7 +226,8 @@ static uint32_t load_async(uint32_t self, uint32_t file, uint32_t buffer, uint32
         if (slot >= 0) {
             const uint32_t game = GAME_FILE_SIZE(self, file & 0xFFFF);
             /* the prefetch slots' cache is the file system's own room: what it was told */
-            uint32_t room = slot >= 0x15 && slot <= 0x2A ? file_size(self, file)
+            uint32_t room = slot >= (int)MHFU_PREFETCH_SLOT_FIRST && slot <= (int)MHFU_PREFETCH_SLOT_LAST
+                                ? file_size(self, file)
                                                          : block_bytes(buffer);
             if (!room) room = game;
             uint32_t length;
@@ -227,17 +238,17 @@ static uint32_t load_async(uint32_t self, uint32_t file, uint32_t buffer, uint32
                 sceKernelDcacheWritebackRange(bytes_at(buffer), room);
                 log_loaded(entry, length, buffer);
                 settle(entry, LOAD_OURS);
-                return 0;
+                return 1;   /* as the game's own: the load was taken */
             }
             mhfu_log("[inject] file %u FAILED: %s, ours %u, room %u: the game's own file is loaded",
                      (unsigned)entry->file, why, (unsigned)length, (unsigned)room);
+            settle(entry, LOAD_GAMES);
         } else {
             if (!g_foreign)
                 mhfu_log("[inject] file %u is loaded by no DataManager slot: left to the game",
                          (unsigned)entry->file);
             g_foreign = 1;
         }
-        settle(entry, LOAD_GAMES);
         g_fallback = entry->file;   /* a size of -1 is asked for again while it is queued */
     }
     const uint32_t result =
@@ -250,6 +261,14 @@ static void targets_building(const mhfu_quest_ctx_t * /*ctx*/)
 {
     if (!++g_plan) g_plan = 1;
     g_base = 0;
+    for (int index = 0; index < ENTRIES; index++) {
+        entry_t *entry = &g_entries[index];
+        if (!entry->changed) continue;
+        entry->changed = 0;
+        memcpy(entry->path, entry->pending, sizeof(entry->path));
+        entry->outcome = LOAD_NONE;
+        entry->loaded = 0;
+    }
 }
 
 /* Both slots or neither. */
@@ -289,19 +308,23 @@ int mhfu_inject_register(uint32_t file_id, const char *path)
     }
     const int status = install();
     if (status) return status;
-    if (entry->file != file_id || strcmp(entry->path, path)) entry->outcome = LOAD_NONE;
-    memcpy(entry->path, path, strlen(path) + 1);
-    entry->plan = 0;
-    entry->loaded = 0;
-    entry->file = file_id;
-    mhfu_log("[inject] registered file %u %s", (unsigned)file_id, entry->path);
+    entry->changed = 0;                 /* off while pending is written */
+    if (entry->file != file_id) {
+        memcpy(entry->path, path, strlen(path) + 1);
+        entry->plan = 0;
+        entry->file = file_id;          /* last: the game thread finds it whole */
+    } else if (strcmp(entry->path, path)) {
+        memcpy(entry->pending, path, strlen(path) + 1);
+        entry->changed = 1;
+    }
+    mhfu_log("[inject] registered file %u %s", (unsigned)file_id, path);
     return 0;
 }
 
-int mhfu_inject_served(uint32_t file_id)
+int mhfu_inject_served(uint32_t file_id, const char *path)
 {
     const entry_t *entry = find(file_id);
-    return entry && entry->outcome == LOAD_OURS;
+    return entry && entry->outcome == LOAD_OURS && !strcmp(entry->path, path);
 }
 
 int mhfu_inject_refused(uint32_t file_id)

@@ -1510,6 +1510,8 @@ ENGINE_SKEW = { value = 1, doc = "an engine file id minus the extracted file num
 MONSTER_PAC = { value = 6110, doc = "a species' model PAC is the extracted file MONSTER_PAC + species" }
 STAGE_PAC = { value = 5807, doc = "st<NNN>.pac is the extracted file STAGE_PAC + NNN" }
 RESOURCE_SLOTS = { value = 43, doc = "rows of the resident-file table RESOURCE_TABLE points at" }
+PREFETCH_SLOT_FIRST = { value = 21, doc = "first resident-file row of the area read-ahead; its blocks have no heap index row" }
+PREFETCH_SLOT_LAST = { value = 42, doc = "last resident-file row of the area read-ahead" }
 SCREEN_BOOT = { value = 0, doc = "SCREEN_STATE: the logos, the language menu and the village, which read alike: tell them apart by SCENE_OBJECT" }
 SCREEN_MENU = { value = 1, doc = "SCREEN_STATE: the main menu, character select and a zone load; code patches take here, the JIT is cold" }
 SCREEN_INTRO = { value = 2, doc = "SCREEN_STATE: the attract movie the title cycles into" }

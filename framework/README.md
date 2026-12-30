@@ -113,8 +113,12 @@ and each `framework/modules/<module>/meta` (and `port-runtime/lib`) to `workspac
 
 `mhfu.inject_register(file_id, path)` serves a file of yours when the game loads the one it
 stands in for: big and small monster PACs, stage PACs and NPC model PACs. A monster or stage PAC
-may be larger than the game's while the quest has the room; an NPC PAC may not. A file that is
-missing or does not fit leaves the game's own, and `framework.log` says so. `mhfu inject` places
+may be larger than the game's while the quest has the room; an NPC PAC may not. In a quest with
+three monsters in one group a larger third one needs more room than it takes, and some quests
+refuse it. A file that is missing or does not fit leaves the game's own, and `framework.log` says
+so. A larger file counts from a quest built after its registration, and a changed path from the
+next quest. When the first registration of a session comes from a mod added in the village, and no
+mod listens for quest targets yet, that can take until a title or menu screen has passed. `mhfu inject` places
 a file and prints the call.
 
 ## Moves of a port's own
