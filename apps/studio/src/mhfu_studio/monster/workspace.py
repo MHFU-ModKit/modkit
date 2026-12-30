@@ -36,7 +36,7 @@ from mhfu.em.intel import (
 )
 from mhfu.files import Extracted, em_label
 from mhfu.findings import Finding
-from mhfu_ai_script import brainfile, ir, stick
+from mhfu_ai_script import brainfile, gamewords, ir, stick
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import graph as script_graph
 from mhfu_ai_script.brainfile import BrainFileError
@@ -1612,7 +1612,7 @@ class MonsterWorkspace(Workspace):
         return self._pairs[1]
 
     def brain_words(self, row: int) -> cat.Words:
-        """What the numbers of `row`'s script are called (`brain.words`): one object while what
+        """What the numbers of `row`'s script are called (`gamewords.read`): one object while what
         it is made of stays."""
         doc, game = self.species_doc, self._brain_game()
         species_intel = None if doc is None else self.intel_cache.get(doc.overlay)
@@ -1620,7 +1620,7 @@ class MonsterWorkspace(Workspace):
         if self._words is None or self._words[0] != key:
             brain_file = None if doc is None else doc.brainfile
             names = self.brain_names(row)
-            self._words = (key, brain.words(game, row, self.brain_pairs(), names, brain_file))
+            self._words = (key, gamewords.read(game, row, self.brain_pairs(), names, brain_file))
         return self._words[1]
 
     def brain_built(self, row: int) -> Built | None:
