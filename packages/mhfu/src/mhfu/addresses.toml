@@ -634,10 +634,10 @@ COUNT = { offset = 0x1E, type = "u16", doc = "monsters in this group" }
 
 [struct.QUEST_DATA]
 doc = "parsed quest data buffer QUEST.RECORDS points at; list, record and header offsets are relative to it"
+size = 0x6800
 [struct.QUEST_DATA.fields]
 LIST_A = { offset = 0x14, type = "u32", doc = "offset of the big-monster list (QUEST_LIST_NODE rows, ended by HEADER == 0)" }
-SCRATCH_RECORD = { offset = 0x1C00, type = "bytes", doc = "framework-owned: 0x40-byte fabricated monster record in the unused tail" }
-SCRATCH_HEADER = { offset = 0x1C40, type = "bytes", doc = "framework-owned: 0x10-byte fabricated monster header in the unused tail" }
+SCRATCH = { offset = 0x6700, type = "bytes", doc = "framework-owned: rows it grows, past the longest quest file; the buffer is not cleared between quests" }
 
 [struct.QUEST_LIST_NODE]
 doc = "one row of the big-monster list in QUEST_DATA"

@@ -49,17 +49,31 @@ static uint32_t list_a(mhfu_quest_t quest)
 }
 
 /* Pending ADDs of the current build: group 0 keeps the quest's own monsters and each ADD
- * takes one more group, so the target array bounds them. Each has a scratch record and
- * mon-header, back to back, in QUEST_DATA's tail. */
+ * takes one more group, so the target array bounds them. */
 #define MAX_PENDING_ADD  ((int)MHFU_QUEST_TARGETS_COUNT - 1)
-#define SCRATCH_SLOT_STRIDE (MHFU_QUEST_RECORD_SIZE + MHFU_QUEST_MONSTER_HEADER_SIZE)
-static_assert(MHFU_QUEST_DATA_SCRATCH_HEADER - MHFU_QUEST_DATA_SCRATCH_RECORD
-              == MHFU_QUEST_RECORD_SIZE, "a scratch slot is a record, then its header");
+
+/* The scratch: a tag, then a record and a mon-header per pending ADD. */
+#define SCRATCH_TAG    0x51534D4Du   /* the scratch is ours, from this quest or an earlier one */
+#define SCRATCH_SLOTS  0x10u
+#define SCRATCH_STRIDE (MHFU_QUEST_RECORD_SIZE + MHFU_QUEST_MONSTER_HEADER_SIZE)
+#define SCRATCH_BYTES  (SCRATCH_SLOTS + MAX_PENDING_ADD * SCRATCH_STRIDE)
+static_assert(MHFU_QUEST_DATA_SCRATCH + SCRATCH_BYTES <= MHFU_QUEST_DATA_SIZE,
+              "the scratch ends inside the quest buffer");
 
 static volatile uint32_t g_add_quest = 0;
 static volatile int      g_add_count = 0;
 static volatile uint32_t g_add_record_abs[MAX_PENDING_ADD] = { 0 };  /* each fabricated record */
 static volatile uint32_t g_add_id[MAX_PENDING_ADD]      = { 0 };
+
+/* 0 when something else wrote the scratch. */
+static int claim_scratch(uint32_t scratch)
+{
+    if (mhfu_mem_read_u32(scratch) == SCRATCH_TAG) return 1;
+    for (uint32_t offset = 0; offset < SCRATCH_BYTES; offset += 4)
+        if (mhfu_mem_read_u32(scratch + offset) != 0) return 0;
+    mhfu_mem_write_u32(scratch, SCRATCH_TAG);
+    return 1;
+}
 
 /* --- public API --- */
 
@@ -150,8 +164,12 @@ extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monste
     }
     if (!src) return MHFU_HOOK_BADARG;
 
-    uint32_t rec_off = MHFU_QUEST_DATA_SCRATCH_RECORD + (uint32_t)slot * SCRATCH_SLOT_STRIDE;
-    uint32_t hdr_off = MHFU_QUEST_DATA_SCRATCH_HEADER + (uint32_t)slot * SCRATCH_SLOT_STRIDE;
+    if (!claim_scratch(rec_base + MHFU_QUEST_DATA_SCRATCH)) {
+        mhfu_log("[quest] add: the scratch is in use; the quest's data is left as it is");
+        return MHFU_HOOK_NOSPACE;
+    }
+    uint32_t rec_off = MHFU_QUEST_DATA_SCRATCH + SCRATCH_SLOTS + (uint32_t)slot * SCRATCH_STRIDE;
+    uint32_t hdr_off = rec_off + MHFU_QUEST_RECORD_SIZE;
     uint32_t rec = rec_base + rec_off;
     uint32_t hdr = rec_base + hdr_off;
 
