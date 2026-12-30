@@ -61,6 +61,7 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib.brain_host_relocate.argtypes = [chars, view, u32]
     lib.brain_host_patch.argtypes = [chars, view, u32, u8p, u32, u32, u32, u32p]
     lib.brain_host_unpatch.argtypes = [chars, view, u32, u8p]
+    lib.brain_host_follow.argtypes = [ctypes.c_int, chars, view, u32, u8p, u32, u32, u32, u32p]
     lib.brain_host_in_image.restype = u32
     lib.brain_host_in_image.argtypes = [u8p, u32, u32]
     lib.brain_host_error.restype = chars
@@ -285,6 +286,23 @@ def test_unpatching_leaves_another_images_words(lib: ctypes.CDLL, built: Built) 
     raw, view = relocated(lib, built, LOAD)
     assert lib.brain_host_unpatch(raw, ctypes.byref(view), LOAD, row) == 0
     assert words_of(row) == placed
+
+
+def test_the_games_model_keeps_the_row_native(lib: ctypes.CDLL, built: Built) -> None:
+    words = built.native()
+    row = row_of(words)
+    raw, view = relocated(lib, built, LOAD)
+
+    def follow(refused: int) -> int:
+        address, mask = built.header_address, ctypes.c_uint32()
+        return lib.brain_host_follow(
+            refused, raw, ctypes.byref(view), LOAD, row, address, address, 4 * WORDS, mask
+        )
+
+    patched_count = follow(0)
+    assert follow(1) == -patched_count < 0 and words_of(row) == words
+    assert follow(1) == 0 and words_of(row) == words
+    assert follow(0) == patched_count and words_of(row) == expected(built, words, LOAD)
 
 
 # ---- refusing

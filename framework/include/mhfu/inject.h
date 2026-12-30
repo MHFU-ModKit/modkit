@@ -22,6 +22,13 @@ extern "C" {
  * table or a refused hook. */
 int mhfu_inject_register(uint32_t file_id, const char *path);
 
+/* What the last load of a registered file gave: the two are 0 before any load. */
+int mhfu_inject_served(uint32_t file_id);    /* 1: the file at its path */
+int mhfu_inject_refused(uint32_t file_id);   /* 1: the game's own file */
+
+/* listener(file_id) after each load of a registered file, on the game thread; one listener. */
+void mhfu_inject_on_load(void (*listener)(uint32_t file_id));
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

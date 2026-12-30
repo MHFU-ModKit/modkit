@@ -1466,3 +1466,34 @@ def test_rage_shows_and_hardens(world: World) -> None:
         seen, grid = look(); assert(seen == 0 and grid == 0)
         """
     )
+
+
+def test_the_port_follows_the_model_the_game_loaded(world: World) -> None:
+    served = [False]
+    world.stub("inject_served", lambda _file: served[0])
+    world.stub("em_installed", lambda: True)
+    world.stub("em_tip", lambda _pairs: True)
+    world.stub("entities_of_type", lambda _species: [ENT])
+    world.stub("entity_alive", lambda ent: ent != 0)
+    world.lua.execute(
+        """
+        port = require("mhfu_port")
+        thought = 0
+        port.mod("m", function(port)
+          port.define{ name = "x", species = 75, pac = "x.bin", tip = { { 1, 2 } } }
+            :brain(function() thought = thought + 1 end)
+        end)
+        mhfu_tick(); mhfu_tick()
+        """
+    )
+    assert world.lua.eval("port.ports.x.ent") == world.lua.eval("thought") == 0
+    assert world.calls("em_tip") == []
+    assert sum("the port stays off" in line for line in world.log) == 1
+    served[0] = True
+    world.lua.execute("mhfu_tick()")
+    assert world.lua.eval("port.ports.x.ent") == ENT and world.lua.eval("thought") == 1
+    assert len(world.calls("em_tip")) == 1
+    served[0] = False
+    world.lua.execute("mhfu_tick()")
+    assert world.lua.eval("port.ports.x.ent") == 0 and world.lua.eval("thought") == 1
+    assert len(world.calls("em_tip")) == 1

@@ -47,11 +47,14 @@ static uint8_t *bytes_at(uint32_t address) { return (uint8_t *)mhfu_host_word(ad
 #define PIECE 0x10000u
 #define SMALLEST 0x40u
 
+enum { LOAD_NONE = 0, LOAD_OURS, LOAD_GAMES };
+
 typedef struct {
     uint32_t file;             /* engine file id, 0 = free */
     uint32_t plan;             /* the plan the answer is of */
     uint32_t answer;           /* the size asked for in that plan */
     uint8_t  loaded;           /* logged once with the thread's state */
+    uint8_t  outcome;          /* of the last load, LOAD_* */
     char     path[160];
 } entry_t;
 
@@ -61,12 +64,19 @@ static uint32_t g_base;        /* the plan's heap bytes, 0 = not measured */
 static uint32_t g_fallback;    /* the file whose game load is being queued: its size is the game's */
 static uint8_t  g_hooked;      /* both slots are ours */
 static uint8_t  g_foreign;     /* a foreign caller is logged once */
+static void   (*g_listener)(uint32_t file);
 
 static entry_t *find(uint32_t file)
 {
     for (int index = 0; index < ENTRIES; index++)
         if (file && g_entries[index].file == file) return &g_entries[index];
     return 0;
+}
+
+static void settle(entry_t *entry, uint8_t outcome)
+{
+    entry->outcome = outcome;
+    if (g_listener) g_listener(entry->file);
 }
 
 /* The bytes of path, 0 when it is missing. */
@@ -216,6 +226,7 @@ static uint32_t load_async(uint32_t self, uint32_t file, uint32_t buffer, uint32
                 if (end > length) memset(bytes_at(buffer + length), 0, end - length);
                 sceKernelDcacheWritebackRange(bytes_at(buffer), room);
                 log_loaded(entry, length, buffer);
+                settle(entry, LOAD_OURS);
                 return 0;
             }
             mhfu_log("[inject] file %u FAILED: %s, ours %u, room %u: the game's own file is loaded",
@@ -226,6 +237,7 @@ static uint32_t load_async(uint32_t self, uint32_t file, uint32_t buffer, uint32
                          (unsigned)entry->file);
             g_foreign = 1;
         }
+        settle(entry, LOAD_GAMES);
         g_fallback = entry->file;   /* a size of -1 is asked for again while it is queued */
     }
     const uint32_t result =
@@ -277,6 +289,7 @@ int mhfu_inject_register(uint32_t file_id, const char *path)
     }
     const int status = install();
     if (status) return status;
+    if (entry->file != file_id || strcmp(entry->path, path)) entry->outcome = LOAD_NONE;
     memcpy(entry->path, path, strlen(path) + 1);
     entry->plan = 0;
     entry->loaded = 0;
@@ -284,3 +297,17 @@ int mhfu_inject_register(uint32_t file_id, const char *path)
     mhfu_log("[inject] registered file %u %s", (unsigned)file_id, entry->path);
     return 0;
 }
+
+int mhfu_inject_served(uint32_t file_id)
+{
+    const entry_t *entry = find(file_id);
+    return entry && entry->outcome == LOAD_OURS;
+}
+
+int mhfu_inject_refused(uint32_t file_id)
+{
+    const entry_t *entry = find(file_id);
+    return entry && entry->outcome == LOAD_GAMES;
+}
+
+void mhfu_inject_on_load(void (*listener)(uint32_t file_id)) { g_listener = listener; }

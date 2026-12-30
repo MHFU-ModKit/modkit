@@ -202,6 +202,16 @@ static inline int brain_unpatch_row(const uint8_t *file, const brain_view_t *vie
     return changed_count;
 }
 
+/* The row as the load of its species' model decides: the native words back when the game's own
+ * model was loaded (the count, negative), else brain_patch_row. */
+static inline int brain_follow_row(int refused, const uint8_t *file, const brain_view_t *view,
+                                   uint32_t load, uint8_t *row, uint32_t address, uint32_t buffer,
+                                   uint32_t bytes, uint32_t *mask)
+{
+    if (refused) return -brain_unpatch_row(file, view, load, row);
+    return brain_patch_row(file, view, load, row, address, buffer, bytes, mask);
+}
+
 /* Bit word_index set when the row's word word_index lies in the image [load, load + size). */
 static inline uint32_t brain_row_words(const uint8_t *row, uint32_t load, uint32_t size)
 {

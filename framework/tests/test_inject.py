@@ -152,6 +152,15 @@ class Inject:
         count = self.lib.host_reads(out, 512)
         return [(out[index], out[index + 1]) for index in range(0, count, 2)]
 
+    def heard(self) -> list[tuple[int, int, int]]:
+        """(file, served, refused) as the listener saw them after each load."""
+        out = (ctypes.c_uint32 * 64)()
+        count = self.lib.host_heard(out, 64)
+        return [(out[index], out[index + 1], out[index + 2]) for index in range(0, count, 3)]
+
+    def state(self, file: int) -> tuple[int, int]:
+        return self.lib.mhfu_inject_served(file), self.lib.mhfu_inject_refused(file)
+
     def log(self) -> str:
         return self.lib.host_log().decode()
 
@@ -492,6 +501,57 @@ def test_other_loads_are_the_games(inject: Inject, case: str) -> None:
         assert inject.load(file, buffer, cancelled, size=64) == 0x600D
     assert inject.original() == (2, [1, file, buffer, 64, 1, cancelled, 7])
     assert inject.log().count("left to the game") == (case in ("another caller", "another buffer"))
+
+
+# --- what the last load gave ---
+
+SERVED, REFUSED = (1, 0), (0, 1)
+
+
+def hunt(inject: Inject, spare: int, data: bytes | None = bytes(2_000_000)) -> None:
+    """One quest's load of FILE with `spare` bytes of heap over what the port needs."""
+    need = quest_for(inject, [[75]], 2_000_000, spare)
+    assert need
+    inject.file(data)
+    answer = inject.lib.host_file_size(FILE)
+    inject.heap_block(3, BUFFER, answer)
+    inject.load(FILE, BUFFER, inject.slot(9, FILE, BUFFER))
+
+
+def test_nothing_is_served_or_refused_before_a_load(inject: Inject) -> None:
+    quest_for(inject, [[75]], 2_000_000)
+    assert inject.state(FILE) == inject.state(FILE + 1) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("spare", "data", "state"),
+    [(0, bytes(2_000_000), SERVED), (-16, bytes(2_000_000), REFUSED), (0, None, REFUSED)],
+    ids=["granted", "refused", "no file"],
+)
+def test_the_load_says_what_the_game_got(
+    inject: Inject, spare: int, data: bytes | None, state: tuple[int, int]
+) -> None:
+    hunt(inject, spare, data)
+    assert inject.state(FILE) == state
+    assert inject.heard() == [(FILE, *state)]
+
+
+def test_a_granted_hunt_after_a_refused_one(inject: Inject) -> None:
+    hunt(inject, -16)
+    assert inject.state(FILE) == REFUSED
+    inject.heap(16_000_000)
+    inject.lib.host_new_plan()
+    answer = inject.lib.host_file_size(FILE)
+    inject.heap_block(3, BUFFER, answer)
+    assert inject.load(FILE, BUFFER, inject.slot(9, FILE, BUFFER)) == 0
+    assert inject.state(FILE) == SERVED
+    assert inject.heard() == [(FILE, *REFUSED), (FILE, *SERVED)]
+
+
+def test_another_path_forgets_the_last_load(inject: Inject) -> None:
+    hunt(inject, 0)
+    assert inject.register(FILE) == 0 and inject.state(FILE) == SERVED
+    assert inject.register(FILE, "ms0:/other.bin") == 0 and inject.state(FILE) == (0, 0)
 
 
 # --- registration ---

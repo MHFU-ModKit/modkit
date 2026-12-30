@@ -20,6 +20,12 @@ int lb_load_relocated_overlay(lua_State *L)
     return 3;
 }
 
+int lb_inject_served(lua_State *L)
+{
+    lua_pushboolean(L, mhfu_inject_served((uint32_t)luaL_checkinteger(L, 1)));
+    return 1;
+}
+
 int lb_inject_register(lua_State *L)
 {
     uint32_t id = (uint32_t)luaL_checkinteger(L, 1);

@@ -5,11 +5,13 @@
  *   install   stages the container (raw extra RAM, else a partition block), checks and relocates
  *             it, and points its row's header words at the image if the overlay holds them now
  *   chunk     every DATA.BIN chunk decrypt: the words of the row it holds go to the image
+ *   model     a row whose species' served model was refused stays native (mhfu/inject.h)
  *
  * The listener runs on the game thread and install on the Lua thread, so a reinstall fills the
  * record the listener is not using and then flips g_live; the listener never reads a record that
  * is being written. Data writes only: a monster already running keeps the script it has. */
 #include "mhfu/brain.h"
+#include "mhfu/inject.h"
 #include "mhfu/log.h"
 #include "addresses.gen.h"
 #include "internal.h"
@@ -40,14 +42,22 @@ static uint32_t slot_of(uint32_t row)
 
 static uint32_t row_addr(uint32_t row) { return MHFU_SCRIPT_HEADERS + row * MHFU_SPECIES_STRIDE; }
 
-/* The words of record's row inside [chunk_addr, chunk_addr + bytes) to the image, logged when any moved. */
+static uint32_t model_file(uint32_t row) { return MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW + row; }
+
+/* The words of record's row inside [chunk_addr, chunk_addr + bytes) to the image, or all of them
+ * back to native while the game's own model is in; logged when any moved. */
 static void apply(brain_rec_t *record, uint32_t chunk_addr, uint32_t bytes)
 {
     const uint32_t row_address = row_addr(record->view.row);
     uint32_t mask = 0;
-    const int patch_count = brain_patch_row((const uint8_t *)(uintptr_t)record->file, &record->view, record->load,
-                                  (uint8_t *)(uintptr_t)row_address, row_address, chunk_addr, bytes, &mask);
-    if (!patch_count) return;
+    const int patch_count = brain_follow_row(
+        mhfu_inject_refused(model_file(record->view.row)), (const uint8_t *)(uintptr_t)record->file,
+        &record->view, record->load, (uint8_t *)(uintptr_t)row_address, row_address, chunk_addr,
+        bytes, &mask);
+    if (patch_count < 0)
+        mhfu_log("[brain] row %u: %d word(s) native, the game's own model is in",
+                 (unsigned)record->view.row, -patch_count);
+    if (patch_count <= 0) return;
     record->patched += (uint32_t)patch_count;
     mhfu_log("[brain] row %u: %d word(s) to image 0x%08X, map types 0x%05X, in 0x%08X+0x%X",
              (unsigned)record->view.row, patch_count, (unsigned)record->load, (unsigned)mask, (unsigned)chunk_addr,
@@ -58,6 +68,14 @@ static void on_chunk(uint32_t chunk_addr, uint32_t bytes)
 {
     const uint32_t slot_count = g_count;
     for (uint32_t slot = 0; slot < slot_count; slot++) apply(live(slot), chunk_addr, bytes);
+}
+
+static void on_load(uint32_t file)
+{
+    const uint32_t slot_count = g_count;
+    for (uint32_t slot = 0; slot < slot_count; slot++)
+        if (model_file(live(slot)->view.row) == file)
+            apply(live(slot), row_addr(live(slot)->view.row), 4 * BRAIN_WORDS);
 }
 
 /* The container into its route's memory, at install, not at the first quest-load patch: the read
@@ -113,6 +131,7 @@ extern "C" int mhfu_brain_install(const char *path)
     if (status) return fail(path, status);
     if (!s_listening) {
         if (mhfu_ai_on_chunk(on_chunk) != 0) return fail(path, MHFU_BRAIN_E_HOOK);
+        mhfu_inject_on_load(on_load);
         s_listening = 1;
     }
 

@@ -25,6 +25,14 @@ static int g_read_limit = -1;                      /* bytes a file yields, -1 al
 static int g_refuse = -1;                          /* the hook row refused */
 static int g_installed, g_released;
 static mhfu_quest_targets_cb_t g_targets;
+static std::vector<uint32_t> g_heard;              /* file, served, refused per load */
+
+static void heard(uint32_t file)
+{
+    g_heard.push_back(file);
+    g_heard.push_back((uint32_t)mhfu_inject_served(file));
+    g_heard.push_back((uint32_t)mhfu_inject_refused(file));
+}
 
 volatile uint32_t *mhfu_host_word(uint32_t addr)
 {
@@ -117,7 +125,8 @@ void host_reset(void)
 {
     g_arena.assign(ARENA_BYTES, 0);
     g_stick.clear(); g_sizes.clear(); g_open.clear(); g_seek.clear(); g_reads.clear();
-    g_log.clear();
+    g_log.clear(); g_heard.clear();
+    mhfu_inject_on_load(heard);
     g_original_calls = 0; g_read_limit = -1; g_refuse = -1; g_installed = g_released = 0;
     memset(g_entries, 0, sizeof(g_entries));
     g_plan = g_base = g_fallback = 0;
@@ -162,6 +171,11 @@ int host_reads(uint32_t *out, int cap)
     return (int)g_reads.size();
 }
 const char *host_log(void) { return g_log.c_str(); }
+int host_heard(uint32_t *out, int cap)
+{
+    for (int index = 0; index < (int)g_heard.size() && index < cap; index++) out[index] = g_heard[index];
+    return (int)g_heard.size();
+}
 
 uint32_t host_base(void) { return inject_plan_base(word_at); }
 int host_open(void) { return inject_plan_open(word_at); }

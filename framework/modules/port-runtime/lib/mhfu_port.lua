@@ -256,7 +256,8 @@ end
 --   name    identifier, also the hot-reload key
 --   species host species id the port rides on (mhfu.MON_TIGREX)
 --   pac     ported PAC filename under the framework's inject/ directory; it stands in for the
---           host species' model PAC (mhfu.inject_register)
+--           host species' model PAC (mhfu.inject_register); while the game loads its own instead
+--           (refused or unreadable), the port attaches nothing
 --   replace list of quest monster ids to swap for `species`
 --   clips   name -> executor a1, the port's own animation vocabulary; by default every clip of
 --           its source, from the module `mhfu-port inject` writes (port.layout)
@@ -326,6 +327,7 @@ function port.define(spec)
     _sever_below = spec.sever_below or made.sever_below,   -- the tail cuts only below this HP percent
     _natural_rage = spec.natural_rage ~= false and made.natural_rage ~= false,
     replace = spec.replace or {},
+    _file   = spec.pac and mhfu.addr.MONSTER_PAC + mhfu.addr.ENGINE_SKEW + spec.species,
     ent     = 0,
     clip    = nil,      -- currently latched executor a1, nil = hands off
     scripted = nil,     -- the pair move scripted now (port:play), by name
@@ -374,10 +376,9 @@ function port.define(spec)
   if spec.pac and not port._once["inject:" .. spec.name] then
     port._once["inject:" .. spec.name] = true
     local dir  = spec.inject_dir or "ms0:/PSP/PLUGINS/mhfu_framework/inject"
-    local fid  = mhfu.addr.MONSTER_PAC + mhfu.addr.ENGINE_SKEW + spec.species
-    local ok = mhfu.inject_register(fid, dir .. "/" .. spec.pac)
+    local ok = mhfu.inject_register(self._file, dir .. "/" .. spec.pac)
     log("[port:%s] inject_register %s fid=%d '%s'", spec.name,
-        ok and "OK" or "FAILED", fid, spec.pac)
+        ok and "OK" or "FAILED", self._file, spec.pac)
   end
 
   port.ports[spec.name] = self
@@ -1212,10 +1213,22 @@ local function hit_tick(handle)
       intact and ", already in place" or "", #plan._w, size, id)
 end
 
--- The monster is the port's from here on. A new one is a new quest's: its seam starts empty.
+-- Whether the model the port's behaviour is made for is the one the game loaded.
+local function model_in(handle) return handle._file == nil or mhfu.inject_served(handle._file) end
+
+-- The monster is the port's from here on, unless the game's own model is in. A new one is a new
+-- quest's: its seam starts empty.
 local function adopt(handle, ent)
-  handle.ent = ent
+  if not model_in(handle) then
+    if handle._declined ~= ent then
+      handle._declined = ent
+      log("[port:%s] the game's own model is loaded: the port stays off 0x%08X", handle.name, ent)
+    end
+    return false
+  end
+  handle.ent, handle._declined = ent, nil
   handle._native_armed = false
+  return true
 end
 
 -- ------------------------------------------------------------- events
@@ -1244,6 +1257,7 @@ mhfu.on_quest_targets_building(function(quest)
   if quest == 0 then return end
   for name, handle in pairs(port.ports) do
     handle._hit_last = nil        -- the quest's first hit apply logs as first contact
+    handle._declined = nil
     for _, victim in ipairs(handle.replace) do
       if mhfu.quest_has(quest, victim) then
         local ok = mhfu.quest_replace_monster(quest, victim, handle.species)
@@ -1256,8 +1270,7 @@ end)
 
 mhfu.on_bigmonster_spawn(function(ent, monster_type, slot, health)
   for name, handle in pairs(port.ports) do
-    if monster_type == handle.species and handle.ent == 0 then
-      adopt(handle, ent)
+    if monster_type == handle.species and handle.ent == 0 and adopt(handle, ent) then
       log("[port:%s] SPAWN ent=0x%08X slot=%d hp=%d sec=%d pos=(%d,%d,%d)",
           name, ent, slot, health, mhfu.read_u16(ent + OFF_SECTION),
           math.floor(read_float(ent + OFF_POS)), math.floor(read_float(ent + OFF_POS + 4)),
@@ -1395,10 +1408,13 @@ function mhfu_tick()
   for _, handle in pairs(port.ports) do
     handle._tick = g_tick
     -- no entity but one of the species is live: adopt it (a missed spawn event, or a reload)
+    if handle.ent ~= 0 and not model_in(handle) then
+      handle.ent = 0; handle:release()
+    end
     if handle.ent == 0 then
       local live_entities = mhfu.entities_of_type(handle.species)
-      if live_entities and live_entities[1] and live_entities[1] ~= 0 then
-        adopt(handle, live_entities[1])
+      if live_entities and live_entities[1] and live_entities[1] ~= 0
+         and adopt(handle, live_entities[1]) then
         log("[port:%s] adopted live_entities entity 0x%08X (no spawn event)", handle.name, handle.ent)
       end
     end
