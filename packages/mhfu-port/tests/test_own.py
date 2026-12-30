@@ -892,6 +892,7 @@ def test_a_shared_sprite_is_the_games_haze_and_said():
     trail, meshes, ((level, _, text),) = left_behind(Shot(), model=0)
     assert trail is not None and trail.mesh == own.HAZE and meshes == {}
     assert trail.end == round(3 * own.HAZE_SIZE, 3)
+    assert trail.opacity == round(200 / 255 * own.HAZE_OPACITY, 2)
     assert level == "info" and "shared sprite 3" in text
 
 

@@ -60,6 +60,7 @@ static const int FADES = 12;      /* the frames it goes out over, as MHP3rd's or
 static const uint32_t STEP_THING = 0, STEP_SHADOW = 1, STEP_NOTHING = 2;
 static const int TRAIL = MHFU_PROJECTILE_NODE_TRAIL_COUNT;
 static const uint32_t FACING = 0xC80; /* in the object CAM_FACING_PTR names */
+static const uint32_t GE_DEPTH_MASK = 0xE7000000u; /* noaddr: the command that stops writes of the depth */
 static const uint32_t ROLL = 0x9E37;  /* a golden cut of a turn: no two of a trail lie alike */
 
 #ifndef MHFU_HOST
@@ -162,6 +163,14 @@ static void leave_trail(node_t *node, const own_t *own)
     if (left_at(own, index) == node->clock) node->trail[index % TRAIL] = node->position;
 }
 
+/* 1: what is drawn next hides nothing behind it, 0: it does again */
+static void see_through(uint32_t on)
+{
+    uint32_t *next = (uint32_t *)MEMORY(MHFU_GE_LIST_PTR);
+    *(uint32_t *)MEMORY(*next) = GE_DEPTH_MASK | on;
+    *next += 4;
+}
+
 static void trail(const node_t *node, const own_t *own, const mhfu_vec3_t *here, uint32_t model, uint32_t textures)
 {
     const trail_t *trail = &own->trail;
@@ -251,7 +260,9 @@ uint64_t mhfu_projectile_draw(const node_t *node, uint32_t *step, uint32_t *colo
     const uint32_t part = part_of(node);
     if (*step == STEP_THING && own->trail.life && node->clock > 0 && !own->fuse && part - 1 >= SPLASHES) {
         const bool shared = own->trail.shared;
+        see_through(1);
         trail(node, own, (const mhfu_vec3_t *)(step + 4), shared ? shared_model : model, shared ? shared_textures : textures);
+        see_through(0);
     }
     if (*step == STEP_SHADOW) *step = STEP_NOTHING; /* it would stay on the ground */
     uint32_t mesh = own->mesh, frames = own->life, tint = own->tint;

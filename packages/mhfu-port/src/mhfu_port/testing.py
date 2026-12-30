@@ -154,10 +154,10 @@ def effect_package(
     *, every: int = 6, count: int = 0, model: int = 6, moves: int = 4, flags: int = 0x4001
 ) -> bytes:
     """An MHP3rd effect package of one effect: a part that plays once and is first, then one of
-    mesh 3 for 12 frames, twice as big and growing by a half, its alpha 100, then 200, then 0."""
+    mesh 3 for 12 frames, twice as big and growing by a half, its alpha 50, then 100, then 0."""
     ends = struct.pack("<f", -1)
     tracks = [
-        struct.pack("<6f", 0, 100, 6, 200, 12, 0) + ends,
+        struct.pack("<6f", 0, 50, 6, 100, 12, 0) + ends,
         struct.pack("<I4Bi", 0, 10, 20, 30, 0xFF, -1),
         struct.pack("<2I", 0, 3),
         ends,

@@ -79,6 +79,7 @@ CAM_EYE = { eu = 0x09998EC0, type = "vec3", doc = "quest orbit-camera eye (orbit
 CAM_PIVOT = { eu = 0x09998ED0, type = "vec3", doc = "quest orbit-camera pivot; eye = pivot + rotation * offset" }
 CAM_VIEW_MATRIX = { eu = 0x099998B0, type = "f32[16]", doc = "camera view matrix the HUD projects world points with (column-major)" }
 CAM_FACING_PTR = { eu = 0x089CBBE4, type = "ptr", tools = true, doc = "the camera's object; from +0xC80 on the three axes, vec4 each, of a mesh that faces it" }
+GE_LIST_PTR = { eu = 0x089CC000, type = "ptr", tools = true, doc = "where the frame's next graphics command goes" }
 CAM_PROJ_MATRIX = { eu = 0x09999930, type = "f32[16]", doc = "camera projection matrix, paired with CAM_VIEW_MATRIX" }
 
 # --- HUD ---

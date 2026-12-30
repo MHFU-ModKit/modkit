@@ -15,6 +15,14 @@ def test_an_emitter():
     assert (left.glows, left.rides, left.faces) == (True, False, True)
 
 
+@pytest.mark.parametrize(
+    ("flags", "shown"), [(0x1001, (100, False)), (0x2001, (100, True)), (0x4001, (200, True))]
+)
+def test_how_strong_a_blend_is(flags, shown):
+    _, left = p3effects.emitters(effect_package(flags=flags), 0)
+    assert (left.alpha, left.glows) == shown
+
+
 def test_a_trail_never_stops():
     left = p3effects.trail(effect_package(), [7, 0])
     assert left is not None and left.count == 0

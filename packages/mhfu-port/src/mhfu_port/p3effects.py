@@ -31,7 +31,9 @@ _SECTIONS_AT = 0x10
 _RIDES = (0, 1)
 """The ways to move that keep a particle on its emitter."""
 _FACES = 3
-_BLEND, _GLOWS = 0xF000, (0x2000, 0x4000)
+_BLEND = 0xF000
+_GLOWS = {0x2000: 1, 0x4000: 2}
+"""How often each blend that adds takes the alpha."""
 _ENDS = (-1.0, -2.0)
 """What stands for the frame after a track's last key; the second starts it over."""
 _ALPHA, _COLOR, _MESH, _, _, _SIZE, _, _ = range(8)
@@ -53,7 +55,7 @@ class Emitter:
     end: float
     """Its size, times the mesh's own, at first and at last."""
     alpha: int
-    """The most it has."""
+    """The most it shows with."""
     color: tuple[int, int, int]
     """Red, green and blue at first."""
     glows: bool
@@ -103,6 +105,8 @@ def emitters(package: bytes, effect: int) -> Iterator[Emitter]:
         alphas = _keys(tracks[_ALPHA], 1) or [(0.0, 255.0)]
         sizes = _keys(tracks[_SIZE], 3) or [(0.0, 1.0)]
         shown = [value for frame, value in alphas if frame <= life]
+        strength = _GLOWS.get(flags & _BLEND)
+        most = max([*shown, _value(alphas, life)]) * (strength or 1)
         yield Emitter(
             order=order,
             every=every,
@@ -112,9 +116,9 @@ def emitters(package: bytes, effect: int) -> Iterator[Emitter]:
             mesh=struct.unpack_from("<4xI", tracks[_MESH])[0],
             start=size * _value(sizes, 0),
             end=size * _value(sizes, life),
-            alpha=min(255, max(0, round(max([*shown, _value(alphas, life)])))),
+            alpha=min(255, max(0, round(most))),
             color=(tracks[_COLOR][4], tracks[_COLOR][5], tracks[_COLOR][6]),
-            glows=flags & _BLEND in _GLOWS,
+            glows=strength is not None,
             rides=moves in _RIDES,
             faces=bool(flags & _FACES),
         )

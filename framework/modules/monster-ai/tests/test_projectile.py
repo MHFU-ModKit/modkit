@@ -268,6 +268,12 @@ def test_a_trail_stays_where_it_was_left(lib):
     assert all(part[2].to_bytes(4, "little")[:3] == bytes(TINT) for part in parts)
 
 
+def test_a_trail_hides_nothing(lib):
+    fly(Flying(lib, trail=(0, 0, 1)), 22)
+    said = [lib.host_command(index) & 0xFFFFFFFF for index in range(lib.host_commands())]
+    assert said == [0xE7000001, 0, 0, 0, 0xE7000000]  # noaddr: the depth's mask, the meshes
+
+
 def test_a_trail_faces_the_camera_and_turns(lib):
     first, second, _ = fly(Flying(lib, trail=(0, 0, 1)), 22)
     for part in (first, second):

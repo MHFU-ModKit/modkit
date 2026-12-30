@@ -144,8 +144,9 @@ ANY_BONE = 1
 """What a projectile leaves that starts at a height over the monster's place."""
 HAZE = 77
 """The smoke of the game's own effect model, for the sprites of MHP3rd's: its file is not known."""
-HAZE_SIZE = 0.026
-"""What makes HAZE as wide as such a sprite: 10 units, measured on a film of Volvidon's spit."""
+HAZE_SIZE, HAZE_OPACITY = 0.026, 0.66
+"""What makes HAZE as wide (10 units) and as bright as such a sprite, measured on a film of
+Volvidon's spit."""
 SAMPLES = 100_000
 """Points the overlap of two volume sets is sampled at."""
 MAX_RATE = 0xFFFF
@@ -1116,9 +1117,9 @@ class Derivation:
         if left is None:
             return None
         mesh: str | int = HAZE
-        factor = HAZE_SIZE
+        factor, strength = HAZE_SIZE, HAZE_OPACITY
         if left.model == p3effects.OWN:
-            mesh, factor = self._effect_mesh(left.mesh), 1.0
+            mesh, factor, strength = self._effect_mesh(left.mesh), 1.0, 1.0
         else:
             text = (
                 f"the donor's projectile {launch.key} leaves the shared sprite {left.mesh} behind"
@@ -1131,7 +1132,7 @@ class Derivation:
             start=round(left.start * factor, 3),
             end=round(left.end * factor, 3),
             tint=bytes(left.color).hex().upper(),
-            opacity=max(0.01, round(left.alpha / 0xFF, 2)),
+            opacity=max(0.01, round(strength * left.alpha / 0xFF, 2)),
             glow=left.glows,
             rides=left.rides,
             faces=left.faces,
