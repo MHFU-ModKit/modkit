@@ -193,7 +193,8 @@ class Matcher:
             build.donor(port_manifest, data),
             build.host(port_manifest, data),
         )
-        self.effects, self.package = donor_source.effects, donor_source.effect_package
+        self.effects = donor_source.effects
+        self.package = donor_source.effect_package
         rec = build.record_map(donor_source, port_manifest.build)
         self.binding = build.bound(port_manifest.build, donor_source, host_source, rec)
         self.bind = fk.Rig.from_skeleton(self.binding.rig.skeleton).bind_joints
