@@ -127,14 +127,28 @@ class Screen(IntEnum):
     CONTRACT = addresses.SCREEN_CONTRACT
 
 
+NO_SIGHT = (1.0, 1.0)
+"""Species.sight_radii that lets no hunter be seen; 0.0 would lift the limit instead."""
+
+
 class Species(View):
     """A SPECIES_TABLE row, shared by every entity of that species on the map."""
 
     struct = addresses.SPECIES
     sight_radius = f32(addresses.SPECIES.SIGHT_RADIUS)
+    sight_radius_1 = f32(addresses.SPECIES.SIGHT_RADIUS_1)
     hurtbox_set = ptr(addresses.SPECIES.HURTBOX_SET)
     hitzone_states = ptr(addresses.SPECIES.HITZONE_STATES)
     range_sets = f32s(addresses.SPECIES.RANGE_SETS)
+
+    @property
+    def sight_radii(self) -> tuple[float, float]:
+        """The sight radius of sight records 0 and 1."""
+        return self.sight_radius, self.sight_radius_1
+
+    @sight_radii.setter
+    def sight_radii(self, radii: tuple[float, float]) -> None:
+        self.sight_radius, self.sight_radius_1 = radii
 
     @property
     def limits(self) -> tuple[tuple[float, ...], tuple[float, ...]]:

@@ -45,7 +45,7 @@ def test_levers(live_session, fake):
     assert fake.peek("2H", addresses.PLAYER_ENTITY + addresses.ENTITY.HP_CAP) == (150, 0)
     assert fake.peek("H", addresses.PLAYER_ENTITY + addresses.ENTITY.HP) == (150,)
     assert fake.peek("f", TIGREX + addresses.ENTITY.ENGAGE) == (0.0,)
-    assert live_session.game.species(0x4B).sight_radius == 0.0
+    assert live_session.game.species(0x4B).sight_radii == (1.0, 1.0)
 
 
 def test_cull(live_session, fake):

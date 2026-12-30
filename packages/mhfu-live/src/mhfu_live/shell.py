@@ -84,7 +84,7 @@ class Shell(cmd.Cmd):
         self.data = data
         self.commands: dict[tuple[str, ...], Command] = {}
         self.tasks: dict[str, Task] = {}
-        self.sight_radii: dict[int, float] = {}
+        self.sight_radii: dict[int, tuple[float, float]] = {}
         """Species sight radii `mon aggro off` zeroed, to restore."""
         for register in (_builtins, shell_game.register, shell_anim.register, shell_hit.register):
             register(self)

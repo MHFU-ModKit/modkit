@@ -161,7 +161,7 @@ OVERLAY_LOAD_CALL = { eu = 0x0884E9F8, type = "code", doc = "jal into OVERLAY_SE
 OVERLAY_SEGMENT_LOAD = { eu = 0x0884EA1C, type = "fn", doc = "in-place DATA.BIN chunk decrypt (a1 buffer, a2 bytes): a chunk of overlay code or data is readable once it returns" }
 SPECIES_GROUPS = { eu = 0x0899BF40, type = "ptr[90]", doc = "per species the 0xFF-ended list of species counted as one, for the quest rewards and the save" }
 BASE_SPECIES = { eu = 0x089AA1C8, type = "bytes", doc = "s8 per species id: its base species (subspecies collapse onto the parent), used by effect spawns" }
-SPECIES_TABLE = { eu = 0x09BB87C0, type = "SPECIES[90]", doc = "per-species data rows (struct SPECIES) indexed by ENTITY.SPECIES, 0 to 0x59: the ids above are no monsters; the parallel tables (SCRIPT_HEADERS) have as many rows" }
+SPECIES_TABLE = { eu = 0x09BB89B0, type = "SPECIES[90]", doc = "per-species data rows (struct SPECIES) indexed by ENTITY.SPECIES, 0 to 0x59: the ids above are no monsters; the parallel tables (SCRIPT_HEADERS) have as many rows" }
 ACTION_LISTS = { eu = 0x09BD3780, type = "ptr[90]", doc = "the ACTION_ROW list of each species, which a big monster's init copies to ENTITY.ACTION_LIST; the executor does not check an action id against its length" }
 ACTION_LIST_REMAP = { eu = 0x09BD38F0, type = "bytes", doc = "alternate action-descriptor list (type 0x3A) used while ENTITY.FLAGS bit 0 is set" }
 EM75_ENTER_ACTION = { eu = 0x09D3D608, type = "fn", doc = "em75 overlay's MONSTER_VTABLE.ENTER_ACTION implementation" }
@@ -371,7 +371,7 @@ INJECT_XRAM = { eu = 0x0B000000, type = "bytes", doc = "start of the extra-RAM w
 EXTRA_RAM_END = { eu = 0x0C000000, type = "bytes", doc = "first address past the extra-RAM window (PPSSPP memory=64)" }
 
 # --- AI script (script/disassembler) ---
-SCRIPT_HEADERS = { eu = 0x09BB8B14, type = "u32[17]", doc = "per species row, stride SPECIES.stride (SPECIES_TABLE + 0x354): 17 header pointers, one per map type, into the species' em overlay or game_task; SCRIPT_INIT copies one into the entity's script pointer" }
+SCRIPT_HEADERS = { eu = 0x09BB8B14, type = "u32[17]", doc = "per species row, stride SPECIES.stride (SPECIES_TABLE + 0x164): 17 header pointers, one per map type, into the species' em overlay or game_task; SCRIPT_INIT copies one into the entity's script pointer" }
 SCRIPT_INIT = { eu = 0x09ABAAC0, type = "fn", doc = "(entity) AI-script init, the only writer of the entity's script header pointer: picks the header by the quest's map-type byte and starts the base routine" }
 MONSTER_SPAWN_INIT = { eu = 0x09AC6A60, type = "fn", doc = "(entity) the per-spawn clear of a big monster's state, among it script variables 1 to 3" }
 MAIN6_ENTRY_CLEAR = { eu = 0x09AD4F18, type = "fn", doc = "(entity) zeroes +0x549, script variable 2 and +0x3CF; main 6's translator calls it on entry" }
@@ -752,23 +752,18 @@ USED = { offset = 0x10, type = "u32", doc = "the block's size with its node, in 
 FREE = { offset = 0x14, type = "u32", doc = "free space behind the block, in units of 16 bytes" }
 
 [struct.SPECIES]
-doc = "one SPECIES_TABLE row; fields past the stride are parallel tables at the same stride; map-wide, read only"
+doc = "one SPECIES_TABLE row; a few fields are also parallel tables at the same stride; map-wide, read only"
 stride = 0x1D0
 [struct.SPECIES.fields]
-FLAGS = { offset = 0x24C, type = "u32", doc = "bit SPECIES_FLAG_BIG: a big monster; SPAWN copies bits 0, 2, 3 to ENTITY.FLAGS bits 1 to 3" }
-COOLDOWNS = { offset = 0x00, type = "ptr", doc = "cooldown and max-duration timer table" }
-WEIGHTS = { offset = 0x04, type = "ptr", doc = "action selection weight table" }
-ACTION_LIST = { offset = 0x0C, type = "ptr", doc = "action descriptors (u16 id, u16 duration) ending at id 0xFFFF; not valid for Tigrex" }
-RANGE_PARAMS = { offset = 0x20, type = "f32[12]", doc = "range parameters" }
-SCALARS = { offset = 0x60, type = "f32[4]", doc = "four scalar parameters" }
-ATTACK_PATTERNS = { offset = 0x70, type = "ptr", doc = "attack pattern and hit-volume records" }
-SIGHT_RADIUS = { offset = 0x80, type = "f32", doc = "detection radius, read on evaluate; 0.0 stops new aggro" }
-HURTBOX_SET = { offset = 0x240, type = "ptr", doc = "the HIT_VOLUME set this species walks as its hurtboxes" }
-RANGE_SETS = { offset = 0x290, type = "f32[16]", doc = "two sets of 8: four distance limits switch_range buckets by, ascending, one below 0 skipped (em75 450, 1000, 2700, 5000), then four more floats; 0x09AC73B0(entity, set) copies one to ENTITY +0x648..+0x654 and +0x678..+0x684: set 0 at spawn, the species code switches between 0 and 1" }
-HITZONE_STATES = { offset = 0x2FC, type = "ptr", doc = "pointer table of hitzone grids (0x48: 7 rows x 10 percent bytes) picked by HITZONE_STATE" }
-AWARE_TIME = { offset = 0x336, type = "s16", doc = "AI frames a monster stays aware of a hunter it stopped sensing (em75 1800)" }
-SEVER = { offset = 0x33A, type = "u8[2]", doc = "the part whose cut damage counts toward the tail cut, and the hit flags that count as cut (em75 3, 0x02)" }
-FLINCH_LIMITS = { offset = 0x3A4, type = "ptr", doc = "s16[9] per part: the FLINCH_PART.COUNTER refill before rank scaling (em75 180, 160, 150, 160, 180, 140, 180, 140, sever 340)" }
+HURTBOX_SET = { offset = 0x50, type = "ptr", doc = "the HIT_VOLUME set this species walks as its hurtboxes" }
+FLAGS = { offset = 0x5C, type = "u32", doc = "bit SPECIES_FLAG_BIG: a big monster; SPAWN copies bits 0, 2, 3 to ENTITY.FLAGS bits 1 to 3" }
+SIGHT_RADIUS = { offset = 0x60, type = "f32", doc = "sight record 0 (0x20 bytes; ENTITY +0x644 points at the one in use, set by 0x09AC7378): the notice loop 0x09AC9BB8 skips a hunter farther away than this, 0 for no limit" }
+SIGHT_RADIUS_1 = { offset = 0x80, type = "f32", doc = "SIGHT_RADIUS of sight record 1" }
+RANGE_SETS = { offset = 0xA0, type = "f32[16]", doc = "two sets of 8: four distance limits switch_range buckets by, ascending, one below 0 skipped (em75 450, 1000, 2700, 5000), then four more floats; 0x09AC73B0(entity, set) copies one to ENTITY +0x648..+0x654 and +0x678..+0x684: set 0 at spawn, the species code switches between 0 and 1" }
+HITZONE_STATES = { offset = 0x10C, type = "ptr", doc = "pointer table of hitzone grids (0x48: 7 rows x 10 percent bytes) picked by HITZONE_STATE" }
+AWARE_TIME = { offset = 0x146, type = "s16", doc = "AI frames a monster stays aware of a hunter it stopped sensing (em75 1800)" }
+SEVER = { offset = 0x14A, type = "u8[2]", doc = "the part whose cut damage counts toward the tail cut, and the hit flags that count as cut (em75 3, 0x02)" }
+FLINCH_LIMITS = { offset = 0x1B4, type = "ptr", doc = "s16[9] per part: the FLINCH_PART.COUNTER refill before rank scaling (em75 180, 160, 150, 160, 180, 140, 180, 140, sever 340)" }
 
 [struct.HIT_VOLUME]
 doc = "one collision sphere or capsule record; a set ends at BONE == 0xFFFF"
