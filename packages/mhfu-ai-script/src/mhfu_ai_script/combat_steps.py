@@ -92,6 +92,7 @@ class Context(NamedTuple):
         return tuple(dict.fromkeys(found for path in self.paths for found in path.draws))
 
     def along(self, paths: tuple[Path, ...]) -> Context:
+        """The context on these paths instead."""
         return self._replace(paths=paths)
 
     def bringing(self, draws: Iterable[Spread]) -> Context:
@@ -105,6 +106,8 @@ class Context(NamedTuple):
 
 
 class Walked(NamedTuple):
+    """The steps of a body and how each of its ways goes on."""
+
     steps: Steps
     then: Then
 
@@ -203,6 +206,8 @@ def _scaled(exits: Exits, reaching: Spread) -> Exits:
 
 
 class Bodies(ABC):
+    """The bodies of a program's routines, walked for the draws that arrive in them."""
+
     def __init__(self, program: ir.Program, header: ir.Header) -> None:
         self.program = program
         self.header = header
@@ -234,10 +239,12 @@ class Bodies(ABC):
     # what a node leads to
 
     def target(self, node: ir.Node) -> str | None:
+        """The one routine a node leads to."""
         found = [self.program.entry(self.header, ref, self.tables) for ref in ir.refs(node)]
         return found[0] if len(found) == 1 and found[0] in self.routines else None
 
     def callee(self, node: ir.Node) -> str | None:
+        """The routine a call calls."""
         if isinstance(node, ir.Insn) and node.opcode.name in CALLS:
             return self.target(node)
         return None
@@ -250,6 +257,7 @@ class Bodies(ABC):
         return self._deep[name]
 
     def has(self, nodes: Sequence[ir.Node]) -> bool:
+        """Whether these nodes pick, themselves or in what they call."""
         for node in ir.walk(nodes):
             if isinstance(node, ir.Arm):
                 continue
@@ -288,6 +296,7 @@ class Bodies(ABC):
         return next(defaults, len(block.arms))
 
     def weights(self, pick: ir.Block) -> list[int]:
+        """A pick's weights as written."""
         found = draw.weights(pick)
         if found is None:
             raise ValueError(f"the pick {pick.id} has a weight that is no number")
@@ -533,6 +542,7 @@ class Bodies(ABC):
     def loop_draws(
         self, block: ir.Block, stack: tuple[str, ...], context: Context
     ) -> tuple[Spread, ...]:
+        """The draws that arrive at a loop's body over all its rounds."""
         return self._rounds(block, stack, context, context.draws)[1]
 
     def parts(self, pick: ir.Block, draws: Sequence[Spread]) -> tuple[list[Part], bool]:

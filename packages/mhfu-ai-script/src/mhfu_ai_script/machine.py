@@ -47,6 +47,8 @@ many they are, the rest alike likely."""
 
 @dataclass
 class Run:
+    """What one run of the script did."""
+
     moves: list[tuple[int, int]] = field(default_factory=list)
     path: list[int] = field(default_factory=list)
     """The address of every instruction, in order."""

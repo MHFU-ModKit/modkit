@@ -88,6 +88,7 @@ class Spread:
 
     @classmethod
     def make(cls, parts: Sequence[int], scale: int, mask: int = 0) -> Spread:
+        """The one Spread of these parts in lowest terms."""
         common = math.gcd(scale, *parts)
         key = tuple(part // common for part in parts), scale // common, mask
         found = cls._made.get(key)

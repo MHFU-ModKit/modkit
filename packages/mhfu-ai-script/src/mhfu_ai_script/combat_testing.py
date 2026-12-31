@@ -182,6 +182,8 @@ def wrong_passed(program: ir.Program, model: combat_model.Combat) -> list[str]:
 
 
 class Difference(NamedTuple):
+    """A cell where the sheet and the machine's runs disagree."""
+
     sheet: str
     column: int
     what: str

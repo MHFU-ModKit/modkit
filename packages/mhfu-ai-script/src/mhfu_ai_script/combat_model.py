@@ -59,6 +59,8 @@ class Answer:
 
 @dataclass(frozen=True)
 class Move:
+    """A move the monster plays, by its pair."""
+
     main: int
     sub: int
     node: str = field(default="", compare=False, kw_only=True)
@@ -87,12 +89,16 @@ class Pick:
 
 @dataclass(frozen=True)
 class Test:
+    """A question whose answers go different ways."""
+
     arms: tuple[tuple[Answer, Steps], ...]
     node: str = field(default="", compare=False, kw_only=True)
 
 
 @dataclass(frozen=True)
 class Call:
+    """A routine it calls, followed."""
+
     routine: str
     steps: Steps
     certain: bool = True
@@ -105,6 +111,8 @@ class Call:
 
 @dataclass(frozen=True)
 class Loop:
+    """Steps done `count` times."""
+
     count: int
     steps: Steps
     node: str = field(default="", compare=False, kw_only=True)
@@ -121,6 +129,8 @@ class StateChange:
 
 @dataclass(frozen=True)
 class End:
+    """Where the routine ends."""
+
     kind: str
     node: str = field(default="", compare=False, kw_only=True)
 
@@ -182,6 +192,8 @@ def _key(steps: Steps) -> tuple[object, ...]:
 
 @dataclass(frozen=True)
 class Cell:
+    """A row's chance in one column."""
+
     weights: tuple[Weight, ...]
     ends: tuple[str, ...]
     """How each weight's arm leaves the routine: an end kind, `goto`, or `""` to run on."""
@@ -205,6 +217,8 @@ class Row:
 
 @dataclass(frozen=True)
 class Column:
+    """One pick in the sheet's situation, and the answers that lead to it."""
+
     where: tuple[Answer, ...]
     pick: str = field(default="", compare=False)
     """The pick's block; empty for a fixed chain."""
@@ -230,6 +244,8 @@ class Way:
 
 @dataclass(frozen=True)
 class Sheet:
+    """What a routine picks in one situation."""
+
     routine: str
     ways: tuple[Way, ...]
     columns: tuple[Column, ...]
@@ -240,6 +256,8 @@ class Sheet:
 
 @dataclass(frozen=True)
 class Special:
+    """What is no sheet: a situation with fixed steps, or steps that are never played."""
+
     routine: str
     ways: tuple[Way, ...]
     kind: str
@@ -252,6 +270,8 @@ class Special:
 
 @dataclass(frozen=True)
 class Combat:
+    """A species' script as sheets, for one of its headers."""
+
     species: int
     header: str
     sheets: tuple[Sheet, ...]
