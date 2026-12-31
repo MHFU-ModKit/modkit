@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from mhfu import checkout, codec, inject
+from mhfu_ai_script.container import Head
 from mhfu_port import build, constraints, hit_tables, layout, manifest, mesh, moves, verify
 from mhfu_port.cli import main
 from mhfu_port.manifest import Build
@@ -186,7 +187,9 @@ def test_cli(data, tmp_path):
     assert (
         "  charge = 101,  -- MHP3rd 61\n" in (lib / layout.module_name(port_manifest)).read_text()
     )
-    assert (tmp_path / "brain" / f"{port.name}.mhai").read_bytes()[:4] == b"MHAI"
+    held = Head.parse((tmp_path / "brain" / f"{port.name}.mhai").read_bytes())
+    named = f"  brain_id = 0x{held.id:08X},\n"  # written into an empty directory, so before it
+    assert named in (lib / hit_tables.module_name(port_manifest)).read_text()
     stamp = (lib / moves.module_name(port_manifest)).stat().st_mtime_ns
     assert (
         main(["inject", str(toml), "--dir", str(tmp_path / "inject"), "--lib", str(lib), *games])

@@ -74,7 +74,14 @@ def run_inject(args: argparse.Namespace) -> int:
     port_manifest = own.expanded(manifest.load(args.manifest), games, say)
     built = build(port_manifest, games)
     lib = args.lib or inject.memstick() / inject.MODS_SUBDIR / layout.LIB
-    written = lua_modules.write(port_manifest, built, lib, games, say)
+    report, container, shipped = None, None, []
+    if port_manifest.brain is not None:  # before the modules, which name the container's id
+        report = splice_report(port_manifest, games)
+        container = ship_brain(report, port_manifest, games.mhfu, _brain_dir(args.dir))
+        shipped.append(container)
+    written = shipped + lua_modules.write(
+        port_manifest, built, lib, games, say, container=container
+    )
     path = inject.write_inject_bytes(
         built.pac, port_manifest.port.host_frame, args.dir, name=port_manifest.port.pac
     )
@@ -88,15 +95,8 @@ def run_inject(args: argparse.Namespace) -> int:
             (lib / inject.port_module(port.name, "moves")).is_file(),
         )
         args.report.write_text(codec.to_json(facts), encoding="utf-8")
-    if port_manifest.brain is not None:
-        report = splice_report(port_manifest, games)
-        folder = _brain_dir(args.dir)
-        written.append(ship_brain(report, port_manifest, games.mhfu, folder))
-        if args.brain is not None:
-            written.append(brainfile.save(brain_file(report, port_manifest), args.brain))
-        stale = lib.parent / inject.brain_module(port_manifest.port.host_species)
-        if stale.is_file():
-            print(f"{stale} still changes the Tigrex's script: remove it unless it is yours")
+    if report is not None and args.brain is not None:
+        written.append(brainfile.save(brain_file(report, port_manifest), args.brain))
     print(f"wrote {path}, {_listed(written)}\n{built.summary.text()}")
     return 0
 

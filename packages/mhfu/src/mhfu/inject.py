@@ -34,6 +34,7 @@ __all__ = [
     "brain_filename",
     "brain_module",
     "brain_path",
+    "port_brain_beside",
     "port_brain_filename",
     "port_brain_path",
     "debugger_port",
@@ -115,6 +116,12 @@ def port_brain_filename(port: str) -> str:
 def port_brain_path(port: str) -> str:
     """`port_brain_filename` as the PRX opens it, what the port's hit module names."""
     return f"{MS0}/{BRAIN_SUBDIR}/{port_brain_filename(port)}"
+
+
+def port_brain_beside(folder: str | os.PathLike[str], port: str) -> Path:
+    """The port's container in the brain directory beside `folder`, the stick's `inject/` or
+    `mods/`."""
+    return Path(folder).resolve().parent / Path(BRAIN_SUBDIR).name / port_brain_filename(port)
 
 
 def brain_module(row: int) -> str:

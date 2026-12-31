@@ -74,12 +74,10 @@ def run(args: argparse.Namespace) -> int:
     sizes = {} if port is None else projectiles.drawn(port)
     flying = {} if port is None else projectiles.flying(port)
     converted = frontier.convert(monster, frame, glow, effect_meshes, sizes, flying)
-    made: dict[str, str] = {}
     if port is not None:
         if args.enemies is None:
             raise ValueError("--port needs --enemies")
         client = find(args.client)
-        made = frontier_port.texts(port, converted, game, client, args.enemies)
     pac = converted.pac.to_bytes()
     args.out.write_bytes(pac)
     for clip in converted.left_out:
@@ -90,9 +88,14 @@ def run(args: argparse.Namespace) -> int:
         print("another rig than the host's: its empty slots stay empty, and a move of the host")
         print("that plays one never ends")
     print(f"wrote {args.out}: {len(pac)} bytes, {converted.clips} clips")
+    if port is None:
+        return 0
+    container = None
+    if port.brain is not None:  # before the modules, which name the container's id
+        report = frontier_report(port, game, client)
+        container = ship_brain(report, port, game, args.out.parent)
+        print(f"wrote {container}")
+    made = frontier_port.texts(port, converted, game, client, args.enemies, container)
     for path in lua_modules.place(made, args.out.parent):
         print(f"wrote {path}")
-    if port is not None and port.brain is not None:
-        report = frontier_report(port, game, client)
-        print(f"wrote {ship_brain(report, port, game, args.out.parent)}")
     return 0

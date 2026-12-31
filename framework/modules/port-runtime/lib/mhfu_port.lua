@@ -1084,7 +1084,7 @@ function port.hit(name)
 end
 
 --- A port's brain and hit tables from mods/lib/<name>_hit.lua, which `mhfu-port inject` and the
---- studio generate from the manifest: { id, brain = path, notes, block = { size, tables = {name =
+--- studio generate from the manifest: { id, brain = path, brain_id = the container's, notes, block = { size, tables = {name =
 --- offset}, base = {offset, ...}, data = { {at = offset, hex, ...}, ... } } }. The tick reads the
 --- module where `require` keeps it, so a changed file applies once lua_host re-ran it. Without it
 --- the number has the host's: logged once.
@@ -1136,6 +1136,11 @@ install = function(handle)
       log("[port:%s] no brain, so no port (mhfu-port inject writes it): %s", handle.name,
           tostring(failure))
       return
+    end
+    local status = plan.brain_id and mhfu.brain_status(handle.number)
+    if status and status.id & 0xFFFFFFFF ~= plan.brain_id & 0xFFFFFFFF then
+      log("[port:%s] brain %08X is installed, the module goes with %08X: run mhfu-port inject",
+          handle.name, status.id & 0xFFFFFFFF, plan.brain_id & 0xFFFFFFFF)
     end
   end
   local block = plan.block

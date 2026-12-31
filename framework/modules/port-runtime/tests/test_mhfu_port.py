@@ -1482,6 +1482,28 @@ def test_a_brain_that_does_not_install_keeps_the_port_off(world: World, tmp_path
     assert [call[0] for call in done] == ["claim"], "no tables for a port that is off"
 
 
+def test_a_missing_brain_is_recovered_by_the_next_module(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    numbers(world)
+    there: list[bool] = []
+    world.stub("brain_install", lambda _path, number: number if there else (None, "no file"))
+    world.stub("brain_status", lambda _row: world.lua.table_from({"id": -0x6FFFFFFE}))
+    world.stub("entities_of_type", lambda _species: [ENT])
+    lib = mods_lib(world, tmp_path)
+    (lib / "zin_hit.lua").write_text(module())
+    world.lua.execute(DEFINE + "ticks(2)")
+    assert world.lua.eval("zin.ent") == 0
+    there.append(True)
+    named = module().replace("return {", "return {\n  brain_id = 0x90000002,")
+    reload(world, named)
+    world.lua.execute("ticks(1)")
+    assert world.lua.eval("zin.ent") == ENT
+    assert not [line for line in world.log if "is installed" in line], "the same id"
+    reload(world, named.replace("0x90000002", "0x00000011"))
+    (line,) = [line for line in world.log if "is installed" in line]
+    assert "brain 90000002" in line and "00000011" in line
+
+
 def test_a_port_without_a_brain_asks_for_none(world: World, tmp_path: Path) -> None:
     prepare(world)
     done = numbers(world)

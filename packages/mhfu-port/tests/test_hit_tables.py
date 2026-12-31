@@ -8,6 +8,7 @@ from mhfu import addresses, hitzone, inject
 from mhfu.hitbox import MAX_SET
 from mhfu.hitzone import HitVolume
 from mhfu.memory import Image
+from mhfu_ai_script import container as brain_formats
 from mhfu_port import hit_tables, manifest
 from mhfu_port.manifest import Attack, Brain, Hitbox, Hurtbox, ManifestError
 from mhfu_port.testing import HITZONE_ROW, manifest_head, with_attacks, with_hurtboxes
@@ -288,6 +289,26 @@ def test_another_host_is_led_to_the_block_by_its_own_words():
 
 def make_tigrex():
     return manifest.loads(manifest_head(name="t", model=5248))
+
+
+def brain_container(content_id):
+    """A container's header with `content_id`."""
+    head = struct.pack("<4sHHI", brain_formats.MAGIC, brain_formats.VERSION, 75, content_id)
+    return head.ljust(brain_formats.HEAD, b"\0")
+
+
+def test_a_rebuilt_brain_changes_the_module(make, tmp_path):
+    port_manifest = make()
+    port_manifest.brain = Brain(donor=1)
+    container = tmp_path / "t.mhai"
+    without = hit_tables.lua(port_manifest, HOST, container=container)
+    assert "brain_id" not in without
+    texts = []
+    for content_id in (0x11, 0x90000002):
+        container.write_bytes(brain_container(content_id))
+        texts.append(hit_tables.lua(port_manifest, HOST, container=container))
+        assert f"brain_id = 0x{content_id:08X}," in texts[-1]
+    assert len({without, *texts}) == 3
 
 
 def test_a_port_without_tables_still_has_a_module(make):

@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from mhfu import checkout
+from mhfu import checkout, inject
 from mhfu_port import hit_tables, layout, manifest
 from mhfu_port.brain import own
 from mhfu_port.data import Data
@@ -62,12 +62,18 @@ def expanded(
     return out, (source or layout.source_of(port_manifest)) + " + the donor's spare attack records"
 
 
-def export(port_manifest: Manifest, out: Path | None, host: Host | None, source: str = "") -> Path:
+def export(
+    port_manifest: Manifest,
+    out: Path | None,
+    host: Host | None,
+    source: str = "",
+    container: Path | None = None,
+) -> Path:
     """Write the module to `out`, by default `hit_tables.module_name` here; `ManifestError` for a
     port without tables."""
     hit_tables.check(port_manifest, host, source)
     path = out or Path(hit_tables.module_name(port_manifest))
-    text = hit_tables.lua(port_manifest, host, source)
+    text = hit_tables.lua(port_manifest, host, source, container=container)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
@@ -132,4 +138,7 @@ def ship(
 ) -> Deployment:
     """`port_manifest` as it is now, exported to `out` and deployed: the one way a module reaches
     the memory stick."""
-    return deploy(export(port_manifest, out, host, source), mods_dir, library_path)
+    mods = mods_dir if mods_dir is not None else places.mods_dir()
+    container = inject.port_brain_beside(mods, port_manifest.port.name)  # as `inject` left it
+    module = export(port_manifest, out, host, source, container)
+    return deploy(module, mods, library_path)
