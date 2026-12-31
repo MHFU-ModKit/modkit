@@ -37,6 +37,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from mhfu import addresses, blocks, checkout, codec, inject, points
+from mhfu.data_folders import VARIABLES
 from mhfu.files import Extracted, em_label
 from mhfu.scenario import model, names, verdict
 from mhfu.scenario.expr import Expression, Scope, metric_scope
@@ -239,7 +240,6 @@ def _run_inject(manifest: Path, built: Path) -> None:
 
 BUILDER_PACKAGES = ("mhfu", "mhfu_port", "mhfu_ai_script", "mhp_formats")
 """The packages a built port depends on; their sources are part of its cache key."""
-DATA_ENV = ("MHFU_DATA", "MHP3RD_DATA", "MHFZ_DATA", "MHFZ_UNPACKED")
 
 
 def builder_digest() -> str:
@@ -252,7 +252,7 @@ def builder_digest() -> str:
             for path in sorted(Path(folder).rglob("*.py")):
                 digest.update(path.relative_to(folder).as_posix().encode())
                 digest.update(path.read_bytes())
-    for variable in DATA_ENV:
+    for variable in VARIABLES.values():
         digest.update(str(Path(os.environ.get(variable, "")).expanduser().resolve()).encode())
     return digest.hexdigest()
 

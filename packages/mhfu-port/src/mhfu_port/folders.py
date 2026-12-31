@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from mhfu.data_folders import VARIABLES
 from mhfu.files import Extracted
 from mhp_formats.databin import Game
 
@@ -19,9 +20,8 @@ class Folder:
     """Files of a game that the user has to name once."""
 
     key: str
-    """Its setting's name in the studio."""
+    """Its variable's in `mhfu.data_folders`, and its setting's name in the studio."""
     name: str
-    env: str
     option: str
     """The command line's, which goes before the variable `env`."""
     needs: str
@@ -32,6 +32,11 @@ class Folder:
     """The path to read for a chosen one; FileNotFoundError or ValueError says why there is none."""
     guess: str = ""
     """Where a checkout with a `workspace/` keeps it."""
+
+    @property
+    def env(self) -> str:
+        """The variable that names it."""
+        return VARIABLES[self.key]
 
 
 def extraction(game: Game) -> Callable[[Path], Path]:
@@ -53,7 +58,6 @@ def extraction(game: Game) -> Callable[[Path], Path]:
 MHFU = Folder(
     key="mhfu",
     name="MHFU extraction",
-    env="MHFU_DATA",
     option="--data",
     needs="Maps and monsters need the MHFU extraction",
     what="The folder `mhp-formats extract` wrote for MHFU (EU): it holds data_files",

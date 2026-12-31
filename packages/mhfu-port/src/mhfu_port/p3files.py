@@ -22,7 +22,6 @@ GAME = "mhp3rd"
 MHP3RD = Folder(
     key="mhp3rd",
     name="MHP3rd extraction",
-    env="MHP3RD_DATA",
     option="--p3rd-data",
     needs="Monsters need the MHP3rd extraction: a port is built from it",
     what="The folder `mhp-formats extract` wrote for MHP3rd: it holds data_files",

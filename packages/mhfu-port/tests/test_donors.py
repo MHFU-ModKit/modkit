@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from mhfu import checkout
+from mhfu.data_folders import VARIABLES
 from mhfu_ai_script.build import EditSet, lift_row
 from mhfu_port import build, data, donors, folders, games, layout, lua_modules, manifest
 from mhfu_port.brain.splice import Spliced
@@ -26,6 +27,7 @@ def test_every_game_has_a_port_here():
     every = (folders.MHFU, *donors.folders())
     for one in ("key", "env", "option", "name"):
         assert len({getattr(folder, one) for folder in every}) == len(every), one
+    assert {folder.key for folder in every} == VARIABLES.keys()
 
 
 @pytest.fixture(params=sorted(PORTS))
@@ -112,7 +114,7 @@ class ThirdDonor(donors.Donor):
         return donors.Tables()
 
 
-THIRD = folders.Folder("third", "third game", "THIRD_DATA", "--third-data", "", "", Path)
+THIRD = folders.Folder("third", "third game", "--third-data", "", "", Path)
 
 
 @pytest.fixture
@@ -127,6 +129,7 @@ def third(monkeypatch):
     monkeypatch.setitem(sys.modules, package, SimpleNamespace(GAME=game))
     monkeypatch.setitem(sys.modules, f"{package}.donor", SimpleNamespace(DONOR=ThirdDonor()))
     monkeypatch.setattr(donors, "GAMES", (*donors.GAMES, "third"))
+    monkeypatch.setitem(VARIABLES, "third", "THIRD_DATA")
     return game
 
 

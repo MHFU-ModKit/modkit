@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from mhfu import checkout, codec, inject
+from mhfu.data_folders import VARIABLES
 from mhfu.scenario import model
 from mhfu_ai_script import brainfile
 from mhfu_live import stick
@@ -236,7 +237,7 @@ def test_the_real_builder_packages_are_found_without_importing_them():
     assert len(run.builder_digest()) == 64
 
 
-@pytest.mark.parametrize("name", ["MHFU_DATA", "MHP3RD_DATA", "MHFZ_DATA", "MHFZ_UNPACKED"])
+@pytest.mark.parametrize("name", VARIABLES.values())
 def test_a_port_is_built_again_from_other_files(tmp_path, monkeypatch, name):
     monkeypatch.setattr(run, "BUILDER_PACKAGES", ())
     monkeypatch.setenv(name, str(tmp_path / "one"))

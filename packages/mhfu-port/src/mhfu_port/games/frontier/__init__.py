@@ -38,7 +38,6 @@ def _folder(path: Path) -> Path:
 CLIENT = Folder(
     key="mhfz",
     name="Frontier client",
-    env="MHFZ_DATA",
     option="--frontier-data",
     needs="Only a port from Frontier needs its PC client",
     what=f"The folder of Frontier's PC client: it holds {LIBRARY}",
@@ -47,7 +46,6 @@ CLIENT = Folder(
 UNPACKED = Folder(
     key="mhfz_unpacked",
     name="unpacked Frontier files",
-    env="MHFZ_UNPACKED",
     option="--frontier-unpacked",
     needs="Only a port from Frontier needs its unpacked monsters",
     what=f"The folder with what ReFrontier unpacked: emNNN.pac and {ENEMIES}",

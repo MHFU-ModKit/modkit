@@ -4,7 +4,8 @@
 
 Each game is a package in `games`. Its `GAME` says what a port file may hold and which folders are
 read, without reading them or importing numpy; its module `donor` has the `DONOR` that reads the
-monster. A game more is a package more, and nothing here names one but the default.
+monster. A game more is a package more, its folders' variables in `mhfu.data_folders`; nothing here
+names one but the default.
 """
 
 from __future__ import annotations
