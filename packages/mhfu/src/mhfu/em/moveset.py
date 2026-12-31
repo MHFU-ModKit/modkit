@@ -379,11 +379,11 @@ class Pointed(NamedTuple):
 
 @dataclass(frozen=True)
 class End:
-    """What one path of a walk leaves where it returns or tail-calls away."""
+    """What one path of a walk leaves where it stops."""
 
     facts: Mapping[Cell, Known]
     result: int | None
-    """$v0 where known; None at a tail call, whose callee decides it."""
+    """$v0 where the path returns it and it is known."""
 
 
 @dataclass(frozen=True)
@@ -617,9 +617,9 @@ class Walker:
         facts: Facts | None = None,
         decide: Decide | None = None,
     ) -> list[End]:
-        """What each path from `function_start` leaves; stores through pointer arguments land in
-        its facts. `seed` and `decide` as for `run`, but nothing is held: `decide` is always
-        asked."""
+        """What each path from `function_start` leaves, one cut at a loop or a bound included;
+        stores through pointer arguments land in its facts. `seed` and `decide` as for `run`,
+        but nothing is held: `decide` is always asked."""
         env: _Env = {_SP: _STACK}
         env.update({_KEYS[register]: value for register, value in (seed or {}).items()})
         before = self._decide, self._hold, self._ended
@@ -679,6 +679,7 @@ class Walker:
                 ):
                     if walk_path.steps > self.max_steps:
                         self.truncated.add(function_start)
+                    self._end(walk_path, via, returned=False)
                     ends += 1
                     break
                 if work or walk_path.pc in states:

@@ -481,6 +481,32 @@ def test_what_a_question_answers_in_a_plain_fight(function, answer):
     assert species_of(query=code).usual(7) == answer
 
 
+def test_a_question_with_a_path_that_does_not_return_has_no_usual_answer():
+    """The counted loop's exit is never taken twice, so the walk cuts that path."""
+    code = (
+        "query",
+        asm.lbu("v1", 0xF50, "a0"),
+        beq("v1", "zero", "q_count"),
+        asm.NOP,
+        asm.li("v0", 0xFF),
+        asm.RET,
+        asm.NOP,
+        "q_count",
+        asm.li("s1", 0),
+        "q_loop",
+        asm.addiu("s1", "s1", 1),
+        asm.li("v0", 3),
+        beq("s1", "v0", "q_done"),
+        asm.NOP,
+        j("q_loop"),
+        asm.NOP,
+        "q_done",
+        asm.RET,
+        asm.NOP,
+    )
+    assert species_of(query=code).usual(0) is None
+
+
 @pytest.mark.parametrize(
     "asked",
     [
