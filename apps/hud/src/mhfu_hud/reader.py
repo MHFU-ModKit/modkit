@@ -14,13 +14,14 @@ import math
 import queue
 import threading
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from typing import Any, TypeVar
 
 from mhfu import addresses
 from mhfu.addresses import Field
-from mhfu.memory import Image, Space
+from mhfu.memory import Image, Memory, Space
+from mhfu.species import read_block
 from mhfu.structs import (
     TARGET_GROUPS,
     Entity,
@@ -58,6 +59,8 @@ SNAP_DIST = 1500.0
 SETTLE_SECONDS = 0.6
 """After a gate load, wait this long before trusting the player to stand on an entry point."""
 STATUS_EVERY = 20
+PORT_RETRY = 15
+"""Polls before a species row without a port is asked again."""
 """Polls between game.status checks; it is slow and rarely changes."""
 
 HP_MAX_FALLBACK = 150
@@ -78,6 +81,19 @@ class HudGame(Game):
     sharpness = u16(addresses.SHARPNESS)
     sharpness_max = u16(addresses.SHARPNESS_MAX)
     sharpness_tier = u8(addresses.SHARPNESS_TIER)
+
+
+class _Peek(Memory):
+    """Memory over `read`, which brings an `Image`; nothing is written."""
+
+    def __init__(self, read: Callable[[int, int], Image]) -> None:
+        self._fetch = read
+
+    def read(self, address: int, size: int) -> bytes:
+        return self._fetch(address, size).read(address, size)
+
+    def write(self, address: int, data: bytes) -> None:
+        raise NotImplementedError
 
 
 class HudEntity(Entity):
@@ -328,6 +344,8 @@ class MemoryReader:
         self._tracker = SectionTracker(sections or SectionMap((), {}))
         self._section_requests: queue.SimpleQueue[tuple[str, int | None]] = queue.SimpleQueue()
         self._species: dict[int, SpeciesRow] = {}
+        self._ports: dict[int, tuple[str | None, int]] = {}
+        """By number: the port its row led to, and the poll that asked."""
         self._subscribers: list[queue.SimpleQueue[GameSnapshot]] = []
 
     # --- lifecycle ---
@@ -463,6 +481,7 @@ class MemoryReader:
             monsters = self._monsters(hud_game, targets)
         else:
             self._species.clear()
+            self._ports.clear()
 
         player = self._player(hud_game, loaded, context)
         self._update_sections(context, screen, area_index, player)
@@ -566,17 +585,17 @@ class MemoryReader:
         pos = _vec(entity.position)
         if not _finite(pos):
             return None
-        species, health = entity.species, entity.health
-        big = species in targets
-        name, slug = identify(vtable, species)
+        number, health = entity.species, entity.health
+        big = number in targets
+        name, slug = identify(vtable, number, self._port(number))
         scale = entity.render_scale[0]
         low, high = SCALE_SANE
-        self._species_row(species)
+        self._species_row(number)
         return MonsterHUD(
             slot=slot,
             ptr=entity.base,
             vtable=vtable,
-            species=species,
+            species=number,
             entity_id=entity.id,
             name=name,
             icon_slug=slug,
@@ -592,6 +611,19 @@ class MemoryReader:
             cells=cells(entity, BIG_CELLS if big else AI_CELLS),
             herd=() if big else tuple(member for member in entity.herd_members if member),
         )
+
+    def _port(self, number: int) -> str | None:
+        """The port whose block the row of `number` leads to. A miss is asked again after
+        PORT_RETRY polls: the row of a port in its host's place changes in the area."""
+        held = self._ports.get(number)
+        if held is None or (held[0] is None and self._poll_count - held[1] >= PORT_RETRY):
+            try:
+                block = read_block(_Peek(self._read), number)
+            except DEBUGGER_ERRORS:
+                return None
+            port = None if block is None else block.port
+            held = self._ports[number] = (port, self._poll_count)
+        return held[0]
 
     def _species_row(self, species: int) -> None:
         """Read a species row the first time it is seen this quest."""
