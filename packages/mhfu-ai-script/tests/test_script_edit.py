@@ -39,11 +39,11 @@ def reader(raw):
 
 def test_step_is_length():
     read = reader(hexed("3900", "05000100", "1c0002", "0603010001", "ff00"))
-    assert [walk.step(read, BASE + opcode) for opcode in (0, 2, 6, 9)] == [2, 4, 3, 5]
+    assert [walk.step(read, BASE + opcode) for opcode in (0, 2, 9)] == [2, 4, 5]
     assert all(
-        walk.step(read, BASE + opcode) == disasm.length(read, BASE + opcode)
-        for opcode in (0, 2, 6, 9)
+        walk.step(read, BASE + opcode) == disasm.length(read, BASE + opcode) for opcode in (0, 2, 9)
     )
+    assert walk.step(read, BASE + 6) == 6  # a switch's opener takes a case marker with it
 
 
 def test_step_short_and_stall():
@@ -1610,6 +1610,7 @@ def test_game_scan(rows):
     off = []
     for species, (scripts, programs) in rows.items():
         for routine in programs[species].routines():
+            assert not list(walk.swallowed(routine.body))  # so `asm` pads nothing of the game's
             for node in ir.walk(routine.body):
                 if not isinstance(node, ir.Block):
                     continue
@@ -1622,7 +1623,7 @@ def test_game_scan(rows):
                     assert stmt.stop is None
                     if stmt.markers != [arm.pc for arm in node.arms] + [node.close]:
                         off.append((species, node.opcode.name))
-    assert blocks > 5000 and short == 9 and longest == 794
+    assert blocks > 5000 and short == 9 and longest == 742
     assert off == [(83, "random")]  # a random_shifted inside it shares its markers
 
 

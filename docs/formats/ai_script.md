@@ -57,8 +57,8 @@ markers inside it, and one closes it. The markers repeat the opener's opcode:
 An if that fails, or a case that does not match, steps forward to the next marker of its block,
 skipping inner blocks of the same opcode whole. `SCRIPT_SKIP` is the game's own length table for
 that walk. `OPCODES` follows it, apart from two things: the game steps a switch, random or bucket
-header together with its first marker, which `OPCODES` lists as a marker of its own, and it steps
-0x94's header (`switch_enemy_var`) 5 bytes, one short of header and marker, onto the first case
+header together with a first case marker, there or not, which `OPCODES` lists as a marker of its
+own, and it steps 0x94's header (`switch_enemy_var`) 5 bytes, one short of header and marker, onto the first case
 value.
 
 A bucket (`switch_range`) takes the first case whose distance limit the target is within, the last
@@ -165,7 +165,11 @@ and the resume point behind each `enter`) is an upper bound. `check` turns it in
   inside it, such as the floats behind an inner header, are `blob`s that stay where they were.
 - **The game's scan.** It steps by `SCRIPT_SKIP`, not by `OPCODES`' lengths: a `switch_enemy_var`
   opener lands on its first case value, an opcode with no case does not move at all, and the scan
-  gives up at the 0x95 sentinel and after 1000 steps between two markers (natively 794 at most).
+  gives up at the 0x95 sentinel and after 1000 steps of one call (natively 742 at most). It calls
+  itself inside a block of the same marker, but takes a marker right after the step over such a
+  block's opener for a middle one, without looking whether it opens a block. So a block in a block
+  of the same marker must not start with a block of its own opcode; `asm` puts a `nop` in front of
+  that inner opener (`walk.swallowed`).
   A `random_shifted` shares its markers with `random`, so inside one it confuses the outer scan
   (em83 does natively); a `repeat` keeps one loop return, so repeats do not nest.
 - **Edit sets.** `editset.EditSet` is one row's edits against its lift: opcodes swapped in place,

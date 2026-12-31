@@ -5,6 +5,9 @@
     image = assemble(prog)              # at the native base: the bytes the game has
     moved = image.placed_at(0x00100000)        # the same bytes placed elsewhere, pointers rebased
 
+A block opener the game's scan would misread (`walk.swallowed`) gets a `nop` in front of it.
+No program of the game's has one, so theirs are unchanged.
+
 A native item that fits its place stays there (a routine that does not first gives up zero
 bytes of its tail); the ones that do not, and the new items, follow the native region, 8-aligned
 in program order, a header that grew last. An unresolved `Sym` is an error: `edit.resolve` first.
@@ -15,12 +18,21 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from mhfu_ai_script import ir
-from mhfu_ai_script.opcodes import CLOSE, COUNT, COUNTED, derived_count, marker_sub, operands
+from mhfu_ai_script import ir, walk
+from mhfu_ai_script.opcodes import (
+    BY_NAME,
+    CLOSE,
+    COUNT,
+    COUNTED,
+    derived_count,
+    marker_sub,
+    operands,
+)
 
 __all__ = ["AssembleError", "Image", "assemble"]
 
 _ALIGN = 8
+_PAD = bytes([BY_NAME["nop"].code])
 
 
 class AssembleError(ValueError):
@@ -47,6 +59,8 @@ class Image:
     """Offset and length of each named item."""
     closes: dict[str, int] = field(default_factory=dict)
     """The offset of each block's closing marker, by block id."""
+    pads: dict[str, int] = field(default_factory=dict)
+    """The offset of the `nop` in front of each padded opener, by block id."""
 
     def placed_at(self, base: int) -> bytes:
         """The bytes placed at `base`: header and list words rebased, External words kept."""
@@ -71,6 +85,7 @@ class _Piece:
     """The same for where one ends."""
     nodes: dict[str, tuple[int, int]] = field(default_factory=dict)
     closes: dict[str, int] = field(default_factory=dict)
+    pads: dict[str, int] = field(default_factory=dict)
     labels: dict[str, int] = field(default_factory=dict)
 
 
@@ -108,6 +123,12 @@ class _Routine:
 
     def __init__(self) -> None:
         self.piece = _Piece()
+        self.padded: set[int] = set()
+        """The `id()` of the blocks `routine` puts a `nop` in front of."""
+
+    def routine(self, body: list[ir.Node]) -> None:
+        self.padded = {id(block) for block in walk.swallowed(body)}
+        self.nodes(body)
 
     def emit(self, raw: bytes, pc: int | None, nid: str = "") -> None:
         offset = len(self.piece.data)
@@ -138,11 +159,18 @@ class _Routine:
             raise AssembleError(f"{opcode.name} is a plain instruction, not a block")
         count = derived_count(shape, [arm.sub for arm in block.arms])
         derived = {COUNT: count} if shape in COUNTED and count is not None else {}
+        pad = len(self.piece.data) if id(block) in self.padded else None
+        if pad is not None:
+            self.emit(_PAD, None)
         self.emit(
             bytes([opcode.code, 0]) + _bytes(opcode.name, opcode.args, block.args, derived),
             block.pc,
             block.id,
         )
+        if pad is not None:
+            self.piece.pads[block.id] = pad
+            if block.pc is not None:  # a run that resumes at the opener runs the pad too
+                self.piece.starts.append((block.pc, pad))
         self.nodes(block.head)
         for arm_index, arm in enumerate(block.arms):
             sub = marker_sub(shape, arm.sub, arm_index)
@@ -180,7 +208,7 @@ def _piece(item: ir.Item) -> _Piece:
     match item:
         case ir.Routine():
             enc = _Routine()
-            enc.nodes(item.body)
+            enc.routine(item.body)
             enc.piece.data += item.tail
             return enc.piece
         case ir.Table():
@@ -269,6 +297,7 @@ def assemble(program: ir.Program, base: int | None = None) -> Image:
             nid: (off + node_offset, node) for nid, (node_offset, node) in piece.nodes.items()
         }
         img.closes |= {nid: off + close_offset for nid, close_offset in piece.closes.items()}
+        img.pads |= {nid: off + pad for nid, pad in piece.pads.items()}
     starts: dict[int, int] = {}
     ends: dict[int, int] = {}
     for item, piece, off in zip(program.items, pieces, offsets, strict=True):
