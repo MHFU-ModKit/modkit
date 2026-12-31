@@ -251,10 +251,15 @@ one, the number is marked. Where a way into a sheet brings other draws than the 
 told apart under `coming from`, without the rows it never takes. A test asked twice with nothing
 between that could change it has one answer.
 
-`(not certain in the game)` marks what the bytes leave open: a number that depends on a test, a
-call that saves no return, and a `random_shifted` inside a pick other than at the end of its last
-arm (there the game takes its end for the outer one, and what follows runs after every arm, which
-the sheet shows).
+The sheets take the draw of a routine the game starts as fresh; one restarted by `end 0` or
+`goto` keeps its draw, and its chances can be others.
+
+`(not certain in the game)` marks what the bytes leave open: a number that depends on a test; a
+call that saves no return, and the chances behind it; a case of `switch_enemy_var`, whose
+value nobody can name; a `random_shifted` with a shift under 5, or one that reads bits of
+the draw another pick already narrowed; and a `random_shifted` inside a pick other than at the end
+of its last arm (there the game takes its end for the outer one, and what follows runs after
+every arm, which the sheet shows).
 
 A special case is a run of statements outside any sheet that picks nothing: a fixed reaction, a
 state change, or code that is never played (behind an `end`, or behind a call that does not come
