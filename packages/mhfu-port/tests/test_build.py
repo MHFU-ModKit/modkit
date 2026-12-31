@@ -244,7 +244,7 @@ def test_inject_says_a_leftover_brain_mod_of_the_host(data, tmp_path, capsys):
     stale = tmp_path / "mods" / inject.brain_module(75)
     stale.write_text("-- an earlier deploy\n")
     assert main(["inject", str(toml), *args]) == 0
-    assert f"{stale} still changes the Tigrex's script" in capsys.readouterr().out
+    assert f"{stale} still changes em75's script" in capsys.readouterr().out
     assert stale.is_file()
 
 

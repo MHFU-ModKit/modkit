@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu import addresses
-from mhfu.files import Extracted
+from mhfu import addresses, inject
+from mhfu.files import Extracted, em_label
 from mhfu.findings import Finding
 from mhfu_ai_script import brainfile, source, stick
 from mhfu_ai_script import build as script_build
@@ -110,7 +110,12 @@ def compile_brain(report: SpliceReport, port_manifest: manifest.Manifest, mhfu: 
 
 
 def ship_brain(built: Built, port_manifest: manifest.Manifest, folder: Path) -> Path:
-    """The port's container in the brain directory `folder`."""
+    """The port's container in the brain directory `folder`. Says a mod beside it that still
+    installs a script on the host's row, as a deploy of the port once did."""
+    species = port_manifest.port.host_species
+    stale = folder.resolve().parent / Path(inject.MODS_SUBDIR).name / inject.brain_module(species)
+    if stale.is_file():
+        print(f"{stale} still changes {em_label(species)}'s script: remove it unless it is yours")
     return stick.ship_port(built, port_manifest.port.name, folder)
 
 
