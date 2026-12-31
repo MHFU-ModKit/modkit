@@ -701,7 +701,9 @@ class Running:
         workspace.game_running = lambda: self.running
         workspace.follow.clock = lambda: self.time[0]
 
-    def read(self, attach: Any, row: int, known: Any = None, seen: Any = None) -> brain_game.Read:
+    def read(
+        self, attach: Any, row: int, known: Any = None, seen: Any = None, port: bool = False
+    ) -> brain_game.Read:
         self.asked.append(row)
         return brain_game.Read(row, dict(self.monsters), None)
 

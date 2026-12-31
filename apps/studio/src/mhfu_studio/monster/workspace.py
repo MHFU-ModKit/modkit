@@ -417,6 +417,7 @@ class MonsterWorkspace(Workspace):
                 int,
                 Container | None,
                 brain_game.Seen,
+                bool,
             ],
             brain_game.Read,
         ] = brain_game.fetch
@@ -1569,6 +1570,7 @@ class MonsterWorkspace(Workspace):
             row,
             known,
             self.follow.seen,
+            self.manifest is not None and row == self.host_species,
             periodic=True,
         )
 
