@@ -153,17 +153,22 @@ JOINER, NODE_CAPSULE, NODE_SPHERE = hitzone.MARKER_BONES
 """Volume bones that are coordinate spaces, not joints; see `mhfu.hitbox`."""
 
 
+NAME_MOST = 19
+"""The longest port name: `mhfu.reserve` takes 23 bytes, `hit_` and the name."""
+
+
 @dataclass
 class Port:
     """The port and the MHFU monster it rides."""
 
     name: str
     host_species: int
-    """The species whose overlay runs the port and whose model PAC it replaces."""
+    """The species whose code runs the port and whose model PAC frames the build. On a Tigrex the
+    port has a species number of its own, else it stands in for this one."""
     pac: str
     """File name of the built model PAC."""
     replace: list[int] = field(default_factory=list)
-    """Quest monster ids swapped for `host_species` when a quest builds its targets."""
+    """Quest monster ids swapped for the port when a quest builds its targets."""
 
     @property
     def host_frame(self) -> int:
@@ -1480,6 +1485,11 @@ def _effect_meshes(port_manifest: Manifest) -> None:
 
 def _validate(port_manifest: Manifest) -> None:
     """The rules the types cannot say: bounds and cross-references."""
+    _need(
+        len(port_manifest.port.name.encode()) <= NAME_MOST,
+        "port.name",
+        f"over {NAME_MOST} bytes: the port's memory is reserved under it",
+    )
     slots: dict[int, str] = {}
     sources: dict[int, str] = {}
     for name, clip in port_manifest.clips.items():

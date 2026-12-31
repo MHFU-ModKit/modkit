@@ -399,6 +399,13 @@ def test_a_pair_plays_the_move_another_pair_derives():
     assert alone.derived() == {"p3_7_0": (7, 0), "p3_7_1": (7, 1)}
 
 
+def test_a_port_name_fits_the_reservation_named_after_it():
+    most = "a" * manifest.NAME_MOST
+    assert manifest.loads(MINIMAL.replace('"x"', f'"{most}"')).port.name == most
+    with pytest.raises(ManifestError, match="port.name: over 19 bytes"):
+        manifest.loads(MINIMAL.replace('"x"', f'"{most}a"'))
+
+
 def test_the_pairs_that_play_a_move_follow_its_name():
     own = "[moves.slam]\nanim = 40\n" + BRAIN
     text = own + "[brain.pairs]\n'7,13' = 'slam'\n'7,14' = [[1, 2], 'slam']\n'7,15' = 'own'\n"
