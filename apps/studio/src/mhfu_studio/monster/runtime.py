@@ -92,15 +92,10 @@ class Deployment:
 
 
 def sync_library(mods_dir: Path, source: Path) -> Path | None:
-    """Copy `source` to `mods/lib/` when they differ, and drop a copy left in `mods/` itself,
-    where it would run as a mod; the destination when it copied."""
+    """`inject.sync_library` into `mods/lib/`; a copy left in `mods/` itself, where it would run
+    as a mod, goes."""
     (mods_dir / LIBRARY).unlink(missing_ok=True)
-    dst = mods_dir / LIB_SUBDIR / LIBRARY
-    if dst.is_file() and dst.read_bytes() == source.read_bytes():
-        return None
-    dst.parent.mkdir(exist_ok=True)
-    shutil.copyfile(source, dst)
-    return dst
+    return inject.sync_library(mods_dir / LIB_SUBDIR, source)
 
 
 def deploy(

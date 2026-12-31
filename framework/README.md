@@ -123,7 +123,7 @@ a file and prints the call.
 
 A port's quest swaps come from its mod (`mhfu-port inject --replace`, [`ports/`](../ports)). Only
 one port gets the one species number, and a wave loads one AI overlay: a port cannot join or
-replace a monster in a wave that also holds another species.
+replace a monster in a wave that also holds a species of another AI overlay.
 
 ## Moves of a port's own
 

@@ -41,7 +41,9 @@ def register(sub: Subparsers) -> None:
         help="inject directory (default: the memory stick's); the brain goes to brain/ beside it",
     )
     parser.add_argument(
-        "--lib", type=Path, help="where the Lua modules go (default: the stick's mods/lib)"
+        "--lib",
+        type=Path,
+        help="where the Lua modules go (default: the stick's mods/lib); the mod goes beside it",
     )
     parser.add_argument(
         "--report", type=Path, help="write the port's facts (mhfu.inject.PortFacts) as JSON here"
@@ -72,10 +74,11 @@ def run_build(args: argparse.Namespace) -> int:
 
 def run_inject(args: argparse.Namespace) -> int:
     games = data.from_arguments(args)
-    port_manifest = own.expanded(manifest.load(args.manifest), games, say)
+    port_manifest = manifest.load(args.manifest)
     lib = args.lib or inject.memstick() / inject.MODS_SUBDIR / layout.LIB
     again = f"mhfu-port inject {args.manifest} --replace NAME"
-    choice = install.choice(args, port_manifest.port, lib.parent, again)  # before any write
+    choice = install.choice(args, port_manifest.port, lib.parent, again, games.mhfu)
+    port_manifest = own.expanded(port_manifest, games, say)
     built = build(port_manifest, games)
     report, brain = None, None
     if port_manifest.brain is not None:
@@ -89,6 +92,8 @@ def run_inject(args: argparse.Namespace) -> int:
     path = inject.write_inject_bytes(
         built.pac, port_manifest.port.host_frame, args.dir, name=port_manifest.port.pac
     )
+    print(f"wrote {path}, {_listed(written)}\n{built.summary.text()}")
+    install.place(choice, lib)  # before the two files nobody plays
     if args.report is not None:
         port = port_manifest.port
         facts = inject.PortFacts(
@@ -99,9 +104,7 @@ def run_inject(args: argparse.Namespace) -> int:
         )
         args.report.write_text(codec.to_json(facts), encoding="utf-8")
     if report is not None and args.brain is not None:
-        written.append(brainfile.save(brain_file(report, port_manifest), args.brain))
-    print(f"wrote {path}, {_listed(written)}\n{built.summary.text()}")
-    install.place(choice)
+        print(f"wrote {brainfile.save(brain_file(report, port_manifest), args.brain)}")
     return 0
 
 
