@@ -388,7 +388,7 @@ CLEAR_COUNTERS = { eu = 0x09ABF008, type = "fn", doc = "(entity, pc) the AI scri
 GAUGE_A_LATCH = { eu = 0x09AD3370, type = "fn", doc = "(entity) drains gauge A (+0x498) by the species' rate; at 0 sets script variable 2 and +0x549 to 1; called from the AI steps of em01, em15, em20, em54, em59, em82 and game_task species 51-53, 61, 62, 84, 85, 89" }
 SET_SCRIPT_VAR_1 = { eu = 0x09AD8708, type = "fn", doc = "(entity, side) sets script variable 1 to 2, +0x35E and +0x2BA to 5 and +0x5F0 (side 0) or +0x5F2 to 5; called from 11 em overlays, em75 among them, and 6 game_task species" }
 SCRIPT_SKIP = { eu = 0x09AB7758, type = "fn", doc = "(entity, pc) the instruction after pc: the game's one length table for the AI script, which every block scan steps with" }
-SCRIPT_SCAN = { eu = 0x09AB7628, type = "fn", doc = "(entity, pc, marker, end) the next marker with a sub-code of the block pc sits in: steps with SCRIPT_SKIP and calls itself inside a block of the same marker; after 1000 steps of one call it clears ENTITY.SCRIPT_BASE" }
+SCRIPT_SCAN = { eu = 0x09AB7628, type = "fn", tools = true, doc = "(entity, pc, marker, end) the next marker with a sub-code of the block pc sits in: steps with SCRIPT_SKIP and calls itself inside a block of the same marker; after 1000 steps of one call it clears ENTITY.SCRIPT_BASE" }
 SCRIPT_PUSH = { eu = 0x0A700000, type = "bytes", doc = "free RAM up to CLI_BRIDGE_BLOCK (960 KB) where `mhfu brain push` puts an AI script container; needs memory=64" }
 
 # --- brain editor (brain/locate) ---
