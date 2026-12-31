@@ -21,6 +21,9 @@ at its top level.
 
 ## Example
 
+`mhfu-port inject --replace` writes a mod like this one, without the brain; write your own for one,
+and install with `--no-mod`.
+
 ```lua
 require("mhfu_port").mod("ported_zinogre", function(port)
   local zin = port.define{

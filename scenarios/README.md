@@ -40,6 +40,8 @@ the one port of `build.ports` or `port_assets`, else the port the run is given: 
 scenarios/port_fights.toml --port ports/zinogre.toml --lane 2 --seed 3` builds the port once (cached by
 its manifest and the builder) and rides it. Without `--port` the same file runs the native host,
 which `build.native_mods` puts where the port would ride: the baseline of the port's numbers.
+`build.replaces` names who the ports of `build.ports` and `--port` take the place of; without it
+they replace nothing.
 
 `[record] series` lists expressions written to `series.jsonl`, one line per sample; `census` names
 a monster whose hit census is written to `census.json` (per move pair: entries and each entry's

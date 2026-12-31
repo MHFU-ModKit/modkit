@@ -22,6 +22,22 @@ with a `[brain]`, its script as `brain/<name>.mhai`. The built files are game da
 them. A port on any host but the Tigrex has no species number of its own: a real monster of the
 host species becomes the port.
 
+## Who a port replaces
+
+The port file does not say it: it is chosen at the install.
+
+```bash
+uv run mhfu-port inject ports/zinogre.toml --replace Giadrome --replace Tigrex
+uv run mhfu-port inject ports/zinogre.toml                    # keeps the choice
+uv run mhfu-port inject ports/zinogre.toml --replace none     # clears it
+```
+
+`--replace` takes a species by name or number. `inject` writes `mods/zinogre.lua`, which holds the
+choice; with none the port is installed and replaces nothing. A mod of that name that `inject` did
+not write is left alone and stops the install; `--no-mod` writes none, for a mod of your own.
+There is one species number per game start: of two ports on the Tigrex only one gets it.
+`mhfu-port frontier --port` takes the same options and writes the mod beside `-o`, for `mods/`.
+
 ## Clips
 
 Every clip of the donor's moveset goes into the port, each in an executor entry: the action id

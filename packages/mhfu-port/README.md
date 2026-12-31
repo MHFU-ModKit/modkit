@@ -22,7 +22,7 @@ Each submodule's `__all__` is its public API. A manifest in `ports/` names the d
 
 ```bash
 uv run mhfu-port build ports/zinogre.toml    # zinogre.bin, the model PAC, and its Lua modules
-uv run mhfu-port inject ports/zinogre.toml   # the same, placed for the framework to load
+uv run mhfu-port inject ports/zinogre.toml --replace Giadrome   # placed, with its mod
 ```
 
 ```python
