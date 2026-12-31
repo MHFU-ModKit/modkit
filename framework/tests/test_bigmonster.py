@@ -44,3 +44,8 @@ def test_no_entity_and_no_species_are_not_big(game: ctypes.CDLL) -> None:
     game.host_entity(ENTITY, beyond)
     assert game.mhfu_entity_is_bigmonster(ENTITY) == 0
     assert game.mhfu_entity_is_bigmonster(0) == 0
+
+
+def test_every_chunk_of_the_loader_reaches_the_second_species_number(game: ctypes.CDLL) -> None:
+    game.host_chunk.restype = ctypes.POINTER(ctypes.c_uint32)
+    assert game.host_chunk(ENTITY, 0x800)[:2] == [ENTITY, 0x800]

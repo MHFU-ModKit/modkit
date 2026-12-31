@@ -14,6 +14,7 @@
 #include "mhfu/inject.h"
 #include "mhfu/log.h"
 #include "mhfu/memory.h"
+#include "mhfu/mips.h"
 #include "mhfu/own_species.h"
 #include "internal.h"
 #include "addresses.gen.h"
@@ -60,7 +61,13 @@ static region_t  g_region[MODULES];
 static uint8_t   g_family[256];      /* number -> the species whose code it runs, for the stubs */
 static uint8_t   g_group[] = {MHFU_OWN_SPECIES_FAMILY, MHFU_OWN_SPECIES, 0xFF};
 static char      g_path[PATH_BYTES];
-static uint32_t *g_choose, *g_build[2];
+static const own_map_t k_choose_map = {g_family, MIPS_REG_A0, MHFU_SPECIES_OVERLAY_FILE};
+static const own_map_t k_size_map = {g_family, MIPS_REG_A1, 0};
+static const mhfu_hook_id_t k_size_rows[] = {MHFU_HOOK_OWN_SIZE_ROLL, MHFU_HOOK_OWN_SIZE_SLAIN,
+                                             MHFU_HOOK_OWN_SIZE_KILL,
+                                             MHFU_HOOK_OWN_SIZE_CAPTURE};
+#define SIZE_ROWS ((int)(sizeof k_size_rows / sizeof k_size_rows[0]))
+static uint32_t *g_choose, *g_build[2], *g_size[SIZE_ROWS];
 static uint8_t   g_claimed;
 static uint8_t   g_refused;
 static uint8_t   g_boot_rows;
@@ -70,19 +77,21 @@ extern "C" int mhfu_own_species_family(int number)
     return g_claimed && number == MHFU_OWN_SPECIES ? MHFU_OWN_SPECIES_FAMILY : number;
 }
 
-static int install_stub(mhfu_hook_id_t id, uint32_t *at)
+static int install_stub(mhfu_hook_id_t id, uint32_t *at, const void *inputs)
 {
     const mhfu_hook_target_t target = {.owner = OWNER, .at = at, .cap = OWN_STUB_WORDS,
-                                       .inputs = g_family};
+                                       .inputs = inputs};
     return mhfu_hook_install(id, &target) == MHFU_HOOK_OK;
 }
 
-/* The EBOOT rows, all written: the overlay choice and the save adder. */
+/* The EBOOT rows, all written: the overlay choice, the save adder and the size lists. */
 static int eboot_landed(void)
 {
     static const mhfu_hook_id_t k_rows[] = {MHFU_HOOK_OWN_CHOOSE_CALL,
                                             MHFU_HOOK_OWN_CHOOSE_JUMP, MHFU_HOOK_OWN_SAVE};
     for (const mhfu_hook_id_t id : k_rows)
+        if (mhfu_hook_pristine(id, 0)) return 0;
+    for (const mhfu_hook_id_t id : k_size_rows)
         if (mhfu_hook_pristine(id, 0)) return 0;
     return 1;
 }
@@ -165,7 +174,8 @@ static int install_family_stubs(uint32_t chunk, uint32_t bytes)
 {
     for (int index = 0; index < 2; index++) {
         const uint32_t site = mhfu_hook_address(k_family_rows[index], 0);
-        if (!within(site, chunk, bytes) || install_stub(k_family_rows[index], g_build[index]))
+        if (!within(site, chunk, bytes)
+            || install_stub(k_family_rows[index], g_build[index], g_family))
             continue;
         refuse(site, mhfu_mem_read_u32(site));
         return 0;
@@ -173,15 +183,17 @@ static int install_family_stubs(uint32_t chunk, uint32_t bytes)
     return 1;
 }
 
-/* The family's row becomes the own number's; the species group list names both instead. */
+/* The family's row becomes the own number's. In the species groups both name one list instead:
+ * the quest's kill sum takes the group of the quest's first species. */
 static void copy_row(const own_table_t *table)
 {
     const uint32_t own_row = table->address + MHFU_OWN_SPECIES * table->stride;
+    const uint32_t family_row = table->address + MHFU_OWN_SPECIES_FAMILY * table->stride;
     if (table->address == MHFU_SPECIES_GROUPS) {
         mhfu_mem_write_u32(own_row, (uint32_t)(uintptr_t)g_group);
+        mhfu_mem_write_u32(family_row, (uint32_t)(uintptr_t)g_group);
         return;
     }
-    const uint32_t family_row = table->address + MHFU_OWN_SPECIES_FAMILY * table->stride;
     for (uint32_t offset = 0; offset < table->stride; offset++)
         mhfu_mem_write_u8(own_row + offset, mhfu_mem_read_u8(family_row + offset));
 }
@@ -245,6 +257,22 @@ extern "C" void mhfu_own_species_chunk(uint32_t chunk, uint32_t bytes)
     }
 }
 
+extern "C" int mhfu_own_species_ready(void)
+{
+    const region_t *task = &g_region[GAME_TASK];
+    return g_claimed && !g_refused && task->end && task->patching;
+}
+
+static int install_size_stubs(void)
+{
+    for (int index = 0; index < SIZE_ROWS; index++) {
+        if (!g_size[index]) g_size[index] = mhfu_cave_alloc(OWN_STUB_WORDS);
+        if (!g_size[index] || !install_stub(k_size_rows[index], g_size[index], &k_size_map))
+            return 0;
+    }
+    return 1;
+}
+
 /* The hooks and the model file a number needs; 0 when one is refused. */
 static int set_up(const char *path)
 {
@@ -253,12 +281,15 @@ static int set_up(const char *path)
     if (!g_choose) g_choose = mhfu_cave_alloc(OWN_STUB_WORDS);
     for (int index = 0; index < 2; index++)
         if (!g_build[index]) g_build[index] = mhfu_cave_alloc(OWN_STUB_WORDS);
-    return g_choose && g_build[0] && g_build[1] && mhfu_ai_install_overlay_loaded() == 0
-           && install_stub(MHFU_HOOK_OWN_CHOOSE_CALL, g_choose)
-           && install_stub(MHFU_HOOK_OWN_CHOOSE_JUMP, g_choose)
-           && install_save()
-           && mhfu_inject_register(MHFU_OWN_SPECIES + MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW,
-                                   path) == 0;
+    const uint32_t file = MHFU_OWN_SPECIES + MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW;
+    if (!(g_choose && g_build[0] && g_build[1] && mhfu_ai_install_overlay_loaded() == 0
+          && install_stub(MHFU_HOOK_OWN_CHOOSE_CALL, g_choose, &k_choose_map)
+          && install_stub(MHFU_HOOK_OWN_CHOOSE_JUMP, g_choose, &k_choose_map)
+          && install_size_stubs() && install_save() && mhfu_inject_register(file, path) == 0))
+        return 0;
+    /* the number's own file on the disc is another species' rig */
+    mhfu_inject_stand_in(file, MHFU_OWN_SPECIES_FAMILY + MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW);
+    return 1;
 }
 
 extern "C" int mhfu_own_species_claim(mhfu_monster_type_t family, const char *path)

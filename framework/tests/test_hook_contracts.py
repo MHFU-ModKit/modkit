@@ -76,7 +76,14 @@ ROWS = tool.render_rows(TABLE)
 SHIM = """
 #include <string.h>
 #include "em_vhook_stubs.h"
+#include "own_species_stubs.h"
 static emv_inputs_t g_inputs;
+static uint8_t g_numbers[256];
+static own_map_t g_map = {g_numbers, 4, 0};
+extern "C" const void *contract_own_inputs(const char *stub)
+{
+    return strcmp(stub, "own.map") ? (const void *)g_numbers : (const void *)&g_map;
+}
 extern "C" const void *contract_em_inputs(uint32_t config, uint32_t return_stub, uint32_t brain,
                                           uint32_t moves, uint32_t charge)
 {
@@ -90,6 +97,7 @@ extern "C" int contract_cap(const char *stub)
     if (!strcmp(stub, "em_vhook.act")) return STUB_ACT_INSNS;
     if (!strcmp(stub, "em_vhook.events")) return STUB_EVT_INSNS;
     if (!strcmp(stub, "em_vhook.query")) return STUB_QRY_INSNS;
+    if (!strncmp(stub, "own.", 4)) return OWN_STUB_WORDS;
     return 0;
 }
 """
@@ -126,7 +134,10 @@ def lib(host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFact
         FRAMEWORK / "tests/hooks_host.cpp",
         gen / "shim.cpp",
     ]
-    host_compile(sources, "-shared", "-fPIC", "-O1", f"-I{gen}", "-o", str(out), header=header)
+    core = f"-I{FRAMEWORK / 'src/core'}"
+    host_compile(
+        sources, "-shared", "-fPIC", "-O1", core, f"-I{gen}", "-o", str(out), header=header
+    )
     lib = ctypes.CDLL(str(out))
     u32 = ctypes.c_uint32
     words = ctypes.POINTER(u32)
@@ -142,6 +153,8 @@ def lib(host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFact
     lib.contract_em_inputs.restype = ctypes.c_void_p
     lib.contract_em_inputs.argtypes = [u32] * 5
     lib.contract_ret_stub.argtypes = [words]
+    lib.contract_own_inputs.restype = ctypes.c_void_p
+    lib.contract_own_inputs.argtypes = [ctypes.c_char_p]
     lib.contract_cap.argtypes = [ctypes.c_char_p]
     for name in tool.BUILDERS.values():
         getattr(lib, name).restype = u32
@@ -202,7 +215,9 @@ def _target(lib: ctypes.CDLL, hook: Any, at: Any, cap: int) -> Target:
         fields["call"] = CALL
     if at is not None:
         fields |= {"at": at, "cap": cap}
-    if "at" in helpers:
+    if "at" in helpers and hook.stub.startswith("own."):
+        fields["inputs"] = lib.contract_own_inputs(hook.stub.encode())
+    elif "at" in helpers:
         fields["inputs"] = lib.contract_em_inputs(CONFIG, RET, BRAIN, MOVES, CHARGE)
     return Target(**fields)
 
@@ -386,7 +401,7 @@ def test_a_rows_stub_is_what_its_builder_builds(lib: ctypes.CDLL, hook: Any) -> 
         assert stub == built.stub == CALL
 
 
-@pytest.mark.parametrize("hook", KEEPING, ids=_ids)
+@pytest.mark.parametrize("hook", TABLE, ids=_ids)
 def test_r2_every_stub_is_branchless_but_its_final_jump(lib: ctypes.CDLL, hook: Any) -> None:
     if hook.kind == "detour":  # its wrapper runs them elsewhere
         moved = _instructions(list(hook.displaced))

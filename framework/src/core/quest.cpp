@@ -227,11 +227,21 @@ extern "C" int mhfu_quest_first_monster(mhfu_quest_t quest)
     return first;
 }
 
+/* The own number joins a quest only once the game is ready for it. */
+static int own_fits(uint32_t species)
+{
+    if (species != MHFU_OWN_SPECIES || mhfu_own_species_ready()) return 1;
+    mhfu_log("[quest] 0x%02x is not ready (no claim, refused, or claimed after the quest's code"
+             " was read); the list is left as it is", (unsigned)species);
+    return 0;
+}
+
 extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t quest,
                                                      mhfu_monster_type_t from_species,
                                                      mhfu_monster_type_t to_species)
 {
-    if (!is_species(to_species) || !overlay_known()) return MHFU_HOOK_BADARG;
+    if (!is_species(to_species) || !overlay_known() || !own_fits((uint32_t)to_species))
+        return MHFU_HOOK_BADARG;
     const uint32_t old_species = (uint32_t)from_species, new_species = (uint32_t)to_species;
     if (!replace_fits(quest, old_species, new_species)
         || !objectives_stay_apart(quest, old_species, new_species)) return MHFU_HOOK_BADARG;
@@ -262,7 +272,7 @@ extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t quest,
 extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monster_type_t id,
                                                  float x, float z)
 {
-    if (!is_species(id) || !overlay_known()) return MHFU_HOOK_BADARG;
+    if (!is_species(id) || !overlay_known() || !own_fits((uint32_t)id)) return MHFU_HOOK_BADARG;
     uint32_t node = list_a(quest);
     if (!node || !mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER)) return MHFU_HOOK_BADARG;
     int held = 0;

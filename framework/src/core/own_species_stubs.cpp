@@ -7,19 +7,18 @@
 
 #define TABLE_HI(table) ((uint16_t)(((table) + 0x8000u) >> 16))
 
-/* Reached with the number in a0: the engine's overlay choice gets its family instead. */
-extern "C" uint32_t mhfu_own_build_choose(uint32_t original, const mhfu_hook_target_t *target)
+/* Reached with the number in a register: the callee gets its family there instead. */
+extern "C" uint32_t mhfu_own_build_map(uint32_t original, const mhfu_hook_target_t *target)
 {
-    (void)original;
     uint32_t *stub = target->at;
     if (target->cap < OWN_STUB_WORDS) return 0;
-    const uint32_t table = (uint32_t)(uintptr_t)target->inputs;
+    const own_map_t *map = (const own_map_t *)target->inputs;
+    const uint32_t table = (uint32_t)(uintptr_t)map->table;
     stub[0] = mips_lui(MIPS_REG_T9, TABLE_HI(table));
-    stub[1] = mips_addu(MIPS_REG_T9, MIPS_REG_T9, MIPS_REG_A0);
-    stub[2] = mips_lbu(MIPS_REG_A0, (int16_t)table, MIPS_REG_T9);
-    stub[3] = mips_j(MHFU_SPECIES_OVERLAY_FILE);
+    stub[1] = mips_addu(MIPS_REG_T9, MIPS_REG_T9, map->reg);
+    stub[2] = mips_lbu(map->reg, (int16_t)table, MIPS_REG_T9);
+    stub[3] = mips_j(map->jump ? map->jump : original);
     stub[4] = MIPS_NOP;
-    mhfu_hook_flush_caches();
     return (uint32_t)(uintptr_t)stub;
 }
 
@@ -35,6 +34,5 @@ extern "C" uint32_t mhfu_own_build_family(uint32_t original, const mhfu_hook_tar
     stub[3] = mips_lbu(MIPS_REG_T9, (int16_t)table, MIPS_REG_T9);
     stub[4] = mips_j(original);
     stub[5] = mips_sb(MIPS_REG_T9, MHFU_ENTITY_FAMILY, MIPS_REG_S0);
-    mhfu_hook_flush_caches();
     return (uint32_t)(uintptr_t)stub;
 }

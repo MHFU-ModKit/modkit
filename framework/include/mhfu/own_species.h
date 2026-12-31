@@ -6,7 +6,12 @@
  * Its kills, captures and size records never reach the save; the quest's rewards count them.
  *
  * One number per game start, and only the Tigrex can be the family. The claim is refused for good
- * once a word of the game differs from the one the load list was made from; ask at each quest. */
+ * once a word of the game differs from the one the load list was made from.
+ *
+ * A quest takes the number (quest.h) only once it is ready: claimed before the game read the
+ * quest's code, so at boot rather than in the village.
+ *
+ * Where the file at path is missing or too big, the number gets the family's model. */
 #ifndef MHFU_OWN_SPECIES_H
 #define MHFU_OWN_SPECIES_H
 

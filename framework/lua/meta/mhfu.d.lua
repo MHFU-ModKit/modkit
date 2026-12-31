@@ -337,8 +337,9 @@ function mhfu.quest_monster_count(quest) end
 function mhfu.quest_first_monster(quest) end
 
 ---A second species number that runs family's code, its model the PAC at path on the memory
----stick. One number per game start; only the Tigrex can be the family. Ask at each quest: nil
----once the game refused it.
+---stick. One number per game start; only the Tigrex can be the family. nil once the game
+---refused it. quest_add_monster and quest_replace_monster answer false for the number while
+---it is not ready: claim at boot, a claim in the village waits for the quest code's next read.
 ---```lua
 ---local number = mhfu.own_species_claim(mhfu.MON_TIGREX, "ms0:/mhfu_data/port.pac")
 ---mhfu.on_quest_targets_building(function(quest)

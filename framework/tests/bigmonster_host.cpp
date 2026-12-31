@@ -13,6 +13,8 @@
 
 static std::map<uint32_t, uint32_t> g_words;
 static std::map<uint32_t, uint8_t> g_species;
+static mhfu_wrap_fn g_post;
+static uint32_t g_chunk[2];
 
 extern "C" {
 void host_word(uint32_t address, uint32_t value) { g_words[address] = value; }
@@ -29,8 +31,26 @@ mhfu_hook_rc_t mhfu_event_on(mhfu_event_id_t, mhfu_event_fn_t, int, const char *
     return MHFU_HOOK_OK;
 }
 uint32_t mhfu_hook_address(mhfu_hook_id_t, uint32_t) { return 0; }
-mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t, const mhfu_hook_target_t *) { return MHFU_HOOK_OK; }
+mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t, const mhfu_hook_target_t *target)
+{
+    if (target->post) g_post = target->post;
+    return MHFU_HOOK_OK;
+}
 int mhfu_hook_pristine(mhfu_hook_id_t, uint32_t) { return 1; }
 void mhfu_log(const char *, ...) {}
 }
-void mhfu_own_species_chunk(uint32_t, uint32_t) {}
+void mhfu_own_species_chunk(uint32_t chunk_addr, uint32_t bytes)
+{
+    g_chunk[0] = chunk_addr;
+    g_chunk[1] = bytes;
+}
+
+/* The overlay loader's postfix as the game reaches it: the chunk in a1 and a2. */
+extern "C" const uint32_t *host_chunk(uint32_t address, uint32_t bytes)
+{
+    mhfu_regs_t regs = {};
+    regs.a1 = address;
+    regs.a2 = bytes;
+    if (mhfu_ai_install_overlay_loaded() == 0 && g_post) g_post(&regs);
+    return g_chunk;
+}

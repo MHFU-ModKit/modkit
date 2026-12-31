@@ -332,13 +332,26 @@ def test_replace_refuses_all_waves_when_one_would_need_two(
     assert "0x4b and 0x0b" in game.log
 
 
-@pytest.mark.parametrize("claimed, outcome", [(True, BADARG), (False, OK)])
-def test_an_own_number_needs_its_familys_overlay(game: Game, claimed: bool, outcome: int) -> None:
+def test_an_own_number_needs_its_familys_overlay(game: Game) -> None:
     own = int(addresses.OWN_SPECIES)
-    if claimed:
-        game.lib.host_own(own, TIGREX)
+    game.lib.host_own(own, TIGREX, 1)
     game.load(quest_file([record(GIADROME), record(RATHALOS)]))
-    assert game.replace(GIADROME, own) == outcome
+    assert game.replace(GIADROME, own) == BADARG and "two AI overlays" in game.log
+
+
+@pytest.mark.parametrize("edit", ["add", "replace"])
+@pytest.mark.parametrize("ready, outcome", [(0, BADARG), (1, OK)])
+def test_an_own_number_joins_a_quest_only_when_ready(
+    game: Game, edit: str, ready: int, outcome: int
+) -> None:
+    own = int(addresses.OWN_SPECIES)
+    game.lib.host_own(own, TIGREX, ready)
+    game.load(quest_file([record(GIADROME)]))
+    before = game.read(BUFFER, DATA.size)
+    done = game.add(own) if edit == "add" else game.replace(GIADROME, own)
+    assert done == outcome
+    assert (game.read(BUFFER, DATA.size) == before) is (not ready)
+    assert ("not ready" in game.log) is (not ready)
 
 
 def test_replace_both_of_a_pair_one_after_the_other(game: Game) -> None:

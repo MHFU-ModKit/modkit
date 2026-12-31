@@ -53,6 +53,7 @@ enum { LOAD_NONE = 0, LOAD_OURS, LOAD_GAMES };
 
 typedef struct {
     uint32_t file;             /* engine file id, 0 = free */
+    uint32_t stand_in;         /* the game file that is this one's "game's own", 0: itself */
     uint32_t plan;             /* the plan the answer is of */
     uint32_t answer;           /* the size asked for in that plan */
     uint8_t  loaded;           /* logged once with the thread's state */
@@ -91,11 +92,17 @@ static uint32_t path_size(const char *path)
     return sceIoGetstat(path, &stat) < 0 ? 0 : (uint32_t)stat.st_size;
 }
 
+/* The game's file for `file` of `entry`. */
+static uint32_t own_file(const entry_t *entry, uint32_t file)
+{
+    return entry && entry->stand_in ? entry->stand_in : file;
+}
+
 /* What the plan sums for a file: a granted entry's size, else the game's. */
 static uint32_t planned_bytes(void *context, uint32_t file, int *grown)
 {
     const entry_t *entry = find(file);
-    const uint32_t game = GAME_FILE_SIZE((uint32_t)(uintptr_t)context, file);
+    const uint32_t game = GAME_FILE_SIZE((uint32_t)(uintptr_t)context, own_file(entry, file));
     if (!entry || entry->plan != g_plan) return game;
     *grown = entry->answer > game;
     return entry->answer;
@@ -123,8 +130,8 @@ static uint32_t decide(const entry_t *entry, uint32_t self, uint32_t game)
 static uint32_t file_size(uint32_t self, uint32_t file)
 {
     file &= 0xFFFF;
-    const uint32_t game = GAME_FILE_SIZE(self, file);
     entry_t *entry = find(file);
+    const uint32_t game = GAME_FILE_SIZE(self, own_file(entry, file));
     if (!entry || file == g_fallback || !g_plan || !inject_plan_open(word_at)) return game;
     if (entry->plan != g_plan) {
         const uint32_t answer = decide(entry, self, game);
@@ -224,7 +231,7 @@ static uint32_t load_async(uint32_t self, uint32_t file, uint32_t buffer, uint32
     if (entry && buffer) {
         const int slot = slot_of(cancelled, buffer);
         if (slot >= 0) {
-            const uint32_t game = GAME_FILE_SIZE(self, file & 0xFFFF);
+            const uint32_t game = GAME_FILE_SIZE(self, own_file(entry, file & 0xFFFF));
             /* the prefetch slots' cache is the file system's own room: what it was told */
             uint32_t room = slot >= (int)MHFU_PREFETCH_SLOT_FIRST && slot <= (int)MHFU_PREFETCH_SLOT_LAST
                                 ? file_size(self, file)
@@ -252,7 +259,7 @@ static uint32_t load_async(uint32_t self, uint32_t file, uint32_t buffer, uint32
         g_fallback = entry->file;   /* a size of -1 is asked for again while it is queued */
     }
     const uint32_t result =
-        GAME_LOAD_ASYNC(self, file, buffer, size, notify, cancelled, flag);
+        GAME_LOAD_ASYNC(self, own_file(entry, file), buffer, size, notify, cancelled, flag);
     g_fallback = 0;
     return result;
 }
@@ -318,6 +325,12 @@ int mhfu_inject_register(uint32_t file_id, const char *path)
     }
     mhfu_log("[inject] registered file %u %s", (unsigned)file_id, path);
     return 0;
+}
+
+void mhfu_inject_stand_in(uint32_t file_id, uint32_t game_file)
+{
+    entry_t *entry = find(file_id);
+    if (entry) entry->stand_in = game_file;
 }
 
 int mhfu_inject_served(uint32_t file_id, const char *path)

@@ -107,7 +107,7 @@ kind = "call"
 when = "quiet"
 code = "eboot"
 thread = "game"
-stub = "own.choose"
+stub = "own.map"
 args = 1
 module = "framework"
 
@@ -118,8 +118,53 @@ kind = "word"
 when = "quiet"
 code = "eboot"
 thread = "game"
-stub = "own.choose"
+stub = "own.map"
 args = 1
+module = "framework"
+
+# the lists of the species that have a size get the family
+[hook.own_size_roll]
+site = "SIZE_ROLL_CALL"
+callee = "SIZE_LISTED"
+kind = "call"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "own.map"
+args = 2
+module = "framework"
+
+[hook.own_size_slain]
+site = "SIZE_SLAIN_CALL"
+callee = "SIZE_LISTED_SLAIN"
+kind = "call"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "own.map"
+args = 2
+module = "framework"
+
+[hook.own_size_kill]
+site = "SIZE_KILL_CALL"
+callee = "SIZE_LISTED"
+kind = "call"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "own.map"
+args = 2
+module = "framework"
+
+[hook.own_size_capture]
+site = "SIZE_CAPTURE_CALL"
+callee = "SIZE_LISTED"
+kind = "call"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "own.map"
+args = 2
 module = "framework"
 
 # the two writers of a new monster's species byte: the stub behind each writes its family

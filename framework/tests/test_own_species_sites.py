@@ -5,8 +5,9 @@
 from pathlib import Path
 
 import pytest
-from mhfu import own_species
+from mhfu import addresses, own_species
 from mhfu.own_species import Event, Found, Load, classify
+from modkit_testing import scripts
 
 SITES = Path(__file__).parents[1] / "src/core/own_species_sites.inc"
 LOAD = Load("em75", 0x100)
@@ -44,6 +45,13 @@ def test_an_unwritten_byte_must_read_like_player_and_comrade(lanes):
 
 def test_an_unsettled_use_of_an_unpatched_load_is_pinned():
     assert verdict(Event("unknown", "em75", 0x108)).undecided
+
+
+def test_every_call_taken_as_mapped_has_its_stub_row():
+    framework = SITES.parents[2]
+    rows = scripts.load(framework / "tools/hooks.py").load(framework / "hooks.toml")
+    mapped = {int(getattr(addresses, row.site)) for row in rows if row.name.startswith("own_size_")}
+    assert mapped == own_species.MAPPED_CALLS
 
 
 def test_faults_stop_the_render():

@@ -4,6 +4,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <list>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,16 @@
 
 static std::vector<uint8_t> g_arena(ARENA_BYTES);
 static std::string g_log;
-static uint32_t g_cave[64];
+static std::list<std::vector<uint32_t>> g_caves;   /* each as large as it was asked for */
+static int g_overlay_hooks;
+static uint32_t g_stand_in[2];
+
+static int cave_words(const uint32_t *at)
+{
+    for (const std::vector<uint32_t> &cave : g_caves)
+        if (cave.data() == at) return (int)cave.size();
+    return 0;
+}
 static uint8_t g_hook_fails, g_inject_fails;
 static std::set<int> g_landed;
 static mhfu_wrap_fn g_wrap_pre, g_wrap_post;
@@ -62,9 +72,18 @@ void mhfu_log(const char *fmt, ...)
 
 extern "C" {
 void mhfu_smc_patch_word(uint32_t address, uint32_t word) { mhfu_mem_write_u32(address, word); }
-uint32_t *mhfu_cave_alloc(int) { return g_cave; }
+uint32_t *mhfu_cave_alloc(int insn_count)
+{
+    g_caves.emplace_back(insn_count);
+    return g_caves.back().data();
+}
 void mhfu_hook_flush_caches(void) {}
-int mhfu_ai_install_overlay_loaded(void) { return 0; }
+int mhfu_ai_install_overlay_loaded(void) { g_overlay_hooks++; return 0; }
+void mhfu_inject_stand_in(uint32_t file, uint32_t game_file)
+{
+    g_stand_in[0] = file;
+    g_stand_in[1] = game_file;
+}
 int mhfu_inject_register(uint32_t file, const char *path)
 {
     if (g_inject_fails) return -1;
@@ -81,6 +100,7 @@ uint32_t mhfu_hook_address(mhfu_hook_id_t id, uint32_t) { return g_sites[id].fir
 mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_target_t *target)
 {
     if (g_hook_fails) return MHFU_HOOK_CONFLICT;
+    if (target->at && cave_words(target->at) < target->cap) return MHFU_HOOK_NOSPACE;
     if (target->pre) g_wrap_pre = target->pre, g_wrap_post = target->post;
     if (!g_sites.count(id)) return MHFU_HOOK_OK;
     const uint32_t address = g_sites[id].first, jal = mips_jal(g_sites[id].second);
@@ -97,6 +117,8 @@ const char *host_log(void) { return g_log.c_str(); }
 const char *host_list(uint32_t) { return (const char *)g_group; }
 void host_land(int id, int landed) { if (landed) g_landed.insert(id); else g_landed.erase(id); }
 void host_site(int id, uint32_t address, uint32_t callee) { g_sites[id] = {address, callee}; }
+int host_overlay_hooks(void) { return g_overlay_hooks; }
+const uint32_t *host_stand_in(void) { return g_stand_in; }
 void host_fail(int hooks, int inject) { g_hook_fails = hooks; g_inject_fails = inject; }
 const char *host_served(uint32_t *file) { *file = g_served_file; return g_served.c_str(); }
 /* what the save adder's wrapper runs before and after it; 0 while the row is not installed */
@@ -105,12 +127,18 @@ void host_save_post(void) { if (g_wrap_post) g_wrap_post(0); }
 void host_reset(void)
 {
     g_wrap_pre = g_wrap_post = 0;
+    g_caves.clear();
+    g_overlay_hooks = 0;
+    g_stand_in[0] = g_stand_in[1] = 0;
     memset(g_arena.data(), 0, g_arena.size());
     g_log.clear();
     g_served.clear();
     g_landed.clear();
     g_sites.clear();
     memset(g_region, 0, sizeof(g_region));
+    g_choose = 0;
+    memset(g_build, 0, sizeof(g_build));
+    memset(g_size, 0, sizeof(g_size));
     g_claimed = g_refused = g_boot_rows = g_hook_fails = g_inject_fails = 0;
 }
 }

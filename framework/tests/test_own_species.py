@@ -26,7 +26,11 @@ MAGIC = int(addresses.OVERLAY_MAGIC)
 CHUNK = 0x20000
 ROWS = tool.load(FRAMEWORK / "hooks.toml")
 ID = {row.name: index for index, row in enumerate(ROWS)}
-EBOOT_ROWS = tuple(ID[name] for name in ("own_choose_call", "own_choose_jump", "own_save"))
+SIZE_ROWS = [row for row in ROWS if row.name.startswith("own_size_")]
+EBOOT_ROWS = tuple(
+    ID[name]
+    for name in ("own_choose_call", "own_choose_jump", "own_save", *(one.name for one in SIZE_ROWS))
+)
 # (row, site, callee) of the two writers of the species byte
 WRITERS = [
     (ID["own_family_build"], int(addresses.MONSTER_BUILD_CALL), int(addresses.MONSTER_BUILD)),
@@ -87,6 +91,10 @@ class Game:
     @property
     def log(self) -> str:
         return str(self.lib.host_log().decode())
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.lib.mhfu_own_species_ready())
 
     def claim(self, family: int = TIGREX, path: bytes = PATH) -> int:
         return int(self.lib.mhfu_own_species_claim(family, path))
@@ -224,6 +232,30 @@ def test_the_group_row_is_a_list_of_its_own(game: Game) -> None:
     listed = game.u32(GROUPS + OWN * 4)
     game.lib.host_list.restype = ctypes.c_char_p
     assert game.lib.host_list(listed) == bytes([TIGREX, OWN, 0xFF])
+    assert game.u32(GROUPS + TIGREX * 4) == listed
+
+
+def test_the_claim_installs_the_overlay_hook_and_names_the_stand_in(game: Game) -> None:
+    game.claim()
+    assert game.lib.host_overlay_hooks() == 1
+    game.lib.host_stand_in.restype = ctypes.POINTER(ctypes.c_uint32)
+    skew = int(addresses.MONSTER_PAC) + int(addresses.ENGINE_SKEW)
+    assert game.lib.host_stand_in()[:2] == [OWN + skew, TIGREX + skew]
+
+
+def test_the_number_is_ready_once_the_quests_code_is_patched(game: Game) -> None:
+    assert not game.ready
+    game.claim()
+    assert not game.ready
+    game.load("game_task")
+    assert game.ready
+
+
+def test_a_refused_number_is_not_ready(game: Game) -> None:
+    game.claim()
+    game.load("game_task")
+    game.load("game_sub", damaged=LOADS["game_sub"][0])
+    assert not game.ready
 
 
 def test_two_quests_in_one_boot(game: Game) -> None:
@@ -235,20 +267,18 @@ def test_two_quests_in_one_boot(game: Game) -> None:
             check_rows(game, MODULES[name][1], MODULES[name][1] + MODULES[name][2])
 
 
-@pytest.mark.parametrize(
-    "claimed, landed", [(False, (1, 1, 1)), (True, (0, 1, 1)), (True, (1, 0, 1)), (True, (1, 1, 0))]
-)
-def test_nothing_is_written_without_a_claim_and_both_wrappers(
-    game: Game, claimed: bool, landed: tuple[int, ...]
+@pytest.mark.parametrize("missing", [None, *EBOOT_ROWS])
+def test_nothing_is_written_without_a_claim_and_every_eboot_row(
+    game: Game, missing: int | None
 ) -> None:
-    if claimed:
+    if missing is not None:
         game.claim()
-    for row, has in zip(EBOOT_ROWS, landed, strict=True):
-        game.lib.host_land(row, has)
+        game.lib.host_land(missing, 0)
     for name in MODULES:
         game.load(name)
         assert game.patched(name) == []
         assert game.stubbed() == [False, False]
+    assert not game.ready
     for at, stride in TABLES:
         own = at + OWN * stride
         assert game.read(own, stride) == bytes(pattern(own + index) for index in range(stride))
@@ -309,6 +339,7 @@ def test_a_claim_after_game_task_was_read_waits_for_its_next_read(game: Game) ->
     game.claim()
     game.load("em")
     assert game.patched("em") == []
+    assert not game.ready
     game.load("game_task")
     game.load("em")
     assert game.patched("em") == LOADS["em"]
@@ -334,17 +365,23 @@ def family_table() -> bytes:
     return bytes(TIGREX if number == OWN else number for number in range(256))
 
 
+class HostMap(ctypes.Structure):
+    """own_map_t as the host's compiler lays it out."""
+
+    _fields_ = [("table", ctypes.c_void_p), ("reg", ctypes.c_uint8), ("jump", ctypes.c_uint32)]
+
+
 @pytest.fixture(scope="module")
 def stubs(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib = host_lib("src/core/own_species_stubs.cpp", "tests/own_stubs_host.cpp")
-    for name in ("mhfu_own_build_choose", "mhfu_own_build_family"):
+    for name in ("mhfu_own_build_map", "mhfu_own_build_family"):
         getattr(lib, name).argtypes = [ctypes.c_uint32, ctypes.POINTER(Target)]
     return lib
 
 
-def built(lib: ctypes.CDLL, name: str, original: int) -> list[int]:
+def built(lib: ctypes.CDLL, name: str, original: int, inputs: Any = TABLE_AT) -> list[int]:
     words = (ctypes.c_uint32 * 6)()
-    target = Target(at=words, cap=6, inputs=TABLE_AT)
+    target = Target(at=words, cap=6, inputs=inputs)
     assert getattr(lib, name)(original, ctypes.byref(target))
     return list(words)
 
@@ -376,12 +413,20 @@ def test_the_byte_stub_writes_the_family_and_calls_on(
     assert (machine.reg("a0"), machine.reg("a1"), machine.reg("ra")) == (0x11, 0x22, SITE + 8)
 
 
-@pytest.mark.parametrize("number", [OWN, TIGREX, 0x3A])
-def test_the_choice_stub_hands_the_family_on(stubs: ctypes.CDLL, mips: type, number: int) -> None:
-    words = built(stubs, "mhfu_own_build_choose", 0)
-    machine = run_stub(mips, words, {"a0": number}, number, int(addresses.SPECIES_OVERLAY_FILE))
-    assert machine.reg("a0") == family_table()[number]
-    assert machine.reg("ra") == SITE + 8
+@pytest.mark.parametrize("number", [OWN, TIGREX, 0x3A, 4])
+@pytest.mark.parametrize(
+    "register, kept, jump",
+    [("a0", "a1", int(addresses.SPECIES_OVERLAY_FILE)), ("a1", "a0", 0)],
+    ids=["overlay_choice", "size_list"],
+)
+def test_the_map_stub_hands_the_family_on(
+    stubs: ctypes.CDLL, mips: type, number: int, register: str, kept: str, jump: int
+) -> None:
+    inputs = HostMap(TABLE_AT, {"a0": 4, "a1": 5}[register], jump)
+    words = built(stubs, "mhfu_own_build_map", CALLEE, ctypes.addressof(inputs))
+    machine = run_stub(mips, words, {register: number, kept: 0x77}, number, jump or CALLEE)
+    assert machine.reg(register) == family_table()[number]
+    assert (machine.reg(kept), machine.reg("ra")) == (0x77, SITE + 8)
 
 
 QUEST = MODULES["game_task"][1] - 0x1000
