@@ -24,7 +24,8 @@ if TYPE_CHECKING:
     from mhfu.em.intel import SpeciesIntel
     from mhfu.findings import Finding
     from mhfu_port.data import Data
-    from mhfu_port.hit_tables import Host
+    from mhfu_port.hit_tables import Brought, Host
+    from mhfu_port.layout import Layout
     from mhfu_port.manifest import Manifest
 
     from mhfu_studio.monster.inputs import Built
@@ -251,7 +252,7 @@ def draw_sheets(
     from mhfu_studio.monster.render import sheets
 
     if derived:
-        manifest, _ = runtime.expanded(manifest, lambda: games)
+        manifest = runtime.expanded(manifest, lambda: games)[0].manifest
     port = Scene.from_manifest(manifest, pac, "port", games)
     donor = Scene.from_manifest(manifest, side="source", data=games)
     return sheets.write_sheets(port, donor, inputs.placed(manifest, games), out, samples=samples)
@@ -351,8 +352,8 @@ def _intel(args: argparse.Namespace, species: int) -> SpeciesIntel | None:
 
 
 def _games(args: argparse.Namespace) -> Data:
-    """--data and --p3rd-data over the places."""
-    return places.games(args.data, args.p3rd_data)
+    """The folders `args` name over the places."""
+    return places.games(data.given(args))
 
 
 def _manifest(path: Path) -> Manifest:
@@ -361,15 +362,15 @@ def _manifest(path: Path) -> Manifest:
     return manifest.load(path)
 
 
-def _sources(args: argparse.Namespace, manifest: Manifest) -> dict[int, int]:
-    """The manifest's layout, entry -> MHP3rd id; its pins alone without the games."""
+def _placed(args: argparse.Namespace, manifest: Manifest) -> Layout:
+    """The manifest's layout; its pins alone without the games."""
     from mhfu_studio.monster.inputs import placed
 
     try:
         games = _games(args)
     except FileNotFoundError:
         games = None
-    return placed(manifest, games).entries
+    return placed(manifest, games)
 
 
 def _built(args: argparse.Namespace, manifest: Manifest) -> Built:
@@ -429,7 +430,7 @@ def run_scene(args: argparse.Namespace) -> int:
 
 
 def run_clips(args: argparse.Namespace) -> int:
-    from mhfu_port import layout, slots
+    from mhfu_port import build, slots
 
     from mhfu_studio.monster import clips, inputs
     from mhfu_studio.monster.document import PortDocument
@@ -440,8 +441,9 @@ def run_clips(args: argparse.Namespace) -> int:
     built_port = _built(args, manifest)
     port = slots.anim_of(built_port.pac)
     table = clips.clip_table(port)
-    host, donor = inputs.host_anim(manifest, games), inputs.donor_clips(manifest, games)
-    cov = clips.coverage(port, host, donor, layout.for_manifest(manifest, donor, host))
+    host, donor = build.host(manifest, games), inputs.donor(manifest, games)
+    moveset, placed = donor.moveset(manifest.build).clips, donor.layout(manifest, host)
+    cov = clips.coverage(port, host.anim, moveset, placed)
     if args.import_labels:
         labels = slots.read_labels(args.import_labels.read_text(encoding="utf-8"))
         provenance = args.labels_from or clips.UNRECORDED.format(args.import_labels.name)
@@ -497,7 +499,7 @@ def run_align(args: argparse.Namespace) -> int:
             slot: fingerprint[0]
             for slot, fingerprint in clips.pac_clip_table(args.pac.read_bytes()).items()
         }
-    sources = _sources(args, manifest)
+    sources = _placed(args, manifest).entries
     if args.pair:
         main, sub = (int(x) for x in args.pair.split(","))
         found = clips.entry(manifest, args.slot, sources) if args.slot is not None else None
@@ -540,15 +542,10 @@ def run_check(args: argparse.Namespace) -> int:
     for path in args.manifest:
         manifest = _manifest(path)
         built_port = None if args.no_pac else _built(args, manifest)
-        pac, sources = None, {}
+        pac, placed = None, None
         if built_port is not None:
-            pac = built_port.pac
-            sources = (
-                built_port.layout.entries
-                if built_port.layout is not None
-                else _sources(args, manifest)
-            )
-        found = validate.validate(manifest, pac, _intel(args, manifest.port.host_species), sources)
+            pac, placed = built_port.pac, built_port.layout or _placed(args, manifest)
+        found = validate.validate(manifest, pac, _intel(args, manifest.port.host_species), placed)
         print(f"== {path} ({manifest.port.name} on {em_label(manifest.port.host_species)})")
         print(validate.report(found) + "\n")
         level = worst(found)
@@ -563,16 +560,20 @@ def _host(args: argparse.Namespace, manifest: Manifest) -> Host | None:
     return hit_tables.host(_intel(args, manifest.port.host_species))
 
 
-def _expanded(args: argparse.Namespace, manifest: Manifest) -> tuple[Manifest, str]:
-    """`runtime.expanded`: a port with a `[brain]` also ships the spare attack records its own
-    moves play; what the derivation says about them goes to stderr."""
+def _tables(
+    args: argparse.Namespace, manifest: Manifest
+) -> tuple[Manifest, Host | None, str, Brought | None]:
+    """What `runtime.export` takes of `runtime.expanded`; what the derivation says goes to
+    stderr."""
     from mhfu_studio.monster import runtime
 
     def say(finding: Finding) -> None:
         if finding.level != "info" or finding.code == "P3_OWN_SPARE":
             print(finding, file=sys.stderr)
 
-    return runtime.expanded(manifest, lambda: _games(args), report=say)
+    full, source = runtime.expanded(manifest, lambda: _games(args), report=say)
+    host = runtime.host_for(full, _host(args, manifest), lambda: _games(args))
+    return full.manifest, host, source, full.brought
 
 
 def run_hit(args: argparse.Namespace) -> int:
@@ -580,26 +581,27 @@ def run_hit(args: argparse.Namespace) -> int:
 
     from mhfu_studio.monster import runtime
 
-    manifest, source = _expanded(args, _manifest(args.manifest))
-    host = _host(args, manifest)
+    manifest, host, source, brought = _tables(args, _manifest(args.manifest))
     if args.print:
-        print(hit_tables.lua(manifest, host, source), end="")
+        print(hit_tables.lua(manifest, host, source, brought), end="")
         return 0
     path = args.out or Path(hit_tables.module_name(manifest))
     dep = (
-        runtime.ship(manifest, path, host, library_path=args.library, source=source)
+        runtime.ship(
+            manifest, path, host, library_path=args.library, source=source, brought=brought
+        )
         if args.deploy
         else None
     )
     if dep is None:
-        runtime.export(manifest, path, host, source)
+        runtime.export(manifest, path, host, source, brought)
     print(
         f"wrote {path} ({len(manifest.hurtboxes)} volume(s), {len(manifest.hitzones)} state(s), "
         f"{len(hit_tables.sets_of(manifest))} attack set(s), {len(manifest.attacks)} attack "
         "record(s), "
-        f"id {hit_tables.content_id(manifest)})"
+        f"id {hit_tables.content_id(manifest, brought)})"
     )
-    for note in hit_tables.plan(manifest, host, source).notes:
+    for note in hit_tables.plan(manifest, host, source, brought).notes:
         print(note)
     if dep is not None:
         print(f"deployed {dep.describe()}")
@@ -611,16 +613,15 @@ def run_push(args: argparse.Namespace) -> int:
 
     from mhfu_studio.monster import push
 
-    manifest, source = _expanded(args, _manifest(args.manifest))
-    host = _host(args, manifest)
+    manifest, host, source, brought = _tables(args, _manifest(args.manifest))
     if args.dry:
-        block = hit_tables.plan(manifest, host, source)
+        block = hit_tables.plan(manifest, host, source, brought)
         for _, what, pieces in block.filled(0):
             print(f"{sum(len(data) for data, _ in pieces):5d} B  {what}")
         print(f"{block.size:5d} B  the block")
         return 0
     try:
-        print(push.to_game(manifest, host, source).describe())
+        print(push.to_game(manifest, host, source, brought).describe())
     except Refused as error:
         print(f"refused: {error}")
         return 1

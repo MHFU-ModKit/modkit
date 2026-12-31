@@ -75,9 +75,7 @@ def test_shows_in_the_views_place(make_window: Make, none: None) -> None:
     window = make_window(Fresh(), FakeWorkspace("monster"))
     start_page = page(window)
     assert kit.audit(start_page) == [] and set(start_page.choose) == {
-        "mhfu",
-        "mhp3rd",
-        "memstick",
+        place.key for place in places.PLACES
     }
     text = [label.text() for label in start_page.findChildren(QLabel)]
     assert "No MHFU extraction found" in text

@@ -16,7 +16,7 @@ from mhfu.hitbox import CODE_SETS, own_ids
 from mhfu.memory import Image, Memory, Space
 from mhfu_ai_script import brainfile
 from mhfu_ai_script import build as script_build
-from mhfu_port import layout, manifest
+from mhfu_port import donors, folders, layout, manifest
 from mhfu_port.cli import main
 
 PORTS = checkout.ports()
@@ -25,7 +25,7 @@ MANIFESTS = {
 }
 GOLDEN = tomllib.loads(Path(__file__).with_name("golden.toml").read_text(encoding="utf-8"))
 BRAIN = "brain.toml"
-"""The key of the brain file: `inject --brain`, or `splice -o` for a Frontier donor."""
+"""The key of the brain file: `inject --brain`."""
 VIEW = "view"
 """The key of what the port's monster fights with, resolved through its tables (`resolved`): first
 taken from the plan that wrote them over the host's, so a block has to answer the same."""
@@ -171,47 +171,30 @@ def test_table_lists_the_ports():
     assert sorted(GOLDEN) == sorted(MANIFESTS)
 
 
-def commands(
-    request: pytest.FixtureRequest, mhfu_data: Path, path: Path, out: Path
-) -> list[list[str]]:
+def command(
+    request: pytest.FixtureRequest, port: manifest.Manifest, path: Path, out: Path
+) -> list[str]:
     """What a user runs to get the port `path`, everything written into `out`."""
-    port = manifest.load(path)
-    host = ["--data", str(mhfu_data)]
-    if port.source.game != manifest.FRONTIER:
-        games = [*host, "--p3rd-data", str(request.getfixturevalue("mhp3rd_data"))]
-        places = ["--dir", str(out / "inject"), "--lib", str(out), "--brain", str(out / BRAIN)]
-        return [["inject", str(path), *places, "--no-mod", *games]]
-    client = str(request.getfixturevalue("mhfz_data"))
-    unpacked = request.getfixturevalue("mhfz_unpacked")
-    folder = unpacked / f"em{port.source.model:03d}.pac.decd.unpacked"
-    donor = ["--client", client, "--enemies", str(unpacked / "mhfemd.bin.decd.bin")]
-    return [
-        [
-            "frontier",
-            "--no-mod",
-            str(folder),
-            "--port",
-            str(path),
-            "-o",
-            str(out / port.port.pac),
-            *donor,
-            *host,
-        ],
-        ["splice", str(path), "-o", str(out / BRAIN), "--frontier-data", client, *host],
+    places = ["--dir", str(out / "inject"), "--lib", str(out), "--brain", str(out / BRAIN)]
+    needed = (folders.MHFU, *donors.game(port.source.game).folders)
+    given = [
+        text
+        for folder in needed
+        for text in (folder.option, str(request.getfixturevalue(folder.env.lower())))
     ]
+    return ["inject", str(path), *places, "--no-mod", *given]
 
 
 @pytest.mark.parametrize("name", sorted(MANIFESTS))
 def test_port(request, mhfu_data, tmp_path, name):  # named here: game data has the longer timeout
-    for command in commands(request, mhfu_data, MANIFESTS[name], tmp_path):
-        assert main(command) == 0
+    port = manifest.load(MANIFESTS[name])
+    assert main(command(request, port, MANIFESTS[name], tmp_path)) == 0
     files = {  # the library is the checkout's, not the port's
         file.name: file
         for file in tmp_path.rglob("*")
         if file.is_file() and file.name != "mhfu_port.lua"
     }
     hashes = {name: hashlib.sha256(file.read_bytes()).hexdigest() for name, file in files.items()}
-    port = manifest.load(MANIFESTS[name])
     game = Extracted(mhfu_data.parent)
     hit = files[f"{port.port.name}_hit.lua"].read_text(encoding="utf-8")
     hashes[VIEW] = view(game, port.port.host_species, hit)

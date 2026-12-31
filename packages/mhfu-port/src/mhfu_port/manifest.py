@@ -29,9 +29,8 @@ from mhfu.codec import Codec, key_of, keyed
 from mhfu.structs import species_label
 from mhfu_ai_script import vars as script_vars
 
-from . import behaviour
+from . import behaviour, donors
 from .behaviour import Behaviour, Block, Rule, migrate, validate
-from .records import ANIM, GEO
 
 __all__ = [
     "Attack",
@@ -98,9 +97,6 @@ SCHEMA = 2
 LEGACY_SCHEMA = 1
 """Read as well: its behaviour is a `[[rule]]` list."""
 
-Game = Literal["mhp3rd", "frontier"]
-FRONTIER: Game = "frontier"
-"""Monster Hunter Frontier: `[brain]` alone is read; `mhfu-port frontier` makes the model PAC."""
 Shape = Literal["sphere", "capsule"]
 SHAPES: tuple[Shape, ...] = typing.get_args(Shape)
 Turn = Literal["clip", "still", "hunter", "away", "fixed", "aim"]
@@ -182,31 +178,10 @@ class Source:
 
     model: int
     """Model, skeleton and textures: an MHP3rd file, or a Frontier monster's `emNNN` number."""
-    game: Game = "mhp3rd"
+    game: str = donors.DEFAULT
+    """One of `donors.GAMES`."""
     geo_override: int | None = field(default=None, metadata=keyed("geo"))
     anim_override: int | None = field(default=None, metadata=keyed("anim"))
-
-    @property
-    def brings_records(self) -> bool:
-        """Whether the build adds attack records of the donor's to the host's
-        (`frontier_hits.carry`), so only it knows every attack id."""
-        return self.game == FRONTIER
-
-    @property
-    def file(self) -> int:
-        """The MHP3rd file `model`; ManifestError for a donor of another game."""
-        _need(self.game != FRONTIER, "source.game", "`mhfu-port frontier` builds a Frontier model")
-        return self.model
-
-    @property
-    def geo(self) -> int:
-        """The geometry file: `model + GEO` unless overridden."""
-        return self.model + GEO if self.geo_override is None else self.geo_override
-
-    @property
-    def anim(self) -> int:
-        """The moveset file: `model + ANIM` unless overridden."""
-        return self.model + ANIM if self.anim_override is None else self.anim_override
 
 
 @dataclass
@@ -272,7 +247,7 @@ class Clip:
 
     @property
     def id(self) -> int:
-        """The MHP3rd clip id."""
+        """The donor's clip id."""
         if self.source is not None:
             return self.source
         if self.slot is None:
@@ -1346,16 +1321,6 @@ def _brain(brain: Brain) -> None:
         _need(shot.bone is None or 0 < shot.bone <= 0xFF, where, "bone is 1..255")
 
 
-def _frontier_brain(brain: Brain) -> None:
-    """What of `[brain]` is derived from MHP3rd's files, and so is not to be had from Frontier's."""
-    derived = ("slot", "history", "when", "attacks", "fatigue", "charge", "flinch", "queries")
-    for name in derived:
-        _need(not getattr(brain, name), f"brain.{name}", "is for an MHP3rd donor")
-    _need(not brain.derived(), "brain.pairs", f"{OWN!r} is for an MHP3rd donor")
-    _need(bool(brain.splice), "brain.splice", "is read from an MHP3rd donor only")
-    _need(bool(brain.entry), "brain.entry", "is read from an MHP3rd donor only")
-
-
 def _deviations(port_manifest: Manifest) -> None:
     seen: set[Pair] = set()
     for index, deviation in enumerate(port_manifest.deviations):
@@ -1620,13 +1585,12 @@ def _validate(port_manifest: Manifest) -> None:
                 )
                 claimed[key] = name
     _effect_meshes(port_manifest)
-    glow, from_frontier = port_manifest.build.glow, port_manifest.source.game == FRONTIER
-    _need(glow is None or from_frontier, "build.glow", "is for a Frontier model")
-    _need(bool(glow) or not port_manifest.build.glow_enraged, "build.glow_enraged", "needs glow")
     if port_manifest.brain is not None:
         _brain(port_manifest.brain)
-        if from_frontier:
-            _frontier_brain(port_manifest.brain)
+    donors.game(port_manifest.source.game).check(port_manifest)
+    glow, enraged = port_manifest.build.glow, port_manifest.build.glow_enraged
+    _need(bool(glow) or not enraged, "build.glow_enraged", "needs glow")
+    if port_manifest.brain is not None:
         derived = port_manifest.brain.derived()
         for donor, plays in port_manifest.brain.pairs.items():
             for move_target in targets_of(plays):

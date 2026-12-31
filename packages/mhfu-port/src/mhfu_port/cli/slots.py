@@ -15,7 +15,7 @@ from mhfu.em.moveset import Moveset
 from mhfu.files import monster_pac
 from mhp_formats import Clip, fu
 
-from .. import data, layout, manifest, motion, slots
+from .. import data, layout, manifest, motion, p3files, slots
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -56,7 +56,7 @@ def _resolve(args: argparse.Namespace) -> manifest.Manifest | None:
     port_manifest = manifest.load(args.manifest) if args.manifest else None
     if port_manifest is not None:
         args.host = port_manifest.port.host_species if args.host is None else args.host
-        args.donor = port_manifest.source.anim if args.donor is None else args.donor
+        args.donor = p3files.files(port_manifest.source).anim if args.donor is None else args.donor
     if args.host is None:
         raise ValueError("give --host or --manifest")
     return port_manifest

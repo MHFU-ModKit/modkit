@@ -16,7 +16,7 @@ from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
 
 from .. import data, layout, manifest, motion, travel
-from ..build import authored, build
+from ..build import build
 from ..model import ANIMATION, SKELETON
 
 if TYPE_CHECKING:
@@ -152,5 +152,5 @@ def _open(args: argparse.Namespace) -> tuple[bytes, dict[int, str], dict[int, fl
     return (
         built.pac,
         layout.names(port_manifest, built.layout),
-        authored(port_manifest, built.layout),
+        layout.authored(port_manifest, built.layout),
     )

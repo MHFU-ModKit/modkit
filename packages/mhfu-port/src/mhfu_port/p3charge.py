@@ -3,7 +3,7 @@
 """The charge state of an MHP3rd monster that has one (the Zinogre), read from its species overlay:
 what the framework's charge helper (`mhfu.em_charge`) needs of the donor.
 
-    donor = read(p3rd, p3rd.read(source.anim), 40)
+    donor = read(p3rd, p3rd.read(p3files.files(source).anim), 40)
     donor.ups[1, 15]    # (25, 35, 40, 55): the gauge one whole charge-up gives, by HP band
     donor.transform     # (1, 4)
 

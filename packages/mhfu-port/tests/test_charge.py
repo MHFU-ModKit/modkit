@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 from mhfu import checkout
 from mhfu_ai_script.check import finding_at
-from mhfu_port import manifest, moves, p3charge
+from mhfu_port import manifest, moves, p3charge, p3files
 from mhfu_port.brain import charge, fatigue, own
+from mhfu_port.brain.report import summary
 from mhfu_port.brain.splice import Spliced
-from mhfu_port.cli.splice import summary
 from mhfu_port.p3charge import Chip
 from mhfu_port.testing import (
     CHARGE_TIMING,
@@ -243,7 +243,7 @@ def test_table_wiring(monkeypatch):
     charging, found = charge.table(port_manifest, data)
     assert (charging, found) == ("table", [DeriveSpy.MORE])
     [(donor, hosts, port_brain, played)] = spy.calls
-    assert donor == ("donor", "p3rd", ("p3rd", port_manifest.source.anim), 40, 0)
+    assert donor == ("donor", "p3rd", ("p3rd", p3files.files(port_manifest.source).anim), 40, 0)
     assert hosts == {("mhfu", 75): "x"}
     assert port_brain is port_manifest.brain
     assert played == {name: move.played for name, move in port_manifest.moves.items()}

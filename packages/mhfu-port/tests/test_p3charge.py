@@ -5,7 +5,7 @@
 from unittest.mock import patch
 
 import pytest
-from mhfu_port import p3charge
+from mhfu_port import p3charge, p3files
 from mhfu_port.manifest import Source
 from mhfu_port.p3hits import Walk
 
@@ -14,7 +14,7 @@ BRUTE, BRUTE_MODEL = 23, 5248
 
 
 def anim(data, model):
-    return data.p3rd.read(Source(model=model).anim)
+    return data.p3rd.read(p3files.files(Source(model=model)).anim)
 
 
 @pytest.fixture(scope="module")

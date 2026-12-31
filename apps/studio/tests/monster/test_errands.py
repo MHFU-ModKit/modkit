@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from mhfu.writes import Plan, Pushed
+from mhfu_port.donors import Prepared
 from mhfu_port.manifest import Manifest, ManifestError, Move
 from mhfu_studio.monster import errands, move_game, push, runtime
 from mhfu_studio.monster.workspace import FIRST, MonsterWorkspace
@@ -31,7 +32,7 @@ class Maker:
         self.running = self.most = 0
         self.error: Exception | None = None
 
-    def __call__(self, manifest: Manifest) -> Manifest:
+    def __call__(self, manifest: Manifest) -> Prepared:
         self.running += 1
         self.most = max(self.most, self.running)
         self.threads.append(threading.current_thread().name)
@@ -40,7 +41,7 @@ class Maker:
         self.running -= 1
         if self.error is not None:
             raise self.error
-        return manifest
+        return Prepared(manifest)
 
 
 @pytest.fixture
@@ -80,7 +81,7 @@ def port(
     monkeypatch.setattr(runtime, "ship", takes("stick", runtime.Deployment(module, None)))
     monkeypatch.setattr(runtime, "export", takes("file", module))
     monkeypatch.setattr(push, "to_game", takes("push", Pushed(Plan(()), 0.0)))
-    monkeypatch.setattr(workspace, "games", lambda: None)
+    monkeypatch.setattr(workspace, "games", lambda manifest: None)
     monkeypatch.setattr(workspace, "mods_dir", lambda: tmp_path)
     monkeypatch.setattr(workspace, "entry_in_game", lambda clip: 0)
     workspace.game_session = lambda: nullcontext("session")  # type: ignore[assignment,arg-type,return-value]

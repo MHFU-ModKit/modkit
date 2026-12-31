@@ -26,6 +26,7 @@ __all__ = [
     "OFFSET_TOL",
     "Rig",
     "Tip",
+    "as_it_is",
     "from_donor",
     "partition",
     "reorder",
@@ -181,6 +182,13 @@ def from_donor(donor: Skeleton, host: Skeleton, animated: int) -> Rig:
     skeleton = Skeleton(bones, roots_of(out_parents), magic=FU_MAGIC)
     out_bind = bind_world(out_parents, [bone.position for bone in bones])
     return Rig(skeleton, out_parents, out_bind, streams, joint_of, lead_pad, tip_of(skeleton))
+
+
+def as_it_is(skeleton: Skeleton, streams: list[int]) -> Rig:
+    """A donor's skeleton of MHFU's own form, `streams` joints per animation stream."""
+    parents = [bone.parent for bone in skeleton.bones]
+    joint_of = {bone: bone for bone in range(len(parents))}
+    return Rig(skeleton, parents, _bind_of(skeleton), streams, joint_of, 0, tip_of(skeleton))
 
 
 def roots_of(parents: Sequence[int]) -> list[int]:

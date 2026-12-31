@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 from mhfu_port import effects
-from mhfu_port.frontier import texture
+from mhfu_port.games.frontier.monster import texture
 from mhfu_port.manifest import EffectMesh, ManifestError
 from mhfu_port.mesh import GLOW_BLEND, Part, rigid_group
 from mhfu_port.model import EFFECT_MODEL, EFFECT_TEXTURES

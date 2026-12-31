@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="mhfu-port", description="Port MHP3rd monsters into MHFU (EU)."
+        prog="mhfu-port", description="Port monsters of other games into MHFU (EU)."
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     for module in sorted(module.name for module in pkgutil.iter_modules(__path__)):

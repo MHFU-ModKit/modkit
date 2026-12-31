@@ -7,7 +7,7 @@ from mhfu import checkout
 from mhfu_ai_script import combat, combat_testing
 from mhfu_port import manifest
 from mhfu_port.brain import own
-from mhfu_port.cli.splice import splice_report
+from mhfu_port.brain.report import splice_report
 from mhfu_port.data import Data
 
 

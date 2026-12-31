@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 
 from mhfu.em.intel import MIN_DWELL_TICKS, Handoff, SpeciesIntel
 from mhfu.findings import Finding, Level
-from mhfu_port import behaviour, hit_tables, layout, moves
+from mhfu_port import behaviour, donors, hit_tables, layout, moves, p3files
 from mhfu_port import model as port_model
 from mhfu_port.behaviour import KINDS, Behaviour, Rule
 from mhfu_port.layout import Layout
@@ -35,6 +35,7 @@ from mhfu_port.manifest import (
     Move,
     Projectile,
     Shot,
+    Source,
     launches,
 )
 from mhfu_port.problem import Problem
@@ -171,17 +172,18 @@ def validate(
     manifest: Manifest,
     pac: bytes | None = None,
     intel: SpeciesIntel | None = None,
-    sources: Mapping[int, int] | None = None,
+    placed: Layout | None = None,
 ) -> list[Finding]:
-    """Every check; `pac` is the BUILT port, `sources` its layout (entry -> MHP3rd id; without
-    it only pinned clips are found), `intel` the host species'."""
+    """Every check; `pac` is the BUILT port, `placed` its layout (without it only pinned clips are
+    found), `intel` the host species'."""
+    sources = {} if placed is None else placed.entries
     return [
         *_settings(manifest),
-        *_pac(manifest, pac, sources or {}),
+        *_pac(manifest, pac, sources),
         *_moves(manifest, intel),
         *_behaviour(manifest),
-        *own_moves(manifest, pac, intel, sources or {}),
-        *_hub(manifest, intel, sources or {}),
+        *own_moves(manifest, pac, intel, placed),
+        *_hub(manifest, intel, sources),
         *_parts(manifest, intel),
         *_tables(manifest, intel),
         *_attacks(manifest, intel),
@@ -213,19 +215,21 @@ def _projectiles(manifest: Manifest) -> list[Finding]:
 
 
 def _settings(manifest: Manifest) -> list[Finding]:
-    out = []
     source = manifest.source
-    if (source.geo, source.anim) != (source.model + GEO, source.model + ANIM):
-        out.append(
-            _finding(
-                "warning",
-                "SOURCE_FILES_UNEXPECTED",
-                "source",
-                f"the original's geo/anim files are normally model+{GEO} / model+{ANIM} "
-                f"({source.model + GEO}/{source.model + ANIM}), got {source.geo}/{source.anim}",
-            )
+    if source.geo_override is None and source.anim_override is None:
+        return []
+    usual, got = p3files.files(Source(source.model)), p3files.files(source)
+    if got == usual:
+        return []
+    return [
+        _finding(
+            "warning",
+            "SOURCE_FILES_UNEXPECTED",
+            "source",
+            f"the original's geo/anim files are normally model+{GEO} / model+{ANIM} "
+            f"({usual.geo}/{usual.anim}), got {got.geo}/{got.anim}",
         )
-    return out
+    ]
 
 
 def _pac(manifest: Manifest, pac: bytes | None, sources: Mapping[int, int]) -> list[Finding]:
@@ -532,9 +536,9 @@ def _hub(
 
 
 def own_moves(
-    manifest: Manifest, pac: bytes | None, intel: SpeciesIntel | None, sources: Mapping[int, int]
+    manifest: Manifest, pac: bytes | None, intel: SpeciesIntel | None, placed: Layout | None
 ) -> list[Finding]:
-    """What the moves module refuses (`mhfu_port.moves.problems` against the layout `sources`
+    """What the moves module refuses (`mhfu_port.moves.problems` against the layout `placed`
     and the PAC's clips and effect model), and a window that ends past its clip."""
     mine = sorted(
         (move_name, move_def) for move_name, move_def in manifest.moves.items() if move_def.played
@@ -551,14 +555,14 @@ def own_moves(
     host = manifest.port.host_species
     out = []
     attacking = any(move_def.attacks for _, move_def in mine)
-    if attacking and manifest.source.brings_records:
+    if attacking and donors.game(manifest.source.game).brings_records:
         attacks = None
         msg = "the port brings attack records of its own: only the build checks the moves' ids."
         out.append(_finding("info", "OWN_ATTACKS_BROUGHT", "moves", msg))
     elif attacking and attacks is None:
         msg = f"no attack data for {species.label(host)}: own moves' attack ids are not checked."
         out.append(_finding("warning", "OWN_ATTACKS_UNCHECKED", "moves", msg))
-    lay = _layout(manifest, table, sources)
+    lay = _layout(manifest, table, placed)
     ids = {attack.id for _, move_def in mine for attack in move_def.attacks}
     known = (
         None
@@ -567,7 +571,7 @@ def own_moves(
     )
     unknown = (
         set()
-        if sources
+        if placed is not None and placed.entries
         else {move_name for move_name, move_def in mine if _named_only(manifest, move_def)}
     )
     judged = {
@@ -618,20 +622,19 @@ def _among(manifest: Manifest, kept: Mapping[str, Move]) -> Manifest:
 
 
 def _layout(
-    manifest: Manifest, table: Mapping[int, clips.Fingerprint], sources: Mapping[int, int]
+    manifest: Manifest, table: Mapping[int, clips.Fingerprint], placed: Layout | None
 ) -> Layout:
-    """What the studio knows of the build: `sources` (else the pins), less the entries the PAC
+    """What the studio knows of the build: `placed` (else the pins), less the entries the PAC
     lacks, with the PAC's clip lengths (else the manifest's)."""
-    pinned = layout.pinned(manifest)
-    src = dict(sources) or pinned.entries
-    entries = {slot: cid for slot, cid in src.items() if not table or slot in table}
+    known = placed if placed is not None and placed.entries else layout.pinned(manifest)
+    entries = {slot: cid for slot, cid in known.entries.items() if not table or slot in table}
     given = {
         clip.slot: clip.frames
         for clip in manifest.clips.values()
         if clip.slot is not None and clip.frames
     }
     frames = {slot: frame_count for slot, (frame_count, _) in table.items()} or given
-    return Layout(entries, capacity=pinned.capacity, frames=frames)
+    return Layout(entries, capacity=known.capacity, frames=frames)
 
 
 def _refusal(manifest: Manifest, problem: Problem) -> Finding:

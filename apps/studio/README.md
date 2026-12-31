@@ -21,7 +21,8 @@ wheel, see the root README's [Wheels](../../README.md#wheels).
 The studio needs the extracted games. It takes each from its variable (`MHFU_DATA`,
 `MHP3RD_DATA`), else from the folder chosen under Setup on its start page, else it looks for
 `workspace/extracted` and `workspace/extracted_mhp3` in the working directory and up to four
-folders above it. Extract there
+folders above it. A port from Frontier needs that game's two folders instead of MHP3rd's
+([ports](../../ports/README.md#from-monster-hunter-frontier)). Extract there
 ([`mhp-formats`](../../packages/mhp-formats/README.md#extracting-a-game)) and nothing needs
 setting. Sending to the game also needs PPSSPP's memory stick (`MHFU_MEMSTICK`, else PPSSPP's
 default).

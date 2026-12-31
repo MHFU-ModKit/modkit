@@ -1,18 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The files a port is checked against: its built PAC, the host's PAC and the donor's moveset."""
+"""The files a port is checked against: its built PAC and its donor."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
-from mhfu_port import build, layout, motion
+from mhfu_port import build, donors, layout
 from mhfu_port.data import Data
+from mhfu_port.donors import Monster
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import Manifest
-from mhp_formats import fu
-from mhp_formats.anim import Clip
 
 from mhfu_studio.monster.clips import build_id
 from mhfu_studio.shell import places
@@ -40,21 +39,14 @@ def built(manifest: Manifest, pac: Path | None = None, data: Data | None = None)
     return Built(built_port.pac, manifest.port.pac, built_port.layout)
 
 
-def host_anim(manifest: Manifest, data: Data) -> fu.Anim:
-    return build.host(manifest, data).anim
-
-
-def donor_clips(manifest: Manifest, data: Data) -> dict[int, Clip]:
-    """The donor's clips by MHP3rd id."""
-    return motion.moveset(data.p3rd.read(manifest.source.anim))
+def donor(manifest: Manifest, data: Data) -> Monster:
+    return donors.of_port(manifest).read(manifest.source, data)
 
 
 def placed(manifest: Manifest, data: Data | None) -> Layout:
     """The manifest's layout on its donor and host; its pins alone without the games."""
     try:
         games = data or places.games()
-        return layout.for_manifest(
-            manifest, donor_clips(manifest, games), host_anim(manifest, games)
-        )
+        return donor(manifest, games).layout(manifest, build.host(manifest, games))
     except (OSError, ValueError):
         return layout.pinned(manifest)

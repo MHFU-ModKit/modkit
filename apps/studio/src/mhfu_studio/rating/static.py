@@ -19,10 +19,20 @@ from dataclasses import dataclass, field, replace
 from mhfu.em.intel import SpeciesIntel
 from mhfu.findings import Finding
 from mhfu_ai_script.budget import LIMIT
-from mhfu_port import behaviour, build, constraints, data, fidelity, layout, moves, verify
+from mhfu_port import (
+    behaviour,
+    build,
+    constraints,
+    data,
+    donors,
+    fidelity,
+    layout,
+    moves,
+    verify,
+)
 from mhfu_port import pose as port_pose
 from mhfu_port.brain import own
-from mhfu_port.cli.splice import splice_report
+from mhfu_port.brain.report import splice_report
 from mhfu_port.manifest import Manifest
 from mhfu_port.rating.model import Metric, MetricVerdict
 from mhfu_port.rating.rubric import MetricRule, Rubric
@@ -113,26 +123,26 @@ def gather(
     expanded: tuple[Manifest, list[Finding]] | None = None,
 ) -> Facts:
     """Every static check of the build `pac` of `manifest` (as it is, own moves not yet derived)
-    against `games`; `expanded` is `own.expand` of the manifest when the caller has it."""
+    against `games`; `expanded` is `Donor.derived` of the manifest when the caller has it."""
     host = games.mhfu.read(manifest.port.host_frame)
     facts = pac_facts(pac, host)
     port = verify.Port(pac)
-    full, derived = expanded or own.expand(manifest, games)
-    donor_source = build.donor(full, games)
-    placed = build.layout(full, donor_source, build.host(full, games))
+    full, derived = expanded or donors.of_port(manifest).derived(manifest, games)
+    donor = donors.of_port(full).read(full.source, games)
+    placed, moveset = donor.layout(full, build.host(full, games)), donor.moveset(full.build)
     try:
         comparison = port_pose.compare(
             port,
-            donor_source.skeleton,
-            layout.clips(placed, donor_source.clips),
-            build.record_map(donor_source, full.build),
+            moveset.skeleton,
+            layout.clips(placed, moveset.clips),
+            moveset.record_of,
         )
         worst: float | None = comparison.worst
     except ValueError:
         worst = None
-    wanted = {cid for cid in donor_source.clips}
+    wanted = set(moveset.clips)
     placed_ids = set(placed.entries.values()) & wanted
-    found = [*derived, *validate.validate(full, pac, intel, placed.entries)]
+    found = [*derived, *validate.validate(full, pac, intel, placed)]
     found += _behaviour(full)
     has_brain = full.brain is not None
     brain = _splice(full, games) if has_brain else []

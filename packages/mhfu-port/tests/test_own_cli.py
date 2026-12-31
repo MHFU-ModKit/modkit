@@ -7,12 +7,12 @@ from mhfu import checkout, steering
 from mhfu.findings import Finding
 from mhfu_ai_script.budget import LIMIT
 from mhfu_port import data as game_data
-from mhfu_port import layout, manifest, motion, moves, slots
+from mhfu_port import donors, layout, manifest, motion, moves, p3files, slots
 from mhfu_port.brain import fatigue, own
+from mhfu_port.brain.report import summary
 from mhfu_port.brain.splice import Spliced
 from mhfu_port.cli import main
 from mhfu_port.cli.own import describe
-from mhfu_port.cli.splice import summary
 from mhfu_port.lua_modules import write
 from mhfu_port.rig import Tip
 
@@ -241,17 +241,16 @@ def test_the_cli_lists_the_moves(data, capsys):
 
 def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
     port_manifest = brute()
-    donor = motion.moveset(data.p3rd.read(port_manifest.source.anim))
+    donor = motion.moveset(data.p3rd.read(p3files.files(port_manifest.source).anim))
     host = data.mhfu.read(port_manifest.port.host_frame)
     placed = layout.for_manifest(port_manifest, donor, slots.anim_of(host))
     rig = SimpleNamespace(tip=Tip(((45, 43),), (0.0, 0.0, 0.0)))
     seen: list = []
     write(
-        port_manifest,
+        donors.of_port(port_manifest).prepared(port_manifest, data, seen.append),
         SimpleNamespace(layout=placed, rig=rig, pac=host, effect_slots={}),
         tmp_path,
         data,
-        seen.append,
     )  # type: ignore[arg-type]
     text = (tmp_path / moves.module_name(port_manifest)).read_text()
     entry = placed.ids[59]

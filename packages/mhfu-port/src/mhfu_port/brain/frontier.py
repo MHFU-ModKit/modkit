@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """A Monster Hunter Frontier species' AI script, read from the PC client and spliced into a host's.
 
-    script = frontier.lift(frontier.find(), 80)         # Espinas: what his base_3 reaches
+    script = frontier.lift(data.folder(CLIENT), 80)     # Espinas: what his base_3 reaches
     translator = frontier.Translator(script, manifest.brain)
     spliced = splice.graft(host, translator)
 
@@ -12,7 +12,6 @@ the ops that are carried over as they are."""
 
 from __future__ import annotations
 
-import os
 import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -27,9 +26,8 @@ from .. import manifest
 from ..manifest import Move
 from .splice import TOTAL, Graft, pair_in
 
-__all__ = ["CLIENT", "PORTABLE", "Script", "Translator", "Client", "find", "lift"]
+__all__ = ["Client", "PORTABLE", "Script", "Translator", "lift"]
 
-CLIENT = "mhfo-hd.dll"
 HEADERS: Mapping[int, int] = {0x5D6D7357: 0x11A4BD68}
 """The script table's address by the client's link time: a `u32` per map type to a `u32` per
 species, each a script header."""
@@ -50,18 +48,6 @@ area, no script variable."""
 CALLS = ("call", "call_deep")
 CODE = 0x20
 """The flag of a section that holds code."""
-
-
-def find(path: str | Path | None = None) -> Path:
-    """The client library at `path`, or in that directory; by default from `MHFZ_DATA`."""
-    path = path or os.environ.get("MHFZ_DATA")
-    if not path:
-        raise FileNotFoundError("no Frontier client: pass its directory or set MHFZ_DATA")
-    root = Path(path).expanduser()
-    file = root / CLIENT if root.is_dir() else root
-    if not file.is_file():
-        raise FileNotFoundError(f"{root} has no {CLIENT}")
-    return file
 
 
 @dataclass(frozen=True)

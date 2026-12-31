@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 from mhfu_ai_script import brainfile, build, edit, ir, source
 from mhfu_ai_script.opcodes import FIRST_DEEP
-from mhfu_port import build as port_build
-from mhfu_port import manifest
+from mhfu_port import manifest, p3monster
 from mhfu_port.brain import frontier, splice
 from mhfu_port.cli import main
 from mhfu_port.data import Data
+from mhfu_port.games.frontier import CLIENT, LIBRARY
 
 IMAGE, SECTION, STAMP, SPECIES = 0x1000_0000, 0x1000, 0x1234, 2
 DATA = IMAGE + SECTION
@@ -61,7 +61,7 @@ PAIRS = {"1,0": (1, 2), "1,1": (1, 3), "3,3": (3, 6), "3,4": [(3, 6), (3, 0)], "
 @pytest.fixture
 def client(monkeypatch, tmp_path) -> Path:
     monkeypatch.setattr(frontier, "HEADERS", {STAMP: TABLE})
-    path = tmp_path / frontier.CLIENT
+    path = tmp_path / LIBRARY
     path.write_bytes(library(SCRIPT))
     return path
 
@@ -148,11 +148,8 @@ def test_other_clients(client):
             frontier.lift(client, SPECIES)
 
 
-def test_find(client, monkeypatch, tmp_path):
-    assert frontier.find(tmp_path) == frontier.find(client) == client
-    monkeypatch.delenv("MHFZ_DATA", raising=False)
-    with pytest.raises(FileNotFoundError, match="MHFZ_DATA"):
-        frontier.find()
+def test_the_library_or_its_folder(client, tmp_path):
+    assert CLIENT.usable(tmp_path) == CLIENT.usable(client) == client
 
 
 def two_maps() -> ir.Program:
@@ -223,9 +220,9 @@ def test_manifest(old, new, text):
         manifest.check(manifest.loads(MANIFEST.replace(old, new)))
 
 
-def test_no_model_build(data: Data):
-    with pytest.raises(manifest.ManifestError, match="mhfu-port frontier"):
-        port_build.build(manifest.loads(MANIFEST), data)
+def test_an_mhp3rd_reader_refuses_it(data: Data):
+    with pytest.raises(manifest.ManifestError, match="needs an MHP3rd donor"):
+        p3monster.read(manifest.loads(MANIFEST).source, data)
 
 
 def test_command(client, tmp_path, mhfu_data, capsys):

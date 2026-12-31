@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from mhfu.findings import Finding
 
-from .. import data, manifest, moves, p3motion, sequence
+from .. import data, donors, manifest, moves, p3motion, sequence
 from ..brain import own
 
 if TYPE_CHECKING:
@@ -41,12 +41,14 @@ def run(args: argparse.Namespace) -> int:
     port_manifest = manifest.load(args.manifest)
     if port_manifest.brain is None:
         raise ValueError(f"{args.manifest} has no [brain] table")
-    out, findings = own.expand(port_manifest, data.from_arguments(args))
+    donor = donors.of_port(port_manifest)
+    out, findings = donor.derived(port_manifest, data.from_arguments(args))
     pairs = own.pairs(out.brain) if out.brain else []
     slots = moves.slots(out)
     total = sum(move.played for move in out.moves.values())
     print(
-        f"own {port_manifest.port.name}: MHP3rd {port_manifest.brain.donor}, "
+        f"own {port_manifest.port.name}: "
+        f"{donors.game(port_manifest.source.game).name} {port_manifest.brain.donor}, "
         f"{len(pairs)} pairs, "
         f"{total} own moves of {manifest.OWN_MOVES}"
     )

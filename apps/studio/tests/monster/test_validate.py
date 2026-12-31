@@ -153,14 +153,14 @@ def test_named_clips(make, synthetic_pac):
     port_manifest = make("\n[clips.walk]\nsource = 205\nframes = 10\n[clips.out]\nsource = 206\n")
     code_places = {
         (finding.code, finding.where)
-        for finding in validate.validate(port_manifest, synthetic_pac, sources={1: 205})
+        for finding in validate.validate(port_manifest, synthetic_pac, placed=Layout({1: 205}))
     }
     assert ("CLIP_SLOT_MISSING", "clips.out") in code_places and not any(
         where == "clips.walk" for _, where in code_places
     )
     code_places = {
         (finding.code, finding.where)
-        for finding in validate.validate(port_manifest, synthetic_pac, sources={2: 205})
+        for finding in validate.validate(port_manifest, synthetic_pac, placed=Layout({2: 205}))
     }
     assert ("CLIP_FRAMES_MISMATCH", "clips.walk") in code_places
     assert not any(
@@ -384,7 +384,9 @@ def test_a_host_with_no_walked_set_is_shown(make, species):
 
 def test_a_move_the_pac_cannot_draw_is_refused(make, synthetic_pac):
     fires = make("\n[moves.o]\nanim = 1\n[[moves.o.projectile]]\nframe = 1\nbone = 1\nkind = 2\n")
-    finding = found(validate.validate(fires, synthetic_pac, sources={1: 1}), "OWN_MOVE_REFUSED")
+    finding = found(
+        validate.validate(fires, synthetic_pac, placed=Layout({1: 1})), "OWN_MOVE_REFUSED"
+    )
     assert finding.where == "moves.o.projectile[0]" and "effect model" in finding.message
 
 
@@ -395,7 +397,9 @@ def test_more_signals_than_the_board_holds(make):
         f'name = "s{index}"\nplay = ["o"]\n'
         for index in range(count)
     )
-    finding = found(validate.validate(make(OWN + blocks), sources={1: 1}), "BEHAVIOUR_OVER_CAP")
+    finding = found(
+        validate.validate(make(OWN + blocks), placed=Layout({1: 1})), "BEHAVIOUR_OVER_CAP"
+    )
     assert f"{count} signals" in finding.message
 
 
@@ -410,7 +414,7 @@ def flinch(number: int, move: str) -> str:
 def test_own_rules_refused(make):
     two = "\n[moves.p]\nanim = 1\ncarrier = [0, 1]\n"
     port_manifest = make(OWN + two + flinch(1, "o") + flinch(2, "p"))
-    finding = found(validate.validate(port_manifest, sources={1: 1}), "OWN_MOVE_REFUSED")
+    finding = found(validate.validate(port_manifest, placed=Layout({1: 1})), "OWN_MOVE_REFUSED")
     assert (finding.where, finding.focus, finding.target) == (
         "rule",
         validate.BEHAVIOUR,
@@ -425,13 +429,17 @@ def test_a_refused_path_is_a_finding(make):
         '\n[behaviour.blocks.b2]\nkind = "cooldown"\nat = [0.0, 0.0]\nframes = 5\nnext = ["b3"]\n'
         '\n[behaviour.blocks.b3]\nkind = "cooldown"\nat = [0.0, 0.0]\nframes = 9\nplay = ["o"]\n'
     )
-    finding = found(validate.validate(make(OWN + two), sources={1: 1}), "BEHAVIOUR_PATH_REFUSED")
+    finding = found(
+        validate.validate(make(OWN + two), placed=Layout({1: 1})), "BEHAVIOUR_PATH_REFUSED"
+    )
     assert (finding.level, finding.where) == ("error", "behaviour blocks b1, b2, b3")
     assert (finding.target, finding.focus) == (
         ("block", "b1"),
         validate.BEHAVIOUR,
     ) and "two" in finding.message
-    assert "OWN_MOVE_REFUSED" not in found(validate.validate(make(OWN + two), sources={1: 1}))
+    assert "OWN_MOVE_REFUSED" not in found(
+        validate.validate(make(OWN + two), placed=Layout({1: 1}))
+    )
 
 
 def test_more_paths_than_the_seam_holds(make):
@@ -440,7 +448,7 @@ def test_more_paths_than_the_seam_holds(make):
     )
     port_manifest = make(OWN + blocks)
     assert len(port_manifest.behaviour.blocks) > SEAM_RULES
-    finding = found(validate.validate(port_manifest, sources={1: 1}), "BEHAVIOUR_OVER_CAP")
+    finding = found(validate.validate(port_manifest, placed=Layout({1: 1})), "BEHAVIOUR_OVER_CAP")
     assert finding.level == "error" and f"the seam holds {SEAM_RULES}" in finding.message
 
 
@@ -458,23 +466,23 @@ def test_the_hub_shows_no_move(make, species, make_pair):
     intel = species([make_pair(0, 2, a1=[51])])
     body = '\n[clips.spin]\nsource = 203\n\n[moves.o]\nclip = "spin"\n'
     finding = found(
-        validate.validate(make(body), intel=intel, sources={51: 203}), "HUB_PLAYS_A_MOVE"
+        validate.validate(make(body), intel=intel, placed=Layout({51: 203})), "HUB_PLAYS_A_MOVE"
     )
     assert (finding.level, finding.where) == ("warning", "moves.o") and "anim 51" in finding.message
     pinned = "\n[clips.rest]\nslot = 51\n"
-    for port_manifest, sources in (
+    for port_manifest, entries in (
         (make(body), {51: 1, 64: 203}),
         (make(body + pinned), {51: 203}),
         (make("\n[clips.spin]\nsource = 203\n"), {51: 203}),
     ):
-        out = found(validate.validate(port_manifest, intel=intel, sources=sources))
+        out = found(validate.validate(port_manifest, intel=intel, placed=Layout(entries)))
         assert "HUB_PLAYS_A_MOVE" not in out
 
 
 def test_own_move_in_no_anim(make, synthetic_pac):
     port_manifest = make('\n[clips.gone]\nslot = 9\n\n[moves.o]\nclip = "gone"\n')
     finding = found(
-        validate.validate(port_manifest, synthetic_pac, sources={1: 1}), "OWN_MOVE_REFUSED"
+        validate.validate(port_manifest, synthetic_pac, placed=Layout({1: 1})), "OWN_MOVE_REFUSED"
     )
     assert (
         finding.level == "error"

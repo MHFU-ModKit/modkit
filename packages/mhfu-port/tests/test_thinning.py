@@ -135,7 +135,7 @@ def test_shared_stays_shared():
 def test_a_port_moves_as_before(data, monkeypatch, name):
     port_manifest = manifest.load(PORTS / f"{name}.toml")
     after = Pac.from_bytes(build.build(port_manifest, data).pac)
-    monkeypatch.setattr(build.thinning, "thin", lambda anim: anim)
+    monkeypatch.setattr(thinning, "thin", lambda anim: anim)
     before = Pac.from_bytes(build.build(port_manifest, data).pac)
     skeleton = Skeleton.from_bytes(before.entries[SKELETON])
     rig = fk.Rig.from_skeleton(skeleton)

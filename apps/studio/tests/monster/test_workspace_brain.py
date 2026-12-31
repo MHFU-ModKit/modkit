@@ -271,7 +271,7 @@ def test_a_port_keeps_its_own_document(
 
 def test_the_monsters_on_the_start_page(game: Extracted, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MHFU_DATA", str(game.root))
-    shelf = MonsterWorkspace().start()[1]
+    *_, shelf = MonsterWorkspace().start()
     assert shelf.title == "Monsters" and len(shelf.choices) == len(files.EM_SPECIES)
     tigrex = next(choice for choice in shelf.choices if choice.label == "Tigrex")
     assert tigrex.path == game.path(files.monster_pac(75)) and tigrex.detail == "em75"
@@ -279,7 +279,7 @@ def test_the_monsters_on_the_start_page(game: Extracted, monkeypatch: pytest.Mon
         choice.label for choice in shelf.choices
     )
     monkeypatch.delenv("MHFU_DATA")
-    empty = MonsterWorkspace().start()[1]
+    *_, empty = MonsterWorkspace().start()
     assert empty.choices == () and "MHFU extraction" in empty.note and empty.needs
 
 

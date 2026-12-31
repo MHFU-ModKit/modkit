@@ -29,9 +29,8 @@ from mhfu.structs import pac_end
 from mhfu_live import stick
 from mhfu_live.scenario import suite
 from mhfu_live.scenario.run import INJECT_DIR, builder_digest, built_port, stage
-from mhfu_port import data
+from mhfu_port import data, donors, p3files
 from mhfu_port import manifest as manifest_module
-from mhfu_port.brain import own
 from mhfu_port.continuity import donor_poses
 from mhfu_port.manifest import Manifest
 from mhfu_port.rating.markdown import markdown
@@ -205,10 +204,9 @@ def identity(
 ) -> BuildIdentity:
     """What was rated: hashes of the manifest, the PAC, the Lua modules, the builder and every
     game file the build reads, and the tree's commit."""
-    source = manifest.source
     files = {
         f"mhp3rd/{file_id}": _sha(games.p3rd.read(file_id))
-        for file_id in sorted({source.model, source.geo, source.anim})
+        for file_id in sorted(set(p3files.files(manifest.source)))
     }
     host = manifest.port.host_frame
     files[f"mhfu/{host}"] = _sha(games.mhfu.read(host))
@@ -291,7 +289,7 @@ def rate(
         root, directory = port.root, port.directory
         previous = _previous(root, build_id, options.against)
         who = identity(manifest_path, manifest, games, built, pac, build_id)
-        full, derived = own.expand(manifest, games)
+        full, derived = donors.of_port(manifest).derived(manifest, games)
         parts: dict[PartName, Part] = {name: incomplete_part(rubric, name) for name in PARTS}
         judge = JudgeRef()
         artifacts: list[str] = []

@@ -14,7 +14,7 @@ from mhfu.files import Extracted
 from mhfu.memory import Image
 from mhfu.mips import Code
 from mhfu.testing import overlay_image
-from mhfu_port import p3hits, p3motion, p3moveset, p3seek
+from mhfu_port import p3files, p3hits, p3motion, p3moveset, p3seek
 from mhfu_port.manifest import Source
 from mhfu_port.p3hits import Hit, Hits, Launch, Length, Record, Walk, window
 from modkit_testing import mips as asm
@@ -1607,7 +1607,7 @@ ZINOGRE, ZINOGRE_MODEL = 40, 5339
 
 
 def walker(p3rd: Extracted, monster: int, model: int) -> tuple[Walk, p3moveset.Moveset]:
-    walker = Walk.from_monster(p3rd, monster, p3rd.read(Source(model=model).anim))
+    walker = Walk.from_monster(p3rd, monster, p3rd.read(p3files.files(Source(model=model)).anim))
     return walker, walker.moveset
 
 

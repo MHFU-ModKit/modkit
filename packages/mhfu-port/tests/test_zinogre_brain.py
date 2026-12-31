@@ -14,12 +14,12 @@ from mhfu import addresses, checkout, steering
 from mhfu_ai_script import brainfile, build, draw, edit, ir
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
-from mhfu_port import behaviour, fk, manifest, moves, sequence
+from mhfu_port import behaviour, donors, fk, manifest, moves, p3monster, sequence
 from mhfu_port import build as builds
 from mhfu_port.brain import charge, fatigue, look, own, p3, splice
+from mhfu_port.brain.report import routines
 from mhfu_port.build import build as build_port
 from mhfu_port.cli import main
-from mhfu_port.cli.splice import routines
 from mhfu_port.data import Data
 from mhfu_port.lua_modules import write
 from mhfu_port.model import ANIMATION, SKELETON
@@ -183,9 +183,8 @@ def test_the_jumps_are_lifted_copies_in_entries_nothing_else_holds(zinogre, data
     assert {source: max(air_clip.lift) for source, air_clip in air.items()} == pytest.approx(
         {225: 644, 209: 300, 222: 507, 219: 507}, rel=0.01
     )
-    lay = builds.layout(
-        port_manifest, builds.donor(port_manifest, data), builds.host(port_manifest, data)
-    )
+    original = p3monster.read(port_manifest.source, data)
+    lay = original.layout(port_manifest, builds.host(port_manifest, data))
     assert not lay.unplaced
     for source, air_clip in air.items():
         assert lay.entries[air_clip.slot] == source and lay.cuts[air_clip.slot] == air_clip.cut
@@ -228,7 +227,7 @@ def test_a_step_no_test_ended_stops_where_the_walks_cursor_was(zinogre):
 
 
 def test_only_a_loop_is_cut_by_length(zinogre, data):
-    donor_info = builds.donor(zinogre.manifest, data)
+    donor_info = p3monster.read(zinogre.manifest.source, data)
     cut = [
         name
         for name, move in zinogre.manifest.moves.items()
@@ -657,10 +656,10 @@ def test_the_fatigue_table(zinogre, data):
 @pytest.fixture(scope="module")
 def module_text(zinogre, data, tmp_path_factory):
     where = tmp_path_factory.mktemp("zinogre")
-    port_manifest = zinogre.manifest  # built as the CLI does: after its own moves are derived
-    built = build_port(port_manifest, data)
-    write(port_manifest, built, where, data)
-    return (where / moves.module_name(port_manifest)).read_text(), built
+    prepared = donors.of_port(zinogre.manifest).prepared(zinogre.manifest, data)
+    built = build_port(prepared.manifest, data)
+    write(prepared, built, where, data)
+    return (where / moves.module_name(prepared.manifest)).read_text(), built
 
 
 def test_the_moves_module_carries_fatigue_and_charge(module_text):

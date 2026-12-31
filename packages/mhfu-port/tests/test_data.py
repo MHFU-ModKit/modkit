@@ -12,5 +12,9 @@ def test_find(tmp_path, monkeypatch):
     data = Data.find()
     assert (data.mhfu.root, data.p3rd.root) == (tmp_path / "fu", tmp_path / "p3rd")
     monkeypatch.delenv("MHP3RD_DATA")
-    with pytest.raises(FileNotFoundError, match="MHP3RD_DATA"):
-        Data.find()
+    data = Data.find({"MHFU_DATA": tmp_path / "p3rd"})
+    assert data.mhfu.root == tmp_path / "p3rd"
+    for missing in (lambda: data.p3rd, lambda: data.ready("mhp3rd")):
+        with pytest.raises(FileNotFoundError, match="--p3rd-data or set MHP3RD_DATA"):
+            missing()
+    Data(data.mhfu, data.mhfu).ready("mhp3rd")

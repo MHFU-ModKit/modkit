@@ -6,10 +6,14 @@ import struct
 import numpy as np
 import pytest
 from mhfu import hitzone, inject
-from mhfu.files import monster_pac
-from mhfu_port import frontier, frontier_port, hit_tables, verify
+from mhfu.files import Extracted, monster_pac
+from mhfu_port import build, hit_tables, manifest, moves
+from mhfu_port.brain import frontier_hits
+from mhfu_port.brain.frontier import Client
 from mhfu_port.cli import main
-from mhfu_port.manifest import EffectMesh
+from mhfu_port.data import Data
+from mhfu_port.games.frontier import LIBRARY, monster
+from mhfu_port.manifest import EffectMesh, ManifestError
 from mhfu_port.mesh import GLOW_BLEND, GLOW_LIGHTING, PALETTE, rigid_group
 from mhp_formats import Pac, Pmo, Tmh, fu, pmo
 from mhp_formats.anim import Channel, Clip, Keyframe, Track
@@ -18,7 +22,7 @@ from mhp_formats.skeleton import Bone, Skeleton
 from mhp_formats.testing import fmod, fmod_mesh
 from PIL import Image
 
-HOST = 1
+HOST, TABLES = 1, "mhfemd.bin.decd.bin"
 PORT = """
 schema = 2
 [port]
@@ -78,51 +82,85 @@ def frame(parents=(-1, 0)):
     return Pac([rig.to_bytes(), b"old", b"old", anim.to_bytes(), b"kept"])
 
 
-def test_convert(folder):
-    converted = frontier.convert(frontier.read(folder), frame())
-    skeleton, model, bank, anim, kept = converted.pac.entries
-    assert kept == b"kept" and len(Skeleton.from_bytes(skeleton).bones) == 2
+@pytest.fixture
+def given(folder, tmp_path):
+    """The folders a build of the port reads, by variable."""
+    extracted = tmp_path / "data_files"
+    extracted.mkdir()
+    (extracted / f"file_{monster_pac(HOST):05d}.bin").write_bytes(frame().to_bytes())
+    return {"MHFU_DATA": extracted, "MHFZ_UNPACKED": tmp_path}
+
+
+def built(given, host=None, glow="", **changes):
+    if host is not None:
+        (given["MHFU_DATA"] / f"file_{monster_pac(HOST):05d}.bin").write_bytes(host.to_bytes())
+    port = manifest.loads(PORT if glow else PORT.replace("glow = [1]\nglow_enraged = true\n", ""))
+    for name, value in changes.items():
+        setattr(port, name, value)
+    return build.build(port, Data.find(given))
+
+
+def test_build(given):
+    made = built(given)
+    pac = Pac.from_bytes(made.pac)
+    skeleton, model, bank, anim, kept = pac.entries
+    assert kept == b"kept" and pac.tail == b"" and len(Skeleton.from_bytes(skeleton).bones) == 2
     (only,) = Pmo.from_bytes(model).meshes
-    assert len(only.groups) == 2
-    built = Pmo.from_bytes(model)
-    assert np.allclose(built.positions(0), SQUARE, atol=0.01)
-    assert built.triangles(0) == [(0, 1, 2), (2, 1, 3)]
-    assert [built.material(index).texture for index in (0, 1)] == [0, 1]
+    assert len(only.groups) == 2 and made.glow_mesh is None
+    shown = Pmo.from_bytes(model)
+    assert np.allclose(shown.positions(0), SQUARE, atol=0.01)
+    assert shown.triangles(0) == [(0, 1, 2), (2, 1, 3)]
+    assert [shown.material(index).texture for index in (0, 1)] == [0, 1]
     red, blue = Tmh.from_bytes(bank).images
     assert red.decode()[:4] == b"\xff\0\0\xff"
     assert (blue.width, blue.height, blue.decode()[3]) == (512, 32, 0)
     first, second, *rest, last = fu.Anim.from_bytes(anim).streams[0]
     assert first.tracks[0].channels[0].keyframes == [Keyframe(32, 0), Keyframe(48, 8)]
     assert second.tracks[0].channels[0].keyframes == [Keyframe(7, 0)] and last == second
-    assert rest == [None] * 3 and converted.clips == 1
-    assert converted.filled == ["stream 0: slots 1, 5"] and not converted.parks
-    assert converted.left_out == [
-        "stream 0 slot 2: keys of an unknown form",
-        "stream 0 slot 3: 1 tracks for 2 joints",
-        "stream 0 slot 4: keys before frame 0",
-    ]
+    assert rest == [None] * 3
+    assert (made.summary.clips, made.summary.placed, made.summary.streams) == (1, 3, (2,))
+    assert made.layout.entries == {0: 0, 1: 1, 5: 5}
+    assert made.notes == (
+        "left out: stream 0 slot 2: keys of an unknown form",
+        "left out: stream 0 slot 3: 1 tracks for 2 joints",
+        "left out: stream 0 slot 4: keys before frame 0",
+        "the host's clip: stream 0: slots 1, 5",
+    )
 
 
-def test_another_rig_gets_no_host_clips(folder):
-    converted = frontier.convert(frontier.read(folder), frame(parents=(-1, 0, 1)))
-    assert converted.parks and not converted.filled
-    assert fu.Anim.from_bytes(converted.pac.entries[3]).streams[0][1:] == [None] * 4
+def test_another_rig_gets_no_host_clips(given):
+    made = built(given, frame(parents=(-1, 0, 1)))
+    assert "never ends" in made.notes[-1] and not any("host's clip" in note for note in made.notes)
+    anim = Pac.from_bytes(made.pac).entries[3]
+    assert fu.Anim.from_bytes(anim).streams[0][1:] == [None] * 4
 
 
-def test_glow(folder):
-    monster = frontier.read(folder)
-    built = Pmo.from_bytes(frontier.convert(monster, frame(), [1]).pac.entries[1])
-    body, glow = built.meshes
-    assert (body.lighting, body.blend) == (0, 0)
+def test_the_layout_and_a_clip_without_a_build(given, folder):
+    port, read = manifest.loads(PORT), monster.read(folder)
+    host = build.host(port, Data.find(given))
+    assert read.layout(port, host) == built(given).layout
+    moveset = read.moveset(port.build)
+    assert list(moveset.clips) == [0] and moveset.record_of == {0: 0, 1: 1}
+    own, hosts = (read.clip(port, host, number) for number in (0, 5))
+    assert own == moveset.clips[0] and hosts.tracks == host_clip().tracks
+    with pytest.raises(KeyError, match="no clip 2"):
+        read.clip(port, host, 2)
+
+
+def test_glow(given, folder):
+    made = built(given, glow="yes")
+    model = Pmo.from_bytes(Pac.from_bytes(made.pac).entries[1])
+    body, glow = model.meshes
+    assert made.glow_mesh == 1 and (body.lighting, body.blend) == (0, 0)
     assert (glow.lighting, glow.blend) == (GLOW_LIGHTING, GLOW_BLEND)
-    assert [built.material(index).texture for index in (0, 1)] == [0, 1]
+    assert [model.material(index).texture for index in (0, 1)] == [0, 1]
     with pytest.raises(ValueError, match=r"no mesh \[2\]"):
-        frontier.parts(monster, [2])
+        monster.parts(monster.read(folder), [2])
 
 
-def test_effect_meshes(folder):
-    monster = frontier.read(folder)
-    assert monster.effects is None and frontier.effect_parts(monster, [0]) == {}
+def test_effect_meshes(given, folder):
+    bare = monster.read(folder)
+    assert bare.effects is None and monster.effect_parts(bare, [0]) == {}
     model, images = folder / "0004_90.bin.unpacked", folder / "0005_a0.bin.unpacked"
     model.mkdir()
     images.mkdir()
@@ -131,108 +169,152 @@ def test_effect_meshes(folder):
     Image.new("RGB", (16, 16), (0, 255, 0)).save(images / "0001_00.png")
     for name in ("0004_90.bin", "0005_a0.bin"):
         (folder / name).write_bytes(b"")
-    monster = frontier.read(folder)
-    (only,) = frontier.effect_parts(monster, [1])[1]
+    (only,) = monster.effect_parts(monster.read(folder), [1])[1]
     old = Pmo([pmo.Mesh([rigid_group(only, (20.0, 20.0, 20.0))], [0])], [pmo.Material()])
     host = Pac([*frame().entries, old.to_bytes(), Tmh([]).to_bytes()])
-    converted = frontier.convert(monster, host, (), {"ball": EffectMesh(1)})
-    assert converted.effect_slots == {"ball": 1}
-    assert np.allclose(Pmo.from_bytes(converted.pac.entries[5]).positions(1), SQUARE, atol=0.01)
-    assert Tmh.from_bytes(converted.pac.entries[6]).images[0].decode()[:4] == b"\0\xff\0\xff"
+    made = built(given, host, effect_meshes={"ball": EffectMesh(1)})
+    entries = Pac.from_bytes(made.pac).entries
+    assert made.effect_slots == {"ball": 1}
+    assert np.allclose(Pmo.from_bytes(entries[5]).positions(1), SQUARE, atol=0.01)
+    assert Tmh.from_bytes(entries[6]).images[0].decode()[:4] == b"\0\xff\0\xff"
 
 
 def test_a_body_mesh_without_weights(folder):
-    monster = frontier.read(folder)
-    monster.model = Fmod.from_bytes(fmod([fmod_mesh(SQUARE, STRIP, [])], [0], [0]))
+    read = monster.read(folder)
+    read.model = Fmod.from_bytes(fmod([fmod_mesh(SQUARE, STRIP, [])], [0], [0]))
     with pytest.raises(ValueError, match=r"meshes \[0\] ride no bone"):
-        frontier.parts(monster)
+        monster.parts(read)
 
 
 def test_untextured(folder):
-    monster = frontier.read(folder)
+    read = monster.read(folder)
     mesh = fmod_mesh(SQUARE, STRIP, ROOT)
-    monster.model = Fmod.from_bytes(fmod([mesh], [None], [0]))
+    read.model = Fmod.from_bytes(fmod([mesh], [None], [0]))
     with pytest.raises(ValueError, match="material 0, untextured"):
-        frontier.parts(monster)
+        monster.parts(read)
 
 
 def test_broken_normals(folder):
-    monster = frontier.read(folder)
-    normals = monster.model.root.child(0x2).children[0].child(0x80000)
+    read = monster.read(folder)
+    normals = read.model.root.child(0x2).children[0].child(0x80000)
     normals.data = struct.pack("<3f", math.nan, 0.0, 1.0) + normals.data[12:]
-    assert frontier.parts(monster)[0].normals[:2] == [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+    assert monster.parts(read)[0].normals[:2] == [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
 
 
 def test_groups_fit_the_ge(folder):
-    monster = frontier.read(folder)
+    read = monster.read(folder)
     count = 3 * (PALETTE + 1)
     positions = [(float(index), float(index % 3), 0.0) for index in range(count)]
     strips = [(0, list(range(start, start + 3))) for start in range(0, count, 3)]
     weights = [[(vertex, 100.0)] for vertex in range(count)]
-    monster.model = Fmod.from_bytes(fmod([fmod_mesh(positions, strips, weights)], [0], [0]))
-    built = frontier.parts(monster)
-    joints = [{joint for row in part.influences for joint, _ in row} for part in built]
+    read.model = Fmod.from_bytes(fmod([fmod_mesh(positions, strips, weights)], [0], [0]))
+    groups = monster.parts(read)
+    joints = [{joint for row in part.influences for joint, _ in row} for part in groups]
     assert max(map(len, joints)) <= PALETTE
     assert sorted(joint for group in joints for joint in group) == list(range(count))
-    assert sum(len(part.triangles) for part in built) == PALETTE + 1
+    assert sum(len(part.triangles) for part in groups) == PALETTE + 1
 
 
 def test_missing_folder(tmp_path):
     with pytest.raises(FileNotFoundError, match="ReFrontier"):
-        frontier.read(tmp_path)
+        monster.read(tmp_path)
 
 
-def test_command(folder, tmp_path, capsys):
-    data = tmp_path / "data_files"
-    data.mkdir()
-    (data / f"file_{monster_pac(HOST):05d}.bin").write_bytes(frame().to_bytes())
-    out = tmp_path / "out.bin"
-    assert main(["frontier", str(folder)]) == 0
+def options(given):
+    named = {"MHFU_DATA": "--data", "MHFZ_UNPACKED": "--frontier-unpacked"}
+    named["MHFZ_DATA"] = "--frontier-data"
+    return [text for env, path in given.items() for text in (named[env], str(path))]
+
+
+def test_meshes_of_a_monster_without_a_port(given, capsys):
+    arguments = ["meshes", "900", "--game", "frontier"]
+    assert main([*arguments, *options(given)]) == 0
     assert "mesh 1: 2 triangles, textures [1]" in capsys.readouterr().out
-    assert main(["frontier", str(folder), "-o", str(out)]) == 1
-    arguments = ["frontier", str(folder), "--host", str(HOST), "--glow", "1", "-o", str(out)]
-    assert main([*arguments, "--data", str(data)]) == 0
-    shown = capsys.readouterr().out
-    assert "left out: stream 0 slot 2" in shown and "1 clips" in shown
-    assert "the host's clip: stream 0: slots 1, 5" in shown and "never ends" not in shown
-    assert len(verify.Port(out.read_bytes()).model.meshes) == 2
 
 
-def test_command_with_a_port(folder, tmp_path, monkeypatch):
-    data, enemies, out = tmp_path / "data_files", tmp_path / "enemies", tmp_path / "out"
-    for directory in (data, out):
-        directory.mkdir()
-    (data / f"file_{monster_pac(HOST):05d}.bin").write_bytes(frame().to_bytes())
-    (tmp_path / "nine.toml").write_text(PORT)
-    enemies.write_bytes(b"")
-    (tmp_path / "client.dll").write_bytes(b"")
+@pytest.fixture
+def port(tmp_path):
+    path = tmp_path / "nine.toml"
+    path.write_text(PORT)
+    return path
+
+
+@pytest.fixture
+def hits(monkeypatch):
+    """What the donor hits with, in place of the client's tables."""
     tables = hit_tables.AttackTables((b"\1" * 24,) * 6, frozenset(range(56)))
     host = hit_tables.Host(HOST, hitzone.SENTINEL, (b"g" * 72,), tables)
     grids = hit_tables.Brought((b"r" * 24,), (), (b"a" * 70, b"b" * 70))
-    replaced = {
-        "hit_tables.host_in": lambda game, species: host,
-        "hitzone.space": lambda game, species: None,
-        "hitzone.own_set": lambda space, overlay, species: None,
-        "Extracted.species_overlay": lambda game, species: None,
-        "Client.from_bytes": lambda raw: None,
-        "frontier_hits.carry": lambda port, *rest: (port, grids),
-        "moves.records": lambda game, species: frozenset({1}),
-        "moves.spawner": lambda game, species: 0x1234,
+    monkeypatch.setattr(hit_tables, "host_in", lambda game, species: host)
+    monkeypatch.setattr(hitzone, "space", lambda game, species: None)
+    monkeypatch.setattr(hitzone, "own_set", lambda space, overlay, species: None)
+    monkeypatch.setattr(Extracted, "species_overlay", lambda game, species: None)
+    monkeypatch.setattr(Client, "from_bytes", lambda raw: None)
+    monkeypatch.setattr(frontier_hits, "carry", lambda port, *rest: (port, grids))
+    monkeypatch.setattr(moves, "records", lambda game, species: frozenset({1}))
+    monkeypatch.setattr(moves, "spawner", lambda game, species: 0x1234)
+
+
+def test_inject(given, port, hits, tmp_path):
+    (tmp_path / LIBRARY).write_bytes(b"")
+    (tmp_path / TABLES).write_bytes(b"")
+    stick, given = tmp_path / "stick", given | {"MHFZ_DATA": tmp_path}
+    lib = stick / "mods" / "lib"
+    places = ["--dir", str(stick / "inject"), "--lib", str(lib)]
+    assert main(["inject", str(port), *places, *options(given)]) == 0
+    assert inject.read_port_mod(lib.parent / "nine.lua") == (HOST, [])
+    assert {path.name for path in lib.iterdir()} == {
+        "mhfu_port.lua",
+        "nine_clips.lua",
+        "nine_hit.lua",
+        "nine_moves.lua",
     }
-    for name, answer in replaced.items():
-        monkeypatch.setattr(f"{frontier_port.__name__}.{name}", answer)
-    arguments = ["frontier", str(folder), "--port", str(tmp_path / "nine.toml")]
-    arguments += ["--data", str(data), "-o", str(out / "nine.bin")]
-    assert main(arguments) == 1, "the enemies are missing"
-    arguments += ["--client", str(tmp_path / "client.dll"), "--enemies", str(enemies)]
-    assert main([*arguments, "--glow", "1"]) == 1
-    assert main(arguments) == 0
-    assert inject.read_port_mod(out / "nine.lua") == (HOST, [])
-    assert (out / "mhfu_port.lua").is_file()
-    assert (
-        len(Pmo.from_bytes(Pac.from_bytes((out / "nine.bin").read_bytes()).entries[1]).meshes) == 2
-    )
-    moves = (out / "nine_moves.lua").read_text()
-    assert "enraged = { hitzones = true, meshes = { 1 } }" in moves and "attacks={{1,6}}" in moves
-    assert "clip_00 = 0,  -- Frontier 0" in (out / "nine_clips.lua").read_text()
-    assert "block = {" in (out / "nine_hit.lua").read_text()
+    pac = Pac.from_bytes((stick / "inject" / "nine.bin").read_bytes())
+    assert len(Pmo.from_bytes(pac.entries[1]).meshes) == 2
+    text = (lib / "nine_moves.lua").read_text()
+    assert "enraged = { hitzones = true, meshes = { 1 } }" in text and "attacks={{1,6}}" in text
+    listed = (lib / "nine_clips.lua").read_text()
+    assert "clip_00 = 0,  -- Frontier 0" in listed and "-- em900 by executor entry" in listed
+    assert "block = {" in (lib / "nine_hit.lua").read_text()
+
+
+@pytest.mark.parametrize(
+    ("absent", "text"),
+    [
+        ("MHFZ_DATA", "no Frontier client: pass its folder with --frontier-data or set MHFZ_DATA"),
+        ("MHFZ_UNPACKED", "--frontier-unpacked or set MHFZ_UNPACKED"),
+        (LIBRARY, f"has no {LIBRARY}"),
+        ("em900.pac.unpacked", "no em900.pac in"),
+        (TABLES, "no mhfemd.bin in"),
+    ],
+)
+def test_a_missing_file_is_one_line_and_writes_nothing(
+    given, port, hits, tmp_path, monkeypatch, capsys, absent, text
+):
+    given = given | {"MHFZ_DATA": tmp_path}
+    for name in (LIBRARY, TABLES):
+        (tmp_path / name).write_bytes(b"")
+    if absent in given:
+        monkeypatch.delenv(absent, raising=False)
+        del given[absent]
+    else:
+        (tmp_path / absent).rename(tmp_path / "elsewhere")
+    stick = tmp_path / "stick"
+    places = ["--dir", str(stick / "inject"), "--lib", str(stick / "mods" / "lib")]
+    assert main(["inject", str(port), *places, *options(given)]) == 1
+    said = capsys.readouterr().err
+    assert text in said and said.count("\n") == 1 and not stick.exists()
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "where"),
+    [
+        ("model = 900", "model = 900\nanim = 7", "source.anim"),
+        ("[moves.bite]", "[clips.c]\nsource = 3\nslot = 4\n[moves.bite]", "clips.c"),
+        ("[moves.bite]", "[clips.c]\nsource = 3\nturn = 90.0\n[moves.bite]", "clips.c"),
+    ],
+)
+def test_a_port_file_cannot_say(old, new, where):
+    manifest.loads(PORT.replace("[moves.bite]", "[clips.c]\nsource = 3\nslot = 3\n[moves.bite]"))
+    with pytest.raises(ManifestError, match=where):
+        manifest.loads(PORT.replace(old, new))

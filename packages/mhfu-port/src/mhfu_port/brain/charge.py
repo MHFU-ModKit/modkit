@@ -28,6 +28,7 @@ from mhfu_ai_script.check import finding_at
 from .. import p3charge
 from ..data import Data
 from ..manifest import Brain, Manifest
+from ..p3files import files
 from . import fatigue
 from ._report import hand_over
 from .own import Report
@@ -166,10 +167,9 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Charge | None, list[Find
     brain_spec = port_manifest.brain
     if brain_spec is None or not brain_spec.charge:
         return None, []
+    clips = data.p3rd.read(files(port_manifest.source).anim)
     try:
-        donor = p3charge.read(
-            data.p3rd, data.p3rd.read(port_manifest.source.anim), brain_spec.donor, brain_spec.slot
-        )
+        donor = p3charge.read(data.p3rd, clips, brain_spec.donor, brain_spec.slot)
     except ValueError as error:
         return None, [finding_at("error", "P3_CHARGE_DONOR", str(error), None, "charge")]
     species = port_manifest.port.host_species

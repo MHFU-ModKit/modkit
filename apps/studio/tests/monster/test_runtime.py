@@ -11,6 +11,7 @@ from mhfu.memory import Image
 from mhfu.structs import Screen
 from mhfu.writes import apply
 from mhfu_port import hit_tables, manifest
+from mhfu_port.donors import Prepared
 from mhfu_port.manifest import Attack, HitzoneState
 from mhfu_port.testing import HITZONE_ROW, with_attacks, with_hurtboxes
 from mhfu_sim.world import World
@@ -53,16 +54,16 @@ def test_only_a_port_with_own_moves_to_derive_is_expanded(make):
     assert not runtime.derives(port_manifest) and runtime.expanded(
         port_manifest, boom, "ports/t.toml"
     ) == (
-        port_manifest,
+        Prepared(port_manifest),
         "ports/t.toml",
     )  # type: ignore[arg-type]
     brain = '[brain]\ndonor = 23\nsplice = "base_3"\nentry = "base_12"\n'
     plain = make(brain)
-    assert not runtime.derives(plain) and runtime.expanded(plain, boom)[0] is plain  # type: ignore[arg-type]
+    assert not runtime.derives(plain) and runtime.expanded(plain, boom)[0].manifest is plain  # type: ignore[arg-type]
     pairs = brain + '[brain.pairs]\n"7,13" = "own"\n'
     assert runtime.derives(make(pairs))
     own = make('[clips.c]\nsource = 61\n[moves.p3_7_13]\nclip = "c"\n' + pairs)
-    assert not runtime.derives(own) and runtime.expanded(own, boom)[0] is own  # type: ignore[arg-type]
+    assert not runtime.derives(own) and runtime.expanded(own, boom)[0].manifest is own  # type: ignore[arg-type]
 
 
 def test_library():
@@ -145,7 +146,8 @@ def brute(games: Any, ports: Path) -> tuple[Any, str]:
     assert not hit_tables.has_tables(port_manifest), (
         "every table of the plan comes from the derivation"
     )
-    return runtime.expanded(port_manifest, lambda: games)
+    prepared, source = runtime.expanded(port_manifest, lambda: games)
+    return prepared.manifest, source
 
 
 def feet(port_manifest: Any) -> Attack:

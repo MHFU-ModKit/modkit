@@ -12,7 +12,7 @@ from mhfu import addresses
 from mhp_formats.pac import Pac
 from ppsspp_debug.snapshot import Snapshot
 
-from .. import build, lua_modules, moves, sequence, verify
+from .. import build, donors, lua_modules, moves, p3monster, sequence, verify
 from ..brain import own
 from ..data import Data
 from ..manifest import Deviation, Manifest, Measure, Pair, pair_of
@@ -147,9 +147,10 @@ class Bench:
         """From the manifest and one snapshot of each game."""
         if port_manifest.brain is None:
             raise ValueError(f"{port_manifest.port.name} has no [brain]")
-        expanded = own.expanded(port_manifest, games)
+        prepared = donors.of_port(port_manifest).prepared(port_manifest, games)
+        expanded = prepared.manifest
         built = build.build(expanded, games)
-        skeleton = build.donor(port_manifest, games).skeleton
+        skeleton = p3monster.read(port_manifest.source, games).skeleton
         rig = verify.Port(built.pac).skeleton
         images = verify.correspondence(skeleton, rig).tree
         # joint 0 carries the model on one side only
@@ -172,7 +173,7 @@ class Bench:
             built.layout,
             donor_side.size,
         )
-        text = lua_modules.texts(expanded, built, games)[moves.module_name(expanded)]
+        text = lua_modules.texts(prepared, built, games)[moves.module_name(expanded)]
         port_side.check(moves.build_of(text), Pac.from_bytes(built.pac).entries[ANIMATION])
         return cls(donor_side, port_side, expanded, rules)
 

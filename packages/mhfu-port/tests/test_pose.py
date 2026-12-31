@@ -4,7 +4,7 @@
 import pytest
 from mhfu import checkout
 from mhfu.files import monster_pac
-from mhfu_port import build, layout, manifest, mesh, motion, pose, verify
+from mhfu_port import build, layout, manifest, mesh, motion, p3monster, pose, verify
 from mhfu_port.cli import main
 from mhfu_port.mesh import Part, Skinned
 from mhp_formats import Channel, Clip, Keyframe, Pac, Track, fu
@@ -135,14 +135,14 @@ def test_ports_play_their_donor(data, monkeypatch, tmp_path, name):
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["pose", str(path), "--manifest", str(PORTS / f"{name}.toml"), *games]) == 0
 
-    monkeypatch.setattr(build.thinning, "thin", lambda anim: anim)
-    donor_info = build.donor(port_manifest, data)
+    monkeypatch.setattr(p3monster.thinning, "thin", lambda anim: anim)
+    donor_info = p3monster.read(port_manifest.source, data)
     out = build.build(port_manifest, data)
     report = pose.compare(
         verify.Port(out.pac),
         donor_info.skeleton,
         layout.clips(out.layout, donor_info.clips),
-        build.record_map(donor_info, port_manifest.build),
+        p3monster.record_map(donor_info, port_manifest.build),
     )
     assert report.worst <= 0.5 and {round(slot_result.lift, 1) for slot_result in report.slots} == {
         port_manifest.build.ground_lift
