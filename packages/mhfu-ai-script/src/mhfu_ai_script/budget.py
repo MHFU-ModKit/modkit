@@ -47,22 +47,43 @@ from mhfu_ai_script import ir
 from mhfu_ai_script.draw import nested
 from mhfu_ai_script.opcodes import END_KINDS, LISTS, SLOTS, Flow, Shape, slot
 
-__all__ = ["LIMIT", "ROUTE_LISTS", "WARN", "Budget", "Draw", "Restart", "Run", "contexts", "needs"]
+__all__ = [
+    "CALL_SLOT",
+    "RETURN_SLOT",
+    "LIMIT",
+    "ROUTE_LISTS",
+    "WARN",
+    "Budget",
+    "Draw",
+    "Restart",
+    "Run",
+    "call_saves",
+    "contexts",
+    "needs",
+]
 
 LIMIT = 999
 """Dispatches in one run: the 1000th is not made."""
 WARN = 900
 _NO_RETURN = -1
-_RETURN_SLOT = {"return": 0, "return2": 1, "return_ret": 2}
+RETURN_SLOT = {"return": 0, "return2": 1, "return_ret": 2}
 _ROUTE_RETURNS = frozenset({"route", "route2", "loop_next", "walk_step", "walk_loop"})
 _INTERRUPT_ENDS = frozenset(
     {"forget", "notice"} | {kind for kind in END_KINDS.values() if "int_" in kind}
 )
-_CALL_SLOT = {"call": 0, "call_deep": 1, "call_ret": 2, "walk": 3, "route_run": 3, "call_spot": 3}
+CALL_SLOT = {"call": 0, "call_deep": 1, "call_ret": 2, "walk": 3, "route_run": 3, "call_spot": 3}
 _CALL_LABEL = {"call": "call", "call_ret": "ret", "call_deep": "deep", "walk": "walk"}
 ROUTE_LISTS = {"route_run": "loop", "call_spot": "node"}
 _SITE = {"enter": "enter", "goto": "goto", "goto_base": "restart", "end": "end"}
 _CHANNELS = range(4)
+
+
+def call_saves(slot_index: int, depth: int) -> tuple[bool, int]:
+    """Whether a call that returns through slot `slot_index` saves its return at `depth`, and the
+    depth after it: `call` (0) saves at 0, `call_deep` (1) at 1, the others always."""
+    if slot_index < 2:
+        return depth == slot_index, slot_index + 1
+    return True, depth
 
 
 @dataclass(frozen=True)
@@ -185,7 +206,7 @@ class _Graph:
 
     def _insn(self, insn: ir.Insn, nxt: int) -> int:
         name = insn.opcode.name
-        kind = _SITE.get(name, "call" if name in _CALL_SLOT else "op")
+        kind = _SITE.get(name, "call" if name in CALL_SLOT else "op")
         return self._add(_Site(kind, insn.id, insn.pc is None, next=nxt, node=insn))
 
     def _block(self, block: ir.Block, after: int) -> int:
@@ -316,17 +337,10 @@ class _Walk:
         return _Step("", (state._replace(site=self.graph.entry[name]),))
 
     def _call(self, state: _State, insn: ir.Insn, back: int) -> _Step:
-        rets_index = _CALL_SLOT[insn.opcode.name]
-        rets, depth = list(state.rets), state.depth
-        if rets_index == 0:
-            if depth == 0:
-                rets[0] = back
-            depth = 1
-        elif rets_index == 1:
-            if depth == 1:
-                rets[1] = back
-            depth = 2
-        else:
+        rets_index = CALL_SLOT[insn.opcode.name]
+        rets = list(state.rets)
+        saves, depth = call_saves(rets_index, state.depth)
+        if saves:
             rets[rets_index] = back
         into = state._replace(rets=(rets[0], rets[1], rets[2], rets[3]), depth=depth)
         out = tuple(into._replace(site=target) for target in self._targets(insn))
@@ -341,7 +355,7 @@ class _Walk:
             return self._restart(state)
         if kind in _INTERRUPT_ENDS:
             return _Step("int", ())
-        rets_index = _RETURN_SLOT.get(kind or "", 3 if kind in _ROUTE_RETURNS else _NO_RETURN)
+        rets_index = RETURN_SLOT.get(kind or "", 3 if kind in _ROUTE_RETURNS else _NO_RETURN)
         if rets_index == _NO_RETURN or state.rets[rets_index] == _NO_RETURN:
             return _Step("end", ())
         depth = {0: 0, 1: 1}.get(rets_index, state.depth)

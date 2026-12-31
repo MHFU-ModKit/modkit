@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from typing import Any
 
 from mhfu import addresses
@@ -14,7 +15,7 @@ from mhfu_ai_script import asm, edit, ir, lift
 from mhfu_ai_script.container import IMAGE_OFF
 from mhfu_ai_script.disasm import SENTINEL, VARIANTS
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, set_args
-from mhfu_ai_script.opcodes import Opcode, Shape, operands
+from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS, Opcode, Shape, operands
 
 __all__ = [
     "ENTITY_BASE",
@@ -34,6 +35,7 @@ __all__ = [
     "native",
     "opcode_nodes",
     "plain",
+    "program_of",
     "poke_bytes",
     "sample_program",
     "shared_list_program",
@@ -248,6 +250,33 @@ def shared_list_program(row: int, routines: list[ir.Routine]) -> ir.Program:
         ir.Header("h1", list(fields), tuple(range(5, 17))),
     ]
     return native(ir.Program(row, PROGRAM_BASE, items), tails=True, pc_ids=True, sha1=True)
+
+
+def program_of(
+    routines: dict[str, list[ir.Node]],
+    headers: dict[str, dict[str, list[ir.Entry]]] | None = None,
+    data: Sequence[str] = (),
+    row: int = 1,
+) -> ir.Program:
+    """A native program of routines by name; `headers` maps a header's name to its lists by
+    slot name, by default the base list holding the first routine."""
+    headers = headers or {"h0": {"base": [next(iter(routines))]}}
+    items: list[ir.Item] = [ir.Routine(name, body) for name, body in routines.items()]
+    items += [ir.Data(name, b"\x00\x00", {name: 0}) for name in data]
+    for position, (name, lists) in enumerate(headers.items()):
+        fields: list[ir.Entry] = [None] * FIRST_DEEP
+        for listing, entries in lists.items():
+            number = (
+                LISTS[listing]
+                if listing in LISTS
+                else FIRST_DEEP + int(listing.removeprefix("deep"))
+            )
+            fields += [None] * (number + 1 - len(fields))
+            fields[number] = f"{name}_{listing}_l"
+            items.append(ir.Table(f"{name}_{listing}_l", list(entries)))
+        types = range(0, 9) if position == 0 else range(9, VARIANTS)
+        items.append(ir.Header(name, fields, tuple(types)))
+    return native(ir.Program(row, PROGRAM_BASE, items))
 
 
 def plain(nodes: list[ir.Node]) -> list[tuple[Any, ...]]:

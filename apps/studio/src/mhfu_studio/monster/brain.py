@@ -14,7 +14,6 @@ kept across the views of a header draws only the routines the edit replaced agai
     v = view(built.program, header, graph.edited_ids(built.applied), cache)
     v.node_at(row), v.row_for(node)      # the Graph and the Code pane select each other by node
 
-    w = words(game, 75, pairs, names, bf)   # what the numbers are called, for every view of it
 """
 
 from __future__ import annotations
@@ -25,15 +24,12 @@ from dataclasses import dataclass, field
 from functools import cache, cached_property, lru_cache
 
 import mhfu_ai_script as script
-from mhfu import files, stage
+from mhfu import files
 from mhfu.files import Extracted
-from mhfu.memory import Space
 from mhfu.overlay import Overlay
-from mhfu.structs import Species
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import ir, source
 from mhfu_ai_script import vars as script_vars
-from mhfu_ai_script.brainfile import BrainFile
 from mhfu_ai_script.budget import LIMIT as RUN_LIMIT
 from mhfu_ai_script.budget import Budget
 from mhfu_ai_script.graph import ENTRY, join_id
@@ -77,49 +73,6 @@ def decode(game: Extracted, row: int) -> ir.Program:
             raise NoScript(f"no overlay serves script row {row}")
         scripts = script.Scripts(game, species_id)
     return script.lift.lift(scripts, row)
-
-
-@cache
-def maps(game: Extracted) -> dict[int, tuple[int, ...]]:
-    """The maps each area is in, from the game's map table."""
-    return stage.maps_of(stage.read_map_table(game))
-
-
-@cache
-def _task(game: Extracted) -> Space:
-    return Space([game.overlay(files.GAME_TASK)])
-
-
-def limits(game: Extracted, row: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    """The distance limits of the row's two range sets (`SPECIES.RANGE_SETS`)."""
-    return Species.for_species(_task(game), row).limits
-
-
-def words(
-    game: Extracted | None,
-    row: int,
-    pairs: cat.Pairs | None = None,
-    names: Mapping[str, str] | None = None,
-    brain_file: BrainFile | None = None,
-) -> cat.Words:
-    """What the numbers of `row`'s script are called: the file's names of moves, routines,
-    variables and ranges, the game's areas and maps and the row's distance limits (none from a
-    game that lacks them)."""
-    near: tuple[tuple[float, ...], ...] = ()
-    where: dict[int, tuple[int, ...]] = {}
-    if game is not None:
-        try:
-            near, where = limits(game, row), maps(game)
-        except (OSError, LookupError, ValueError):
-            pass
-    return cat.Words(
-        dict(pairs or {}),
-        dict(names or {}),
-        {} if brain_file is None else dict(brain_file.vars),
-        {} if brain_file is None else dict(brain_file.ranges),
-        near,
-        where,
-    )
 
 
 def pair_of(node: object) -> tuple[int, int] | None:

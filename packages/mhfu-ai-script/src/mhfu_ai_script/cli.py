@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -36,7 +38,7 @@ from mhfu.files import EM_SPECIES, Extracted, em_label
 from mhfu.findings import Finding
 
 import mhfu_ai_script as script
-from mhfu_ai_script import brainfile, build
+from mhfu_ai_script import brainfile, build, combat, combat_model, combat_text, gamewords
 from mhfu_ai_script.check import node_of
 from mhfu_ai_script.parse import ParseError
 from mhfu_ai_script.vars import Var
@@ -62,6 +64,13 @@ def register(sub: Subparsers) -> None:
         "--vars", action="store_true", help="the script variables: free, or who keeps each"
     )
     parser.add_argument("--json", action="store_true", help="data instead of text")
+    parser.add_argument(
+        "--table",
+        nargs="?",
+        const="fight",
+        choices=("fight", "all"),
+        help="the fight as combat sheets; all: every group",
+    )
     parser.add_argument(
         "--source",
         action="store_true",
@@ -90,6 +99,8 @@ def run(args: argparse.Namespace) -> int:
     game = Extracted.find(args.data)
     if args.all:
         return coverage(game, args.json)
+    if args.table:
+        return table(game, args)
     if args.doc:
         return from_doc(game, args)
     if args.species is None:
@@ -124,6 +135,52 @@ def run(args: argparse.Namespace) -> int:
         emit(json.dumps(listing.to_dict(only), indent=1), args.out)
     else:
         emit(listing.text(only), args.out)
+    return 0
+
+
+def table(game: Extracted, args: argparse.Namespace) -> int:
+    """A row's combat sheets, the game's or a brain file's."""
+    for other in ("all", "stats", "vars", "source", "check", "build", "routine"):
+        if getattr(args, other) not in (None, False):
+            raise ValueError(f"--table and --{other} are exclusive")
+    brain_file = None if args.doc is None else brainfile.load(args.doc)
+    species = args.species if brain_file is None else brain_file.overlay
+    if species is None:
+        raise ValueError("name an em overlay (75, em75), or pass --doc")
+    if args.species not in (None, species):
+        raise ValueError(f"{args.doc} is em{species}'s, not em{args.species}'s")
+    row = species if args.row is None else args.row
+    names: dict[str, str] = {}
+    if brain_file is None:
+        program = script.lift.lift(script.Scripts(game, species), args.row)
+    else:
+        built = build.compile(brain_file, game, row)
+        errors = [finding for finding in built.findings if finding.level == "error"]
+        if not report(errors):
+            return 1
+        program = built.program
+        if edits := brain_file.edits(row):
+            names = edits.names
+    headers = program.headers()
+    header = next((item for item in headers if args.variant in item.variants), None)
+    others = sorted({kind for item in headers for kind in item.variants})
+    if header is None and others:
+        raise ValueError(f"no map type {args.variant}; there is {', '.join(map(str, others))}")
+    model = combat.read(program, header)
+    if args.json:
+        emit(json.dumps(combat_model.to_data(model), indent=1), args.out)
+        return 0
+    words = gamewords.read(
+        game, row, None if brain_file is None else brain_file.pairs, names, brain_file
+    )
+    width = shutil.get_terminal_size().columns if args.out is None and sys.stdout.isatty() else None
+    everything = args.table == "all"
+    text = combat_text.render(model, program, words, everything=everything, width=width)
+    if header is not None and (rest := [kind for kind in others if kind not in header.variants]):
+        here = ", ".join(map(str, header.variants))
+        maps = f"Map type {here}; other maps: --variant {', '.join(map(str, rest))}"
+        text = f"{maps}\n\n{text}"
+    emit(text, args.out)
     return 0
 
 
