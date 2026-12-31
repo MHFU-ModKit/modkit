@@ -545,3 +545,9 @@ def test_lines():
     assert brain.lines(script_push.Status(True, None, True, {}, ())) == [
         "SCRIPT_PUSH: holds something that is no script container"
     ]
+
+
+def test_the_status_names_a_claimed_numbers_monster_a_port():
+    monster = script_push.Monster(2, ENTITY_BASE, int(addresses.OWN_SPECIES), False, 0, None)
+    status = script_push.Status(True, None, False, {}, (monster,))
+    assert brain.lines(status)[1].startswith(f"slot  2  port (Tigrex)  0x{ENTITY_BASE:08X}  native")
