@@ -169,10 +169,13 @@ def test_cli(data, tmp_path):
     out.parent.mkdir()
     assert main(["build", str(toml), "-o", str(out), *games]) == 0
     lib = tmp_path / "lib"
-    assert main(["inject", str(toml), "--dir", str(tmp_path), "--lib", str(lib), *games]) == 0
+    assert (
+        main(["inject", str(toml), "--dir", str(tmp_path / "inject"), "--lib", str(lib), *games])
+        == 0
+    )
     port_manifest = manifest.load(toml)
     port = port_manifest.port
-    assert (tmp_path / port.pac).read_bytes() == out.read_bytes()
+    assert (tmp_path / "inject" / port.pac).read_bytes() == out.read_bytes()
     for module in (
         layout.module_name(port_manifest),
         layout.turns_module_name(port_manifest),
@@ -183,8 +186,12 @@ def test_cli(data, tmp_path):
     assert (
         "  charge = 101,  -- MHP3rd 61\n" in (lib / layout.module_name(port_manifest)).read_text()
     )
+    assert (tmp_path / "brain" / f"{port.name}.mhai").read_bytes()[:4] == b"MHAI"
     stamp = (lib / moves.module_name(port_manifest)).stat().st_mtime_ns
-    assert main(["inject", str(toml), "--dir", str(tmp_path), "--lib", str(lib), *games]) == 0
+    assert (
+        main(["inject", str(toml), "--dir", str(tmp_path / "inject"), "--lib", str(lib), *games])
+        == 0
+    )
     assert (lib / moves.module_name(port_manifest)).stat().st_mtime_ns == stamp, (
         "unchanged, not rewritten"
     )
@@ -193,17 +200,31 @@ def test_cli(data, tmp_path):
 def test_inject_writes_the_brain_splice_writes(data, tmp_path):
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     toml = PORTS / "brute_tigrex.toml"
-    args = ["--dir", str(tmp_path), "--lib", str(tmp_path / "lib"), *games]
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(tmp_path / "lib"), *games]
     assert main(["inject", str(toml), *args, "--brain", str(tmp_path / "inject.toml")]) == 0
     assert main(["splice", str(toml), "-o", str(tmp_path / "splice.toml"), *games]) == 0
     assert (tmp_path / "inject.toml").read_text() == (tmp_path / "splice.toml").read_text()
+
+
+def test_inject_says_a_leftover_brain_mod_of_the_host(data, tmp_path, capsys):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    lib = tmp_path / "mods" / "lib"
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(lib), *games]
+    toml = PORTS / "brute_tigrex.toml"
+    assert main(["inject", str(toml), *args]) == 0
+    assert "still changes" not in capsys.readouterr().out
+    stale = tmp_path / "mods" / inject.brain_module(75)
+    stale.write_text("-- an earlier deploy\n")
+    assert main(["inject", str(toml), *args]) == 0
+    assert f"{stale} still changes the Tigrex's script" in capsys.readouterr().out
+    assert stale.is_file()
 
 
 def test_inject_reports_the_manifests_facts(data, tmp_path):
     toml = PORTS / "brute_tigrex.toml"
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     report = tmp_path / "port.json"
-    args = ["inject", str(toml), "--dir", str(tmp_path), "--lib", str(tmp_path / "lib")]
+    args = ["inject", str(toml), "--dir", str(tmp_path / "inject"), "--lib", str(tmp_path / "lib")]
     assert main([*args, "--report", str(report), *games]) == 0
     problems: list[str] = []
     facts = codec.decode(inject.PortFacts, json.loads(report.read_text()), "report", problems)

@@ -202,6 +202,16 @@ def test_ship_and_deploy_write_the_same_files(psp, tmp_path):
         assert (psp / sub / name).read_bytes() == (other / sub / name).read_bytes()
 
 
+def test_ship_port_writes_the_container_by_name_and_no_mod(tmp_path):
+    built_stick = built(edit.insn("enter", 3, 0, 0))
+    folder = tmp_path / "brain"
+    written = stick.ship_port(built_stick, "zin", folder)
+    assert written == folder / "zin.mhai" and written.read_bytes() == built_stick.container
+    assert list(folder.iterdir()) == [written]
+    with pytest.raises(ValueError, match="row 42 has errors"):
+        stick.ship_port(built(edit.insn("enter", 3, 0, 1)), "bad", tmp_path)
+
+
 def test_ship_refuses_a_build_with_an_error(psp):
     built_stick = built(edit.insn("enter", 3, 0, 1))
     assert built_stick.container is None

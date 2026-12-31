@@ -32,6 +32,7 @@ __all__ = [
     "Attack",
     "AttackTable",
     "ID_OFFSETS",
+    "MAX_SET",
     "RECORD",
     "covered",
     "id_offset",
@@ -45,7 +46,7 @@ __all__ = [
 
 RECORD: int = addresses.ATTACK_RECORD.step
 MAX_SET = 64
-"""A longer walk ran off its set."""
+"""A longer walk ran off its set: the most volumes a set holds."""
 MAX_RADIUS = 4000.0
 MAX_SHAPE = 1
 MIN_TABLE = 4

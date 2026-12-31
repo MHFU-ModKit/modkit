@@ -3,9 +3,9 @@
 """Editing where the port hits: the attack volume sets and the levers on attack records.
 
 A handler spawns an attack by id, the record names a volume set, and the set is the same volume
-record a hurtbox is, keyed by `set`. Bones index the port's own rig. The runtime writes each set
-over the host's set of that index, so a set holds at most its `capacities` entry; only
-`power`, `element` and `volume` of a record are decoded and authorable. Both are species data.
+record a hurtbox is, keyed by `set`. Bones index the port's own rig. Each set the port authors is
+one of its own number's, at most `MAX_SET` volumes; only `power`, `element` and `volume` of a
+record are decoded and authorable.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from mhfu.em.intel import HitSphere
-from mhfu_port.hit_tables import AttackTables
+from mhfu.hitbox import MAX_SET
 from mhfu_port.manifest import BYTE, Attack, Hitbox, Manifest, ManifestError
 
 from mhfu_studio.monster.document import PortDocument
@@ -25,20 +25,13 @@ LEVERS = ("power", "element", "volume")
 
 
 class AttackSession:
-    """Hitbox and attack-record edits on a document, each one undo step. Without the host's
-    `tables` no set is checked for room."""
+    """Hitbox and attack-record edits on a document, each one undo step."""
 
     _FIELDS = ("bone", "radius", "set", "shape", "offset", "far", "flags", "label")
 
     def __init__(self, doc: PortDocument, bone_count: int | None = None) -> None:
         self.doc = doc
         self.bone_count = bone_count
-        self.tables: AttackTables | None = None
-
-    @property
-    def capacities(self) -> dict[int, int]:
-        """Set -> how many volumes fit there."""
-        return {} if self.tables is None else self.tables.rooms(self.manifest)
 
     @property
     def manifest(self) -> Manifest:
@@ -69,8 +62,7 @@ class AttackSession:
         return sorted(self.manifest.attacks, key=lambda attack: attack.id)
 
     def over_capacity(self, set_index: int) -> int:
-        cap = self.capacities.get(set_index)
-        return 0 if cap is None else max(0, len(self.volumes_of(set_index)) - cap)
+        return max(0, len(self.volumes_of(set_index)) - MAX_SET)
 
     def over_capacity_all(self) -> dict[int, int]:
         return {

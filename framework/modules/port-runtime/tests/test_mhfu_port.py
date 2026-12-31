@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from lupa.lua54 import LuaError, lua_type
-from mhfu import addresses, hitzone
+from mhfu import addresses, hitzone, inject
 from mhfu.memory import Image
 from mhfu_port import hit_tables, layout, manifest, moves, projectiles, travel
 from mhfu_port.testing import manifest_head
@@ -118,30 +118,24 @@ def test_layout_module(world: World, tmp_path: Path) -> None:
     assert len(missing) == 1 and "y_clips.lua" in missing[0]
 
 
-def test_hit_tables_come_with_the_port(world: World, tmp_path: Path) -> None:
-    text = (
-        'return { species = 75, id = "0", writes = { { what = "a", at = 4096, data = { "00" } } } }'
-    )
-    (mods_lib(world, tmp_path) / "z_hit.lua").write_text(text)
+def test_a_port_without_a_hit_module_is_said_once(world: World, tmp_path: Path) -> None:
+    mods_lib(world, tmp_path)
     world.lua.execute(
         """
         local port = require("mhfu_port")
-        port.define{ name = "z", species = 75 }
         port.define{ name = "y", species = 75 }
         port.define{ name = "y", species = 75 }
         mhfu_tick()
         """
     )
-    assert world.lua.eval("package.loaded.z_hit.writes") is None, "the hex is not kept"
-    lines = [line for line in world.log if "hit tables" in line]
-    assert len(lines) == 2 and "[port:z] hit tables registered: 1 write(s), 1 byte(s)" in lines[0]
-    assert "[port:y] hit tables FAILED" in lines[1] and "y_hit.lua" in lines[1]
+    (line,) = [line for line in world.log if "hit tables" in line]
+    assert "[port:y] hit tables FAILED" in line and "y_hit.lua" in line
 
 
 def test_the_moves_load_first(world: World, tmp_path: Path) -> None:
     """The largest module compiles while the VM holds the least."""
     for module in ("hit", "moves", "clips"):
-        text = f'loaded = (loaded or "") .. " {module}" return {{ id = "0", writes = {{}} }}'
+        text = f'loaded = (loaded or "") .. " {module}" return {{ id = "0" }}'
         (mods_lib(world, tmp_path) / f"z_{module}.lua").write_text(text)
     world.lua.execute('require("mhfu_port").define{ name = "z", species = 75 }')
     assert world.lua.eval("loaded") == " moves hit clips"
@@ -149,7 +143,7 @@ def test_the_moves_load_first(world: World, tmp_path: Path) -> None:
 
 def test_api_version(world: World) -> None:
     world.lua.execute("mhfu.api_version = 0")
-    with pytest.raises(LuaError, match=r"api_version >= 21"):
+    with pytest.raises(LuaError, match=r"api_version >= 24"):
         world.lua.execute('require("mhfu_port")')
 
 
@@ -408,60 +402,6 @@ assert(HOOK({ entity = ENT, action_id = 17 }) == 6, "a claimed pair the engine e
 def test_native_seam(world: World) -> None:
     prepare(world)
     world.lua.execute(NATIVE)
-
-
-HIT_RELOAD = """
-local port = require("mhfu_port")
--- a table at SET whose pointer at PTR is the guard, as the studio's plan has them
-local SET, PTR = ENT + 0x4000, ENT + 0x5000
-mhfu.write_u32(PTR, SET)
-local zin = port.define{ name = "zinogre", species = 75 }
-zin.ent = ENT
--- what lua_host leaves after it re-ran a changed zinogre_hit.lua
-local function export(id, byte)
-  package.loaded.zinogre_hit = { species = 75, id = id, writes = {
-    { what = "hurtboxes", at = SET, guard = { { PTR, string.format("%02X%02X%02X%02X",
-        SET & 0xFF, SET >> 8 & 0xFF, SET >> 16 & 0xFF, SET >> 24) } },
-      data = { "0200 0000", string.format("%02X", byte) } } } }
-end
-local function at() return mhfu.read_u8(SET + 4) end
-
-export("599b6933", 0x10); ticks(2)
-assert(count("APPLIED %(first contact%).*id=599b6933") == 1 and at() == 0x10)
-assert(mhfu.read_u32(SET) == 2)
-export("73527c5b", 0x20); ticks(2)
-assert(count("APPLIED %(new export%).*id=73527c5b") == 1 and at() == 0x20)
-export("73527c5b", 0x20); ticks(2)
-assert(count("APPLIED") == 2, "the same id is not re-applied")
-export("599b6933", 0x10); ticks(1)
-assert(count("APPLIED %(new export%).*id=599b6933") == 1 and at() == 0x10)
-mhfu.write_u8(SET + 4, 5); ticks(1)
-assert(count("APPLIED %(live table changed under us%)") == 1 and at() == 0x10)
-assert(count("first contact") == 1)
-
--- a brain-mod reload redefines the port: what is in place stays in place
-local before = zin
-zin = port.define{ name = "zinogre", species = 75 }
-for _, k in ipairs({ "ent", "_hit_id", "_hit_last" }) do
-  assert(zin[k] ~= nil and zin[k] == before[k], k)
-end
-ticks(2)
-assert(count("APPLIED") == 4, "not re-applied after a redefine")
-
--- the next quest loads the overlay afresh: its first apply is first contact again
-QUEST(1)
-mhfu.write_u8(SET + 4, 5); ticks(1)
-assert(count("APPLIED %(first contact%).*id=599b6933") == 2 and at() == 0x10)
-
--- a guard that does not hold: nothing is written, once in the log per 20 tries
-mhfu.write_u32(PTR, 0); mhfu.write_u8(SET + 4, 5); ticks(3)
-assert(at() == 5 and count("FAILED, not written: hurtboxes: 0x%x+ reads 00000000") == 1)
-"""
-
-
-def test_hit_reload(world: World) -> None:
-    prepare(world)
-    world.lua.execute(HIT_RELOAD)
 
 
 OWN = """
@@ -1354,114 +1294,356 @@ def test_rage_and_the_cut_gate(world: World) -> None:
     world.lua.execute(RAGE)
 
 
-BLOCK = """
-local port = require("mhfu_port")
-local E = mhfu.addr.ENTITY
-local enraged = { hitzones = true, meshes = { 2 } }
-local zin = port.define{ name = "zinogre", species = 1, enraged = enraged }
-zin.ent = ENT
-function mhfu.entities_of_type(species) return species == 1 and { ENT } or {} end
-local glow, state = ENT + E.MESH_MASK + 2, ENT + E.HITZONE_STATE
+OWN_NUMBER = int(addresses.OWN_SPECIES)
+TIGREX = int(addresses.OWN_SPECIES_FAMILY)
+HURT = b"h" * addresses.HIT_VOLUME.step + hitzone.SENTINEL
+RECORD = addresses.ATTACK_RECORD.step
+ROWS = (b"\1" * 8, b"\2" * 8)
+GRID = (b"g" * 72, b"G" * 72)
+HOST = hit_tables.Host(
+    TIGREX,
+    HURT,
+    GRID,
+    hit_tables.AttackTables((b"\x11" * RECORD,) * 4, frozenset(range(56))),
+    ROWS,
+)
+BROUGHT = hit_tables.Brought(
+    (b"\xaa" * RECORD,), ((b"\xbb" * 0x28,),), (b"\1" * 70, b"\2" * 70), (b"\3" * 8,)
+)
+
+
+def numbers(world: World) -> list[tuple[object, ...]]:
+    """The framework's claim, brain and table calls, one number for the path claimed first;
+    every one noted in order. The loaded model is the one asked for."""
+    done: list[tuple[object, ...]] = []
+    paths: list[str] = []
+
+    def claim(family: int, path: str) -> int | None:
+        done.append(("claim", family, path))
+        if family != TIGREX:
+            return None
+        paths.append(path)
+        return OWN_NUMBER if paths[0] == path else None
+
+    def brain(path: str, number: int) -> int:
+        done.append(("brain", path, number))
+        return number
+
+    def tables(number: int, given: object) -> bool:
+        done.append(("tables", number, dict(given.items())))
+        return True
+
+    world.stub("own_species_claim", claim)
+    world.stub("brain_install", brain)
+    world.stub("own_species_tables", tables)
+    world.stub("inject_served", lambda _file, _path: True)
+    world.stub("entity_alive", lambda ent: ent != 0)
+    return done
+
+
+def module(brought: hit_tables.Brought | None = BROUGHT, brain: bool = True) -> str:
+    """The hit module of a port named `zin` over `HOST`."""
+    port_manifest = manifest.loads(manifest_head(name="zin", species=TIGREX))
+    if brain:
+        port_manifest.brain = manifest.Brain(donor=1)
+    return hit_tables.lua(port_manifest, HOST, brought=brought)
+
+
+def block_of(brought: hit_tables.Brought = BROUGHT) -> hit_tables.Block:
+    port_manifest = manifest.loads(manifest_head(name="zin", species=TIGREX))
+    return hit_tables.plan(port_manifest, HOST, brought=brought)
+
+
+DEFINE = """
+port = require("mhfu_port")
+zin = port.define{ name = "zin", species = 75, pac = "zin.bin", inject_dir = "d",
+                   replace = { 1 } }
 """
 
 
-def host_tables(world: World) -> hit_tables.Host:
-    """A host in the world's memory, its attack records right behind its table of sets."""
-    sets, records, handle, grids, row = (ENT + 0x4000 + 0x400 * index for index in range(5))
-    held = tuple(bytes([index + 1] * 0x18) for index in range(4))
-    records = sets + 4
-    tables = hit_tables.AttackTables(handle, records, held, sets, {0: (ENT, 1)})
-    memory = world.memory
-    memory.write(sets, struct.pack("<I", ENT) + b"".join(held))
-    memory.write_u32(handle, records)
-    memory.write_u32(grids, ENT + 0x1000)
-    memory.write_u32(row + addresses.SPECIES.HITZONE_STATES, grids)
-    return hit_tables.Host(1, row, 1, grids, (ENT + 0x1000,), tables)
+def watched(world: World) -> list[tuple[int, int]]:
+    """(address, length) of every write to the game's memory from now on."""
+    written: list[tuple[int, int]] = []
+    write = world.memory.write
+
+    def note(address: int, data: bytes) -> None:
+        written.append((address, len(data)))
+        write(address, data)
+
+    world.memory.write = note
+    return written
 
 
-def test_a_block_of_its_own(world: World, tmp_path: Path) -> None:
+def test_a_port_runs_on_a_number_of_its_own(world: World, tmp_path: Path) -> None:
     prepare(world)
-    host, memory = host_tables(world), world.memory
-    assert host.attacks is not None
-    brought = hit_tables.Brought(
-        (b"\xaa" * 0x18,), ((b"\xbb" * 0x28,), (b"\xcc" * 0x28,)), (b"\1" * 70, b"\2" * 70)
-    )
-    port_manifest = manifest.loads(manifest_head(name="zinogre", species=1))
-    text = hit_tables.lua(port_manifest, host, brought=brought)
-    (mods_lib(world, tmp_path) / "zinogre_hit.lua").write_text(text)
-    world.lua.execute(BLOCK + "ticks(1)")
-    assert world.lua.eval('count("HIT TABLES APPLIED")') == 1, world.log
-    records = memory.u32(host.attacks.handle_va)
-    assert memory.read(records, 0x18 * 5) == b"".join(host.attacks.records) + b"\xaa" * 0x18
-    first = host.attacks.records_va
-    assert [memory.read(memory.u32(first + 4 * index), 0x29) for index in range(2)] == [
-        b"\xbb" * 0x28 + b"\xff",
-        b"\xcc" * 0x28 + b"\xff",
-    ]
-    states = memory.u32(host.row + addresses.SPECIES.HITZONE_STATES)
-    assert [memory.read(memory.u32(states + 4 * state), 70) for state in range(2)] == [
-        b"\1" * 70,
-        b"\2" * 70,
-    ]
-    before = memory.read(ENT + 0x4000, 0x1400)
+    done = numbers(world)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(module())
+    block = block_of()
+    world.stub("quest_has", lambda _quest, _species: True)
+    swapped: list[tuple[int, ...]] = []
+    world.stub("quest_replace_monster", lambda *args: swapped.append(args) or True)
+    world.stub("entities_of_type", lambda number: [ENT] if number == OWN_NUMBER else [])
+    world.screen = 17
+    written = watched(world)
+    world.lua.execute(DEFINE)
+    world.fire("on_quest_targets_building", quest=ENT)
     world.lua.execute("ticks(3)")
-    assert world.lua.eval('count("HIT TABLES APPLIED")') == 1
-    assert memory.read(ENT + 0x4000, 0x1400) == before
+    path = inject.port_brain_path("zin")
+    assert [call[:2] for call in done] == [
+        ("claim", TIGREX),
+        ("brain", path),
+        ("tables", OWN_NUMBER),
+    ], "once each, the brain before the tables"
+    assert done[1] == ("brain", path, OWN_NUMBER)
+    base = done[2][2]["actions"]
+    assert done[2][2] == {name: base + offset for name, offset in block.tables.items()}
+    for address, what, pieces in block.filled(base):
+        data = b"".join(piece for piece, _ in pieces)
+        assert world.memory.read(address, len(data)) == data, what
+    inside = [
+        (base <= at and at + size <= base + block.size) or at == addresses.MAP_PAINT
+        for at, size in written
+    ]
+    outside = [hex(at) for (at, _), ok in zip(written, inside, strict=True) if not ok]
+    assert inside and not outside, "the host's tables and overlay are not written"
+    hole = base + block.tables["sets"]
+    assert not any(hole <= at < hole + 4 * hit_tables.SETS for at, _ in written)
+    assert swapped == [(ENT, 1, OWN_NUMBER)]
+    assert world.lua.eval("zin.ent") == ENT and world.lua.eval("zin.number") == OWN_NUMBER
+    assert world.lua.eval("zin._file") == OWN_NUMBER + addresses.MONSTER_PAC + addresses.ENGINE_SKEW
+    assert world.lua.eval("package.loaded.zin_hit.block.data") is None, "the hex is not kept"
 
 
-def test_longer_action_rows(world: World, tmp_path: Path) -> None:
+def test_only_the_numbers_spawn_is_the_ports(world: World) -> None:
     prepare(world)
-    old, held = ENT + 0x1800, (b"\0" * 8, b"\1" + b"\0" * 7)
-    host, memory = replace(host_tables(world), actions=(old, held)), world.memory
-    memory.write(old, b"".join(held))
-    cell = ENT + int(addresses.ENTITY.ACTION_LIST)
-    brought = hit_tables.Brought(actions=(b"\2" + b"\0" * 7,))
-    port_manifest = manifest.loads(manifest_head(name="zinogre", species=1))
-    text = hit_tables.lua(port_manifest, host, brought=brought)
-    (mods_lib(world, tmp_path) / "zinogre_hit.lua").write_text(text)
-    memory.write_u32(cell, old)
-    world.lua.execute(BLOCK + "ticks(1)")
-    rows = memory.u32(addresses.ACTION_LISTS + 4)
-    assert memory.read(rows, 24) == b"".join(held) + brought.actions[0], world.log
-    assert memory.u32(cell) == rows
-    memory.write_u32(cell, addresses.ACTION_LIST_REMAP)
-    world.lua.execute("ticks(1)")
-    assert memory.u32(cell) == addresses.ACTION_LIST_REMAP, "the game's other list stays"
+    numbers(world)
+    world.lua.execute(DEFINE)
+    world.fire("on_bigmonster_spawn", ent=ENT, species=TIGREX, slot=1, health=1)
+    assert world.lua.eval("zin.ent") == 0
+    world.fire("on_bigmonster_spawn", ent=ENT, species=OWN_NUMBER, slot=1, health=1)
+    assert world.lua.eval("zin.ent") == ENT
+
+
+@pytest.mark.parametrize(
+    ("species", "other", "why"),
+    [
+        (75, "a", "the one number is 'a' (d/a.bin)"),
+        (1, "", "only a port on the Tigrex"),
+        (75, "", "claimed the number"),
+    ],
+)
+def test_without_a_number_there_is_no_port(
+    world: World, species: int, other: str, why: str
+) -> None:
+    prepare(world)
+    numbers(world)
+    swapped: list[tuple[int, ...]] = []
+    world.stub("quest_has", lambda _quest, _species: True)
+    world.stub("quest_replace_monster", lambda *args: swapped.append(args) or True)
+    world.stub("entities_of_type", lambda _species: [ENT])
+    if not other and species == 75:
+        world.stub("own_species_claim", lambda _family, _path: None)
+    world.lua.globals().other, world.lua.globals().species = other, species
+    world.lua.execute(
+        """
+        port = require("mhfu_port")
+        if other ~= "" then
+          port.define{ name = other, species = 75, pac = other .. ".bin", inject_dir = "d" }
+        end
+        for _ = 1, 2 do
+          zin = port.define{ name = "zin", species = species, pac = "zin.bin", inject_dir = "d",
+                             replace = { 2 } }
+        end
+        """
+    )
+    world.fire("on_quest_targets_building", quest=ENT)
+    world.lua.execute("ticks(2)")
+    (line,) = [line for line in world.log if "no species number" in line]
+    assert "[port:zin]" in line and why in line
+    assert world.lua.eval("zin.ent") == 0 and not swapped
+
+
+def test_a_brain_that_does_not_install_keeps_the_port_off(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    done = numbers(world)
+    world.stub("brain_install", lambda _path, _number: (None, "no such file"))
+    world.stub("entities_of_type", lambda _species: [ENT])
+    swapped: list[tuple[int, ...]] = []
+    world.stub("quest_has", lambda _quest, _species: True)
+    world.stub("quest_replace_monster", lambda *args: swapped.append(args) or True)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(module())
+    world.lua.execute(DEFINE)
+    world.fire("on_quest_targets_building", quest=ENT)
+    world.lua.execute("ticks(2)")
+    (line,) = [line for line in world.log if "no brain, so no port" in line]
+    assert "no such file" in line
+    assert world.lua.eval("zin.ent") == 0 and not swapped
+    assert [call[0] for call in done] == ["claim"], "no tables for a port that is off"
+
+
+def test_a_port_without_a_brain_asks_for_none(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    done = numbers(world)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(module(brain=False))
+    world.lua.execute(DEFINE)
+    assert [call[0] for call in done] == ["claim", "tables"]
+    assert not [line for line in world.log if "brain" in line]
 
 
 def test_no_room_for_a_block(world: World, tmp_path: Path) -> None:
     prepare(world)
-    host = host_tables(world)
-    text = hit_tables.lua(
-        manifest.loads(manifest_head(name="zinogre", species=1)),
-        host,
-        brought=hit_tables.Brought(grids=(b"\1" * 70, b"\2" * 70)),
-    )
-    (mods_lib(world, tmp_path) / "zinogre_hit.lua").write_text(text)
-    world.stub("reserve", lambda name, size: None)
-    states = memory_word(world, host.row + addresses.SPECIES.HITZONE_STATES)
-    world.lua.execute(BLOCK + "ticks(2)")
-    assert world.lua.eval('count("no memory for a block")') == 1
-    assert memory_word(world, host.row + addresses.SPECIES.HITZONE_STATES) == states
-    world.lua.execute("mhfu.write_u32(ENT + mhfu.addr.ENTITY.FLAGS, 0x20); ticks(1)")
-    assert world.memory.u8(ENT + int(addresses.ENTITY.HITZONE_STATE)) == 0, "no second grid"
+    done = numbers(world)
+    world.stub("reserve", lambda _name, _size: None)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(module())
+    world.screen = 17
+    world.lua.execute(DEFINE + "ticks(2)")
+    (line,) = [line for line in world.log if "no memory" in line]
+    assert "[port:zin]" in line and [call[0] for call in done] == ["claim", "brain"]
 
 
-def memory_word(world: World, address: int) -> int:
-    return int(world.memory.u32(address))
-
-
-def test_rage_shows_and_hardens(world: World) -> None:
+def test_hit_reload(world: World, tmp_path: Path) -> None:
     prepare(world)
+    done = numbers(world)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(module())
+    world.lua.execute(DEFINE + "ticks(2)")
+    base = done[-1][2]["actions"]
+    grid = base + block_of().tables["hitzones"]
+    second = world.memory.u32(grid + 4)
+    assert world.memory.read(second, 70) == b"\2" * 70
+    # a redefine finds what is written already: the framework is told again, nothing rewritten
+    written = watched(world)
+    world.lua.execute(DEFINE + "ticks(2)")
+    assert [call[0] for call in done].count("tables") == 2
+    assert {at for at, _ in written} <= {addresses.MAP_PAINT}
+    changed = replace(BROUGHT, grids=(b"\4" * 70, b"\5" * 70))
+    world.lua.execute(f"package.loaded.zin_hit = (function() {module(changed)} end)(); ticks(2)")
+    assert world.memory.read(second, 70) == b"\5" * 70, "a re-run module applies"
+    assert [call[0] for call in done].count("tables") == 3 and done[-1][2]["actions"] == base
+
+
+OTHER = 1
+HEAP = int(addresses.NPC_HEAP)
+HANDLE, VOLUMES = HEAP + 0x10000, HEAP + 0x10100
+ON_OTHER = hit_tables.Host(
+    OTHER,
+    HURT,
+    GRID,
+    hit_tables.AttackTables(
+        (b"\x11" * RECORD,) * 4, frozenset(range(8)), HANDLE, VOLUMES + 32, VOLUMES
+    ),
+    ROWS,
+    hurtboxes_va=HEAP + 0x11000,
+    grids_va=HEAP + 0x12000,
+    actions_va=HEAP + 0x13000,
+)
+
+
+def linked(brought: hit_tables.Brought = BROUGHT) -> tuple[str, hit_tables.Block]:
+    """The hit module of `zin` in place of species 1, and its block."""
+    port_manifest = manifest.loads(manifest_head(name="zin", species=OTHER))
+    port_manifest.brain = manifest.Brain(donor=1)
+    block = hit_tables.plan(port_manifest, ON_OTHER, brought=brought)
+    return hit_tables.lua(port_manifest, ON_OTHER, brought=brought), block
+
+
+def test_a_port_on_another_host_leads_the_hosts_words_to_its_block(
+    world: World, tmp_path: Path
+) -> None:
+    prepare(world)
+    done = numbers(world)
+    text, block = linked()
+    world.stub("inject_register", lambda _file, _path: True)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(text)
+    for link in block.links:
+        world.memory.write(link.address, link.holds)
+    action_list = ENT + int(addresses.ENTITY.ACTION_LIST)
+    world.memory.write_u32(action_list, ON_OTHER.actions_va)
+    world.stub("entities_of_type", lambda number: [ENT] if number == OTHER else [])
+    world.stub("quest_has", lambda _quest, _species: True)
+    swapped: list[tuple[int, ...]] = []
+    world.stub("quest_replace_monster", lambda *args: swapped.append(args) or True)
+    base = HEAP + 0x20000
+    world.stub("reserve", lambda _name, _size: base)
+    world.screen = 17
+    written = watched(world)
     world.lua.execute(
-        BLOCK
+        'port = require("mhfu_port")\n'
+        'zin = port.define{ name = "zin", species = 1, pac = "zin.bin", inject_dir = "d",'
+        " replace = { 2 } }"
+    )
+    world.fire("on_quest_targets_building", quest=ENT)
+    world.lua.execute("ticks(3)")
+    words = {link.address: base + link.offset for link in block.links}
+
+    def reads() -> dict[int, int]:
+        return {address: world.memory.u32(address) for address in words}
+
+    assert reads() == words
+    assert [call[0] for call in done] == ["brain"] and done[0][2] == OTHER, "no number claimed"
+    assert swapped == [(ENT, 2, OTHER)] and world.lua.eval("zin.number") == OTHER
+    assert world.memory.u32(action_list) == base + block.tables["actions"]
+    assert any("in place of species 1: a real one becomes the port" in line for line in world.log)
+    allowed = {*words, action_list, addresses.MAP_PAINT}
+    assert not [
+        hex(at) for at, _ in written if at not in allowed and not base <= at < base + block.size
+    ]
+
+    def holds() -> None:
+        for link in block.links:
+            world.memory.write(link.address, link.holds)
+
+    holds()  # a quest loads them afresh
+    world.lua.execute("ticks(1)")
+    assert reads() == words
+
+    holds()
+    first = block.links[0].address
+    world.memory.write_u32(first, 0x1234)  # another overlay
+    before = reads()
+    world.lua.execute("ticks(3)")
+    assert reads() == before, "all or none"
+    (line,) = [line for line in world.log if "not linked" in line]
+    assert f"0x{first:08X} reads 00001234" in line
+
+    holds()
+    world.lua.execute("ticks(1)")
+    text, smaller = linked(replace(BROUGHT, records=(), sets=()))
+    world.lua.execute(f"package.loaded.zin_hit = (function() {text} end)(); ticks(2)")
+    dropped = {link.address for link in block.links} - {link.address for link in smaller.links}
+    assert dropped
+    for link in block.links:
+        if link.address in dropped:
+            assert world.memory.read(link.address, 4) == link.holds, "given back"
+    assert reads() != before
+
+
+@pytest.mark.parametrize(("grids", "stage"), [(BROUGHT.grids, 1), ((), 0)])
+def test_rage_shows_and_hardens(
+    world: World, tmp_path: Path, grids: tuple[bytes, ...], stage: int
+) -> None:
+    prepare(world)
+    numbers(world)
+    world.stub("entities_of_type", lambda number: [ENT] if number == OWN_NUMBER else [])
+    brought = replace(BROUGHT, grids=grids)
+    hit = hit_tables.lua(
+        manifest.loads(manifest_head(name="zin", species=TIGREX)),
+        replace(HOST, grids=()),
+        brought=brought,
+    )
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(hit)
+    world.lua.globals().stage = stage
+    world.screen = 17
+    world.lua.execute(
+        DEFINE
         + """
-        zin._hit_id = "x"
+        zin.enraged = { hitzones = true, meshes = { 2 } }
+        local E = mhfu.addr.ENTITY
+        local glow, state = ENT + E.MESH_MASK + 2, ENT + E.HITZONE_STATE
         local function look() return mhfu.read_u8(glow), mhfu.read_u8(state) end
         mhfu.write_u8(glow, 1); ticks(1)
         local seen, grid = look(); assert(seen == 0 and grid == 0)
         mhfu.write_u32(ENT + E.FLAGS, 0x8020); ticks(1)
-        seen, grid = look(); assert(seen == 1 and grid == 1)
+        seen, grid = look(); assert(seen == 1 and grid == stage)
         mhfu.write_u32(ENT + E.FLAGS, 0x8000); ticks(1)
         seen, grid = look(); assert(seen == 0 and grid == 0)
         """
@@ -1469,6 +1651,7 @@ def test_rage_shows_and_hardens(world: World) -> None:
 
 
 def test_the_port_follows_the_model_the_game_loaded(world: World) -> None:
+    numbers(world)
     served = [False]
     world.stub("inject_served", lambda _file, _path: served[0])
     world.stub("em_installed", lambda: True)
@@ -1502,39 +1685,24 @@ def test_the_port_follows_the_model_the_game_loaded(world: World) -> None:
 SEAM_CALLS = ("em_clear", "em_moves_clear", "em_tip", "em_look")
 
 
-def port_of(world: World, served: list[str]) -> None:
-    """Ports `a` and `b` of one species; `served` holds the path the game loaded."""
+def test_a_port_that_goes_off_empties_its_seam(world: World) -> None:
+    numbers(world)
+    served = ["d/a.bin"]
     world.stub("inject_served", lambda _file, path: path in served)
     world.stub("em_installed", lambda: True)
     for name in ("em_clear", "em_tip", "em_look"):
         world.stub(name, lambda *_args: True)
     world.stub("entities_of_type", lambda _species: [ENT])
-    world.stub("entity_alive", lambda ent: ent != 0)
     world.lua.execute(
         """
         port = require("mhfu_port")
-        for _, name in ipairs({ "a", "b" }) do
-          port.mod(name, function(port)
-            port.define{ name = name, species = 75, pac = name .. ".bin", inject_dir = "d",
-                         replace = { 1 }, tip = { { 1, 2 } } }
-          end)
-        end
+        port.mod("a", function(port)
+          port.define{ name = "a", species = 75, pac = "a.bin", inject_dir = "d",
+                       tip = { { 1, 2 } } }
+        end)
+        mhfu_tick()
         """
     )
-
-
-def test_only_the_port_whose_file_was_loaded_attaches(world: World) -> None:
-    port_of(world, ["d/b.bin"])
-    world.lua.execute("mhfu_tick()")
-    assert (world.lua.eval("port.ports.a.ent"), world.lua.eval("port.ports.b.ent")) == (0, ENT)
-    assert any("[port:a]" in line and "stays off" in line for line in world.log)
-    assert len(world.calls("em_clear")) == 0
-
-
-def test_a_port_that_goes_off_empties_its_seam(world: World) -> None:
-    served = ["d/a.bin"]
-    port_of(world, served)
-    world.lua.execute("mhfu_tick()")
     before = {name: len(world.calls(name)) for name in SEAM_CALLS}
     served.clear()
     world.lua.execute("mhfu_tick(); mhfu_tick()")
@@ -1543,26 +1711,3 @@ def test_a_port_that_goes_off_empties_its_seam(world: World) -> None:
     )
     assert world.calls("em_tip")[-1] == ({},)
     assert world.calls("em_look")[-1] == (None,)
-
-
-def test_a_file_that_was_not_registered_keeps_the_port_out(world: World) -> None:
-    world.stub("inject_register", lambda _file, _path: False)
-    replaced: list[tuple[int, ...]] = []
-    world.stub("quest_has", lambda _quest, _species: True)
-    world.stub("quest_replace_monster", lambda *args: replaced.append(args) or True)
-    port_of(world, [])
-    world.fire("on_quest_targets_building", quest=ENT)
-    world.lua.execute("mhfu_tick()")
-    assert replaced == [] and world.lua.eval("port.ports.a.ent") == 0
-
-
-def test_a_new_path_registers_again_and_a_redefine_does_not(world: World) -> None:
-    world.lua.execute(
-        """
-        port = require("mhfu_port")
-        for _, pac in ipairs({ "one.bin", "one.bin", "two.bin" }) do
-          port.define{ name = "x", species = 75, pac = pac, inject_dir = "d" }
-        end
-        """
-    )
-    assert [path for _file, path in world.calls("inject_register")] == ["d/one.bin", "d/two.bin"]

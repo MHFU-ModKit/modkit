@@ -5,6 +5,7 @@
 from typing import Any
 
 from mhfu.findings import Finding
+from mhfu.hitbox import MAX_SET
 from mhfu_port.manifest import Hitbox, Hurtbox
 from mhfu_studio.monster import validate
 from mhfu_studio.monster.panels.clips import ClipsPanel
@@ -50,7 +51,7 @@ def test_a_group_over_capacity_lands_on_its_row(workspace: MonsterWorkspace, qtb
     monster_workspace = workspace
     sess = monster_workspace.attack_session
     assert sess is not None
-    for _ in range(2):
+    for _ in range(MAX_SET + 1):
         sess.add_volume(Hitbox(bone=1, radius=5.0, set=2))
     found_finding = finding(monster_workspace, "HITBOX_OVER_CAPACITY")
     assert found_finding.target == ("set", 2) and found_finding.focus == validate.HIT_GROUP

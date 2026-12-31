@@ -24,7 +24,7 @@ from mhfu import inject as sticks
 from mhfu_ai_script import asm, ir
 from mhfu_ai_script.container import Head, container
 
-__all__ = ["build", "deploy", "lua_module", "ship"]
+__all__ = ["build", "deploy", "lua_module", "ship", "ship_port"]
 
 if TYPE_CHECKING:
     from mhfu_ai_script.build import Built
@@ -75,9 +75,22 @@ def deploy(
     return _write(program.row, build(program, img), root)
 
 
+def ship_port(built: Built, port: str, folder: Path) -> Path:
+    """Write a built row's container as the port named `port`'s into the brain directory `folder`,
+    with no mod: the port's runtime installs it on its own number. ValueError for a build with an
+    error."""
+    data = _container(built)
+    folder.mkdir(parents=True, exist_ok=True)
+    return sticks.write_file(folder, sticks.port_brain_filename(port), data)
+
+
+def _container(built: Built) -> bytes:
+    if built.container is None:
+        raise ValueError(f"row {built.row} has errors, so there is no container to ship")
+    return built.container
+
+
 def ship(built: Built, root: str | os.PathLike[str] | None = None) -> list[Path]:
     """Write a built row's container and its mod to the memory stick: `brain/brain_row_NN.mhai`,
     then `mods/brain_row_NN.lua`. ValueError for a build with an error, which has no container."""
-    if built.container is None:
-        raise ValueError(f"row {built.row} has errors, so there is no container to ship")
-    return _write(built.row, built.container, root)
+    return _write(built.row, _container(built), root)

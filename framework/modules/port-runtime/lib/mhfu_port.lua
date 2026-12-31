@@ -34,8 +34,8 @@
 --
 -- More: framework/README.md (Lua mods); a port's clips and moves: ports/README.md.
 
-if (mhfu.api_version or 0) < 21 then
-  error("mhfu_port needs mhfu.api_version >= 21, this framework has "
+if (mhfu.api_version or 0) < 24 then
+  error("mhfu_port needs mhfu.api_version >= 24, this framework has "
         .. tostring(mhfu.api_version or 0))
 end
 
@@ -55,6 +55,7 @@ local OFF_TICK_MAIN = ENTITY_OFFSETS.TICK_MAIN      -- the pair the action tick 
 local OFF_TICK_SUB  = ENTITY_OFFSETS.TICK_SUB       -- MAIN/SUB here first thing every tick
 local OFF_PHASE     = ENTITY_OFFSETS.PHASE          -- per-action phase cursor, 3 bytes
 local OFF_SECTION   = ENTITY_OFFSETS.SECTION
+local OFF_ACTIONS   = ENTITY_OFFSETS.ACTION_LIST
 local OFF_HP        = ENTITY_OFFSETS.HP             -- current HP; MAX_HP is only the clamp
 local OFF_MAX_HP    = ENTITY_OFFSETS.MAX_HP
 local OFF_HZ_STATE  = ENTITY_OFFSETS.HITZONE_STATE
@@ -189,10 +190,11 @@ port.act_set = act_set
 -- ------------------------------------------------------------- Port handle
 local Port = {}
 Port.__index = Port
+local install   -- below, beside the hit tables
 
 -- What a redefine keeps: the spawn event that bound `ent` will not fire again (ent = 0 would stop
--- the brain), and the hit tables in the game belong to the entity, not to the declaration.
-local KEEP = { "ent", "_in_seam", "_hit_id", "_hit_last" }
+-- the brain).
+local KEEP = { "ent", "_in_seam", "_words" }
 
 --- A port's clips, name -> executor entry, from mods/lib/<name>_clips.lua: `mhfu-port inject`
 --- generates it from the manifest with the PAC, so the two agree. Empty, logged once, without it.
@@ -254,11 +256,14 @@ end
 --- Declare a ported monster.
 --
 --   name    identifier, also the hot-reload key
---   species host species id the port rides on (mhfu.MON_TIGREX)
---   pac     ported PAC filename under the framework's inject/ directory; it stands in for the
---           host species' model PAC (mhfu.inject_register); while the game has another model
---           loaded (refused, unreadable, not registered, another port's), the port attaches nothing
---   replace list of quest monster ids to swap for `species`
+--   species host species id whose code the port runs (mhfu.MON_TIGREX)
+--   pac     ported PAC filename under the framework's inject/ directory. With it the port on a
+--           Tigrex gets a species number of its own (mhfu.own_species_claim, port.number): its
+--           model, brain and hit tables are that number's and the host is left as it is. On any
+--           other host (its module has `links`) it stands in for the species: port.number is the
+--           host's. Without a number, and while the game has another model loaded (refused,
+--           unreadable), it attaches nothing. Without `pac` the port only steers the host species
+--   replace list of quest monster ids to swap for the port
 --   clips   name -> executor a1, the port's own animation vocabulary; by default every clip of
 --           its source, from the module `mhfu-port inject` writes (port.layout)
 --   moves   name -> { main, sub, clip }: which host behaviour runs and which of the port's
@@ -308,6 +313,16 @@ function port.define(spec)
   -- the moves first: compiling them takes the most of the VM's memory, and one piece of it
   local made = (spec.moves == nil or spec.rules == nil) and port.behaviour(spec.name) or {}
   port.hit_tables(spec.name)
+  local path = spec.pac and (spec.inject_dir or "ms0:/PSP/PLUGINS/mhfu_framework/inject")
+               .. "/" .. spec.pac
+  local plan = package.loaded[spec.name .. "_hit"]
+  local number, unregistered = spec.species, nil
+  if path and type(plan) == "table" and plan.links then
+    unregistered = not port._stand_in(spec.name, spec.species, path)
+    if unregistered then number = nil end
+  elseif path then
+    number = port._claim(spec.name, spec.species, path)
+  end
   local self = setmetatable({
     name    = spec.name,
     species = spec.species,
@@ -326,10 +341,10 @@ function port.define(spec)
     _signals = spec.signals or made.signals or {},   -- board signal name -> index
     _sever_below = spec.sever_below or made.sever_below,   -- the tail cuts only below this HP percent
     _natural_rage = spec.natural_rage ~= false and made.natural_rage ~= false,
+    number  = number,   -- the species number of its monsters; nil while it has none
     replace = spec.replace or {},
-    _file   = spec.pac and mhfu.addr.MONSTER_PAC + mhfu.addr.ENGINE_SKEW + spec.species,
-    _path   = spec.pac and (spec.inject_dir or "ms0:/PSP/PLUGINS/mhfu_framework/inject")
-              .. "/" .. spec.pac,
+    _file   = path and number and mhfu.addr.MONSTER_PAC + mhfu.addr.ENGINE_SKEW + number,
+    _path   = path,
     ent     = 0,
     clip    = nil,      -- currently latched executor a1, nil = hands off
     scripted = nil,     -- the pair move scripted now (port:play), by name
@@ -375,20 +390,43 @@ function port.define(spec)
   end
   for _, rule_spec in ipairs(spec.rules or made.rules or {}) do self:rule(rule_spec) end
 
-  if spec.pac then
-    local key = "inject:" .. spec.name
-    local registered = port._once[key]
-    if not registered or registered.path ~= self._path then
-      registered = { path = self._path, ok = mhfu.inject_register(self._file, self._path) }
-      port._once[key] = registered
-      log("[port:%s] inject_register %s file=%d '%s'", spec.name,
-          registered.ok and "OK" or "FAILED", self._file, spec.pac)
-    end
-    self._unregistered = not registered.ok
-  end
-
   port.ports[spec.name] = self
+  install(self)
   return self
+end
+
+--- The host's model file for a port that stands in for it; whether it is registered.
+function port._stand_in(name, species, path)
+  local registered = port._once["inject:" .. name]
+  if not registered or registered.path ~= path then
+    local file = mhfu.addr.MONSTER_PAC + mhfu.addr.ENGINE_SKEW + species
+    registered = { path = path, ok = mhfu.inject_register(file, path) }
+    port._once["inject:" .. name] = registered
+    log("[port:%s] in place of species %d: a real one becomes the port", name, species)
+    if not registered.ok then log("[port:%s] inject_register FAILED '%s'", name, path) end
+  end
+  return registered.ok
+end
+
+--- The species number for the port's model, or nil, logged once with why.
+function port._claim(name, family, path)
+  local number = mhfu.own_species_claim(family, path)
+  local holder = port._once.number
+  if number then
+    if not holder then log("[port:%s] number 0x%02X, '%s'", name, number, path) end
+    port._once.number = { name = name, path = path }
+    return number
+  end
+  if port._once["number:" .. name] then return nil end
+  port._once["number:" .. name] = true
+  local why = "the game's code is not the one the framework knows, or a mod claimed the number"
+  if family ~= mhfu.MON_TIGREX then
+    why = "only a port on the Tigrex can have a number of its own"
+  elseif holder and holder.path ~= path then
+    why = string.format("the one number is '%s' (%s) until the game restarts", holder.name,
+                        holder.path)
+  end
+  log("[port:%s] no species number, so no port: %s", name, why)
 end
 
 --- Put own move `name` in registry slot `k`, unless it is outside the registry or taken.
@@ -973,44 +1011,19 @@ function Port:hold_pin()
 end
 
 -- ------------------------------------------------------------- hit tables
--- A port's hurtboxes, hitzone grid and attacks, written into the game: port.hit_tables(name), whose
--- `writes` are the whole plan (mhfu_port.hit_tables.plan, which also feeds the studio's debugger
--- push): each `data` goes at `at` once every `guard` reads back as given. Where a record goes, how
--- many fit and what is refused are decided there; this only writes what it is given.
---
--- Species data is map-wide per species id: beside a native of the same species this re-skins
--- the native too.
---
--- Applied once the port is live in-area, compared byte for byte every tick, and re-applied with a
--- log line when the live bytes change (an overlay reload) or a re-run module has a new id.
+-- A port's brain and hit tables, given to its number. mhfu_port.hit_tables.plan lays the `block`
+-- out, as for the studio's debugger push; it is written into memory of the port's own, its words
+-- at `base` turned into addresses, and the framework points the number's rows at it
+-- (mhfu.own_species_tables): the host's tables stay as loaded. Applied at definition and again
+-- when the module re-ran.
 
 local function unhex(text)
   return (text:gsub("%s", ""):gsub("%x%x", function(pair) return string.char(tonumber(pair, 16)) end))
 end
 
-local function hex(text)
-  return (text:gsub(".", function(char) return string.format("%02X", char:byte()) end))
-end
-
 --- The u32 at byte `offset` of `bin`, as read_u32 returns it.
 local function word(bin, offset)
   return (string.unpack("<i4", bin, offset))   -- signed, as mhfu.read_u32 answers on any integer width
-end
-
---- The live bytes at `address` are `bin`: a word at a time where aligned.
-local function holds(address, bin)
-  local index, length = 1, #bin
-  while index <= length do
-    local cell = address + index - 1
-    if cell % 4 == 0 and index + 3 <= length then
-      if mhfu.read_u32(cell) ~= word(bin, index) then return false end
-      index = index + 4
-    else
-      if mhfu.read_u8(cell) ~= bin:byte(index) then return false end
-      index = index + 1
-    end
-  end
-  return true
 end
 
 local function put(address, bin)
@@ -1065,171 +1078,168 @@ function Port:_own_kinds()
   mhfu.projectile_own(base, mhfu.addr.OWN_PROJECTILE_KIND)
 end
 
-local function live(address, length)
-  local out = {}
-  for index = 0, length - 1 do out[#out + 1] = string.format("%02X", mhfu.read_u8(address + index)) end
-  return table.concat(out)
-end
-
 --- An older studio's mods/<name>_hit.lua calls this with tables of an older build.
 function port.hit(name)
   log("[port:%s] mods/%s_hit.lua is ignored, delete it: the port's build brings its hit tables "
       .. "(mods/lib/%s_hit.lua)", name, name, name)
 end
 
---- `plan`'s writes as bytes in place of their hex: the VM's memory need not hold both.
-local function guards_of(listed)
-  local guards = {}
-  for _, guard in ipairs(listed or {}) do
-    guards[#guards + 1] = { at = guard[1], bin = unhex(guard[2]) }
-  end
-  return guards
-end
-
--- A module's `block`: tables the host has no room for, in memory of the port's own. Its words at
--- `base` are offsets into it until they get its address; `links` are the game's words that then
--- lead there, the first ones first. Its writes go in front of the module's; nil without room.
-local function own_block(name, block)
-  local base = mhfu.reserve("hit_" .. name, block.size)
-  if base == nil then return nil end
-  local words = {}
-  local bin = unhex(table.concat(block.data))
-  for index = 1, #bin, 4 do words[#words + 1] = bin:sub(index, index + 3) end
-  for _, offset in ipairs(block.base) do
-    local index = offset // 4 + 1
-    words[index] = string.pack("<I4", (word(words[index], 1) + base) & 0xFFFFFFFF)
-  end
-  local writes = { { what = "own block", at = base, bin = table.concat(words),
-                     guards = guards_of(block.guard) } }
-  for _, link in ipairs(block.links) do
-    writes[#writes + 1] = { what = link.what, at = link.at, guards = {},
-                            bin = string.pack("<I4", (base + link.to) & 0xFFFFFFFF) }
-  end
-  local actions = block.actions
-  return writes, actions and { from = actions[1], to = (base + actions[2]) & 0xFFFFFFFF }
-end
-
-local function prepare(name, plan)
-  local writes, size = {}, 0
-  if plan.block then
-    local own, actions = own_block(name, plan.block)
-    if own == nil then
-      plan._w, plan.writes, plan.block = {}, nil, nil
-      log("[port:%s] hit tables FAILED, the host's stay: no memory for a block of its own", name)
-      return
-    end
-    writes, plan._actions, plan.block = own, actions, nil
-    for _, write in ipairs(writes) do size = size + #write.bin end
-  end
-  for _, write in ipairs(plan.writes) do
-    local bin = unhex(table.concat(write.data))
-    writes[#writes + 1] = { what = write.what, at = write.at, bin = bin,
-                            guards = guards_of(write.guard) }
-    size = size + #bin
-  end
-  plan._w, plan.writes = writes, nil
-  log("[port:%s] hit tables registered: %d write(s), %d byte(s), id %s", name, #writes, size,
-      tostring(plan.id))
-  for _, note in ipairs(plan.notes or {}) do log("[port:%s] hit tables: %s", name, note) end
-end
-
---- A port's hit tables from mods/lib/<name>_hit.lua, which `mhfu-port inject` and the studio
---- generate from the manifest: { species, id, notes, writes = {{ what, at, guard = {{at, hex}, ...},
---- data = {hex, ...} }, ...}, block = { size, guard, data, base = {offset, ...}, links = {{ what,
---- at, to }, ...}, actions = { the host's list, offset of the port's } } }. The tick reads the module where `require` keeps it, so a changed
---- file applies once lua_host re-ran it. Without it the host's own hitboxes and damage stay and
---- nothing on screen says so: logged once.
+--- A port's brain and hit tables from mods/lib/<name>_hit.lua, which `mhfu-port inject` and the
+--- studio generate from the manifest: { id, brain = path, notes, block = { size, tables = {name =
+--- offset}, base = {offset, ...}, data = { {at = offset, hex, ...}, ... } } }. The tick reads the
+--- module where `require` keeps it, so a changed file applies once lua_host re-ran it. Without it
+--- the number has the host's: logged once.
 function port.hit_tables(name)
   local ok, loaded = pcall(require, name .. "_hit")
-  if ok and type(loaded) == "table" then
-    if loaded.writes then prepare(name, loaded) end
-  elseif not port._once["hit:" .. name] then
+  if not ok and not port._once["hit:" .. name] then
     port._once["hit:" .. name] = true
     log("[port:%s] hit tables FAILED, the host's stay (mhfu-port inject writes %s_hit.lua): %s",
         name, name, tostring(loaded))
   end
 end
 
---- The first guard that does not hold, with what it reads.
-local function failing(writes)
-  for _, write in ipairs(writes) do
-    for _, guard in ipairs(write.guards) do
-      if not holds(guard.at, guard.bin) then
-        return string.format("%s: 0x%08X reads %s, the build expected %s", write.what, guard.at,
-                             live(guard.at, #guard.bin), hex(guard.bin))
+--- `block` written into memory of the port's own: the addresses mhfu.own_species_tables takes, nil
+--- without room. The bytes between its segments are the framework's and stay.
+local function write_block(name, block)
+  local base = mhfu.reserve("hit_" .. name, block.size)
+  if base == nil then return nil end
+  local relocated = {}
+  for _, offset in ipairs(block.base) do relocated[offset] = true end
+  for _, segment in ipairs(block.data) do
+    local bin = unhex(table.concat(segment))
+    for index = 0, #bin - 4, 4 do
+      local at = segment.at + index
+      local value = word(bin, index + 1)
+      if relocated[at] then value = value + base end
+      mhfu.write_u32(base + at, value)
+    end
+  end
+  local tables = {}
+  for name, offset in pairs(block.tables) do tables[name] = base + offset end
+  return tables, base
+end
+
+--- Gives a port with a number what its module holds: the brain, then the tables. A brain that
+--- cannot be installed keeps the port off: the host's script would run the port's clips.
+install = function(handle)
+  local plan = package.loaded[handle.name .. "_hit"]
+  handle._installed = plan
+  if not (handle._path and handle.number) or type(plan) ~= "table" then return end
+  handle._off = nil
+  if plan.brain then
+    local row, failure = mhfu.brain_install(plan.brain, handle.number)
+    if not row then
+      handle._off = true
+      log("[port:%s] no brain, so no port (mhfu-port inject writes it): %s", handle.name,
+          tostring(failure))
+      return
+    end
+  end
+  local block = plan.block
+  handle._linked = nil
+  if block == nil then return end
+  if block.data then
+    plan._tables, plan._base = write_block(handle.name, block)
+    if plan._tables == nil then
+      log("[port:%s] hit tables FAILED: no memory for %d bytes (a block that grew needs a new "
+          .. "game start)", handle.name, block.size)
+      return
+    end
+    block.data, block.base = nil, nil   -- written; the VM's memory is small
+    for _, note in ipairs(plan.notes or {}) do
+      log("[port:%s] hit tables: %s", handle.name, note)
+    end
+  end
+  if plan._tables == nil or plan.links then return end   -- links are made in the area
+  if mhfu.own_species_tables(handle.number, plan._tables) then
+    log("[port:%s] HIT TABLES APPLIED: %d byte(s)  id=%s", handle.name, block.size,
+        tostring(plan.id))
+  else
+    log("[port:%s] hit tables FAILED: the framework refused them for 0x%02X", handle.name,
+        handle.number)
+  end
+end
+
+--- A word `what` leads to, as the game holds it: its hex.
+local function hex_of(value)
+  return string.format("%08X", string.unpack(">I4", string.pack("<I4", value & 0xFFFFFFFF)))
+end
+
+--- The host's pointer words of a port that stands in for it, on its block: written when they do not
+--- lead there (each quest loads them afresh), all or none, and only while each holds what it holds
+--- as loaded or leads into the block already. A word the rebuilt port no longer names gets that back.
+--- A monster made before has the host's action rows still.
+local function link_tick(handle)
+  local plan = handle._installed
+  if type(plan) ~= "table" or not plan.links or not plan._base then return end
+  local base, intact, wrong = plan._base, true, nil
+  local function ours(value)
+    return value >= base and value < base + mhfu.addr.RESERVED_BYTES
+  end
+  local named = {}
+  for _, link in ipairs(plan.links) do
+    named[link.at] = true
+    local reads = mhfu.read_u32(link.at) & 0xFFFFFFFF
+    if reads ~= base + link.to then
+      intact = false
+      if not ours(reads) and hex_of(reads) ~= link.holds then
+        wrong = string.format("%s: 0x%08X reads %08X", link.what, link.at, reads)
       end
+    end
+  end
+  if wrong then
+    handle._linked = nil
+    if (handle._link_fail or 0) % 20 == 0 then
+      log("[port:%s] hit tables FAILED, not linked: %s (another overlay, or a relocated one)",
+          handle.name, wrong)
+    end
+    handle._link_fail = (handle._link_fail or 0) + 1
+    return
+  end
+  handle._words = handle._words or {}
+  for at, holds in pairs(handle._words) do
+    if not named[at] then
+      if ours(mhfu.read_u32(at) & 0xFFFFFFFF) then
+        mhfu.write_u32(at, (string.unpack("<I4", unhex(holds))))
+      end
+      handle._words[at] = nil
+    end
+  end
+  if not intact then
+    for _, link in ipairs(plan.links) do
+      mhfu.write_u32(link.at, base + link.to)
+      handle._words[link.at] = link.holds
+    end
+    log("[port:%s] HIT TABLES APPLIED: %d link(s)  id=%s", handle.name, #plan.links,
+        tostring(plan.id))
+  end
+  handle._linked, handle._link_fail = plan, 0
+  local actions = plan.actions
+  if not actions then return end
+  for _, ent in ipairs(mhfu.entities_of_type(handle.number)) do
+    if mhfu.read_u32(ent + OFF_ACTIONS) & 0xFFFFFFFF == actions.from then
+      mhfu.write_u32(ent + OFF_ACTIONS, base + actions.to)
     end
   end
 end
 
---- What rage changes on every monster of the port's species, which the host's own leaves alone. The
---- second damage grid is asked for only once the hit tables that bring it are in.
+--- What rage changes on the port's monsters. The second damage grid is asked for only once the
+--- tables that bring it are in.
 local function rage_tick(handle)
   local enraged = handle.enraged
   if enraged == nil then return end
-  for _, ent in ipairs(mhfu.entities_of_type(handle.species)) do
+  local plan = handle._installed
+  local grids = type(plan) == "table" and plan._tables ~= nil and plan._tables.hitzones ~= nil
+                and (not plan.links or handle._linked == plan)
+  for _, ent in ipairs(mhfu.entities_of_type(handle.number)) do
     local on = mhfu.read_u32(ent + OFF_FLAGS) & 0x20 ~= 0 and 1 or 0
     local cells = {}
-    if enraged.hitzones and handle._hit_id then cells[1] = OFF_HZ_STATE end
+    if enraged.hitzones and grids then cells[1] = OFF_HZ_STATE end
     for _, mesh in ipairs(enraged.meshes or {}) do cells[#cells + 1] = OFF_MESH_MASK + mesh end
     for _, cell in ipairs(cells) do
       if mhfu.read_u8(ent + cell) ~= on then mhfu.write_u8(ent + cell, on) end
     end
   end
-end
-
---- A monster takes its species' list of action rows when it is made: one made before the port's
---- longer list was in still has the host's.
-local function actions_tick(handle)
-  local plan = package.loaded[handle.name .. "_hit"]
-  local actions = handle._hit_id and type(plan) == "table" and plan._actions
-  if not actions then return end
-  for _, ent in ipairs(mhfu.entities_of_type(handle.species)) do
-    if mhfu.read_u32(ent + OFF_ACTIONS) == actions.from then
-      mhfu.write_u32(ent + OFF_ACTIONS, actions.to)
-    end
-  end
-end
-
---- Called from the tick for a live, in-area port. Applies on the first opportunity, on a new
---- export id and whenever the live bytes stop matching; all or nothing.
-local function hit_tick(handle)
-  local plan = package.loaded[handle.name .. "_hit"]
-  if type(plan) ~= "table" then return end
-  if plan.writes then prepare(handle.name, plan) end
-  if #plan._w == 0 then return end
-  local intact = true
-  for _, write in ipairs(plan._w) do
-    if not holds(write.at, write.bin) then intact = false; break end
-  end
-  if intact and handle._hit_id == plan.id then return end
-  if plan.species ~= handle.species and not handle._hit_species_warned then
-    handle._hit_species_warned = true
-    log("[port:%s] hit tables are for species %s, the port runs as %s", handle.name,
-        tostring(plan.species), tostring(handle.species))
-  end
-  if not intact then
-    local failure = failing(plan._w)
-    if failure then
-      handle._hit_id = nil
-      if (handle._hit_fail or 0) % 20 == 0 then
-        log("[port:%s] hit tables FAILED, not written: %s (not the table they were built "
-            .. "against: another overlay, or a relocated one)", handle.name, failure)
-      end
-      handle._hit_fail = (handle._hit_fail or 0) + 1
-      return
-    end
-    for _, write in ipairs(plan._w) do put(write.at, write.bin) end
-  end
-  -- _hit_id is what is in place; _hit_last names what got in last, for the log
-  local id = tostring(plan.id)
-  local cause = handle._hit_last == nil and "first contact"
-           or (handle._hit_last == id and "live table changed under us" or "new export")
-  handle._hit_id, handle._hit_last, handle._hit_fail = plan.id, id, 0
-  local size = 0
-  for _, write in ipairs(plan._w) do size = size + #write.bin end
-  log("[port:%s] HIT TABLES APPLIED (%s%s): %d write(s), %d byte(s)  id=%s", handle.name, cause,
-      intact and ", already in place" or "", #plan._w, size, id)
 end
 
 -- Whether the model the port's behaviour is made for is the one the game loaded.
@@ -1240,7 +1250,7 @@ end
 -- The monster is the port's from here on, unless the game's own model is in. A new one is a new
 -- quest's: its seam starts empty.
 local function adopt(handle, ent)
-  if not model_in(handle) then
+  if handle._off or not model_in(handle) then
     if handle._declined ~= ent then
       handle._declined = ent
       log("[port:%s] its model is not the one loaded: the port stays off 0x%08X", handle.name, ent)
@@ -1278,13 +1288,12 @@ port._once.events = true
 mhfu.on_quest_targets_building(function(quest)
   if quest == 0 then return end
   for name, handle in pairs(port.ports) do
-    handle._hit_last = nil        -- the quest's first hit apply logs as first contact
     handle._declined, handle._in_seam = nil, false   -- the framework empties the seam itself
-    for _, victim in ipairs(handle._unregistered and {} or handle.replace) do
+    for _, victim in ipairs((handle._off or not handle.number) and {} or handle.replace) do
       if mhfu.quest_has(quest, victim) then
-        local ok = mhfu.quest_replace_monster(quest, victim, handle.species)
-        log("[port:%s] swap %d -> %d %s", name, victim, handle.species,
-            ok and "applied" or "FAILED")
+        local ok = mhfu.quest_replace_monster(quest, victim, handle.number)
+        log("[port:%s] swap %d -> %d %s", name, victim, handle.number,
+            ok and "applied" or "FAILED (claimed after the game read the quest code: cold boot)")
       end
     end
   end
@@ -1292,7 +1301,7 @@ end)
 
 mhfu.on_bigmonster_spawn(function(ent, monster_type, slot, health)
   for name, handle in pairs(port.ports) do
-    if monster_type == handle.species and handle.ent == 0 and adopt(handle, ent) then
+    if monster_type == handle.number and handle.ent == 0 and adopt(handle, ent) then
       log("[port:%s] SPAWN ent=0x%08X slot=%d hp=%d sec=%d pos=(%d,%d,%d)",
           name, ent, slot, health, mhfu.read_u16(ent + OFF_SECTION),
           math.floor(read_float(ent + OFF_POS)), math.floor(read_float(ent + OFF_POS + 4)),
@@ -1429,12 +1438,13 @@ function mhfu_tick()
 
   for _, handle in pairs(port.ports) do
     handle._tick = g_tick
-    -- no entity but one of the species is live: adopt it (a missed spawn event, or a reload)
-    if handle.ent ~= 0 and not model_in(handle) then
+    if package.loaded[handle.name .. "_hit"] ~= handle._installed then install(handle) end
+    -- no entity but one of the port's number is live: adopt it (a missed spawn event, or a reload)
+    if handle.ent ~= 0 and (handle._off or not model_in(handle)) then
       handle:_take_off()
     end
-    if handle.ent == 0 then
-      local live_entities = mhfu.entities_of_type(handle.species)
+    if handle.ent == 0 and handle.number and not handle._off then
+      local live_entities = mhfu.entities_of_type(handle.number)
       if live_entities and live_entities[1] and live_entities[1] ~= 0
          and adopt(handle, live_entities[1]) then
         log("[port:%s] adopted live_entities entity 0x%08X (no spawn event)", handle.name, handle.ent)
@@ -1570,12 +1580,9 @@ function mhfu_tick()
       else
         handle.slip = 0
       end
-      -- the hit tables land once he is live in-area, and are re-checked here
       if mhfu.get_screen_state() == 17 then
-        local ok, message = pcall(hit_tick, handle)
-        if not ok then log("[port:%s] hit error: %s", handle.name, tostring(message)) end
+        link_tick(handle)
         rage_tick(handle)
-        actions_tick(handle)
       end
       if handle._brain then
         local ok, message = pcall(handle._brain, port_state(handle))

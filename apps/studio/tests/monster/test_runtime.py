@@ -1,16 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import copy
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu import addresses, files, hitzone
+from mhfu import addresses, hitzone
 from mhfu.hitzone import HitVolume
-from mhfu.memory import Image, Space
+from mhfu.memory import Image
 from mhfu.structs import Screen
-from mhfu.writes import Refused, Write, apply
+from mhfu.writes import apply
 from mhfu_port import hit_tables, manifest
 from mhfu_port.manifest import Attack, HitzoneState
 from mhfu_port.testing import HITZONE_ROW, with_attacks, with_hurtboxes
@@ -18,9 +17,9 @@ from mhfu_sim.world import World
 from mhfu_studio.monster import runtime
 
 FRAMEWORK = Path(__file__).parents[4] / "framework"
-HOST = hit_tables.Host(75, 0x1000, 3, 0x3100, (0x3000, 0x3048))
-HV = addresses.HIT_VOLUME
-REC = HV.step
+HOST = hit_tables.Host(75, hitzone.SENTINEL, grids=(bytes(72),))
+REC = addresses.HIT_VOLUME.step
+AT = int(addresses.RAM.start) + 0x400000
 
 
 def test_export_and_deploy(make, tmp_path, monkeypatch):
@@ -72,59 +71,19 @@ def test_library():
 
 def test_host(intel75):
     host = hit_tables.host(intel75)
-    assert host is not None and (host.species, host.hurtboxes, host.capacity) == (75, 0x1000, 3)
-    assert host.grids == (0x3000,) and host.attacks is not None
-    table = host.attacks
-    assert (table.handle_va, table.records_va, table.volumes_va, table.record_count) == (
-        0x5000,
-        0x6000,
-        0x7800,
-        8,
-    )
-    assert table.sets[2] == (0x7000, 2) and table.set_count == 4
+    assert host is not None and host.species == 75 and host.attacks is not None
+    assert len(host.hurtboxes) % REC == 0 and host.hurtboxes.endswith(hitzone.SENTINEL)
+    assert len(host.grids) == 1
+    assert (host.attacks.record_count, host.attacks.set_count) == (8, 4)
     assert hit_tables.host(None) is None
 
 
-# the generated module under mhfu_port.lua, over the real em75 bytes
-
-
-@pytest.fixture
-def world(mhfu_world: World) -> World:
-    """The simulator's world in an area, for tests that seed real bytes into its memory."""
+def test_an_older_studio_s_mod_is_ignored(mhfu_world: World):
     mhfu_world.screen = Screen.IN_AREA
-    mhfu_world.stub("entity_alive", lambda ent: ent != 0)
-    return mhfu_world
-
-
-AY, BZ = HV.OFFSET_A + 4, HV.OFFSET_B + 8
-
-
-def run(world: World, text: str) -> list[str]:
-    world.lua.globals().package.loaded.t_hit = world.lua.execute(text)
-    world.lua.execute(
-        'port = require("mhfu_port").define{ name = "t", species = 75, replace = {77} }'
+    mhfu_world.lua.execute(
+        'require("mhfu_port").hit("t", { species = 75, writes = {} }); mhfu_tick()'
     )
-    world.lua.globals().port.ent = addresses.NPC_HEAP
-    world.lua.execute("mhfu_tick(); mhfu_tick()")
-    return world.log
-
-
-def applied(logs: list[str]) -> list[str]:
-    return [line for line in logs if "HIT TABLES APPLIED" in line]
-
-
-def game(games: Any) -> Any:
-    """game_task.ovl and em75.ovl at the addresses the game maps them, writable."""
-    ovls = (games.mhfu.overlay(files.GAME_TASK), games.mhfu.species_overlay(75))
-    return Space([Image(bytes(overlay.data), overlay.base) for overlay in ovls])
-
-
-def seed(memory: Space, space: Any, writes: tuple[Write, ...]) -> None:
-    """The game's bytes under every write and guard into the world's memory."""
-    for write in writes:
-        memory.write(write.address, space.read(write.address, len(write.data)))
-        for address, byte in write.guards:
-            memory.write(address, space.read(address, len(byte)))
+    assert any("mods/t_hit.lua is ignored, delete it" in x for x in mhfu_world.log)
 
 
 def full(make):
@@ -138,69 +97,43 @@ def full(make):
     return port_manifest
 
 
-def test_both_routes_write_the_same_bytes(world, make, games, em75):
-    """The stick's module under mhfu_port.lua and the debugger push leave the game alike."""
+def run(world: World, text: str) -> int:
+    """The module under mhfu_port.lua for a port `t`; where its block went."""
+    world.screen = Screen.IN_AREA
+    bases: list[int] = []
+
+    def tables(_number: int, given: Any) -> bool:
+        bases.append(given["hurtboxes"])
+        return True
+
+    world.stub("own_species_claim", lambda _family, _path: int(addresses.OWN_SPECIES))
+    world.stub("own_species_tables", tables)
+    world.stub("brain_install", lambda _path, number: number)
+    world.lua.globals().package.loaded.t_hit = world.lua.execute(text)
+    world.lua.execute('require("mhfu_port").define{ name = "t", species = 75, pac = "t.bin" }')
+    assert bases, world.log
+    return bases[0]
+
+
+def same_both_ways(world: World, block: hit_tables.Block, text: str) -> int:
+    """The stick's module and the debugger push leave the block alike."""
+    base = run(world, text) - block.tables["hurtboxes"]
+    pushed = Image(bytearray(block.size), base)
+    pushed.write(base + block.header, world.memory.read(base + block.header, 12))
+    done = apply(pushed, hit_tables.push_plan(block, base))
+    assert not done.mismatched
+    for address, what, pieces in block.filled(base):
+        data = b"".join(piece for piece, _ in pieces)
+        assert world.memory.read(address, len(data)) == pushed.read(address, len(data)) == data, (
+            what
+        )
+    return base
+
+
+def test_both_routes_write_the_same_bytes(mhfu_world: World, make, em75):
     port_manifest, host = full(make), hit_tables.host(em75)
-    plan = hit_tables.plan(port_manifest, host)
-    space = game(games)
-    memory = world.memory
-    seed(memory, space, plan.writes)
-    done = apply(space, plan)
-    assert not done.mismatched and not plan.notes
-    (line,) = applied(run(world, hit_tables.lua(port_manifest, host)))
-    assert f"{len(plan.writes)} write(s), {plan.size} byte(s)" in line
-    for write in plan.writes:
-        assert (
-            memory.read(write.address, len(write.data))
-            == space.read(write.address, len(write.data))
-            == write.data
-        ), write.what
-    assert space.read(host.hurtboxes + 2 * REC, REC) == hitzone.SENTINEL
-    assert space.u16(host.hurtboxes + host.capacity * REC) == hitzone.SENTINEL_BONE
-    memory.write_f32(host.hurtboxes + HV.RADIUS, 97.0)
-    world.lua.execute("mhfu_tick()")
-    assert "live table changed under us" in applied(world.log)[-1]
-    assert memory.f32(host.hurtboxes + HV.RADIUS) == pytest.approx(600.0)
-
-
-def test_a_failing_guard_writes_nothing(world, make, games, em75):
-    port_manifest, host = full(make), hit_tables.host(em75)
-    assert host is not None and host.attacks is not None
-    plan = hit_tables.plan(port_manifest, host)
-    space = game(games)
-    memory = world.memory
-    seed(memory, space, plan.writes)
-    moved = host.attacks.volumes_va + 4 * 2  # set 2's pointer, as a relocated overlay has it
-    elsewhere = (addresses.RAM.start + 0x2000000).to_bytes(4, "little")
-    memory.write(moved, elsewhere)
-    space.write(moved, elsewhere)
-    before = [space.read(write.address, len(write.data)) for write in plan.writes]
-    with pytest.raises(Refused, match="attack set 2: .* reads 0000000A"):
-        apply(space, plan)
-    logs = run(world, hit_tables.lua(port_manifest, host))
-    assert not applied(logs) and any("FAILED, not written: attack set 2" in x for x in logs), logs
-    for write, byte in zip(plan.writes, before, strict=True):
-        assert (
-            memory.read(write.address, len(write.data))
-            == space.read(write.address, len(write.data))
-            == byte
-        ), write.what
-
-
-def test_an_older_studio_s_mod_is_ignored(world):
-    world.lua.execute('require("mhfu_port").hit("t", { species = 75, writes = {} }); mhfu_tick()')
-    assert any("mods/t_hit.lua is ignored, delete it" in x for x in world.log)
-
-
-def test_notes_reach_the_log(world, make):
-    port_manifest = with_hurtboxes(make())
-    port_manifest.hurtboxes *= 2
-    mapped = replace(HOST, hurtboxes=addresses.RAM.start + 0x1000)  # inside the world's RAM
-    logs = run(world, hit_tables.lua(port_manifest, mapped))
-    assert any("hit tables: hurtboxes: 4 volume(s), the host's set holds 3" in x for x in logs)
-    assert any("FAILED, not written: hurtboxes: 0x" in x for x in logs), (
-        "the empty game fails a guard"
-    )
+    block = hit_tables.plan(port_manifest, host)
+    same_both_ways(mhfu_world, block, hit_tables.lua(port_manifest, host))
 
 
 # a port with a [brain]: the spare record its own moves play ships with the tables
@@ -220,58 +153,27 @@ def feet(port_manifest: Any) -> Attack:
     return spare
 
 
-def test_the_hit_plan_of_a_brain_port_carries_all_it_takes_from_the_donor(brute, em75):
-    port_manifest, source = brute
-    assert source == "ports/brute_tigrex.toml + the donor's spare attack records"
+def test_the_spare_record_lands_in_the_block(mhfu_world: World, brute, em75):
+    port_manifest, source = copy.deepcopy(brute[0]), brute[1]
+    port_manifest.port.name = "t"  # the port `run` defines
     host = hit_tables.host(em75)
-    plan = hit_tables.plan(port_manifest, host, source)
-    assert {write.what for write in plan.writes} == {
-        "hurtboxes",
-        "grid state 0",
-        "grid state 1",
-        *(f"attack set {spare.volume}" for spare in port_manifest.attacks),
-        *(f"attack {spare.id}" for spare in port_manifest.attacks),
-    }
-    assert not plan.notes and "donor 26" in hit_tables.lua(port_manifest, host, source)
-
-
-def test_the_spare_record_lands_in_the_game(brute, games, em75):
-    port_manifest, _ = brute
-    host = hit_tables.host(em75)
-    assert host is not None and host.attacks is not None
-    spare = feet(port_manifest)
-    space = game(games)
-    done = apply(space, hit_tables.plan(port_manifest, host))
-    assert not done.mismatched
+    block = hit_tables.plan(port_manifest, host, source)
+    assert list(block.tables) == ["hurtboxes", "hitzones", "attacks", "sets"]
+    text = hit_tables.lua(port_manifest, host, source)
+    assert not block.notes and "donor 26" in text
+    base = same_both_ways(mhfu_world, block, text)
+    spare, memory = feet(port_manifest), mhfu_world.memory
     rec = addresses.ATTACK_RECORD
-    record_address = host.attacks.records_va + spare.id * rec.step
-    assert space.read(record_address + rec.POWER, 1) == bytes([spare.power])
-    assert space.read(record_address + rec.KIND, 1) == bytes([spare.kind])
-    assert space.read(record_address + rec.UNKNOWN_01, 1) == bytes([spare.active])
-    assert space.read(record_address + rec.VOLUME_SET, 1) == bytes([spare.volume])
-    address, cap = host.attacks.sets[spare.volume]
-    volumes = [HitVolume(space, address + index * REC) for index in range(3)]
+    record = memory.u32(base + block.tables["attacks"]) + spare.id * rec.step
+    assert memory.read(record + rec.POWER, 1) == bytes([spare.power])
+    assert memory.read(record + rec.KIND, 1) == bytes([spare.kind])
+    assert memory.read(record + rec.UNKNOWN_01, 1) == bytes([spare.active])
+    number = memory.u8(record + rec.VOLUME_SET)
+    assert number >= hit_tables.SETS
+    address = memory.u32(base + block.tables["sets"] + 4 * number)
+    volumes = [HitVolume(memory, address + index * REC) for index in range(3)]
     assert [(volume.bone, volume.shape, volume.radius) for volume in volumes[:2]] == [
         (24, 0, 130.0),
         (29, 0, 130.0),
     ]
-    assert cap >= 2 and volumes[2].bone == hitzone.SENTINEL_BONE
-
-
-def test_the_stick_writes_the_spare_record_as_the_push_does(world, brute, games, em75):
-    port_manifest, source = copy.deepcopy(brute[0]), brute[1]
-    port_manifest.port.name = "t"  # the port `run` defines
-    host = hit_tables.host(em75)
-    plan = hit_tables.plan(port_manifest, host, source)
-    space = game(games)
-    memory = world.memory
-    seed(memory, space, plan.writes)
-    assert not apply(space, plan).mismatched
-    (line,) = applied(run(world, hit_tables.lua(port_manifest, host, source)))
-    assert f"{len(plan.writes)} write(s), {plan.size} byte(s)" in line
-    for write in plan.writes:
-        assert (
-            memory.read(write.address, len(write.data))
-            == space.read(write.address, len(write.data))
-            == write.data
-        ), write.what
+    assert volumes[2].bone == hitzone.SENTINEL_BONE

@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING
 from mhfu import addresses
 from mhfu.files import Extracted
 from mhfu.findings import Finding
-from mhfu_ai_script import brainfile, source
+from mhfu_ai_script import brainfile, source, stick
+from mhfu_ai_script import build as script_build
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
 from mhfu_ai_script.build import Built, lift_row
@@ -32,6 +33,7 @@ __all__ = [
     "frontier_report",
     "register",
     "routines",
+    "ship_brain",
     "splice_report",
     "summary",
 ]
@@ -94,6 +96,16 @@ def run(args: argparse.Namespace) -> int:
     if args.out:
         print(f"wrote {brainfile.save(brain_file(report, port_manifest), args.out)}")
     return 0 if ok else 1
+
+
+def ship_brain(
+    report: SpliceReport, port_manifest: manifest.Manifest, mhfu: Extracted, folder: Path
+) -> Path:
+    """The port's container in the brain directory `folder`, built as `mhfu brain deploy --doc`
+    builds `brain_file`'s."""
+    made = brain_file(report, port_manifest)
+    built = script_build.compile(made, mhfu, made.overlay)
+    return stick.ship_port(built, port_manifest.port.name, folder)
 
 
 def brain_file(report: SpliceReport, port_manifest: manifest.Manifest) -> brainfile.BrainFile:

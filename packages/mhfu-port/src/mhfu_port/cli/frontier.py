@@ -14,6 +14,7 @@ from mhp_formats.pac import Pac
 
 from .. import frontier, frontier_port, lua_modules, manifest, projectiles
 from ..brain.frontier import find
+from .splice import frontier_report, ship_brain
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -91,4 +92,7 @@ def run(args: argparse.Namespace) -> int:
     print(f"wrote {args.out}: {len(pac)} bytes, {converted.clips} clips")
     for path in lua_modules.place(made, args.out.parent):
         print(f"wrote {path}")
+    if port is not None and port.brain is not None:
+        report = frontier_report(port, game, client)
+        print(f"wrote {ship_brain(report, port, game, args.out.parent)}")
     return 0

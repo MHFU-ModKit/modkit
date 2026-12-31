@@ -1,43 +1,35 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Push a port's hit tables into the running game through the debugger: `hit_tables.plan`, the
-writes the memory stick's module carries, written and read back by `mhfu.writes.apply`.
-Nothing goes on the stick.
+"""Push a port's hit tables into the running game through the debugger: `hit_tables.plan`'s block,
+written over the one the port's runtime holds and read back by `mhfu.writes.apply`. Nothing goes
+on the stick.
 
-Every guard is read before anything is written, and one that fails refuses the whole push. A
-record lever applies from the next attack a move spawns (`ATTACK_TABLE_SETTER` copies the
-record then); volume sets and grids are read where they lie (an attack node keeps a pointer to
-its set). A reload of the overlay (the next quest) puts the game's own tables back.
+The block is found through the species row that leads to its hurtboxes (the port's number, or the
+host it stands in for) and refused unless a block of that size and layout lies there, so the game's
+own tables are never written. A record
+lever applies from the next attack a move spawns (`ATTACK_TABLE_SETTER` copies the record then);
+volume sets and grids are read where they lie (an attack node keeps a pointer to its set).
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 
-from mhfu.structs import Game, port_monsters
+from mhfu import addresses
+from mhfu.structs import Game
 from mhfu.writes import Pushed, Refused, apply
 from mhfu_port import hit_tables
-from mhfu_port.hit_tables import Host
+from mhfu_port.hit_tables import Block, Host
 from mhfu_port.manifest import Manifest
-
-from . import runtime, species
 
 ATTACH_TIMEOUT = 5.0
 """Seconds to wait for the debugger before a push gives up."""
 STALE = (
-    "the game does not hold the tables this plan was built against ({why}): another overlay,"
-    " or a relocated one"
+    "the game holds no block of this port's size and layout ({why}): boot with its mod running and"
+    " its build current, then be in the quest"
 )
 """The refusal when a guard fails; `mhfu.writes.apply` fills in `why`."""
-
-
-def present(game: Game, host: Host) -> bool:
-    """A monster of the host species, or of the port's own number on it, is in the registry, so
-    its overlay is loaded."""
-    return bool(port_monsters(game.monsters().values(), host.species))
 
 
 @contextmanager
@@ -59,33 +51,16 @@ def attach() -> Iterator[tuple[Game, str]]:
         yield session.game, f"{where}'s game"
 
 
+def block_at(game: Game, block: Block) -> int:
+    """Where the block lies if the game holds it: before the hurtboxes of the row that leads to
+    it."""
+    row = addresses.SPECIES_TABLE + block.number * addresses.SPECIES.stride
+    return game.mem.u32(row + addresses.SPECIES.HURTBOX_SET) - block.tables["hurtboxes"]
+
+
 def to_game(manifest: Manifest, host: Host | None, source: str = "") -> Pushed:
-    """`manifest`'s plan into the running game; `Refused` (or `ManifestError`) says why not."""
-    module_plan = hit_tables.plan(manifest, host, source)
-    assert host is not None
+    """`manifest`'s block into the running game; `Refused` (or `ManifestError`) says why not."""
+    block = hit_tables.plan(manifest, host, source)
     with attach() as (game, where):
-        if not present(game, host):
-            raise Refused(
-                f"no {species.label(host.species)} in {where}: its tables are loaded only"
-                " while one is in the quest"
-            )
-        return apply(game.mem, module_plan, where, STALE)
-
-
-ID = re.compile(r'^\s*id = "([0-9a-f]{8})",', re.M)
-
-
-def stick_differs(manifest: Manifest, mods: Path) -> str:
-    """A note when the stick carries this port's module with other tables: in a framework boot
-    it puts its own back while the port is in the area."""
-    path = mods / runtime.LIB_SUBDIR / hit_tables.module_name(manifest)
-    try:
-        found = ID.search(path.read_text(encoding="utf-8"))
-    except OSError:
-        return ""
-    if found is None or found[1] == hit_tables.content_id(manifest):
-        return ""
-    return (
-        f"; the memory stick's {path.name} (id {found[1]}) puts its own tables back while the"
-        " port is in the area: Send hitboxes to game to put these there too"
-    )
+        writes = hit_tables.push_plan(block, block_at(game, block))
+        return apply(game.mem, writes, where, STALE)

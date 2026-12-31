@@ -9,8 +9,8 @@
 -- mods/lib/; `memory = 64` in plugin.ini.
 --
 -- Cold boot into the Village Elder's 2-star Giadrome quest (`mhfu go-on-quest --rank 1 --quest
--- Giadrome`). The Giadrome becomes a Tigrex wearing the Brute's model, skeleton and clips, and
--- he fights with the Tigrex's brain. The brain here only reports: framework.log shows
+-- Giadrome`). The Giadrome becomes the Brute, on a species number of its own with its model,
+-- clips, hit tables and brain; the Tigrex stays as it is. The brain here only reports: framework.log shows
 -- "[ported_brute] in your section, D units away" when he comes to you.
 --
 -- A brain can also script moves: brute:play(name) enters a host (main, sub) pair declared in

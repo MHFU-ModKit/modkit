@@ -2,10 +2,9 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Editing where the port is hit: part names, the damage grid and the hurtbox volumes.
 
-The grid is species data: riding a host means inheriting its grid, and the runtime writes an
-authored one over the host's. Volumes are bone indices into the rig the PORT ships, so adopting
-the host's gives a starting point to see in the viewport, not a correct answer. The runtime
-writes the list in place over the host's own set, so at most `capacity` volumes fit.
+A port without a grid of its own inherits its host's. Volumes are bone indices into the rig the
+PORT ships, so adopting the host's gives a starting point to see in the viewport, not a correct
+answer. A set holds at most `MAX_SET` volumes.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ from typing import Any, Protocol
 
 from mhfu import hitzone
 from mhfu.em.intel import HitSphere
+from mhfu.hitbox import MAX_SET
 from mhfu_port.manifest import (
     ROWS,
     SHAPES,
@@ -135,14 +135,13 @@ def hitbox_of(sphere: HitSphere, set_index: int, label: str = "") -> Hitbox:
 
 class PartSession:
     """Part, grid and hurtbox edits on a document, each one undo step. `bone_count` (the rig the
-    port ships) and `capacity` (the host set's record count) enable their checks."""
+    port ships) enables its check."""
 
     _FIELDS = ("bone", "radius", "part", "hitzone_row", "shape", "offset", "far", "flags", "label")
 
     def __init__(self, doc: PortDocument, bone_count: int | None = None) -> None:
         self.doc = doc
         self.bone_count = bone_count
-        self.capacity: int | None = None
 
     @property
     def manifest(self) -> Manifest:
@@ -175,7 +174,7 @@ class PartSession:
     @property
     def over_capacity(self) -> int:
         """Volumes that would not fit in place at runtime."""
-        return 0 if self.capacity is None else max(0, len(self.manifest.hurtboxes) - self.capacity)
+        return max(0, len(self.manifest.hurtboxes) - MAX_SET)
 
     def severable(self, index: int) -> bool:
         found = self.part(index)

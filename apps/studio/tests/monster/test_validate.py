@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import copy
+
+from dataclasses import replace
 
 import pytest
-from mhfu.hitzone import STRIDE
+from mhfu.hitbox import MAX_SET
 from mhfu_port import manifest, moves
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import SEAM_RULES, ManifestError
+from mhfu_port.testing import manifest_head
 from mhfu_studio.monster import validate
 
 CLIP = "\n[clips.c]\nslot = 61\nframes = 382\nloop = false\n"
@@ -25,7 +27,7 @@ ATTACKS = {
                 {"index": 0, "va": "0x4", "spheres": [{"bone": 1, "radius": 1.0}]},
                 {"index": 1, "va": "0x5", "rigged": False, "spheres": [{"bone": 127, "radius": 1}]},
             ],
-            "attacks": [{"id": 1, "power": 9, "volume": 0, "raw": "01"}],
+            "attacks": [{"id": 1, "power": 9, "volume": 0, "raw": "01" * 24}],
         }
     ],
 }
@@ -212,16 +214,11 @@ def test_parts(make, species):
         ("HITZONE_ALL_ZERO", "warning"),
         ("HITZONE_STATE_DUPLICATE", "error"),
         ("HITZONE_STATE_COUNT", "warning"),
-        ("HURTBOX_OVER_CAPACITY", "warning"),
     ):
         assert out[code].level == level, code
     assert "HITZONE_SHARED" not in out, "said where the grid is edited, not as a finding"
     assert out["PART_INDEX_DUPLICATE"].target == ("part", 1)
     assert out["HURTBOX_PART_UNNAMED"].focus == validate.PART_NAME
-    over = out["HURTBOX_OVER_CAPACITY"]
-    assert over.target == ("hurtbox", 1) and over.focus == validate.HURTBOXES, (
-        "the first that falls off"
-    )
     assert all(finding.focus or finding.fix for finding in out.values())
     unnamed = make(
         "\n[[hurtbox]]\nbone = 1\nradius = 9.0\n\n[[hurtbox]]\nbone = 1\nradius = 2\npart = 3\n"
@@ -240,13 +237,16 @@ def test_parts(make, species):
     )
 
 
-@pytest.mark.parametrize(("behind", "fits"), [(0x4 + 2 * STRIDE, True), (0x400, False)])
-def test_a_set_may_run_on_over_an_unused_one(make, species, behind, fits):
-    port_manifest = make("\n[[hitbox]]\nbone = 1\nradius = 1.0\nset = 0\n" * 2)
-    host = copy.deepcopy(ATTACKS)
-    host["tables"][0]["sets"][1]["va"] = hex(behind)
-    out = found(validate.validate(port_manifest, intel=species([], attacks=host)))
-    assert ("HITBOX_OVER_CAPACITY" not in out) == fits
+@pytest.mark.parametrize("count", [MAX_SET, MAX_SET + 1])
+def test_a_set_holds_what_the_engine_walks(make, species, count):
+    hurt = make("\n[[hurtbox]]\nbone = 1\nradius = 9.0\n" * count)
+    over = [found for found in validate.validate(hurt) if found.code == "HURTBOX_OVER_CAPACITY"]
+    assert [(found.level, found.target) for found in over] == [("error", ("hurtbox", MAX_SET))][
+        : count - MAX_SET
+    ]
+    hit = make("\n[[hitbox]]\nbone = 1\nradius = 1.0\nset = 0\n" * count)
+    out = found(validate.validate(hit, intel=species([], attacks=ATTACKS)))
+    assert ("HITBOX_OVER_CAPACITY" in out) == (count > MAX_SET)
 
 
 def test_attacks(make, species):
@@ -256,6 +256,8 @@ def test_attacks(make, species):
         "\n[[hitbox]]\nbone = 1\nradius = 1.0\nset = 1\n"
         "\n[[hitbox]]\nbone = 1\nradius = 1.0\nset = 7\n"
         "\n[[attack]]\nid = 1\n\n[[attack]]\nid = 50\nvolume = 9\n"
+        + "\n[[hitbox]]\nbone = 1\nradius = 1.0\nset = 0\n"
+        * MAX_SET
     )
     out = found(validate.validate(port_manifest, intel=species([], attacks=ATTACKS)))
     for code in (
@@ -416,3 +418,17 @@ def test_own_move_in_no_anim(make, synthetic_pac):
     )
     named = make('\n[clips.gone]\nsource = 9\n\n[moves.o]\nclip = "gone"\n')
     assert "OWN_MOVE_REFUSED" not in found(validate.validate(named)), "no layout: not known"
+
+
+def test_a_mesh_on_a_kind_of_the_games_points_to_a_named_kind():
+    port_manifest = manifest.loads(manifest_head(name="t") + CLIP + MOVE.format(0, 1))
+    shot = manifest.Projectile(frame=1, bone=1, kind=3, mesh="rock")
+    port_manifest.moves["m"].projectiles = [shot]
+    (found,) = [
+        found for found in validate.validate(port_manifest) if found.code == "PROJECTILE_KIND_MESH"
+    ]
+    assert found.level == "warning" and "projectile_kinds" in found.message
+    port_manifest.moves["m"].projectiles = [replace(shot, mesh=None)]
+    assert not [
+        found for found in validate.validate(port_manifest) if found.code == "PROJECTILE_KIND_MESH"
+    ]

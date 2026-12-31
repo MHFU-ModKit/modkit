@@ -237,12 +237,15 @@ def plan(
     row_words: Sequence[int],
     home: bytes,
     staged: Sequence[Container] = (),
+    onto: int | None = None,
 ) -> Plan:
     """The writes that put `source` at SCRIPT_PUSH, point the row at it and rebind the live
     monsters running it. `row_words` are the row's header words and `home` the bytes at
     SCRIPT_PUSH (the whole container if there is one) as the game holds them; `staged` the stick
-    containers they point into (`around`), whose monsters restart on `source` (no maps)."""
-    _check_row(program.row, row_words)
+    containers they point into (`around`), whose monsters restart on `source` (no maps). `onto`
+    names the row that runs it where that is not the script's own: a port's number."""
+    row = program.row if onto is None else onto
+    _check_row(row, row_words)
     old = _old(home, program.row)
     data = _placed(program, source)
     if len(data) > PUSH_SIZE:
@@ -266,22 +269,18 @@ def plan(
     hits = [word in headers for word in row_words]
     if not any(hits):
         raise Refused(
-            f"none of row {program.row}'s header words is this script's (not in a quest, or "
-            "another game)"
+            f"none of row {row}'s header words is this script's (not in a quest, or another game)"
         )
     moved = [remap(word) if hit else word for word, hit in zip(row_words, hits, strict=True)]
     if None in moved:
-        raise Refused(f"a header word of row {program.row} has no place in the new script")
+        raise Refused(f"a header word of row {row} has no place in the new script")
     route = _Route(headers, mine, remap, new.entry)
     push_address = int(addresses.SCRIPT_PUSH)
     label = f"container 'MHAI' row {program.row} id {new.head.id:08X}"
     writes = [
         Write("container", push_address, ((data, label),), ((push_address, bytes(home[:GUARD])),)),
         _row_write(
-            program.row,
-            row_words,
-            [word for word in moved if word is not None],
-            f"row {program.row} headers",
+            row, row_words, [word for word in moved if word is not None], f"row {row} headers"
         ),
     ]
     notes = []
@@ -291,7 +290,7 @@ def plan(
         writes += more
         notes.append(note)
     if not targets:
-        notes.append(f"no live monster runs row {program.row}'s script")
+        notes.append(f"no live monster runs row {row}'s script")
     return Plan(tuple(writes), tuple(notes))
 
 
@@ -480,14 +479,20 @@ def _act(session: Session, row: int, timeout: float, build: Callable[[_Snapshot]
 
 
 def push(
-    session: Session, program: ir.Program, img: asm.Image, *, timeout: float = TIMEOUT
+    session: Session,
+    program: ir.Program,
+    img: asm.Image,
+    *,
+    timeout: float = TIMEOUT,
+    onto: int | None = None,
 ) -> Pushed:
-    """Put `img` into the running game: the container at SCRIPT_PUSH, the row's header words and
-    every monster of the species on it. Written in one stop at SCRIPT_TICK, which no entity is
-    inside; with no monster to wait for, or none ticking within `timeout`, with the CPU paused."""
+    """Put `img` into the running game: the container at SCRIPT_PUSH, the row's (or `onto`'s)
+    header words and every monster of that row on it. Written in one stop at SCRIPT_TICK, which no
+    entity is inside; with no monster to wait for, or none ticking within `timeout`, with the CPU
+    paused."""
     return _act(
         session,
-        program.row,
+        program.row if onto is None else onto,
         timeout,
         lambda snapshot: plan(
             program,
@@ -496,6 +501,7 @@ def push(
             snapshot.row_words,
             snapshot.home,
             _staged(session.mem, program, snapshot),
+            onto,
         ),
     )
 

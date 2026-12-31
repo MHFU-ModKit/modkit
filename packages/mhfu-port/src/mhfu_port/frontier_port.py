@@ -48,8 +48,8 @@ def texts(
         port_manifest, library, enemies.read_bytes(), host, heads
     )
     places = layout_of(converted, species)
-    if host.actions is not None:
-        lacking = range(len(host.actions[1]), places.capacity)
+    if host.actions:
+        lacking = range(len(host.actions), places.capacity)
         rows = frontier_hits.action_rows(library, port_manifest.source.model, lacking)
         brought = replace(brought, actions=rows)
     first = 0 if host.attacks is None else host.attacks.record_count

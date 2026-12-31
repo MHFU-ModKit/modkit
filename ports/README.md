@@ -17,8 +17,10 @@ uv run mhfu-port inject ports/brute_tigrex.toml   # built and placed on the memo
 `build` writes the model PAC that `[port] pac` names, from the extracted games in `MHFU_DATA`
 and `MHP3RD_DATA`, and `<name>_clips.lua`, `<name>_turns.lua`, `<name>_moves.lua` and
 `<name>_hit.lua` (the hurtboxes, the damage grid, the attacks and their volumes) beside it;
-`inject` puts those modules in the memory stick's `mods/lib/` (`--lib` elsewhere). The built
-files are game data: never commit them.
+`inject` puts those modules in the memory stick's `mods/lib/` (`--lib` elsewhere) and, for a port
+with a `[brain]`, its script as `brain/<name>.mhai`. The built files are game data: never commit
+them. A port on any host but the Tigrex has no species number of its own: a real monster of the
+host species becomes the port.
 
 ## Clips
 
@@ -460,8 +462,8 @@ file, so it sits apart from the ports the scenario suite builds.
 
 ```bash
 uv run mhfu-port frontier em080.pac.unpacked --port ports/frontier/espinas.toml \
-    --enemies mhfemd.bin -o out/espinas.bin    # and out/espinas_{clips,moves,hit}.lua
-uv run mhfu-port splice ports/frontier/espinas.toml -o em01.toml    # then mhfu brain deploy --doc
+    --enemies mhfemd.bin -o out/espinas.bin
+    # and out/espinas_{clips,moves,hit}.lua, out/espinas.mhai (the stick's brain/)
 ```
 
 ## Example

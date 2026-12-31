@@ -5,6 +5,7 @@ import struct
 
 import numpy as np
 import pytest
+from mhfu import hitzone
 from mhfu.files import monster_pac
 from mhfu_port import frontier, frontier_port, hit_tables, verify
 from mhfu_port.cli import main
@@ -205,8 +206,8 @@ def test_command_with_a_port(folder, tmp_path, monkeypatch):
     (tmp_path / "nine.toml").write_text(PORT)
     enemies.write_bytes(b"")
     (tmp_path / "client.dll").write_bytes(b"")
-    tables = hit_tables.AttackTables(0x500, 0x604, (b"\1" * 24,) * 6, 0x600, {0: (7, 1)})
-    host = hit_tables.Host(HOST, 0x100, 9, 0x200, (0x300,), tables)
+    tables = hit_tables.AttackTables((b"\1" * 24,) * 6, frozenset(range(56)))
+    host = hit_tables.Host(HOST, hitzone.SENTINEL, (b"g" * 72,), tables)
     grids = hit_tables.Brought((b"r" * 24,), (), (b"a" * 70, b"b" * 70))
     replaced = {
         "hit_tables.host_in": lambda game, species: host,

@@ -77,8 +77,8 @@ def test_hit(offline, games, tmp_path, capsys, monkeypatch):
     data = ["--data", str(games.mhfu.root)]
     assert main(["port", "hit", str(offline), "--print", *data]) == 0
     assert "t_hit.lua, GENERATED" in capsys.readouterr().out
-    assert main(["port", "hit", str(offline), "--capacity", "0", *data]) == 0
-    assert (tmp_path / "t_hit.lua").is_file() and "left out" in capsys.readouterr().out
+    assert main(["port", "hit", str(offline), *data]) == 0
+    assert (tmp_path / "t_hit.lua").is_file() and "wrote t_hit.lua" in capsys.readouterr().out
     stick = tmp_path / "PSP"
     (stick / inject.MODS_SUBDIR).mkdir(parents=True)
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(stick),))
@@ -87,7 +87,8 @@ def test_hit(offline, games, tmp_path, capsys, monkeypatch):
     assert (stick / inject.MODS_SUBDIR / "lib" / "o.lua").read_text() == out.read_text()
     assert "deployed o.lua + lib/" in capsys.readouterr().out
     assert main(["port", "push", str(offline), "--dry", *data]) == 0
-    assert capsys.readouterr().out.endswith("80 B  hurtboxes  (2 guard(s))\n")
+    shown = capsys.readouterr().out
+    assert "80 B  hurtboxes\n" in shown and shown.endswith("B  the block\n")
 
 
 def test_hit_of_a_port_with_a_brain(games, ports, capsys):
@@ -100,7 +101,7 @@ def test_hit_of_a_port_with_a_brain(games, ports, capsys):
     assert "P3_OWN_SPARE" in got.err and "P3_OWN_BRANCH" not in got.err, "warnings and spares"
     assert main(["port", "push", path, "--dry", *data]) == 0
     whats = capsys.readouterr().out
-    assert " attack set " in whats and " 24 B  attack " in whats
+    assert "  attacks\n" in whats and "  attack sets\n" in whats
 
 
 def test_clips(games, ports, tmp_path, capsys):

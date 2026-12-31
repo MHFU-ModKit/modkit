@@ -1599,6 +1599,7 @@ FW_CANARY = { value = 0x46575354, doc = "FW_STATUS.CANARY: 'FWST'" }
 MOVE_STATE_CANARY = { value = 0x4D4F5650, doc = "MOVE_STATE.MAGIC: 'MOVP'" }
 EM_MOVES_CANARY = { value = 0x564F4D45, doc = "EM_MOVES.MAGIC: 'EMOV'" }
 PROJECTILE_ENDS = { value = 0x28, doc = "PROJECTILE_NODE.STATE that frees it; without it a node that is not ALIVE stays for 1000 frames" }
+RESERVED_BYTES = { value = 0x4000, doc = "the largest block mhfu.reserve gives" }
 OWN_PROJECTILES = { value = 8, doc = "OWN_PROJECTILEs a quest has room for, all ports together; the PATTERNS of a kind take those behind it" }
 OWN_PROJECTILE_KIND = { value = 14, doc = "the game's projectile kind every own one is, one that nothing of the game spawns" }
 OWN_PROJECTILE_PARTS = { value = 8, doc = "PROJECTILE_NODE.VARIANTs of one own kind" }

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import mhfu_ai_script as script
+from mhfu import addresses
 from mhfu.cli import arguments
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
@@ -63,6 +64,9 @@ def register(sub: Subparsers) -> None:
         "push", help="a species' script, as lifted or edited, into the game"
     )
     source(command_parser)
+    command_parser.add_argument(
+        "--port", action="store_true", help="onto the port's own number, not the species'"
+    )
     live_args(command_parser)
     command_parser.set_defaults(run=push)
 
@@ -190,7 +194,8 @@ def push(args: argparse.Namespace) -> int:
         return 1
 
     def act(session: Session) -> int:
-        pushed = script_push.push(session, got.program, got.image, timeout=args.timeout)
+        onto = addresses.OWN_SPECIES if args.port else None
+        pushed = script_push.push(session, got.program, got.image, timeout=args.timeout, onto=onto)
         print(pushed.describe())
         return int(bool(pushed.mismatched))
 

@@ -9,6 +9,7 @@
 #include "mhfu/types.h"
 #include "mhfu/world.h"
 #include "lua_host.h"
+#include "addresses.gen.h"
 
 int lb_log(lua_State *L) { mhfu_log("%s", luaL_checkstring(L, 1)); return 0; }
 int lb_read_u8(lua_State *L) { lua_pushinteger(L, mhfu_mem_read_u8 ((uint32_t)luaL_checkinteger(L,1))); return 1; }
@@ -19,7 +20,6 @@ int lb_mem_valid(lua_State *L){ lua_pushboolean(L, mhfu_mem_valid((uint32_t)luaL
 /* Blocks of partition memory, kept until the game quits: the game may hold pointers into one after
  * the mod that asked is gone. */
 #define RESERVED_MOST 4
-#define RESERVED_BYTES 0x4000
 
 typedef struct {
     char     name[24];
@@ -47,7 +47,7 @@ int lb_reserve(lua_State *L)
     const char *name = luaL_checklstring(L, 1, &length);
     const lua_Integer asked = luaL_checkinteger(L, 2);
     luaL_argcheck(L, length > 0 && length < sizeof(g_reserved[0].name), 1, "1 to 23 characters");
-    luaL_argcheck(L, asked > 0 && asked <= RESERVED_BYTES, 2, "too many bytes");
+    luaL_argcheck(L, asked > 0 && asked <= MHFU_RESERVED_BYTES, 2, "too many bytes");
     const uint32_t size = ((uint32_t)asked + 3) & ~3u;
     for (reserved_t &held : g_reserved) {
         if (held.base && strcmp(held.name, name) != 0) continue;

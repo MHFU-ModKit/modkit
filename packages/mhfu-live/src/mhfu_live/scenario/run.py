@@ -181,9 +181,9 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
 
 PORT_REPORT = "port.json"
 """The facts `mhfu-port inject --report` writes beside a built port's directories."""
-PORT_BRAIN = "brain.toml"
 """The spliced brain `mhfu-port inject --brain` writes there when the manifest has a `[brain]`."""
 INJECT_DIR = inject.INJECT_SUBDIR.rpartition("/")[2]
+BRAIN_DIR = inject.BRAIN_SUBDIR.rpartition("/")[2]
 
 
 def _run_inject(manifest: Path, built: Path) -> None:
@@ -202,8 +202,6 @@ def _run_inject(manifest: Path, built: Path) -> None:
         str(built / stick_module.MODS_DIR / inject.LIB),
         "--report",
         str(built / PORT_REPORT),
-        "--brain",
-        str(built / PORT_BRAIN),
     ]
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode:
@@ -269,6 +267,8 @@ def _stage_port(manifest: Path, top: Path, *, rider: bool) -> dict[str, bytes]:
     without `rider` the runtime alone."""
     built = built_port(manifest)
     shutil.copytree(built / INJECT_DIR, top / INJECT_DIR, dirs_exist_ok=True)
+    if (built / BRAIN_DIR).is_dir():
+        shutil.copytree(built / BRAIN_DIR, top / BRAIN_DIR, dirs_exist_ok=True)
     lib = Path(stick_module.MODS_DIR) / inject.LIB
     shutil.copytree(built / lib, top / lib, dirs_exist_ok=True)
     if not rider:
@@ -309,8 +309,8 @@ def stage(
 
     Ports and brains are built into `work` (rebuilt each time); every other file is read from
     `root`, the modkit checkout. A `port = true` monster rides `port` (a manifest path), or
-    without one the build's `native_mods` stand in for it. A port that rides brings its spliced
-    brain when its manifest has a `[brain]`.
+    without one the build's `native_mods` stand in for it. A port brings its brain container when
+    its manifest has a `[brain]`.
     """
     spec = scenario.build
     shutil.rmtree(work, ignore_errors=True)
@@ -349,9 +349,7 @@ def stage(
         else:
             for name in spec.native_mods:
                 tree[str(mods / Path(name).name)] = resolve(name, root).read_bytes()
-        spliced = [built_port(manifest) / PORT_BRAIN for manifest in riders]
-        brains = [resolve(name, root) for name in spec.brains]
-        _ship_brains([*brains, *(path for path in spliced if path.is_file())], stick_root)
+        _ship_brains([resolve(name, root) for name in spec.brains], stick_root)
     except FileNotFoundError as error:
         raise RunError(f"build: {error}") from error
     return tree | stick_module.read_tree(top)

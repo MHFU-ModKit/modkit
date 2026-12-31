@@ -648,10 +648,8 @@ class PartsPanel(VolumePanel):
             self.form_box.setVisible(False)
             return
         head = f"{len(vols)} hurtbox(es)"
-        if sess.capacity is not None:
-            head += f", {sess.capacity} fit"
         self.vols_head.setText(head)
-        self.over.setText(f"{sess.over_capacity} more than fit: the game drops the rest")
+        self.over.setText(f"{sess.over_capacity} more than the engine walks: the build refuses")
         self.over.setVisible(sess.over_capacity > 0)
         self.only.setVisible(bool(vols) and workspace.selected_part is not None)
         self.only.setText(f"Only part {workspace.selected_part}")

@@ -17,11 +17,9 @@ BASE, SPECIES, STAMP = 0x1000, 2, 0x55
 RECORDS, SETS, HURT, ROWS, VOLUMES = (BASE + 0x400 * index for index in range(5))
 HOST = hit_tables.Host(
     1,
-    0x100,
-    9,
-    0x200,
-    (0x300,),
-    hit_tables.AttackTables(0x500, 0x608, (b"\1" * 24,) * 6, 0x600, {0: (7, 1), 1: (8, 1)}),
+    hitzone.SENTINEL,
+    (b"g" * 72,),
+    hit_tables.AttackTables((b"\1" * 24,) * 6, frozenset({0, 1})),
 )
 
 

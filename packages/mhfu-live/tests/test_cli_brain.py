@@ -145,6 +145,24 @@ def test_an_edited_file_with_an_error_is_not_pushed(emu, em75, game, tmp_path, c
     assert emu.get(PUSH_ADDRESS, 16) == bytes(16) and not emu.launched
 
 
+def test_push_onto_a_ports_number(emu, em75, game, capsys):
+    """The number's row holds the family's words; its monster runs them."""
+    play(emu, em75)
+    _, _, address, _ = em75
+    own_row = ROW_AT + (addresses.OWN_SPECIES - ROW) * addresses.SPECIES.stride
+    emu.put(own_row, words_text([address] * 17))
+    species = addresses.ENTITY.SPECIES
+    emu.put(ENTITY_BASE + species, bytes([addresses.OWN_SPECIES]))
+    ticking = emu.trip(addresses.SCRIPT_TICK)
+    argv = ["brain", "push", "75", "--port", "--data", str(game.root), "--lane", "1"]
+    assert main(argv) == 0
+    ticking.join()
+    out = capsys.readouterr().out
+    assert f"entity 0x{ENTITY_BASE:08X} rebased" in out and "read back matches" in out
+    assert emu.get(own_row, 68) != words_text([address] * 17)
+    assert emu.get(ROW_AT, 68) == words_text([address] * 17), "the Tigrex's row stays"
+
+
 def test_push_a_sibling_row(emu, em75, game, capsys):
     play(emu, em75, monster=False)
     argv = ["brain", "push", "75", "--row", "76", "--data", str(game.root), "--lane", "1"]

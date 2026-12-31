@@ -34,6 +34,8 @@ __all__ = [
     "brain_filename",
     "brain_module",
     "brain_path",
+    "port_brain_filename",
+    "port_brain_path",
     "debugger_port",
     "default_brain_dir",
     "default_inject_dir",
@@ -103,6 +105,16 @@ def brain_filename(row: int) -> str:
 def brain_path(row: int) -> str:
     """Species row `row`'s container as the PRX opens it, the path `mhfu.brain_install` takes."""
     return f"{MS0}/{BRAIN_SUBDIR}/{brain_filename(row)}"
+
+
+def port_brain_filename(port: str) -> str:
+    """The container of the port named `port` in `BRAIN_SUBDIR`."""
+    return f"{port}.mhai"
+
+
+def port_brain_path(port: str) -> str:
+    """`port_brain_filename` as the PRX opens it, what the port's hit module names."""
+    return f"{MS0}/{BRAIN_SUBDIR}/{port_brain_filename(port)}"
 
 
 def brain_module(row: int) -> str:
