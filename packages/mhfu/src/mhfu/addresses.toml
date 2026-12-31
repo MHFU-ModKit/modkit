@@ -184,6 +184,7 @@ RESOURCE_REQUEST = { eu = 0x088DDBD8, type = "fn", doc = "request(ctx, slot, fil
 RESOURCE_LOADED = { eu = 0x088DDF10, type = "fn", doc = "(ctx, slot): polls whether a RESOURCE_REQUEST slot has loaded" }
 STREAM_CTX_PTR = { eu = 0x089CC434, type = "ptr", doc = "the streaming context STREAM_POLL loads first and dispatches through (its vt[0x38])" }
 SCRIPT_RESOURCE_CTX = { eu = 0x08A631A0, type = "ptr", doc = "streaming context big-monster setup passes to SCRIPT_RESOURCE_REGISTER" }
+MODEL_FILE_SLOT = { eu = 0x088DE060, type = "fn", tools = true, doc = "(RESOURCE_TABLE, species) -> the model slot 0..3 holding that species' file, s8 -1 for none" }
 RESOURCE_TABLE = { eu = 0x09A4F0D0, type = "ptr", doc = "pointer to the resident-file table (RESOURCE_SLOT rows); also the ctx for RESOURCE_REQUEST" }
 MODEL_SETUP = { eu = 0x09AC4D30, type = "fn", doc = "per-entity model setup that consumes the raw model buffer every frame; overlay code" }
 
@@ -229,6 +230,8 @@ SCRIPT_TICK = { eu = 0x09AD8278, type = "fn", doc = "(entity) from a species' AI
 EFFECT_SPAWN_AT = { eu = 0x09ACB610, type = "fn", doc = "sound at a bone (entity, id, bone base, bone offset); wraps EFFECT_SPAWN" }
 EFFECT_SPAWN_FRAMED = { eu = 0x09ACB9C8, type = "fn", doc = "effect spawn once the clip cursor is in a frame window (entity, frame lo, frame hi, id, bone, mode, slot)" }
 EM_FACTORY = { eu = 0x09AB15D8, type = "fn", doc = "big-monster entity factory f(ctx, emId): a switch on emId whose cases install a species vtable" }
+MODEL_EFFECT_SPAWN = { eu = 0x09C2FF28, type = "fn", tools = true, doc = "game_sub (pool) -> a new effect, its three MODEL_EFFECT blocks those of the Tigrex's model slot" }
+MODEL_EFFECT_SPAWN_CALL = { eu = 0x09D1B8E8, type = "code", tools = true, doc = "em75, move (3,34): the call of MODEL_EFFECT_SPAWN, the entity in s1" }
 MONSTER_BUILD_CALL = { eu = 0x09AB2A10, type = "code", doc = "game_task: the jal behind which a quest monster's SPECIES is written (delay slot), the entity in s0" }
 MONSTER_BUILD = { eu = 0x09AB2C08, type = "fn", doc = "game_task: what MONSTER_BUILD_CALL calls on the new monster" }
 MONSTER_WAVE_CALL = { eu = 0x09AB2BE4, type = "code", doc = "game_task: the same for a later wave's monster, the entity in s0" }
@@ -728,6 +731,14 @@ FLAGS = { offset = 0x00, type = "u16", doc = "0x0002 = loaded" }
 FILE_ID = { offset = 0x02, type = "u16", doc = "engine file id (extracted id + 1); 0xFFFF = free" }
 DATA = { offset = 0x04, type = "ptr", doc = "the file's raw buffer; a big-monster PAC lands here before the overlay restructures it" }
 CANCELLED = { offset = 0x08, type = "u32", doc = "the load's cancel flag, the word FILE_LOAD_ASYNC gets the address of" }
+
+[struct.MODEL_EFFECT]
+tools = true
+doc = "what MODEL_EFFECT_SPAWN returns, as far as it is used"
+[struct.MODEL_EFFECT.fields]
+SLOT_BLOCK_A = { offset = 0x2C, type = "ptr", doc = "the model slot's block, 0x20 bytes a slot" }
+SLOT_BLOCK_C = { offset = 0x30, type = "ptr", doc = "the model slot's block, 0x10 bytes a slot" }
+SLOT_BLOCK_B = { offset = 0x34, type = "ptr", doc = "the model slot's block, 0x140 bytes a slot" }
 
 [struct.FILE_SYSTEM]
 doc = "slots of FILE_SYSTEM_VTABLE"

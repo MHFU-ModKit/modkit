@@ -190,6 +190,18 @@ stub = "own.family"
 args = 1
 module = "framework"
 
+# an effect of the Tigrex's (3,34) takes the Tigrex's model slot; the stub gives it the owner's
+[hook.own_effect]
+site = "MODEL_EFFECT_SPAWN_CALL"
+callee = "MODEL_EFFECT_SPAWN"
+kind = "call"
+when = "overlay_load"
+code = "overlay"
+thread = "game"
+stub = "wrap.call_post"
+args = 1
+module = "framework"
+
 # the save adder sees nothing of a claimed number
 [hook.own_save]
 site = "QUEST_SAVE_ADD_CALL"

@@ -46,6 +46,7 @@ __all__ = [
     "Found",
     "Load",
     "MAPPED_CALLS",
+    "OWNER_CALLS",
     "Table",
     "analyse",
     "classify",
@@ -71,6 +72,9 @@ MAPPED_CALLS = frozenset(
     )
 )
 """Calls that take the number in a1 and are handed its family by a stub (rows of hooks.toml)."""
+OWNER_CALLS = frozenset({int(addresses.MODEL_EFFECT_SPAWN_CALL)})
+"""Calls of a function that looks up the family's model: a stub answers by owner (hooks.toml)."""
+_LOOKUP = int(addresses.MODEL_FILE_SLOT)
 _ARGUMENTS = (Gpr.a0, Gpr.a1, Gpr.a2, Gpr.a3, Gpr.t0, Gpr.t1, Gpr.t2, Gpr.t3)
 _CLOBBERED = (Gpr.at, Gpr.v0, Gpr.v1, Gpr.t4, Gpr.t5, Gpr.t6, Gpr.t7, Gpr.t8, Gpr.t9, Gpr.ra)
 _SIZES = {
@@ -191,6 +195,36 @@ class Analysis:
                     and ins.getProcessedImmediate() == _SPECIES
                 ):
                     yield Load(name, ins.vram)
+
+    def constants(self) -> Iterator[Load]:
+        """Every instruction that loads the family's number as a constant."""
+        for name, code in self.codes.items():
+            for ins in code:
+                if (
+                    ins.uniqueId in (InstrId.cpu_addiu, InstrId.cpu_ori)
+                    and ins.rs == Gpr.zero
+                    and ins.getProcessedImmediate() == FAMILY
+                ):
+                    yield Load(name, ins.vram)
+
+    def family_lookups(self) -> set[tuple[str, int]]:
+        """The calls of MODEL_FILE_SLOT the family's number reaches as a constant."""
+        return {
+            (one.module, one.address)
+            for constant in self.constants()
+            for one in self.follow(constant)
+            if one.kind == "lookup"
+        }
+
+    def callers(self, name: str, address: int) -> set[tuple[str, int]]:
+        """The calls of the function around `address` in module `name`."""
+        start = self.function(name, address).start
+        return {
+            (other, site)
+            for other, code in self.codes.items()
+            for site in code.callers(start)
+            if self.module_of(start, other) == name
+        }
 
     # --- following one load ---
 
@@ -336,6 +370,8 @@ class _Walk:
     def call(self, address: int, target: int | None, state: State) -> None:
         if address in MAPPED_CALLS and _tainted(numbers := state.get(Gpr.a1, _NOTHING)):
             state[Gpr.a1] = frozenset(map(_mapped, numbers))
+        if target == _LOOKUP and _tainted(state.get(Gpr.a1, _NOTHING)):
+            self.note("lookup", address)
         passed: State = {
             register: values
             for register in _ARGUMENTS
@@ -683,6 +719,19 @@ def _factory(analysis: Analysis) -> Table:
     return Table(switch.table - 4 * switch.first, 4)
 
 
+def _lookup_faults(analysis: Analysis) -> list[str]:
+    """A constant lookup of the family's model answers for whoever is loaded: OWNER_CALLS."""
+    faults, calls = [], set[int]()
+    for name, address in sorted(analysis.family_lookups()):
+        sites = analysis.callers(name, address)
+        if not sites:
+            faults.append(f"{name} {address:#010x} looks the family up, no call to answer")
+        calls |= {site for _, site in sites}
+    faults += [f"{one:#010x} looks the family up, no stub" for one in sorted(calls - OWNER_CALLS)]
+    faults += [f"{one:#010x} no longer looks the family up" for one in sorted(OWNER_CALLS - calls)]
+    return faults
+
+
 def analyse(game: Extracted) -> Found:
     """The loads and tables of a second species number, from the extracted game."""
     code = game.code()
@@ -695,6 +744,7 @@ def analyse(game: Extracted) -> Found:
         if found.loads[-1:] == [load] and ins.uniqueId != InstrId.cpu_lbu:
             found.faults.append(f"{load.module} {load.address:#010x} is not an lbu")
         direct += [one for one in events if one.kind == "table"]
+    found.faults += _lookup_faults(analysis)
     species = _Species(analysis)
     found.tables = sorted({*filter(species.needs_row, _rows(direct)), _factory(analysis)})
     found.undecided = sorted(set(found.undecided))

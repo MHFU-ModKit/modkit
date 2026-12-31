@@ -36,6 +36,11 @@ WRITERS = [
     (ID["own_family_build"], int(addresses.MONSTER_BUILD_CALL), int(addresses.MONSTER_BUILD)),
     (ID["own_family_wave"], int(addresses.MONSTER_WAVE_CALL), int(addresses.MONSTER_WAVE_BUILD)),
 ]
+EFFECT = (
+    ID["own_effect"],
+    int(addresses.MODEL_EFFECT_SPAWN_CALL),
+    int(addresses.MODEL_EFFECT_SPAWN),
+)
 PATCHED = 0x0C000001
 PATH = b"ms0:/monster.pac"
 
@@ -73,7 +78,7 @@ class Game:
         lib.host_reset()
         for row in EBOOT_ROWS:
             lib.host_land(row, 1)
-        for row, site, callee in WRITERS:
+        for row, site, callee in (*WRITERS, EFFECT):
             lib.host_site(row, site, callee)
 
     def stubbed(self) -> list[bool]:
@@ -128,6 +133,8 @@ class Game:
                     data[start - load : start - load + stride] = bytes(
                         pattern(start + index) for index in range(stride)
                     )
+        if name == "em":
+            struct.pack_into("<I", data, EFFECT[1] - load, asm.jal(EFFECT[2]))
         if damaged:
             struct.pack_into("<I", data, damaged - load, 0x24020000)
         return bytes(data)
@@ -343,6 +350,73 @@ def test_a_claim_after_game_task_was_read_waits_for_its_next_read(game: Game) ->
     game.load("game_task")
     game.load("em")
     assert game.patched("em") == LOADS["em"]
+
+
+POOL, EFFECT_AT = MODULES["game_task"][1] - 0x20000, MODULES["game_task"][1] - 0x800
+# the model slot's three blocks: (field, base in the pool, bytes a slot)
+BLOCKS = [
+    (addresses.MODEL_EFFECT.SLOT_BLOCK_A, POOL + 0x100, 0x20),
+    (addresses.MODEL_EFFECT.SLOT_BLOCK_B, POOL + 0x2100, 0x140),
+    (addresses.MODEL_EFFECT.SLOT_BLOCK_C, POOL + 0x16100, 0x10),
+]
+MONSTER = MODULES["game_task"][1] - 0x2000
+
+
+def blocks(game: Game) -> list[int]:
+    return [game.u32(EFFECT_AT + field) for field, _, _ in BLOCKS]
+
+
+def of_slot(slot: int) -> list[int]:
+    return [base + slot * stride for _, base, stride in BLOCKS]
+
+
+def spawn(game: Game, species: int, own: int, family: int) -> list[int]:
+    """The factory's effect for a monster of `species`, the two numbers' files in these slots."""
+    game.write(MONSTER + SPECIES, bytes([species]))
+    for (field, _, _), value in zip(BLOCKS, of_slot(family & 0xFF), strict=True):
+        game.write(EFFECT_AT + field, value.to_bytes(4, "little"))
+    game.lib.host_slots(own, family)
+    assert game.lib.host_effect(EFFECT_AT, MONSTER)
+    return blocks(game)
+
+
+@pytest.fixture
+def spawning(game: Game) -> Game:
+    game.claim()
+    game.load("game_task")
+    game.load("em")
+    game.write(int(addresses.RESOURCE_TABLE), (POOL - 0x100).to_bytes(4, "little"))
+    assert game.u32(EFFECT[1]) == PATCHED
+    return game
+
+
+@pytest.mark.parametrize("own, family", [(0, -1), (1, 0), (0, 3)], ids=["alone", "both", "swapped"])
+def test_an_effect_of_the_claimed_number_takes_its_own_slot(
+    spawning: Game, own: int, family: int
+) -> None:
+    assert spawn(spawning, OWN, own, family) == of_slot(own)
+
+
+@pytest.mark.parametrize("own, family", [(-1, 0), (1, 0)], ids=["alone", "both"])
+def test_an_effect_of_the_family_keeps_its_slot(spawning: Game, own: int, family: int) -> None:
+    assert spawn(spawning, TIGREX, own, family) == of_slot(family)
+
+
+def test_an_effect_stays_when_the_owners_file_has_no_slot(spawning: Game) -> None:
+    assert spawn(spawning, OWN, -1, 2) == of_slot(2)
+
+
+def test_no_effect_is_nothing_to_move(spawning: Game) -> None:
+    spawning.write(MONSTER + SPECIES, bytes([OWN]))
+    spawning.lib.host_slots(0, -1)
+    assert spawning.lib.host_effect(0, MONSTER)
+
+
+def test_an_effect_call_that_is_not_the_games_refuses(game: Game) -> None:
+    game.claim()
+    game.load("game_task")
+    game.load("em", damaged=EFFECT[1])
+    assert not game.ready and game.log.count("refused") == 1
 
 
 class Target(ctypes.Structure):

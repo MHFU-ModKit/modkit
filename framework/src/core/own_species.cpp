@@ -10,6 +10,7 @@
  */
 #include <string.h>
 
+#include "mhfu/call.h"
 #include "mhfu/hooks.h"
 #include "mhfu/inject.h"
 #include "mhfu/log.h"
@@ -122,6 +123,25 @@ static void save_post(mhfu_regs_t *)
         mhfu_mem_write_u16(save_cell(column), g_kept[column]);
 }
 
+/* The effect took the family's model slot (or none); one of a claimed number's takes its own. */
+static void effect_post(mhfu_regs_t *regs)
+{
+    const uint32_t effect = regs->v0;
+    if (!effect || mhfu_mem_read_u8(regs->s1 + MHFU_ENTITY_SPECIES) != MHFU_OWN_SPECIES) return;
+    const uint32_t table = mhfu_mem_read_u32(MHFU_RESOURCE_TABLE);
+    const int own = (int8_t)mhfu_call(MHFU_MODEL_FILE_SLOT, table, MHFU_OWN_SPECIES);
+    if (own < 0) return;
+    const int moved = own
+                      - (uint8_t)mhfu_call(MHFU_MODEL_FILE_SLOT, table, MHFU_OWN_SPECIES_FAMILY);
+    /* offset in the effect, bytes a model slot */
+    static const uint16_t k_blocks[][2] = {{MHFU_MODEL_EFFECT_SLOT_BLOCK_A, 0x20},
+                                           {MHFU_MODEL_EFFECT_SLOT_BLOCK_B, 0x140},
+                                           {MHFU_MODEL_EFFECT_SLOT_BLOCK_C, 0x10}};
+    for (const auto &block : k_blocks)
+        mhfu_mem_write_u32(effect + block[0],
+                           mhfu_mem_read_u32(effect + block[0]) + moved * block[1]);
+}
+
 static int install_save(void)
 {
     const mhfu_hook_target_t target = {.owner = OWNER, .pre = save_pre, .post = save_post};
@@ -166,16 +186,21 @@ static int patch_loads(const module_t *module, uint32_t chunk, uint32_t bytes)
     return 1;
 }
 
-static const mhfu_hook_id_t k_family_rows[2] = {MHFU_HOOK_OWN_FAMILY_BUILD,
-                                                  MHFU_HOOK_OWN_FAMILY_WAVE};
+static const mhfu_hook_id_t k_overlay_rows[] = {MHFU_HOOK_OWN_FAMILY_BUILD,
+                                                MHFU_HOOK_OWN_FAMILY_WAVE,
+                                                MHFU_HOOK_OWN_EFFECT};
 
-/* The stubs that write ENTITY.FAMILY, before a load that reads it: 0 when one is refused. */
-static int install_family_stubs(uint32_t chunk, uint32_t bytes)
+/* The stubs a chunk of an overlay gets, before a load that reads what they write: 0 when one is
+ * refused. */
+static int install_overlay_stubs(uint32_t chunk, uint32_t bytes)
 {
-    for (int index = 0; index < 2; index++) {
-        const uint32_t site = mhfu_hook_address(k_family_rows[index], 0);
-        if (!within(site, chunk, bytes)
-            || install_stub(k_family_rows[index], g_build[index], g_family))
+    for (const mhfu_hook_id_t id : k_overlay_rows) {
+        const uint32_t site = mhfu_hook_address(id, 0);
+        if (!within(site, chunk, bytes)) continue;
+        const mhfu_hook_target_t effect = {.owner = OWNER, .post = effect_post};
+        if (id == MHFU_HOOK_OWN_EFFECT
+                ? mhfu_hook_install(id, &effect) == MHFU_HOOK_OK
+                : install_stub(id, g_build[id == MHFU_HOOK_OWN_FAMILY_WAVE], g_family))
             continue;
         refuse(site, mhfu_mem_read_u32(site));
         return 0;
@@ -250,7 +275,7 @@ extern "C" void mhfu_own_species_chunk(uint32_t chunk, uint32_t bytes)
         if (g_refused || !region->patching || !region->end || chunk >= region->end
             || chunk + bytes <= region->start)
             continue;
-        if (module == GAME_TASK && !install_family_stubs(chunk, bytes)) continue;
+        if (!install_overlay_stubs(chunk, bytes)) continue;
         if (!patch_loads(&k_modules[module], chunk, bytes)) continue;
         copy_rows(region, chunk, bytes);
         if (module == GAME_TASK) copy_boot_rows(region->start);

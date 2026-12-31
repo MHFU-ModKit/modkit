@@ -37,6 +37,9 @@ static std::map<int, std::pair<uint32_t, uint32_t>> g_sites;
 static std::string g_served;
 static uint32_t g_served_file;
 
+static mhfu_wrap_fn g_effect;
+static int g_slot_own = -1, g_slot_family = -1;   /* MODEL_FILE_SLOT's answers */
+
 static uint8_t *to_host(uint32_t address, uint32_t bytes)
 {
     if (address < ARENA_BASE || address - ARENA_BASE > ARENA_BYTES - bytes) return 0;
@@ -70,6 +73,14 @@ void mhfu_log(const char *fmt, ...)
     g_log += "\n";
 }
 
+extern "C" uint32_t mhfu_call(uint32_t address, uint32_t a0, uint32_t a1, uint32_t, uint32_t,
+                              uint32_t, uint32_t, uint32_t)
+{
+    if (address != MHFU_MODEL_FILE_SLOT || a0 != mhfu_mem_read_u32(MHFU_RESOURCE_TABLE)) return 0;
+    const int slot = a1 == MHFU_OWN_SPECIES ? g_slot_own : g_slot_family;
+    return (uint32_t)slot & 0xFF;
+}
+
 extern "C" {
 void mhfu_smc_patch_word(uint32_t address, uint32_t word) { mhfu_mem_write_u32(address, word); }
 uint32_t *mhfu_cave_alloc(int insn_count)
@@ -101,6 +112,7 @@ mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_target_t *ta
 {
     if (g_hook_fails) return MHFU_HOOK_CONFLICT;
     if (target->at && cave_words(target->at) < target->cap) return MHFU_HOOK_NOSPACE;
+    if (!target->pre && target->post) g_effect = target->post;
     if (target->pre) g_wrap_pre = target->pre, g_wrap_post = target->post;
     if (!g_sites.count(id)) return MHFU_HOOK_OK;
     const uint32_t address = g_sites[id].first, jal = mips_jal(g_sites[id].second);
@@ -124,8 +136,20 @@ const char *host_served(uint32_t *file) { *file = g_served_file; return g_served
 /* what the save adder's wrapper runs before and after it; 0 while the row is not installed */
 int host_save_pre(void) { if (g_wrap_pre) g_wrap_pre(0); return g_wrap_pre != 0; }
 void host_save_post(void) { if (g_wrap_post) g_wrap_post(0); }
+void host_slots(int own, int family) { g_slot_own = own; g_slot_family = family; }
+/* what the effect's wrapper runs behind the factory; 0 while the row is not installed */
+int host_effect(uint32_t effect, uint32_t entity)
+{
+    mhfu_regs_t regs = {};
+    regs.v0 = effect;
+    regs.s1 = entity;
+    if (g_effect) g_effect(&regs);
+    return g_effect != 0;
+}
 void host_reset(void)
 {
+    g_effect = 0;
+    g_slot_own = g_slot_family = -1;
     g_wrap_pre = g_wrap_post = 0;
     g_caves.clear();
     g_overlay_hooks = 0;

@@ -54,6 +54,31 @@ def test_every_call_taken_as_mapped_has_its_stub_row():
     assert mapped == own_species.MAPPED_CALLS
 
 
+def test_every_call_taken_as_answered_by_owner_has_its_row():
+    framework = SITES.parents[2]
+    rows = scripts.load(framework / "tools/hooks.py").load(framework / "hooks.toml")
+    calls = {int(getattr(addresses, row.site)) for row in rows if row.name == "own_effect"}
+    assert calls == own_species.OWNER_CALLS
+
+
+def test_an_unanswered_lookup_of_the_family_is_a_fault():
+    class Lookups:
+        def __init__(self, sites):
+            self.sites = sites
+
+        def family_lookups(self):
+            return {("game_sub", 0x100)}
+
+        def callers(self, name, address):
+            return self.sites
+
+    answered = {("em75", one) for one in own_species.OWNER_CALLS}
+    assert not own_species._lookup_faults(Lookups(answered))
+    assert "no stub" in own_species._lookup_faults(Lookups(answered | {("em75", 0x200)}))[0]
+    assert "no call" in own_species._lookup_faults(Lookups(set()))[0]
+    assert "no longer" in own_species._lookup_faults(Lookups({("em75", 0x200)}))[-1]
+
+
 def test_faults_stop_the_render():
     with pytest.raises(ValueError, match="more than"):
         own_species.render(Found(faults=["em75 feeds more than tests"]))
