@@ -5,10 +5,11 @@
 The loader refuses anything structural. What is left: an anim the build does not hold (a build
 older than the manifest's clip layout) or holds an idle copy in (an older builder's filler), a
 move on an action the census saw never entered (it lasts one tick), joint numbers off the
-skeleton the port ships, and what mhfu-port's moves module refuses. Missing evidence is said,
-never passed silently; a standing condition nobody fixes in a port (no census, a guessed attack
-table) is info, so the problem count holds only problems. The damage grid and the hit groups
-being shared with a native base monster is said where they are edited, not here.
+skeleton the port ships, and what the build refuses (the `problems` of mhfu-port's moves and
+hit_tables). Missing evidence is said, never passed silently; a standing condition nobody fixes
+in a port (no census, a guessed attack table) is info, so the problem count holds only problems.
+The damage grid and the hit groups being shared with a native base monster is said where they are
+edited, not here.
 
 A finding names the control that fixes it (`FOCUS`, a key the Clips, Parts and Hitboxes panels
 land on), or says what to do (`FIX`).
@@ -21,8 +22,8 @@ from collections.abc import Mapping, Sequence
 
 from mhfu.em.intel import MIN_DWELL_TICKS, Handoff, SpeciesIntel
 from mhfu.findings import Finding, Level
-from mhfu.hitbox import MAX_SET
-from mhfu_port import behaviour, layout, moves
+from mhfu_port import behaviour, hit_tables, layout, moves
+from mhfu_port import model as port_model
 from mhfu_port.behaviour import KINDS, Behaviour, Rule
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import (
@@ -36,6 +37,7 @@ from mhfu_port.manifest import (
     Shot,
     launches,
 )
+from mhfu_port.problem import Problem
 from mhfu_port.records import ANIM, GEO
 from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
@@ -81,6 +83,9 @@ FOCUS = {
     "PART_INDEX_DUPLICATE": PART_NAME,
     "PARTS_UNNAMED": PART_NAME,
     "HITZONE_ALL_ZERO": GRID,
+    "HITZONE_GRID_UNKNOWN": GRID,
+    "HURTBOX_SET_UNKNOWN": HURTBOXES,
+    "ATTACK_TABLE_UNKNOWN": HIT_GROUP,
     "HITBOX_BONE_RANGE": HIT_JOINT,
     "HITBOX_RADIUS": HIT_RADIUS,
     "HITBOX_CAPSULE_NO_END": HIT_END,
@@ -90,6 +95,12 @@ FOCUS = {
     "HITBOX_SET_UNRIGGED": HIT_GROUP,
     "ATTACK_EMPTY": ATTACK_STATS,
     "OWN_WINDOW_PAST_CLIP": MOVE_WINDOWS,
+}
+#: where a hit table problem with no path of its own is said
+TABLE_SECTIONS = {
+    "ATTACK_TABLE_UNKNOWN": "hitbox",
+    "HURTBOX_SET_UNKNOWN": "hurtbox",
+    "HITZONE_GRID_UNKNOWN": "hitzone",
 }
 MANIFEST = "In the manifest file (ports/<name>.toml): "
 BUILD = "Build the port again: mhfu-port build ports/<name>.toml."
@@ -115,7 +126,11 @@ FIX = {
     "ATTACK_RECORD_UNKNOWN": MANIFEST + "delete this [[attack]].",
     "ATTACK_VOLUME_UNKNOWN": MANIFEST + "give the [[attack]] a hit group the base monster has.",
     "ATTACK_JOIN_INFERRED": "Nothing to change: only em75's attack join is traced in game.",
+    "ATTACK_TABLE_UNKNOWN": "Open the studio with your base monster's data (--intel).",
+    "HURTBOX_SET_UNKNOWN": "Pick a base monster whose hurtboxes are known.",
+    "HITZONE_GRID_UNKNOWN": MANIFEST + "delete the [[hitzone]] states.",
     "OWN_ATTACKS_UNCHECKED": "Open the studio with your base monster's data (--intel).",
+    "OWN_ATTACKS_BROUGHT": "Nothing to change: a wrong id fails the build.",
     "OWN_MOVE_REFUSED": "Change it in Moves: mhfu-port writes no moves module while it stands.",
     "HUB_PLAYS_A_MOVE": MANIFEST + "give a quiet [clips] entry that anim as its slot.",
 }
@@ -167,6 +182,7 @@ def validate(
         *own_moves(manifest, pac, intel, sources or {}),
         *_hub(manifest, intel, sources or {}),
         *_parts(manifest, intel),
+        *_tables(manifest, intel),
         *_attacks(manifest, intel),
         *_projectiles(manifest),
     ]
@@ -517,20 +533,28 @@ def _hub(
 def own_moves(
     manifest: Manifest, pac: bytes | None, intel: SpeciesIntel | None, sources: Mapping[int, int]
 ) -> list[Finding]:
-    """What the moves module refuses (`mhfu_port.moves.check` against the layout `sources` and
-    the PAC's clips): one finding per own move, then the rest of the manifest once those pass;
-    and a window that ends past its clip."""
+    """What the moves module refuses (`mhfu_port.moves.problems` against the layout `sources`
+    and the PAC's clips and effect model), and a window that ends past its clip."""
     mine = sorted(
         (move_name, move_def) for move_name, move_def in manifest.moves.items() if move_def.played
     )
-    try:
-        table = clips.pac_clip_table(pac) if pac is not None else {}
-    except ValueError:
-        table = {}  # `_pac` says so
+    table: Mapping[int, clips.Fingerprint] = {}
+    meshes = None
+    if pac is not None:
+        try:
+            table = clips.pac_clip_table(pac)
+            meshes = port_model.effect_meshes(Pac.from_bytes(pac))
+        except ValueError:
+            pass  # `_pac` says so
     attacks = intel.attacks if intel is not None and intel.attacks.present else None
     host = manifest.port.host_species
     out = []
-    if attacks is None and any(move_def.attacks for _, move_def in mine):
+    attacking = any(move_def.attacks for _, move_def in mine)
+    if attacking and manifest.source.brings_records:
+        attacks = None
+        msg = "the port brings attack records of its own: only the build checks the moves' ids."
+        out.append(_finding("info", "OWN_ATTACKS_BROUGHT", "moves", msg))
+    elif attacking and attacks is None:
         msg = f"no attack data for {species.label(host)}: own moves' attack ids are not checked."
         out.append(_finding("warning", "OWN_ATTACKS_UNCHECKED", "moves", msg))
     lay = _layout(manifest, table, sources)
@@ -550,15 +574,12 @@ def own_moves(
         for move_name, move_def in manifest.moves.items()
         if move_name not in unknown
     }
-    refused = []
-    for name, move_def in mine:
-        if name in judged:
-            refused += _refused(
-                dataclasses.replace(manifest, moves={name: move_def}, behaviour=Behaviour()),
-                lay,
-                known,
-            )
-    out += refused or _refused(_among(manifest, judged), lay, known)
+    refused = moves.problems(_among(manifest, judged), lay, known, meshes)
+    out += [
+        _refusal(manifest, problem)
+        for problem in refused
+        if problem.code != "BEHAVIOUR_REFUSED"  # `_behaviour` says it
+    ]
     for name, move_def in mine:
         entry = (
             lay.entry(manifest.clips[move_def.clip]) if move_def.clip is not None else move_def.anim
@@ -612,51 +633,24 @@ def _layout(
     return Layout(entries, capacity=pinned.capacity, frames=frames)
 
 
-def _refused(manifest: Manifest, lay: Layout, known: set[int] | None) -> list[Finding]:
-    """`moves.check`'s refusal, at the path it names: a move's attack lands on its windows, a
-    clip in no anim on the clip, the flinch carriers on the Behaviour tab. A refused path is
-    `_behaviour`'s."""
-    try:
-        moves.check(manifest, lay, known)
-    except ManifestError as error:
-        where, _, why = str(error).partition(": ")
-        name = next(
-            (
-                move_name
-                for move_name in manifest.moves
-                if f"{where}.".startswith(f"moves.{move_name}.")
-            ),
-            None,
-        )
-        if where.startswith("behaviour"):
-            return []
-        if name is None:
-            target = ("behaviour", "") if where.startswith("rule") else None
-            return [
-                _finding(
-                    "error", "OWN_MOVE_REFUSED", where, why, target, BEHAVIOUR if target else ""
-                )
-            ]
-        rest = where[len(f"moves.{name}") :]
-        focus = MOVE_WINDOWS if rest.startswith(".attack[") else ""
-        if not focus and _unplaced(manifest, name, lay):
+def _refusal(manifest: Manifest, problem: Problem) -> Finding:
+    """A move's problem lands on it, on its windows or its clip; the flinch's on Behaviour."""
+    path, target, focus = problem.path, None, ""
+    if path[:1] == ("moves",) and len(path) > 1 and path[1] in manifest.moves:
+        target = ("moves", path[1])
+        if path[2:3] == ("attack",):
+            focus = MOVE_WINDOWS
+        elif problem.code == "CLIP_NO_ENTRY":
             focus = MOVE_CLIP
-        return [_finding("error", "OWN_MOVE_REFUSED", where, why, ("moves", name), focus)]
-    return []
+    elif path == ("rule",):
+        target, focus = ("behaviour", ""), BEHAVIOUR
+    return _finding("error", "OWN_MOVE_REFUSED", problem.where, problem.text, target, focus)
 
 
 def _named_only(manifest: Manifest, move_def: Move) -> bool:
     """A clip the packer places: without a layout nobody knows its anim."""
     clip = manifest.clips.get(move_def.clip or "")
     return clip is not None and clip.slot is None
-
-
-def _unplaced(manifest: Manifest, name: str, lay: Layout) -> bool:
-    try:
-        moves.entry(manifest, name, lay)
-    except ManifestError:
-        return True
-    return False
 
 
 def _rules(manifest: Manifest) -> list[Rule]:
@@ -668,7 +662,7 @@ def _rules(manifest: Manifest) -> list[Rule]:
 
 
 def _behaviour(manifest: Manifest) -> list[Finding]:
-    """What `compile` refuses: the blocks of a bad path, and more paths than the seam holds."""
+    """What `compile` refuses: the blocks of a bad path, and more than the seam holds."""
     by_reason: dict[str, list[str]] = {}
     for index, why in behaviour.refused(manifest).items():
         by_reason.setdefault(why, []).append(index)
@@ -683,7 +677,13 @@ def _behaviour(manifest: Manifest) -> list[Finding]:
         )
         for why, ids in by_reason.items()
     ]
-    if (cap := graph.capped(manifest)) is not None:
+    cap = graph.capped(manifest)
+    if not out and cap is None:
+        try:
+            behaviour.compile(manifest)
+        except ManifestError as error:
+            cap = str(error)  # the board's counters or signals
+    if cap is not None:
         out.append(
             _finding("error", "BEHAVIOUR_OVER_CAP", "behaviour", cap, ("behaviour", ""), BEHAVIOUR)
         )
@@ -804,10 +804,6 @@ def _parts(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
             "one is never used."
         )
         out.append(_finding("warning", "HITZONE_STATE_COUNT", "hitzone", msg))
-    if len(manifest.hurtboxes) > MAX_SET:
-        msg = f"{len(manifest.hurtboxes)} hurtboxes, at most {MAX_SET}."
-        target = ("hurtbox", MAX_SET)
-        out.append(_finding("error", "HURTBOX_OVER_CAPACITY", "hurtbox", msg, target))
     if manifest.hurtboxes and not manifest.parts:
         msg = f"{len(manifest.hurtboxes)} hurtbox(es) and no [parts] naming their parts."
         used = sorted({hurtbox.part for hurtbox in manifest.hurtboxes if hurtbox.part is not None})
@@ -816,7 +812,33 @@ def _parts(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
     return out
 
 
+def _tables(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
+    """What `hit_tables.problems` refuses; data the intel does not have is not judged."""
+    if not hit_tables.has_tables(manifest):
+        return []
+    unread = set()
+    if intel is None or not intel.attacks.present:
+        unread.add("ATTACK_TABLE_UNKNOWN")  # HITBOX_UNCHECKED says it
+    if intel is None or not intel.parts.present:
+        unread |= {"HURTBOX_SET_UNKNOWN", "HITZONE_GRID_UNKNOWN"}
+    out = []
+    for problem in hit_tables.problems(manifest, hit_tables.host(intel)):
+        if problem.code in unread:
+            continue
+        where, target = problem.where, None
+        match problem.path:
+            case ("set", int(index)):
+                where, target = "hitbox", ("set", index)
+            case ("hurtbox", int(index)):
+                where, target = "hurtbox", ("hurtbox", index)
+            case ():
+                where = TABLE_SECTIONS[problem.code]
+        out.append(_finding("error", problem.code, where, problem.text, target))
+    return out
+
+
 def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
+    """Advice on hitboxes and attacks: what builds but does nothing, or is a guess."""
     if not (manifest.hitboxes or manifest.attacks):
         return []
     host = manifest.port.host_species
@@ -837,19 +859,11 @@ def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
         )
         out.append(_finding("warning", "HITBOX_UNCHECKED", "hitbox", msg))
         return out
-    set_count = len(attacks.sets)
-    record_count = len(attacks.primary.attacks) if attacks.primary else 0
     for set_index in sorted({hitbox.set for hitbox in manifest.hitboxes}):
         host_set = attacks.set(set_index)
         target = ("set", set_index)
         if host_set is None:
-            msg = f"hit group {set_index}: {species.label(host)} has {set_count}."
-            out.append(_finding("error", "HITBOX_SET_UNKNOWN", "hitbox", msg, target))
-            continue
-        mine = sum(hitbox.set == set_index for hitbox in manifest.hitboxes)
-        if mine > MAX_SET:
-            msg = f"hit group {set_index}: {mine} hitboxes, at most {MAX_SET}."
-            out.append(_finding("error", "HITBOX_OVER_CAPACITY", "hitbox", msg, target))
+            continue  # `_tables` says so
         if not host_set.rigged:
             msg = (
                 f"hit group {set_index} is on no joint in the base monster (the attack's own "
@@ -862,13 +876,6 @@ def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
         ):
             msg = f"no attack uses hit group {set_index}: an [[attack]] can point one at it."
             out.append(_finding("warning", "HITBOX_SET_UNUSED", "hitbox", msg, target))
-    for index, attack in enumerate(manifest.attacks):
-        if attacks.attack(attack.id) is None:
-            msg = f"attack {attack.id}: {species.label(host)} has {record_count}."
-            out.append(_finding("error", "ATTACK_RECORD_UNKNOWN", f"attack[{index}]", msg))
-        if attack.volume is not None and attacks.set(attack.volume) is None:
-            msg = f"hit group {attack.volume}: {species.label(host)} has {set_count}."
-            out.append(_finding("error", "ATTACK_VOLUME_UNKNOWN", f"attack[{index}]", msg))
     if attacks.join != "measured":
         msg = (
             f"for {species.label(host)} the link from code to attack table is {attacks.join}, not"

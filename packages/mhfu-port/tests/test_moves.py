@@ -12,6 +12,11 @@ from mhfu_port.testing import CHARGE_TIMING, FATIGUE_BASE, manifest_head, table_
 
 PORTS = checkout.ports()
 
+
+def problems(*args):
+    return [str(found) for found in moves.problems(*args)]
+
+
 HEAD = (
     manifest_head()
     + table_text("clips.stamp", source=200)
@@ -244,15 +249,15 @@ def test_a_derived_moves_span_is_checked_here():
     """Derived moves never go through the manifest's load: `problems` is what refuses them."""
     port_manifest = _manifest_with(SPAN)
     move = port_manifest.moves["stamp"]
-    assert moves.problems(port_manifest, LAYOUT, {6}) == []
+    assert problems(port_manifest, LAYOUT, {6}) == []
     move.start, move.stop = 90, 80
-    found = moves.problems(port_manifest, LAYOUT, {6})
+    found = problems(port_manifest, LAYOUT, {6})
     assert found == [
         "moves.stamp: stop 80 is not after start 90",
         "moves.stamp.attack[0]: frame 56 is before start 90",
     ]
     move.start, move.stop = 300, 0
-    assert moves.problems(port_manifest, LAYOUT, {6}) == [
+    assert problems(port_manifest, LAYOUT, {6}) == [
         "moves.stamp: start 300 is past the clip's 228 frames",
         "moves.stamp.attack[0]: frame 56 is before start 300",
     ]
@@ -304,16 +309,16 @@ def test_travel_lunge_and_fixed_window():
 
 def test_travel_the_move_player_can_carry_is_not_refused():
     port_manifest = _manifest_with(JUMP)
-    assert moves.problems(port_manifest, LAYOUT, {6}) == []
+    assert problems(port_manifest, LAYOUT, {6}) == []
     port_manifest.moves["jump"].travel = [(0.0, 0.0)] * 51  # frames 0, 2 .. 100: the clip's last
-    assert moves.problems(port_manifest, LAYOUT, {6}) == []
+    assert problems(port_manifest, LAYOUT, {6}) == []
 
 
 def _refused(**fields: object) -> list[str]:
     port_manifest = _manifest_with(JUMP)
     for key, value in fields.items():
         setattr(port_manifest.moves["jump"], key, value)
-    return moves.problems(port_manifest, LAYOUT, {6})
+    return problems(port_manifest, LAYOUT, {6})
 
 
 def test_travel_past_the_clip_is_refused():
@@ -348,18 +353,15 @@ def test_a_fixed_window_outside_its_moves_span_is_refused():
     port_manifest = _manifest_with(JUMP)
     move = port_manifest.moves["jump"]
     move.stop = 30
-    assert moves.problems(port_manifest, LAYOUT, {6}) == [
+    assert problems(port_manifest, LAYOUT, {6}) == [
         "moves.jump.lunge: window (0, 32) is outside [0, 30]",
         "moves.jump.steer: fixed window (10, 40) is outside [0, 30]",
     ]
     move.stop, move.start = 0, 12
-    assert (
-        "fixed window (10, 40) is outside [12, 100]"
-        in moves.problems(port_manifest, LAYOUT, {6})[1]
-    )
+    assert "fixed window (10, 40) is outside [12, 100]" in problems(port_manifest, LAYOUT, {6})[1]
     move.start = 0
     move.steer.window = (10, 101)
-    assert "(10, 101) is outside [0, 100]" in moves.problems(port_manifest, LAYOUT, {6})[0]
+    assert "(10, 101) is outside [0, 100]" in problems(port_manifest, LAYOUT, {6})[0]
 
 
 def test_hunter_windows_are_not_held_to_the_span():
@@ -367,7 +369,7 @@ def test_hunter_windows_are_not_held_to_the_span():
     port_manifest = _manifest_with(JUMP)
     move = port_manifest.moves["jump"]
     move.steer.turn, move.steer.window, move.steer.angle, move.stop = "hunter", (10, 400), None, 30
-    assert moves.problems(port_manifest, LAYOUT, {6}) == [
+    assert problems(port_manifest, LAYOUT, {6}) == [
         "moves.jump.lunge: window (0, 32) is outside [0, 30]"
     ]
 
@@ -380,7 +382,7 @@ def test_pools_of_samples_and_lunges():
         f"{[[index + 1, 0]] * moves.SAMPLES}\n"
         for index in range(count)
     )
-    assert moves.problems(_manifest_with(many), lay, {6}) == [
+    assert problems(_manifest_with(many), lay, {6}) == [
         f"moves: the own moves' travel needs {moves.SAMPLES * count} samples, the framework holds "
         f"{moves.SAMPLE_POOL}"
     ]
@@ -390,7 +392,7 @@ def test_pools_of_samples_and_lunges():
         f"near = {index + 1}\nspan = 1\nbase = 0\nrange = 1\n"
         for index in range(lunge_count)
     )
-    assert moves.problems(_manifest_with(lunging), lay, {6}) == [
+    assert problems(_manifest_with(lunging), lay, {6}) == [
         f"moves: {lunge_count} lunges, the framework holds {moves.LUNGES}"
     ]
 
@@ -403,7 +405,7 @@ def test_runs_the_registry_holds_twice_count_once():
         f"[moves.t{index}.lunge]\nwindow = [0, 9]\nnear = 1\nspan = 1\nbase = 0\nrange = 1\n"
         for index in range(count)
     )
-    assert moves.problems(_manifest_with(same), lay, {6}) == []
+    assert problems(_manifest_with(same), lay, {6}) == []
     held = moves.pools(_manifest_with(same), lay)
     assert (len(held.samples), len(held.lunges)) == (moves.SAMPLES, 1)
 
@@ -514,7 +516,7 @@ def test_aim_needs_a_code_turn():
         _manifest_with(AIMED.replace(CODE, ""))
     port_manifest = _manifest_with(AIMED)
     port_manifest.moves["turn"].code_turn = None  # a derived move never went through the load
-    assert moves.problems(port_manifest, LAYOUT, {6}) == [
+    assert problems(port_manifest, LAYOUT, {6}) == [
         "moves.turn.steer: turn = aim needs a code_turn or a window"
     ]
 
@@ -522,7 +524,7 @@ def test_aim_needs_a_code_turn():
 def test_code_turn_values_are_shorts():
     port_manifest = _manifest_with(AIMED)
     port_manifest.moves["turn"].code_turn = [0, 40000]
-    assert moves.problems(port_manifest, LAYOUT, {6}) == [
+    assert problems(port_manifest, LAYOUT, {6}) == [
         "moves.turn.code_turn: 40000 is past the +-32768 YAW units a code-turn value holds",
     ]
 
@@ -532,7 +534,7 @@ def test_the_player_holds_so_many_extra_turns_and_speeds():
     move = port_manifest.moves["turn"]
     move.steer.extras = [Swing("hunter", rate) for rate in range(1, steering.MOST_EXTRAS + 2)]
     move.speeds = [(frame, 90) for frame in range(steering.MOST_SPEEDS + 1)]
-    found = moves.problems(port_manifest, LAYOUT, {6})
+    found = problems(port_manifest, LAYOUT, {6})
     assert len(found) == 2 and all("moves.turn" in text for text in found)
 
 
@@ -540,19 +542,19 @@ def test_code_turn_past_the_clip_or_the_move_player_is_refused():
     port_manifest = _manifest_with(AIMED)
     move = port_manifest.moves["turn"]
     move.code_turn = [0] * 52  # frames 0, 2 .. 100, the clip's last, and the one that ends it
-    assert moves.problems(port_manifest, LAYOUT, {6}) == []
+    assert problems(port_manifest, LAYOUT, {6}) == []
     move.code_turn = [0] * 53
-    assert moves.problems(port_manifest, LAYOUT, {6}) == [
+    assert problems(port_manifest, LAYOUT, {6}) == [
         "moves.turn.code_turn: its 53 values reach frame 104, past the clip's 100"
     ]
     move.start = 24
     move.code_turn = [0] * 41
     assert (
         "its 41 values reach frame 104, past the clip's 100"
-        in moves.problems(port_manifest, LAYOUT, {6})[0]
+        in problems(port_manifest, LAYOUT, {6})[0]
     )
     move.start, move.code_turn = 0, [0] * (moves.TURNS + 1)
-    found = moves.problems(port_manifest, LAYOUT, {6})
+    found = problems(port_manifest, LAYOUT, {6})
     assert f"moves.turn.code_turn: {moves.TURNS + 1} code-turn values, a move holds" in found[0]
 
 
@@ -563,7 +565,7 @@ def test_pool_of_code_turns():
         f"[moves.t{index}]\nanim = 9\ncarrier = [0, 1]\ncode_turn = {[index + 1] * moves.TURNS}\n"
         for index in range(count)
     )
-    assert moves.problems(_manifest_with(many), lay, {6}) == [
+    assert problems(_manifest_with(many), lay, {6}) == [
         f"moves: the own moves' code turns need {moves.TURNS * count} values, the framework holds "
         f"{moves.TURN_POOL}"
     ]
@@ -571,7 +573,7 @@ def test_pool_of_code_turns():
         f"[moves.t{index}]\nanim = 9\ncarrier = [0, 1]\ncode_turn = {[7] * moves.TURNS}\n"
         for index in range(count)
     )
-    assert moves.problems(_manifest_with(same), lay, {6}) == []
+    assert problems(_manifest_with(same), lay, {6}) == []
     assert len(moves.pools(_manifest_with(same), lay).turns) == moves.TURNS
 
 
@@ -602,7 +604,7 @@ def test_combos_are_the_pairs_lists_of_two_own_moves():
         moves.combo_id(port_manifest, *combo)
         for combo in (("spin", "stamp"), ("dash", "lunge"), ("a", "b"))
     ] == [None] * 3
-    assert moves.problems(port_manifest, LAYOUT, {6}) == []
+    assert problems(port_manifest, LAYOUT, {6}) == []
     text = moves.lua(port_manifest, LAYOUT, {6})
     listed = '{ 0, "dash", "stamp" }, { 1, "stamp", "spin" }'
     assert f"  combos = {{ {listed} }},\n  rules = {{" in text
@@ -623,7 +625,7 @@ def test_a_combos_first_rides_the_hub():
     port_manifest = _manifest_with(OWN + PAIRS)
     port_manifest.brain.pairs["7,13"] = ["spin", "stamp"]  # type: ignore[union-attr]  # spin rides (0, 1)
     assert ("spin", "stamp") in moves.combos(port_manifest)
-    assert moves.problems(port_manifest, LAYOUT, {6}) == [
+    assert problems(port_manifest, LAYOUT, {6}) == [
         "moves.spin: the first of combo (spin, stamp) rides (0, 1), a combo's first rides the hub "
         "(0, 2)"
     ]
@@ -647,7 +649,7 @@ def test_more_combos_than_the_table_holds_are_refused():
     )
     lay = layout.Layout({}, frames={9: 400})
     assert len(moves.combos(port_manifest)) == moves.COMBOS + 1
-    assert moves.problems(port_manifest, lay, {6}) == [
+    assert problems(port_manifest, lay, {6}) == [
         f"moves: {moves.COMBOS + 1} combos, the framework holds {moves.COMBOS}"
     ]
     last = moves.combos(port_manifest)[-1]
@@ -766,7 +768,7 @@ def test_slots_stop_at_the_registry():
     )
     assert (
         f"{moves.SLOTS + 3} own moves, the framework holds {moves.SLOTS}"
-        in moves.problems(port_manifest, LAYOUT, {6})[0]
+        in problems(port_manifest, LAYOUT, {6})[0]
     )
 
 
@@ -881,7 +883,7 @@ def test_mode_is_a_pairs():
     port_manifest = _manifest_with(OWN + path)
     with pytest.raises(ManifestError, match="mode is a pair's"):
         behaviour.compile(port_manifest)
-    assert "mode is a pair's" in moves.problems(port_manifest, LAYOUT, {6})[0]
+    assert "mode is a pair's" in problems(port_manifest, LAYOUT, {6})[0]
 
 
 def test_zinogre(data):
@@ -1020,18 +1022,32 @@ def test_the_board_is_checked_with_the_rest():
             "on_signal", (0.0, 400.0 + index), {"name": name}, [], ["dash"]
         )
     count = behaviour.BOARD_SIGNALS + 1
-    assert moves.problems(port_manifest, LAYOUT, {6}) == [
+    assert problems(port_manifest, LAYOUT, {6}) == [
         f"behaviour: {count} signals, the board holds 16"
     ]
 
 
 def test_problems_lists_every_one():
     bad = OWN.replace("frame = 56\nend = 80", "frame = 228\nend = 240")
-    found = moves.problems(_manifest_with(bad), layout.Layout({20: 20, 9: 9}), {7})
+    found = problems(_manifest_with(bad), layout.Layout({20: 20, 9: 9}), {7})
     assert found == ["moves.stamp: clip 'stamp' has no executor entry in this build"]
-    found = moves.problems(_manifest_with(bad), LAYOUT, {7})
+    found = problems(_manifest_with(bad), LAYOUT, {7})
     assert [line.split(":")[0] for line in found] == ["moves.stamp.attack[0]"] * 2
-    assert moves.problems(_manifest_with(), LAYOUT, {6}) == []
+    assert problems(_manifest_with(), LAYOUT, {6}) == []
+
+
+def test_a_problem_says_rule_and_place_as_data():
+    bad = OWN.replace("frame = 56\nend = 80", "frame = 228\nend = 240")
+    port_manifest = _manifest_with(bad)
+    port_manifest.moves["dash"].blend = 99
+    port_manifest.moves["spin"].steer.turn = "aim"
+    found = moves.problems(port_manifest, LAYOUT, {7})
+    assert {(problem.code, problem.path) for problem in found} >= {
+        ("MOVE_ATTACK_UNKNOWN", ("moves", "stamp", "attack", 0)),
+        ("MOVE_ATTACK_PAST_CLIP", ("moves", "stamp", "attack", 0)),
+        ("MOVE_MOTION", ("moves", "dash", "blend")),
+        ("MOVE_MOTION", ("moves", "spin", "steer")),
+    }
 
 
 def _picked() -> manifest.Manifest:
@@ -1064,7 +1080,7 @@ def test_a_picker_has_no_slot_and_is_no_part_of_the_module():
         turns={46: TURN},
         frames={8: 100, 9: 100, 46: 228, 20: 82, 21: 66},
     )
-    assert moves.problems(port_manifest, lay, {6}) == []
+    assert problems(port_manifest, lay, {6}) == []
     text = moves.lua(port_manifest, lay, {6})
     assert "turn_left = " in text and "turn_right = " in text and "    turn = " not in text
     assert "pick" not in text

@@ -15,31 +15,15 @@ from __future__ import annotations
 
 import struct
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Literal, NamedTuple
 
-from mhfu.em.moveset import Cell, Site, Walker, known, loads
-from mhfu.memory import Unmapped
-from mhfu.mips import (
-    CALL_CLOBBERS,
-    EQUALITY_BRANCHES,
-    IMMEDIATE_OPS,
-    REGISTER_OPS,
-    SHIFT_OPS,
-    SIGN_BRANCHES,
-    WORD_MASK,
-    ZERO_BRANCHES,
-    Code,
-    Gpr,
-    Register,
-    Switch,
-    move_source,
-    signed,
-)
+from mhfu.em.moveset import Cell, End, Site, Walker, action_switch, known, loads
+from mhfu.mips import WORD_MASK, Code, Gpr, Register, Switch, move_source
 from mhfu.overlay import Overlay
-from rabbitizer import InstrId, Instruction
+from rabbitizer import InstrId
 
 __all__ = [
     "ACT_SET",
@@ -165,14 +149,14 @@ WATCH = {
 ARGS = (Gpr.a1, Gpr.a2, Gpr.a3, Gpr.t0)
 """The registers a walk reads at a call."""
 
-CASE_SETUP = 8
-"""Instructions from a case label to the call it makes."""
 VARIANTS, PHASES = 2, 3
 """A handler's constant id table: a row of PHASES ids per variant."""
 SUBS = 256
 """Sub values tried for each main."""
-MAX_PATHS, MAX_STEPS = 64, 400
-"""Bounds on one translator evaluation."""
+_AT_MAIN, _AT_SUB = 0x1000, 0x1004
+"""Where a walk puts the two bytes the translator gets pointers to."""
+_ENTITY_SPAN = 0x10000
+"""Facts below this are the entity's cells, by offset."""
 
 Pairs = tuple[int, int]
 """(main, sub): what act_set takes."""
@@ -268,13 +252,6 @@ class Moveset:
         """The function the call at `site` goes to, None where it is not a literal."""
         return self._calls.get(site)
 
-    def _dispatcher(self, label: int) -> int | None:
-        """The overlay function the case at `label` calls."""
-        for case in range(CASE_SETUP):
-            if (target := self._calls.get(label + 4 * case)) is not None:
-                return target if target in self.code.text else None
-        return None
-
     def _switch_on_sub(self, function: int) -> Switch | None:
         where = self.code.function(function)
         found = sorted(
@@ -285,20 +262,8 @@ class Moveset:
 
     @cached_property
     def tick(self) -> Switch | None:
-        """The switch on MAIN whose cases reach the most switches on SUB."""
-        best, most = None, -1
-        for switch in sorted(self.code.switches.values(), key=_jr):
-            if not loads(switch.operand, MAIN):
-                continue
-            fan = sum(
-                1
-                for label in switch.targets
-                if (dispatcher := self._dispatcher(label)) is not None
-                and self._switch_on_sub(dispatcher)
-            )
-            if fan > most:
-                best, most = switch, fan
-        return best
+        """The action tick's switch on MAIN."""
+        return action_switch(self.code, MAIN, SUB)
 
     @cached_property
     def _vtable(self) -> tuple[int | None, int | None]:
@@ -346,31 +311,66 @@ class Moveset:
         entity cell, a call's result) forks. A pair it leaves alone is not listed; one it rewrites
         only in some state is among its own destinations. A rewrite every pair of a main gets (a
         state override) is listed like the rest."""
-        vtable = self.vtable
-        if vtable is None or (function := self.ovl.u32(vtable + VT_TRANSLATE)) not in self.ovl.text:
+        if (function := self._virtual(VT_TRANSLATE)) is None:
             return {}
-        run = _Translator(self.code, function, self.facts)
+        walker = self._species_walker
+        pointers: dict[Register, int] = {Gpr.a1: _AT_MAIN, Gpr.a2: _AT_SUB}
         out = {}
         for main in range(self.main_count):
             for sub in range(SUBS):
-                if (into := run(main, sub)) - {(main, sub)}:
-                    out[main, sub] = into
+                given = {**self.facts, (_AT_MAIN, 1): main, (_AT_SUB, 1): sub}
+                into = set()
+                for end in walker.ends(function, pointers, given):
+                    main_value = end.facts.get((_AT_MAIN, 1))
+                    sub_value = end.facts.get((_AT_SUB, 1))
+                    if isinstance(main_value, int) and isinstance(sub_value, int):
+                        into.add((main_value, sub_value))
+                if into - {(main, sub)}:
+                    out[main, sub] = frozenset(into)
         return out
 
     def stance(self, arg: int) -> Stance | None:
         """What the script's `switch_query arg` goes by; None where that is not one byte."""
-        return self._query(arg) if self._query else None
+        told = {}
+        for end in self._asked(arg):
+            read = {
+                cell: value
+                for cell, value in end.facts.items()
+                if cell not in self.facts and cell[0] < _ENTITY_SPAN
+            }
+            if len(read) != 1 or end.result is None or end.result in told:
+                return None
+            ((cell, value),) = read.items()
+            told[end.result] = cell, value if isinstance(value, int) else None
+        known_values = [value for _, value in told.values()]
+        if len(told) < 2 or len({cell for cell, _ in told.values()}) > 1 or 0 in known_values:
+            return None
+        values = {answer: value or 0 for answer, (_, value) in told.items()}
+        if len(set(values.values())) < len(values):
+            return None
+        ((cell, _), *_) = told.values()
+        return Stance(cell, dict(sorted(values.items(), key=lambda one: one[1])))
 
     def usual(self, arg: int) -> int | None:
         """What `switch_query arg` answers in a plain fight; None where that is not one answer."""
-        return self._query.usual(arg) if self._query else None
+        answers = {end.result for end in self._asked(arg)}
+        return answers.pop() if len(answers) == 1 else None
+
+    def _asked(self, arg: int) -> list[End]:
+        if (function := self._virtual(VT_QUERY)) is None:
+            return []
+        return self._species_walker.ends(function, {Gpr.a1: arg}, decide=_plain)
+
+    def _virtual(self, slot: int) -> int | None:
+        """The overlay function in a slot of the species vtable."""
+        if (vtable := self.vtable) is None:
+            return None
+        target = self.ovl.u32(vtable + slot)
+        return target if target in self.ovl.text else None
 
     @cached_property
-    def _query(self) -> _Query | None:
-        vtable = self.vtable
-        if vtable is None or (function := self.ovl.u32(vtable + VT_QUERY)) not in self.ovl.text:
-            return None
-        return _Query(self.code, function, self.facts)
+    def _species_walker(self) -> Walker:
+        return Walker(self.code, {}, depth=0, follow=(), guards=False, facts=self.facts, asks=PLAIN)
 
     # --- the pairs ---
 
@@ -577,6 +577,11 @@ def _jr(switch: Switch) -> int:
     return switch.jump_address
 
 
+def _plain(_site: int, target: int | None, _args: tuple[int | None, ...]) -> int | None:
+    """0 for the engine's tests that hold it in a plain fight."""
+    return 0 if target in PLAIN else None
+
+
 def _loaded(code: Code, site: int, reg: Register) -> bool:
     """`reg` at `site` is a load, possibly masked or moved on the way."""
     for _ in range(8):
@@ -627,247 +632,3 @@ def _alias(src: Pairs, into: list[Pair]) -> Pair:
         frozenset().union(*(pair.sites for pair in into)),
         first.entry if len({pair.entry for pair in into}) == 1 else (),
     )
-
-
-# --- the translator, run on one pair ---
-
-
-class _Sym:
-    """A value the translator reads and this run does not know."""
-
-
-_Value = int | _Sym
-_AT_MAIN, _AT_SUB, _AT_ENTITY = 0x1000, 0x1004, 0x2000
-"""Where the run puts the two bytes the translator gets pointers to, and the entity."""
-_ENTITY = range(_AT_ENTITY, 2 * _AT_ENTITY)
-"""The addresses of the entity's own cells there."""
-
-
-@dataclass
-class _State:
-    pc: int
-    regs: dict[Register, _Value]
-    cells: dict[int, _Value]
-    seen: set[int] = field(default_factory=set)
-
-    def fork(self, pc: int) -> _State:
-        return _State(pc, dict(self.regs), dict(self.cells), set(self.seen))
-
-    def get(self, reg: Register) -> _Value:
-        if reg == Gpr.zero:
-            return 0
-        return self.regs.setdefault(reg, _Sym())
-
-    def learn(self, sym: _Sym, value: int) -> None:
-        """A branch showed the unknown `sym` equals `value`."""
-        for reg in [register for register, value in self.regs.items() if value is sym]:
-            self.regs[reg] = value
-        for cell_address in [cell for cell, value in self.cells.items() if value is sym]:
-            self.cells[cell_address] = value
-
-
-class _Interpreter:
-    """A species function `f(entity, ...)` interpreted along every path.
-
-    It knows the entity's bytes in `facts` and what it computes from literals; other entity cells
-    and call results are unknown, a branch on one forks, and the equal side learns its value. A pc
-    runs once per path."""
-
-    def __init__(self, code: Code, function: int, facts: Mapping[Cell, int] | None = None) -> None:
-        self.code, self.function = code, function
-        self.cells = {_AT_ENTITY + offset: value for (offset, _), value in (facts or {}).items()}
-
-    def _ends(self, args: dict[Register, _Value], cells: dict[int, _Value]) -> Iterator[_State]:
-        """Where each path ends."""
-        start = _State(self.function, {Gpr.a0: _AT_ENTITY, **args}, {**self.cells, **cells})
-        work, paths = [start], 0
-        while work and paths < MAX_PATHS:
-            paths += 1
-            state = work.pop()
-            self._walk(state, work)
-            yield state
-
-    def _walk(self, state: _State, work: list[_State]) -> None:
-        text = self.code.text
-        while state.pc in text and state.pc not in state.seen and len(state.seen) < MAX_STEPS:
-            state.seen.add(state.pc)
-            ins = self.code.instruction_at(state.pc)
-            if not ins.hasDelaySlot():
-                self._exec(ins, state)
-                state.pc += 4
-                continue
-            slot = self.code.instruction_at(state.pc + 4)
-            if ins.isBranch():
-                self._branch(ins, slot, state, work)
-            elif ins.isReturn():
-                self._exec(slot, state)
-                return
-            elif ins.isJumpWithAddress():
-                target = ins.getInstrIndexAsVram()
-                self._exec(slot, state)
-                if ins.doesLink():
-                    self._call(state, target)
-                    state.pc += 8
-                elif target in self.code.function(self.function):
-                    state.pc = target
-                else:
-                    return
-            else:
-                where = state.get(ins.rs)
-                self._exec(slot, state)
-                if ins.doesLink():
-                    self._call(state, where)
-                    state.pc += 8
-                elif isinstance(where, int):
-                    state.pc = where
-                else:
-                    return
-
-    def _call(self, state: _State, function: _Value) -> None:
-        for reg in CALL_CLOBBERS:
-            state.regs.pop(reg, None)
-
-    def _branch(
-        self, ins: Instruction, slot: Instruction, state: _State, work: list[_State]
-    ) -> None:
-        target = ins.getBranchVramGeneric()
-        if ins.isUnconditionalBranch():
-            self._exec(slot, state)
-            state.pc = target
-            return
-        taken, learn_taken, learn_fell = self._cond(ins, state)
-        likely = ins.isBranchLikely()
-        if taken is not None:
-            if taken or not likely:
-                self._exec(slot, state)
-            state.pc = target if taken else state.pc + 8
-            return
-        side = state.fork(target)
-        if learn_taken:
-            side.learn(*learn_taken)
-        if learn_fell:
-            state.learn(*learn_fell)
-        self._exec(slot, side)
-        work.append(side)
-        if not likely:
-            self._exec(slot, state)
-        state.pc += 8
-
-    def _cond(
-        self, ins: Instruction, state: _State
-    ) -> tuple[bool | None, tuple[_Sym, int] | None, tuple[_Sym, int] | None]:
-        """(whether it is taken, if known; what the taken side learns; what the other learns)."""
-        unique_id = ins.uniqueId
-        if unique_id in EQUALITY_BRANCHES:
-            x = state.get(ins.rs)
-            y = 0 if unique_id in ZERO_BRANCHES else state.get(ins.rt)
-            if isinstance(x, int) and isinstance(y, int):
-                return (x == y) == EQUALITY_BRANCHES[unique_id], None, None
-            sym, lit = (x, y) if isinstance(x, _Sym) else (y, x)
-            fact = (sym, lit) if isinstance(sym, _Sym) and isinstance(lit, int) else None
-            return (None, fact, None) if EQUALITY_BRANCHES[unique_id] else (None, None, fact)
-        if unique_id in SIGN_BRANCHES and isinstance(x := state.get(ins.rs), int):
-            return SIGN_BRANCHES[unique_id][0](signed(x)), None, None
-        return None, None, None
-
-    def _exec(self, ins: Instruction, state: _State) -> None:
-        """One non-control instruction; what it writes that is not known becomes unknown."""
-        if ins.isNop():
-            return
-        if ins.doesStore():
-            base = state.get(ins.rs)
-            if ins.uniqueId == InstrId.cpu_sb and isinstance(base, int):
-                address = (base + ins.getProcessedImmediate()) & WORD_MASK
-                if address in state.cells:
-                    value = state.get(ins.rt)
-                    state.cells[address] = value & 0xFF if isinstance(value, int) else value
-            return
-        dest = ins.getDestinationGpr()
-        if dest is not None and dest != Gpr.zero:
-            state.regs[dest] = self._value(ins, state)
-
-    def _value(self, ins: Instruction, state: _State) -> _Value:
-        unique_id = ins.uniqueId
-        if ins.doesLoad():
-            base = state.get(ins.rs)
-            if isinstance(base, int):
-                address = (base + ins.getProcessedImmediate()) & WORD_MASK
-                if unique_id in (InstrId.cpu_lbu, InstrId.cpu_lb) and address in state.cells:
-                    return state.cells[address]
-                if unique_id == InstrId.cpu_lw:
-                    try:
-                        return self.code.mem.u32(address)
-                    except Unmapped:
-                        pass
-            return _Sym()
-        if (moved := move_source(ins)) is not None:
-            return state.get(moved)
-        if unique_id == InstrId.cpu_lui:
-            return (ins.getProcessedImmediate() << 16) & WORD_MASK
-        if unique_id in IMMEDIATE_OPS and isinstance(x := state.get(ins.rs), int):
-            return IMMEDIATE_OPS[unique_id](x, ins.getProcessedImmediate()) & WORD_MASK
-        if unique_id in REGISTER_OPS:
-            x, y = state.get(ins.rs), state.get(ins.rt)
-            if isinstance(x, int) and isinstance(y, int):
-                return REGISTER_OPS[unique_id](x, y) & WORD_MASK
-        if unique_id in SHIFT_OPS and isinstance(x := state.get(ins.rt), int):
-            return SHIFT_OPS[unique_id](x, ins.sa) & WORD_MASK
-        return _Sym()
-
-
-class _Translator(_Interpreter):
-    """The species translator, `f(entity, u8 *main, u8 *sub)`, run on one pair."""
-
-    def __call__(self, main: int, sub: int) -> frozenset[Pairs]:
-        """The (main, sub) pairs the translator can end with for this input."""
-        out: set[Pairs] = set()
-        ends = self._ends({Gpr.a1: _AT_MAIN, Gpr.a2: _AT_SUB}, {_AT_MAIN: main, _AT_SUB: sub})
-        for state in ends:
-            if isinstance(main_value := state.cells[_AT_MAIN], int) and isinstance(
-                sub_value := state.cells[_AT_SUB], int
-            ):
-                out.add((main_value, sub_value))
-        return frozenset(out)
-
-
-class _Query(_Interpreter):
-    """What the script's `switch_query` asks, `f(entity, arg)`; it tells the entity's bytes it
-    reads apart."""
-
-    def __call__(self, arg: int) -> Stance | None:
-        """The one byte the answer goes by, and its value for each; None for any other question."""
-        told = {}
-        for state in self._ends({Gpr.a1: arg}, {}):
-            read = {cell: value for cell, value in state.cells.items() if cell not in self.cells}
-            answer = state.regs.get(Gpr.v0)
-            if len(read) != 1 or not isinstance(answer, int) or answer in told:
-                return None
-            ((cell, value),) = read.items()
-            told[answer] = cell - _AT_ENTITY, value if isinstance(value, int) else None
-        known_values = [value for _, value in told.values()]
-        if len(told) < 2 or len({cell for cell, _ in told.values()}) > 1 or 0 in known_values:
-            return None
-        values = {answer: value or 0 for answer, (_, value) in told.items()}
-        if len(set(values.values())) < len(values):
-            return None
-        ((offset, _), *_) = told.values()
-        return Stance((offset, 1), dict(sorted(values.items(), key=lambda one: one[1])))
-
-    def usual(self, arg: int) -> int | None:
-        """The answer in a plain fight; None where it goes by the monster's own state."""
-        answers = {state.regs.get(Gpr.v0) for state in self._ends({Gpr.a1: arg}, {})}
-        answer = answers.pop() if len(answers) == 1 else None
-        return answer if isinstance(answer, int) else None
-
-    def _call(self, state: _State, function: _Value) -> None:
-        super()._call(state, function)
-        if function in PLAIN:
-            state.regs[Gpr.v0] = 0
-
-    def _value(self, ins: Instruction, state: _State) -> _Value:
-        reads = ins.uniqueId in (InstrId.cpu_lbu, InstrId.cpu_lb)
-        if reads and isinstance(base := state.get(ins.rs), int):
-            address = (base + ins.getProcessedImmediate()) & WORD_MASK
-            if address in _ENTITY:
-                return state.cells.setdefault(address, _Sym())
-        return super()._value(ins, state)

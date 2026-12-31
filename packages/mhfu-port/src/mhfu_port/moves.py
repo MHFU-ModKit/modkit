@@ -65,6 +65,7 @@ from .manifest import (
     pair_of,
     span_problems,
 )
+from .problem import Problem, Refused
 from .rig import Tip
 
 __all__ = [
@@ -304,10 +305,9 @@ def carrier(port_manifest: Manifest, name: str) -> Pair:
     move = port_manifest.moves[name]
     pair = move.carrier if move.carrier is not None else hub(port_manifest.port.host_species)
     if pair is None:
-        raise ManifestError(
-            f"moves.{name}: no carrier, and none is known for host species "
-            f"{port_manifest.port.host_species}: give one"
-        )
+        species = port_manifest.port.host_species
+        text = f"no carrier, and none is known for host species {species}: give one"
+        raise Refused(Problem("CARRIER_UNKNOWN", ("moves", name), text))
     return pair
 
 
@@ -319,7 +319,8 @@ def entry(port_manifest: Manifest, name: str, layout: Layout) -> int:
         return move.anim
     clip_entry = layout.entry(port_manifest.clips[move.clip])
     if clip_entry is None:
-        raise ManifestError(f"moves.{name}: clip {move.clip!r} has no executor entry in this build")
+        text = f"clip {move.clip!r} has no executor entry in this build"
+        raise Refused(Problem("CLIP_NO_ENTRY", ("moves", name), text))
     return clip_entry
 
 
@@ -371,71 +372,76 @@ def pools(port_manifest: Manifest, layout: Layout) -> Pools:
     return out
 
 
-def motion_problems(move: Move, frames: int | None) -> list[tuple[str, str]]:
+def _steps(where: str) -> tuple[str | int, ...]:
+    """`manifest.span_problems`' place under a move (`.attack[0]`) as path steps."""
+    found = re.findall(r"\w+", where)
+    return tuple(int(step) if step.isdigit() else step for step in found)
+
+
+def motion_problems(move: Move, frames: int | None) -> list[tuple[tuple[str, ...], str]]:
     """What the move player cannot carry of an own move's travel, turns, speeds, blend and lunge, as
-    (where under the move, text): travel samples or code-turn values past its capacity, its reach
+    (path under the move, text): travel samples or code-turn values past its capacity, its reach
     or the clip's `frames`; more turns or speeds than it holds; an aim with neither code turn nor
     window; a lunge or fixed window outside `[start, stop]` (the clip's end for no stop) or with a
     distance that is not a length."""
-    out: list[tuple[str, str]] = []
+    out: list[tuple[tuple[str, ...], str]] = []
     end = move.stop or frames
     stands = 0 if move.steer.settles else abs(move.blend or 0)
     if stands > MOST_BLEND:
-        out.append((".blend", f"{move.blend} is not -{MOST_BLEND} to {MOST_BLEND} AI frames"))
-    for where, held, most in (
-        (".steer", len(move.steer.extras), steering.MOST_EXTRAS),
-        (".speeds", len(move.speeds or ()), steering.MOST_SPEEDS),
-        (".steer.slides", len(move.steer.slides or ()), steering.MOST_SLIDES),
+        out.append((("blend",), f"{move.blend} is not -{MOST_BLEND} to {MOST_BLEND} AI frames"))
+    for where, what, held, most in (
+        (("steer",), "extra turns", len(move.steer.extras), steering.MOST_EXTRAS),
+        (("speeds",), "clip speeds", len(move.speeds or ()), steering.MOST_SPEEDS),
+        (("steer", "slides"), "slides", len(move.steer.slides or ()), steering.MOST_SLIDES),
     ):
         if held > most:
-            what = {".steer": "extra turns", ".speeds": "clip speeds"}.get(where, "slides")
             out.append((where, f"{held} {what}, a move holds {most}"))
-    for where, path in ((".travel", move.travel or ()), (".lead", [move.lead or (0.0, 0.0)])):
+    for key, path in (("travel", move.travel or ()), ("lead", [move.lead or (0.0, 0.0)])):
         try:
             steering.samples(path)
         except ValueError as err:
-            out.append((where, str(err)))
+            out.append(((key,), str(err)))
     last = move.start + steering.STEP * (len(move.travel or ()) - 1 - stands)
     if frames is not None and move.travel and last > frames + steering.STEP:
         out.append(
             (
-                ".travel",
+                ("travel",),
                 f"its {len(move.travel)} samples reach frame {last}, past the clip's {frames}",
             )
         )
     try:
         steering.turn_values(move.code_turn or ())
     except ValueError as err:
-        out.append((".code_turn", str(err)))
+        out.append((("code_turn",), str(err)))
     last = move.start + steering.STEP * (len(move.code_turn or ()) - 1 - stands)
     if frames is not None and move.code_turn and last > frames + steering.STEP:
         out.append(
             (
-                ".code_turn",
+                ("code_turn",),
                 f"its {len(move.code_turn)} values reach frame {last}, past the clip's {frames}",
             )
         )
     if (lunge := move.lunge) is not None:
         low, high = lunge.window
         if not 0 <= low < high <= 0xFFFF:
-            out.append((".lunge", f"window {lunge.window} is not 0 <= lo < hi"))
+            out.append((("lunge",), f"window {lunge.window} is not 0 <= lo < hi"))
         elif low < move.start or (end is not None and high > end):
-            out.append((".lunge", f"window {lunge.window} is outside [{move.start}, {end}]"))
+            out.append((("lunge",), f"window {lunge.window} is outside [{move.start}, {end}]"))
         values = (lunge.near, lunge.span, lunge.base, lunge.range)
         if (
             not all(abs(value) <= FLOAT_MAX for value in values)
             or lunge.near < 0
             or lunge.span <= 0
         ):
-            out.append((".lunge", "near is 0 or more, span above 0, all of them finite"))
+            out.append((("lunge",), "near is 0 or more, span above 0, all of them finite"))
     for swing in move.steer.swings:
         if swing.turn == "aim" and not move.code_turn and swing.window is None:
-            out.append((".steer", "turn = aim needs a code_turn or a window"))
+            out.append((("steer",), "turn = aim needs a code_turn or a window"))
         if swing.turn == "fixed" and swing.window is not None:
             low, high = swing.window
             if low < move.start or (end is not None and high > end):
                 text = f"fixed window {swing.window} is outside [{move.start}, {end}]"
-                out.append((".steer", text))
+                out.append((("steer",), text))
     return out
 
 
@@ -444,7 +450,7 @@ def problems(
     layout: Layout,
     known: Collection[int] | None = None,
     effect_meshes: int | None = None,
-) -> list[str]:
+) -> list[Problem]:
     """Every own move or rule the module cannot carry: more own moves than slots, a clip with no
     entry, a start or stop past its clip or an attack outside them (`manifest.span_problems`), an
     attack past its clip or with no record in `known` (the host's, when given), a projectile that
@@ -454,111 +460,114 @@ def problems(
     turn nor window, a lunge or fixed turn window outside `[start, stop]`, no carrier; more combos
     than the framework holds, a combo whose first move does not ride the hub; rules on the flinch
     whose moves ride different carriers."""
-    out: list[str] = []
+    out: list[Problem] = []
+
+    def refuse(code: str, path: tuple[str | int, ...], text: str) -> None:
+        out.append(Problem(code, path, text))
+
     if (slot_count := sum(move.played for move in port_manifest.moves.values())) > SLOTS:
-        out.append(f"moves: {slot_count} own moves, the framework holds {SLOTS}")
+        text = f"{slot_count} own moves, the framework holds {SLOTS}"
+        refuse("OWN_MOVES_OVER", ("moves",), text)
     for name, move in port_manifest.moves.items():
         if not move.played:
             continue
-        where = f"moves.{name}"
+        where = ("moves", name)
         try:
             clip_entry = entry(port_manifest, name, layout)
             carrier(port_manifest, name)
-        except ManifestError as err:
-            out.append(str(err))
+        except Refused as err:
+            out.append(err.problem)
             continue
         frames = layout.frames.get(clip_entry)
         if clip_entry >= layout.capacity:
-            out.append(f"{where}: entry {clip_entry} is past the host's {layout.capacity}")
-        out += [f"{where}{sub}: {text}" for sub, text in span_problems(move, frames)]
-        out += [f"{where}{sub}: {text}" for sub, text in motion_problems(move, frames)]
+            text = f"entry {clip_entry} is past the host's {layout.capacity}"
+            refuse("ENTRY_PAST_HOST", where, text)
+        for under, text in span_problems(move, frames):
+            refuse("MOVE_SPAN", (*where, *_steps(under)), text)
+        for steps, text in motion_problems(move, frames):
+            refuse("MOVE_MOTION", (*where, *steps), text)
         for attack_index, attack in enumerate(move.attacks):
+            at = (*where, "attack", attack_index)
             if known is not None and attack.id not in known:
-                out.append(
-                    f"{where}.attack[{attack_index}]: host species "
-                    f"{port_manifest.port.host_species} has no "
-                    f"attack record {attack.id}"
-                )
+                species = port_manifest.port.host_species
+                text = f"host species {species} has no attack record {attack.id}"
+                refuse("MOVE_ATTACK_UNKNOWN", at, text)
             if frames is not None and attack.frame >= frames:
-                out.append(
-                    f"{where}.attack[{attack_index}]: frame {attack.frame} is past the clip's "
-                    f"{frames}"
-                )
+                text = f"frame {attack.frame} is past the clip's {frames}"
+                refuse("MOVE_ATTACK_PAST_CLIP", at, text)
         for index, projectile in enumerate(move.projectiles):
             if isinstance(projectile.kind, str):
                 continue
+            at = (*where, "projectile", index)
             if (needed := PROJECTILE_MESHES.get(projectile.kind)) is None:
-                out.append(
-                    f"{where}.projectile[{index}]: kind {projectile.kind} is not one a port can "
-                    f"fire, use one of {sorted(PROJECTILE_MESHES)}"
+                text = (
+                    f"kind {projectile.kind} is not one a port can fire, use one of "
+                    f"{sorted(PROJECTILE_MESHES)}"
                 )
+                refuse("PROJECTILE_KIND_UNTESTED", at, text)
             elif effect_meshes is not None and needed > effect_meshes:
-                out.append(
-                    f"{where}.projectile[{index}]: kind {projectile.kind} draws {needed} meshes "
-                    f"of the PAC's effect model, which has {effect_meshes}"
+                text = (
+                    f"kind {projectile.kind} draws {needed} meshes of the PAC's effect model, "
+                    f"which has {effect_meshes}"
                 )
+                refuse("PROJECTILE_MESHES_MISSING", at, text)
             if projectile.mesh is not None and projectile.kind in _OWN_LOOK:
-                out.append(
-                    f"{where}.projectile[{index}]: kind {projectile.kind} always draws meshes 0 "
-                    f"and 1; give effect_meshes.{projectile.mesh} that slot and leave out the mesh"
+                text = (
+                    f"kind {projectile.kind} always draws meshes 0 and 1; give "
+                    f"effect_meshes.{projectile.mesh} that slot and leave out the mesh"
                 )
-        out += [
-            f"{where}.{key}[{index}]: frame {launch.frame} is past the clip's {frames}"
-            for key, index, launch in launches(move)
-            if frames is not None and launch.frame >= frames
-        ]
+                refuse("PROJECTILE_OWN_LOOK", at, text)
+        for key, index, launch in launches(move):
+            if frames is not None and launch.frame >= frames:
+                text = f"frame {launch.frame} is past the clip's {frames}"
+                refuse("LAUNCH_PAST_CLIP", (*where, key, index), text)
         keys = len(keys_of(curve(port_manifest, name, layout)))
         if keys > KEYS:
-            out.append(f"{where}: the clip's turn has {keys} keys, a move holds {KEYS}")
+            text = f"the clip's turn has {keys} keys, a move holds {KEYS}"
+            refuse("TURN_KEYS_OVER", where, text)
     if (own := projectiles.places(port_manifest)) > projectiles.PLACES:
-        most = projectiles.PLACES
-        out.append(f"projectile_kinds: they take {own} places with their patterns, of {most}")
+        text = f"they take {own} places with their patterns, of {projectiles.PLACES}"
+        refuse("PROJECTILE_PLACES_OVER", ("projectile_kinds",), text)
     if own and effect_meshes is not None and effect_meshes < projectiles.MESHES:
-        out.append(
-            f"projectile_kinds: they draw {projectiles.MESHES} meshes of the PAC's effect model, "
+        text = (
+            f"they draw {projectiles.MESHES} meshes of the PAC's effect model, "
             f"which has {effect_meshes}"
         )
+        refuse("PROJECTILE_MESHES_MISSING", ("projectile_kinds",), text)
     held = pools(port_manifest, layout)
-    if len(held.keys) > POOL:
-        out.append(
-            f"moves: the own moves' turns need {len(held.keys)} keys, the framework holds {POOL}"
-        )
-    if len(held.samples) > SAMPLE_POOL:
-        out.append(
-            f"moves: the own moves' travel needs {len(held.samples)} samples, the framework "
-            f"holds {SAMPLE_POOL}"
-        )
-    if len(held.turns) > TURN_POOL:
-        out.append(
-            f"moves: the own moves' code turns need {len(held.turns)} values, the framework "
-            f"holds {TURN_POOL}"
-        )
-    if len(held.extras) > EXTRA_POOL:
-        out.append(
-            f"moves: the own moves' extra turns need {len(held.extras)} places, the framework "
-            f"holds {EXTRA_POOL}"
-        )
+    for used, most, what in (
+        (held.keys, POOL, "turns need {} keys"),
+        (held.samples, SAMPLE_POOL, "travel needs {} samples"),
+        (held.turns, TURN_POOL, "code turns need {} values"),
+        (held.extras, EXTRA_POOL, "extra turns need {} places"),
+    ):
+        if len(used) > most:
+            text = f"the own moves' {what.format(len(used))}, the framework holds {most}"
+            refuse("POOL_OVER", ("moves",), text)
     if len(held.lunges) > LUNGES:
-        out.append(f"moves: {len(held.lunges)} lunges, the framework holds {LUNGES}")
+        text = f"{len(held.lunges)} lunges, the framework holds {LUNGES}"
+        refuse("POOL_OVER", ("moves",), text)
     pairs = combos(port_manifest)
     if len(pairs) > COMBOS:
-        out.append(f"moves: {len(pairs)} combos, the framework holds {COMBOS}")
+        text = f"{len(pairs)} combos, the framework holds {COMBOS}"
+        refuse("COMBOS_OVER", ("moves",), text)
     for first, then in pairs:
         try:
             ride = carrier(port_manifest, first)
         except ManifestError:
             continue  # its move's own problem, above
         if ride != COMBO_HUB:
-            out.append(
-                f"moves.{first}: the first of combo ({first}, {then}) rides {ride}, a combo's "
-                f"first rides the hub {COMBO_HUB}"
+            text = (
+                f"the first of combo ({first}, {then}) rides {ride}, a combo's first rides the "
+                f"hub {COMBO_HUB}"
             )
+            refuse("COMBO_CARRIER", ("moves", first), text)
     flinch = set()
     try:
         rules = behaviour.compile(port_manifest)
     except ManifestError as err:
         rules = []
-        out.append(str(err))
+        refuse("BEHAVIOUR_REFUSED", (), str(err))
     for rule in rules:
         if rule.event == "flinch" and rule.play in port_manifest.moves:
             try:
@@ -566,10 +575,11 @@ def problems(
             except ManifestError:
                 pass  # its move's own problem, above
     if len(flinch) > 1:
-        out.append(
-            f"rule: the moves of the rules on the flinch ride {len(flinch)} carriers; the "
-            "reaction replacement enters one"
+        text = (
+            f"the moves of the rules on the flinch ride {len(flinch)} carriers; the reaction "
+            "replacement enters one"
         )
+        refuse("FLINCH_CARRIERS", ("rule",), text)
     return out
 
 
@@ -580,9 +590,8 @@ def check(
     effect_meshes: int | None = None,
 ) -> None:
     """Raise `ManifestError` with the first of `problems`."""
-    found = problems(port_manifest, layout, known, effect_meshes)
-    if found:
-        raise ManifestError(found[0])
+    if found := problems(port_manifest, layout, known, effect_meshes):
+        raise Refused(found[0])
 
 
 def pair_move(move: Move) -> dict[str, Any]:

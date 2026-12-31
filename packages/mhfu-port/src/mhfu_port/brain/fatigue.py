@@ -31,10 +31,10 @@ from functools import lru_cache
 from typing import Any
 
 from mhfu import addresses
-from mhfu.em.moveset import Moveset
+from mhfu.em.moveset import Moveset, Walker
 from mhfu.files import Extracted
 from mhfu.findings import Finding, Level
-from mhfu.mips import Code, Gpr, Register
+from mhfu.mips import Code, Gpr
 from mhfu_ai_script.check import finding_at
 from rabbitizer import InstrId
 
@@ -271,46 +271,26 @@ def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> 
 # --- the host ---
 
 
-def _arg(code: Code, site: int, reg: Register) -> int | None:
-    """The literal `reg` holds at a call; one set in the delay slot counts."""
-    value = code.constant(site, reg)
-    return code.constant(site + 4, reg) if value is None else value
-
-
 def entered(game: Extracted, species: int) -> dict[int, frozenset[Pair]]:
     """REACTION_CHECK's code -> the reaction pairs its case of the species' AI step enters
-    (`EM75_REACTIONS`): every `vt+0x88` call reachable from the case before the code every case
-    ends in, whose main is `REACT_MAIN` and sub a literal."""
+    (`EM75_REACTIONS`): every `vt+0x88` call a path from the case reaches whose main is
+    `REACT_MAIN` and sub known."""
     ovl = game.species_overlay(species)
     code = Code(ovl, ovl.text)
     table = addresses.EM75_REACTIONS
     cases = [ovl.u32(table + 4 * index) for index in range(table.count or 0)]
     enters = {call.site for call in code.calls if call.slot == VT_ENTER}
-    done = cases[0]
+    walker = Walker(code, {}, args=(Gpr.a1, Gpr.a2), depth=0, follow=(), guards=False)
+    pairs: set[Pair] = set()
+
+    def note(site: int, _target: int | None, args: tuple[int | None, ...]) -> None:
+        if site in enters and args[0] == REACT_MAIN and args[1] is not None:
+            pairs.add((REACT_MAIN, args[1]))
+
     out: dict[int, frozenset[Pair]] = {}
     for number, start in enumerate(cases):
-        pairs: set[Pair] = set()
-        seen: set[int] = set()
-        todo = [start]
-        while todo:
-            pc = todo.pop()
-            while pc not in seen and pc != done and pc in code.text:
-                seen.add(pc)
-                ins = code.instruction_at(pc)
-                if pc in enters:
-                    main, sub = _arg(code, pc, Gpr.a1), _arg(code, pc, Gpr.a2)
-                    if main == REACT_MAIN and sub is not None:
-                        pairs.add((main, sub))
-                if ins.isBranch():
-                    todo.append(ins.getBranchVramGeneric())
-                    if ins.isUnconditionalBranch():
-                        break
-                elif ins.uniqueId == InstrId.cpu_j:
-                    todo.append(ins.getInstrIndexAsVram())
-                    break
-                elif ins.isReturn():
-                    break
-                pc += 4
+        pairs.clear()
+        walker.ends(start, decide=note)
         out[number] = frozenset(pairs)
     return out
 

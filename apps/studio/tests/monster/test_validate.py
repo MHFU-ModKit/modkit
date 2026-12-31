@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import pytest
 from mhfu.hitbox import MAX_SET
-from mhfu_port import manifest, moves
+from mhfu_port import behaviour, manifest, moves
 from mhfu_port.layout import Layout
-from mhfu_port.manifest import SEAM_RULES, ManifestError
+from mhfu_port.manifest import SEAM_RULES
 from mhfu_port.testing import manifest_head
 from mhfu_studio.monster import validate
 
@@ -307,7 +307,7 @@ OWN = (
 
 
 def test_own_moves(make, species, synthetic_pac):
-    """The moves module's own refusal, one per move, and the studio's past-the-clip warning."""
+    """The moves module's own refusals, all of them, and the studio's past-the-clip warning."""
     intel = species([], attacks=ATTACKS)
     out = [
         finding
@@ -316,21 +316,86 @@ def test_own_moves(make, species, synthetic_pac):
     ]
     assert [(finding.code, finding.level, finding.where) for finding in out] == [
         ("OWN_MOVE_REFUSED", "error", "moves.o.attack[0]"),
+        ("OWN_MOVE_REFUSED", "error", "moves.o.attack[1]"),
+        ("OWN_MOVE_REFUSED", "error", "moves.o.attack[1]"),
         ("OWN_WINDOW_PAST_CLIP", "warning", "moves.o"),
     ], [str(finding) for finding in out]
     assert all(
         finding.target == ("moves", "o") and finding.focus == validate.MOVE_WINDOWS
         for finding in out
     )
-    with pytest.raises(ManifestError) as refused:
-        moves.check(make(OWN), Layout({1: 1}), set())
-    assert out[0].message == str(refused.value).partition(": ")[2], "the module's own words"
+    listed = moves.problems(make(OWN), Layout({1: 1}, frames={1: 10}), set())
+    assert [finding.message for finding in out[:3]] == [problem.text for problem in listed]
     unchecked = validate.validate(make(OWN), synthetic_pac)
     assert found(unchecked, "OWN_ATTACKS_UNCHECKED").level == "warning"
     finding = found(unchecked, "OWN_MOVE_REFUSED")
-    assert finding.where == "moves.o.attack[1]" and "past the clip's 10" in finding.message, (
-        "then the frames"
+    assert finding.where == "moves.o.attack[1]" and "past the clip's 10" in finding.message
+
+
+def test_attack_ids_of_a_port_that_brings_records_are_the_builds(make, species, synthetic_pac):
+    port_manifest = make(OWN)
+    port_manifest.source.game = "frontier"
+    out = validate.validate(port_manifest, synthetic_pac, species([], attacks=ATTACKS))
+    assert found(out, "OWN_ATTACKS_BROUGHT").level == "info"
+    assert not [
+        finding for finding in out if "attack record" in finding.message and finding.level != "info"
+    ]
+
+
+GRID = [[1] * 10] * 7
+PARTS = {
+    "present": True,
+    "active_set": "0x1",
+    "sets": [{"va": "0x1", "kind": "hurtbox", "spheres": [{"bone": 1, "radius": 1}]}],
+}
+
+
+def refusals(findings):
+    return [(finding.code, finding.target) for finding in findings if finding.level == "error"]
+
+
+def test_every_hit_table_refusal_is_shown(make, species):
+    port_manifest = make(
+        "\n[[hitbox]]\nbone = 1\nradius = 1.0\nset = 7\n"
+        "\n[[attack]]\nid = 50\nvolume = 9\n"
+        + "\n[[hurtbox]]\nbone = 1\nradius = 1.0\npart = 0\n" * (MAX_SET + 1)
+        + '\n[[hitzone]]\nstate = "a"\nrows = '
+        + str(GRID)
     )
+    intel = species([], attacks=ATTACKS, parts=PARTS)
+    assert refusals(validate.validate(port_manifest, intel=intel)) == [
+        ("HITZONE_GRID_UNKNOWN", None),
+        ("HURTBOX_OVER_CAPACITY", ("hurtbox", MAX_SET)),
+        ("HITBOX_SET_UNKNOWN", ("set", 7)),
+        ("ATTACK_RECORD_UNKNOWN", ("attack", 0)),
+        ("ATTACK_VOLUME_UNKNOWN", ("attack", 0)),
+    ]
+    assert refusals(validate.validate(port_manifest)) == [
+        ("HURTBOX_OVER_CAPACITY", ("hurtbox", MAX_SET))
+    ], "data nobody read is not judged"
+
+
+def test_a_host_with_no_walked_set_is_shown(make, species):
+    hurt = make("\n[[hurtbox]]\nbone = 1\nradius = 9.0\npart = 0\n")
+    walked = species([], parts={"present": True, "sets": PARTS["sets"]})
+    assert refusals(validate.validate(hurt, intel=walked)) == [("HURTBOX_SET_UNKNOWN", None)]
+
+
+def test_a_move_the_pac_cannot_draw_is_refused(make, synthetic_pac):
+    fires = make("\n[moves.o]\nanim = 1\n[[moves.o.projectile]]\nframe = 1\nbone = 1\nkind = 2\n")
+    finding = found(validate.validate(fires, synthetic_pac, sources={1: 1}), "OWN_MOVE_REFUSED")
+    assert finding.where == "moves.o.projectile[0]" and "effect model" in finding.message
+
+
+def test_more_signals_than_the_board_holds(make):
+    count = behaviour.BOARD_SIGNALS + 1
+    blocks = "".join(
+        f'\n[behaviour.blocks.b{index}]\nkind = "on_signal"\nat = [0.0, {index}.0]\n'
+        f'name = "s{index}"\nplay = ["o"]\n'
+        for index in range(count)
+    )
+    finding = found(validate.validate(make(OWN + blocks), sources={1: 1}), "BEHAVIOUR_OVER_CAP")
+    assert f"{count} signals" in finding.message
 
 
 def flinch(number: int, move: str) -> str:
