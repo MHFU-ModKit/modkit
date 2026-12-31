@@ -47,11 +47,7 @@ static void tramp(const mhfu_monster_event_ctx_t *context)
 static int subscribe(lua_State *L, int kind)
 {
     int kind_index = kind - MHFU_MONSTER_NOTICED;
-    luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (kind_handler[kind_index].reference != LUA_NOREF)
-        luaL_unref(L, LUA_REGISTRYINDEX, kind_handler[kind_index].reference);
-    lua_pushvalue(L, 1);
-    kind_handler[kind_index].reference = luaL_ref(L, LUA_REGISTRYINDEX);
+    mhfu_lua_store_ref(L, &kind_handler[kind_index].reference);
     mhfu_event_id_t id = (mhfu_event_id_t)(MHFU_EVENT_BIGMONSTER_NOTICED + kind_index);
     mhfu_hook_rc_t result = mhfu_on_monster_event(id, tramp, (int)luaL_optinteger(L, 2, 0),
                                               MHFU_LUA_HOST_ID);
