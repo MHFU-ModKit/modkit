@@ -13,6 +13,7 @@ dispatch, and the loop leaves at 1000 without dispatching and without storing a 
 A run holds 999 dispatches at most; the next wake starts from the old resume address again. A
 dispatch is one instruction or one marker the pc lands on:
 
+- the `nop` `asm` puts in front of an opener (`walk.swallowed`) is 1;
 - a block opener is 1. The marker a failed condition or a chosen arm steps over is not counted:
   a false if with no else is just its opener, a chosen random branch or case starts in its body;
 - a body that falls through lands on the next marker, 1 more, and an arm marker (else, case,
@@ -46,6 +47,7 @@ from typing import NamedTuple
 from mhfu_ai_script import ir
 from mhfu_ai_script.draw import nested
 from mhfu_ai_script.opcodes import END_KINDS, LISTS, SLOTS, Flow, Shape, slot
+from mhfu_ai_script.walk import swallowed
 
 __all__ = [
     "CALL_SLOT",
@@ -190,7 +192,9 @@ class _Graph:
         self.nested: set[int] = set()
         for routine in program.routines():
             self.nested |= nested(routine.body).keys()
+        self.padded: set[int] = set()
         for routine in program.routines():
+            self.padded |= {id(block) for block in swallowed(routine.body)}
             fall = self._add(_Site("fall", "", routine.address is None))
             self.entry[routine.name] = self._list(routine.body, fall)
 
@@ -202,6 +206,8 @@ class _Graph:
         cur = after
         for node in reversed(nodes):
             cur = self._insn(node, cur) if isinstance(node, ir.Insn) else self._block(node, cur)
+            if id(node) in self.padded:
+                cur = self._add(_Site("op", node.id, node.pc is None, next=cur))
         return cur
 
     def _insn(self, insn: ir.Insn, nxt: int) -> int:

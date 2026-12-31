@@ -399,9 +399,23 @@ def _image(checks: _Checks, img: asm.Image) -> None:
         _decode(checks, img, script_routine)
 
 
+def _unpadded(nodes: list[ir.Node], pads: set[int]) -> list[ir.Node]:
+    """A decoded tree without the `nop`s at `pads`, which the assembler added."""
+    out: list[ir.Node] = []
+    for node in nodes:
+        if isinstance(node, ir.Block):
+            node.head = _unpadded(node.head, pads)
+            for arm in node.arms:
+                arm.body = _unpadded(arm.body, pads)
+        if node.pc not in pads:
+            out.append(node)
+    return out
+
+
 def _decode(checks: _Checks, img: asm.Image, script_routine: ir.Routine) -> None:
     try:
-        got = decoded(img, script_routine.name)
+        pads = {img.base + offset for offset in img.pads.values()}
+        got = _unpadded(decoded(img, script_routine.name), pads)
     except LiftError as error:
         checks.add("error", "DECODE", str(error), None, script_routine.name)
         return
