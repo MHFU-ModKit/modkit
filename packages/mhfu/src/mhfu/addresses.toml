@@ -165,6 +165,7 @@ OVERLAY_CHOICE_CALL = { eu = 0x08871484, type = "code", doc = "EBOOT: jal SPECIE
 OVERLAY_CHOICE_JUMP = { eu = 0x088714F0, type = "code", doc = "EBOOT: the other way into SPECIES_OVERLAY_FILE, a tail jump with the number in a0" }
 OVERLAY_LOAD_CALL = { eu = 0x0884E9F8, type = "code", doc = "jal into OVERLAY_SEGMENT_LOAD for every DATA.BIN chunk read; hooked to learn when the AI overlay or the lobby's NPC table has landed" }
 OVERLAY_SEGMENT_LOAD = { eu = 0x0884EA1C, type = "fn", doc = "in-place DATA.BIN chunk decrypt (a1 buffer, a2 bytes): a chunk of overlay code or data is readable once it returns" }
+SPECIES_MESH_SIZES = { eu = 0x09BB8830, type = "u32[90]", doc = "per species the bytes of the VRAM block for its model's mesh, taken for a target group of two or more records (the largest of their species' words); one monster gets its own file's PMO geometry size" }
 SPECIES_GROUPS = { eu = 0x0899BF40, type = "ptr[90]", doc = "per species the 0xFF-ended list of species counted as one, for the quest rewards and the save" }
 BASE_SPECIES = { eu = 0x089AA1C8, type = "bytes", doc = "s8 per species id: its base species (subspecies collapse onto the parent), used by effect spawns" }
 SPECIES_TABLE = { eu = 0x09BB89B0, type = "SPECIES[90]", doc = "per-species data rows (struct SPECIES) indexed by ENTITY.SPECIES, 0 to 0x59: the ids above are no monsters; the parallel tables (SCRIPT_HEADERS) have as many rows" }

@@ -27,7 +27,7 @@ extern "C" {
 #endif
 
 /* The number for {family, the model PAC at path on the memory stick}, 0 when there is none. The
- * same pair gives the same number again. */
+ * same pair gives the same number again, and reads the file's size again. */
 int mhfu_own_species_claim(mhfu_monster_type_t family, const char *path);
 
 /* The species whose code number runs: the family of the claimed number, else number. */

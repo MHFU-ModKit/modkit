@@ -91,6 +91,16 @@ extern "C" uint32_t mhfu_xram_peek(const char *path, void *dst, uint32_t length)
     return read_close(file, path, dst, length < file_size ? length : file_size);
 }
 
+extern "C" int mhfu_xram_read_at(const char *path, uint32_t offset, void *dst, uint32_t length)
+{
+    SceUID file = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (file < 0) return 0;
+    const int whole = sceIoLseek(file, offset, PSP_SEEK_SET) == (SceOff)offset
+                      && sceIoRead(file, dst, length) == (int)length;
+    sceIoClose(file);
+    return whole;
+}
+
 extern "C" uint32_t mhfu_xram_stage_file(const char *path, uint32_t *size)
 {
     mhfu_xram_init();

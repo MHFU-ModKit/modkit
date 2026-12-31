@@ -19,6 +19,7 @@
 #include "mhfu/mips.h"
 #include "mhfu/own_species.h"
 #include "internal.h"
+#include "xram.h"
 #include "addresses.gen.h"
 #include "hooks.gen.h"
 #include "own_species_stubs.h"
@@ -38,6 +39,8 @@ typedef struct {
 #define FAMILY_LOAD_WORD (0x90000000u | MHFU_ENTITY_FAMILY)
 #define PATH_BYTES 160
 #define VTABLE_WORDS (MHFU_MONSTER_VTABLE_SIZE / 4)
+/* the VRAM pool the mesh blocks come from */
+#define VRAM_BYTES 0x200000u
 
 enum { GAME_TASK, GAME_SUB, FAMILY_EM, MODULES };
 
@@ -75,6 +78,7 @@ static uint8_t   g_claimed;
 static uint8_t   g_refused;
 static uint8_t   g_boot_rows;
 static uint8_t   g_listed;
+static uint32_t  g_mesh;             /* the model file's mesh bytes, 0: unreadable */
 /* the family's address, then the copy of its vtable */
 static uint32_t  g_vtable[1 + VTABLE_WORDS] __attribute__((aligned(16)));
 static own_family_t g_family_map = {g_family, MHFU_OWN_SPECIES, 0};
@@ -268,6 +272,30 @@ static void copy_boot_rows(uint32_t overlays)
         if (table.address < overlays) copy_row(&table);
 }
 
+/* The mesh block of the model PAC at path, as the game sizes it from the file (PMO header 0x08 less
+ * 0x34, the PAC's second entry); 0 when it cannot be read or is no model. */
+static uint32_t mesh_bytes(const char *path)
+{
+    uint32_t pac[5], pmo[14];
+    if (!mhfu_xram_read_at(path, 0, pac, sizeof pac) || pac[0] < 2 || !pac[3]
+        || !mhfu_xram_read_at(path, pac[3], pmo, sizeof pmo))
+        return 0;
+    const uint32_t end = pmo[2], start = pmo[13];
+    return end > start && end - start <= VRAM_BYTES ? end - start : 0;
+}
+
+/* The number's mesh block word, once its chunk is in: the file's, never less than the family's. */
+static void size_mesh(uint32_t chunk, uint32_t bytes)
+{
+    const uint32_t own = MHFU_SPECIES_MESH_SIZES + 4 * MHFU_OWN_SPECIES;
+    const uint32_t family = MHFU_SPECIES_MESH_SIZES + 4 * MHFU_OWN_SPECIES_FAMILY;
+    if (!within(own, chunk, bytes) || !within(family, chunk, bytes)) return;
+    const uint32_t floor = mhfu_mem_read_u32(family);
+    const uint32_t word = g_mesh > floor ? g_mesh : floor;
+    mhfu_mem_write_u32(own, word);
+    mhfu_log("[own] 0x%02X: mesh block 0x%X", MHFU_OWN_SPECIES, (unsigned)word);
+}
+
 /* A header chunk: its module lies there now, whatever it overlaps does not. */
 static void note_header(uint32_t chunk)
 {
@@ -302,7 +330,10 @@ extern "C" void mhfu_own_species_chunk(uint32_t chunk, uint32_t bytes)
         if (!install_overlay_stubs(chunk, bytes)) continue;
         if (!patch_loads(&k_modules[module], chunk, bytes)) continue;
         copy_rows(region, chunk, bytes);
-        if (module == GAME_TASK) copy_boot_rows(region->start);
+        if (module == GAME_TASK) {
+            copy_boot_rows(region->start);
+            size_mesh(chunk, bytes);
+        }
     }
 }
 
@@ -350,8 +381,13 @@ extern "C" int mhfu_own_species_claim(mhfu_monster_type_t family, const char *pa
         mhfu_log("[own] no load list for family 0x%02X", (unsigned)family);
         return 0;
     }
-    if (g_claimed) return strcmp(path, g_path) == 0 ? MHFU_OWN_SPECIES : 0;
+    if (g_claimed) {
+        if (strcmp(path, g_path) != 0) return 0;
+        g_mesh = mesh_bytes(path);   /* the file may have been built again */
+        return MHFU_OWN_SPECIES;
+    }
     if (!set_up(path)) return 0;
+    g_mesh = mesh_bytes(path);
     strcpy(g_path, path);
     g_claimed = 1;
     mhfu_log("[own] 0x%02X claimed: %s", MHFU_OWN_SPECIES, path);

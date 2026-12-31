@@ -115,7 +115,7 @@ class Game:
             start = at + number * stride
             self.write(start, bytes(pattern(start + index) for index in range(stride)))
 
-    def disc(self, name: str, damaged: int = 0) -> bytes:
+    def disc(self, name: str, damaged: int = 0, words: dict[int, int] | None = None) -> bytes:
         """The module as the disc holds it: its loads, and rows for both numbers."""
         title, load, size = MODULES[name]
         data = bytearray(0x40 + size)
@@ -135,14 +135,18 @@ class Game:
                     )
         if name == "em":
             struct.pack_into("<I", data, EFFECT[1] - load, asm.jal(EFFECT[2]))
+        for at, word in (words or {}).items():
+            struct.pack_into("<I", data, at - load, word)
         if damaged:
             struct.pack_into("<I", data, damaged - load, 0x24020000)
         return bytes(data)
 
-    def overlay(self, name: str, damaged: int = 0) -> Iterator[int]:
+    def overlay(
+        self, name: str, damaged: int = 0, words: dict[int, int] | None = None
+    ) -> Iterator[int]:
         """Reads the module chunk by chunk as the loader does, yielding after each."""
         load = MODULES[name][1]
-        data = self.disc(name, damaged)
+        data = self.disc(name, damaged, words)
         for offset in range(0, len(data), CHUNK):
             piece = data[offset : offset + CHUNK]
             self.write(load + offset, piece)
@@ -239,6 +243,68 @@ def test_only_a_claimed_number_is_listed(game: Game) -> None:
     assert game.lib.mhfu_own_species_listed()
     game.lib.mhfu_own_species_note_quest(0)
     assert not game.lib.mhfu_own_species_listed()
+
+
+MESH = int(addresses.SPECIES_MESH_SIZES)
+MESH_FAMILY = 0x16920
+
+
+def model(mesh: int, meshes_in_pac: int = 2) -> bytes:
+    """A PAC whose second entry is a PMO header with that much geometry."""
+    pmo = bytearray(0x40)
+    struct.pack_into("<I", pmo, 0x08, 0x1000 + mesh)
+    struct.pack_into("<I", pmo, 0x34, 0x1000)
+    head = struct.pack("<IIIII", meshes_in_pac, 0x20, 0, 0x40, len(pmo))
+    return head.ljust(0x40, b"\0") + bytes(pmo)
+
+
+def sized(game: Game, path: bytes, refused: bool = False) -> int:
+    """The own number's word once game_task is in, the family's on the disc."""
+    game.lib.host_stick(path, len(path))
+    game.claim()
+    if refused:
+        skew = int(addresses.MONSTER_PAC) + int(addresses.ENGINE_SKEW)
+        game.lib.host_refuse_file(OWN + skew)
+    for _ in game.overlay(
+        "game_task", words={MESH + 4 * OWN: 0x2C280, MESH + 4 * TIGREX: MESH_FAMILY}
+    ):
+        pass
+    return game.u32(MESH + 4 * OWN)
+
+
+@pytest.mark.parametrize(
+    "stick, refused, word",
+    [
+        (model(0x31DB0), False, 0x31DB0),
+        (model(0x8000), False, MESH_FAMILY),
+        (model(0x31DB0), True, 0x31DB0),  # refused: the last quest's answer
+        (model(0x300000), False, MESH_FAMILY),  # more than the VRAM pool
+        (model(0x31DB0, meshes_in_pac=1), False, MESH_FAMILY),
+        (model(0x31DB0)[:0x50], False, MESH_FAMILY),
+        (b"", False, MESH_FAMILY),
+    ],
+    ids=["large", "small", "refused", "absurd", "no_model", "cut", "no_file"],
+)
+def test_the_numbers_vram_word_fits_its_file(
+    game: Game, stick: bytes, refused: bool, word: int
+) -> None:
+    assert sized(game, stick, refused) == word
+    assert game.u32(MESH + 4 * TIGREX) == MESH_FAMILY
+
+
+def test_a_repeated_claim_reads_the_models_size_again(game: Game) -> None:
+    for path in (model(0x18000), model(0x31DB0)):
+        game.lib.host_stick(path, len(path))
+        game.claim()
+    for _ in game.overlay("game_task", words={MESH + 4 * TIGREX: MESH_FAMILY}):
+        pass
+    assert game.u32(MESH + 4 * OWN) == 0x31DB0
+
+
+def test_without_a_claim_the_vram_word_stays(game: Game) -> None:
+    for _ in game.overlay("game_task", words={MESH + 4 * OWN: 0x2C280}):
+        pass
+    assert game.u32(MESH + 4 * OWN) == 0x2C280
 
 
 def test_every_chunk_is_patched_as_it_lands(game: Game) -> None:
