@@ -15,12 +15,13 @@ import argparse
 import functools
 from typing import TYPE_CHECKING
 
-from mhfu import addresses, files, hitbox, hitzone
+from mhfu import addresses, files, hitbox, hitzone, species
 from mhfu.em import attacks
 from mhfu.files import Extracted
 from mhfu.hitbox import Attack, AttackTable
 from mhfu.hitzone import COLUMNS, GRID_COLS, GRID_ROWS, HitVolume, HitzoneGrid, Hitzones, VolumeSet
 from mhfu.memory import Image, Memory
+from mhfu.species import HitBlock
 from mhfu.views import Value
 
 from mhfu_live.shell_base import CommandError, Monster, integer, table, vec
@@ -117,7 +118,7 @@ def _hurtboxes(shell: Shell, monster: Monster) -> VolumeSet:
 def _grids(shell: Shell, monster: Monster) -> Hitzones:
     found = hitzone.species_hitzones(shell.session.mem, monster.species)
     if found is None:
-        raise CommandError(f"species {monster.species} has no hitzone grids")
+        raise CommandError(f"{monster.name} has no hitzone grids")
     return found
 
 
@@ -162,9 +163,9 @@ def hitzone_setwk(shell: Shell, args: argparse.Namespace) -> str:
 
 
 @functools.cache
-def _primary(game: Extracted, species: int) -> tuple[int, AttackTable]:
+def _primary(game: Extracted, number: int) -> tuple[int, AttackTable]:
     try:
-        overlay_species = species if species in files.EM_SPECIES else hitzone.owner(game, species)
+        overlay_species = number if number in files.EM_SPECIES else hitzone.owner(game, number)
     except ValueError as error:
         raise CommandError(str(error)) from error
     found = hitbox.primary_table(attacks.tables(game, overlay_species))
@@ -173,9 +174,25 @@ def _primary(game: Extracted, species: int) -> tuple[int, AttackTable]:
     return overlay_species, found
 
 
+def _port_table(mem: Memory, block: HitBlock, number: int, host: AttackTable) -> AttackTable:
+    """The table of `block`'s records: a numbered port's own, else what `host`'s words lead to."""
+    if species.family(number) == number:  # it stands in for its host
+        handle, sets = host.handle, host.volume_table
+    else:
+        front = block.base + addresses.HIT_BLOCK.step
+        handle, sets = front + addresses.HIT_FRONT.RECORDS, front + addresses.HIT_FRONT.SET_TABLE
+    records = mem.u32(handle)
+    step = hitbox.RECORD
+    found = [Attack(mem, records + step * index, index) for index in range(block.attacks)]
+    return AttackTable(mem, handle, records, sets, found)
+
+
 def _attacks(shell: Shell, monster: Monster) -> tuple[int, AttackTable]:
     game = shell.extracted()
-    overlay_species, attack_table = _primary(game, monster.species)
+    overlay_species, attack_table = _primary(game, species.family(monster.species))
+    block = species.read_block(shell.mem, monster.species)
+    if block is not None and block.attacks:
+        return overlay_species, _port_table(shell.mem, block, monster.species, attack_table)
     if attack_table.volume_table is not None:  # set pointers: a relocated overlay changes every one
         size = 4 * len(attack_table.volumes)
         if shell.mem.read(attack_table.volume_table, size) != attack_table.mem.read(
@@ -203,6 +220,12 @@ def _attack_set(shell: Shell, attack_table: AttackTable, attack: Attack) -> Volu
 def hitbox_show(shell: Shell, args: argparse.Namespace) -> str:
     monster = shell.monster(args.slot)
     overlay_species, attack_table = _attacks(shell, monster)
+    block = species.read_block(shell.mem, monster.species)
+    source = (
+        f"em{overlay_species}.ovl"
+        if block is None or not block.attacks
+        else f"the block of {block.port}"
+    )
     if args.attack is not None:
         attack = _attack(shell, attack_table, args.attack)
         fields = ", ".join(f"{name} {getattr(attack, name)}" for name in ATTACK_FIELDS)
@@ -225,7 +248,7 @@ def hitbox_show(shell: Shell, args: argparse.Namespace) -> str:
         )
     head = (
         f"mon {args.slot} {monster.name}: {len(rows)} attacks at 0x{attack_table.records:08X} "
-        f"(em{overlay_species}.ovl)"
+        f"({source})"
     )
     return head + "\n" + table(["i", "power", "element", "kind", "set", "tag", "value_14"], rows)
 

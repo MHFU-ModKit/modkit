@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import mhfu_ai_script as script
-from mhfu import addresses
+from mhfu import addresses, species
 from mhfu.cli import arguments
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
@@ -287,8 +287,11 @@ def lines(now: script_push.Status) -> list[str]:
         which = "pushed" if monster.pushed else "native" if monster.container is None else "stick"
         if monster.container is not None and not monster.pushed:
             which += f" {monster.container.id:08X}"
+        number = monster.species
+        own = species.family(number) != number
+        who = species.name(number) if own else f"species {number:3d}"
         out.append(
-            f"slot {monster.slot:2d}  species {monster.species:3d}  0x{monster.entity:08X}  "
+            f"slot {monster.slot:2d}  {who}  0x{monster.entity:08X}  "
             f"{which}  "
             f"context 0x{monster.context:02X} pc {pc}"
         )
