@@ -11,7 +11,6 @@ from mhfu import inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu_port.brain import own
 from mhfu_port.data import Data
-from mhfu_port.manifest import Brain, Manifest
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -156,20 +155,6 @@ def test_a_bare_brain_sends_what_the_build_writes(
     sent = (mods / "lib" / "lagombi_hit.lua").read_text()
     assert "  block = {" in sent, workspace.message
     assert hit_lines(sent) == hit_lines(built_hit(workspace.doc.manifest, games))
-
-
-@pytest.fixture
-def bare_brain(loaded_workspace: MonsterWorkspace) -> MonsterWorkspace:
-    """A port with a `[brain]` and no table of its own."""
-
-    def change(port_manifest: Manifest) -> None:
-        for field_name in ("hurtboxes", "hitzones", "hitboxes", "attacks", "effects"):
-            setattr(port_manifest, field_name, [])
-        port_manifest.brain = Brain(donor=23)
-
-    assert loaded_workspace.doc is not None
-    loaded_workspace.doc.edit(change)
-    return loaded_workspace
 
 
 @pytest.mark.parametrize(("absent", "name"), [("MHFU_DATA", "MHFU"), ("MHP3RD_DATA", "MHP3rd")])

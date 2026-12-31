@@ -155,12 +155,10 @@ PUSHED = (
     " keep it."
 )
 DEBOUNCE = 0.15
+"""Seconds after the last change before the script builds again."""
 #: the pools: the host survey and the game reads (Follow, Watch, Count) share one; decodes, scans
 #: and builds have their own, so a decode never queues behind the survey
 READS, BRAIN = "reads", "brain"
-#: a port's splice has a pool of its own: minutes long, and no decode waits for it
-SPLICE = "splice"
-"""Seconds after the last change before the script builds again."""
 NOT_PLAYED = "not played in the game"
 FIRST = " (the first time works out the port's own moves: up to a minute)"
 BRAIN_HINT = (
@@ -356,7 +354,7 @@ def _sheets_of(program: ir.Program, header: str) -> CombatSheets:
 
 
 def _splice(manifest: Manifest, games: Data) -> PortBrain:
-    """On the splice worker: what `mhfu-port splice` builds of `manifest`."""
+    """On the thread that derives: what `mhfu-port splice` builds of `manifest`."""
     manifest, derived = donors.of_port(manifest).derived(manifest, games)
     report = splice_report(manifest, games, derived)
     errors = tuple(str(finding) for finding in report.findings if finding.level == "error")
@@ -545,8 +543,9 @@ class MonsterWorkspace(Workspace):
         self._built: dict[int, int] = {}
 
     def _drop_builds(self) -> None:
-        """Nobody takes the builds under way or a shown build's budget: their file or game is
-        going."""
+        """Nobody takes the builds under way, the splice or a shown build's budget: their file or
+        game is going."""
+        self._drop_splice()
         for _, job in self._making.values():
             job.cancel()
         for held in self._shown.values():
@@ -1075,7 +1074,7 @@ class MonsterWorkspace(Workspace):
             self._viewport.release()
             self._viewport = None
         self.errands.drop()
-        self.workers.shutdown(READS, BRAIN, SPLICE, errands.POOL)
+        self.workers.shutdown(READS, BRAIN, errands.POOL)
 
     # what the document says
 
@@ -1088,6 +1087,8 @@ class MonsterWorkspace(Workspace):
         self._relayout()
         manifest = self.manifest
         self._seen = manifest
+        if self._splice is not None and self._splice[0] is not manifest:
+            self._drop_splice()
         if self.scene is not None and manifest is not None:
             self.scene.attach_manifest(manifest)
         self._vocab = None
@@ -1177,9 +1178,11 @@ class MonsterWorkspace(Workspace):
         if self.errands.busy is not None:
             self.message = f"{errand.failed}: {self.errands.busy}"
             return
+        ahead = self.workers.running(errands.POOL)
         self.errands.start(self.workers, errand)
         first = self.manifest is not None and runtime.derives(self.manifest)
-        self.message = f"{errand.what}\u2026{FIRST if first else ''}"
+        why = f" (waits until this ends: {ahead})" if ahead else FIRST if first else ""
+        self.message = f"{errand.what}\u2026{why}"
 
     def finished(self) -> Callable[[], object] | None:
         return self._take_errand if self.errands.done() else None
@@ -1797,14 +1800,18 @@ class MonsterWorkspace(Workspace):
             return
         if self._splice is not None and self._splice[0] is manifest:
             return
-        label = f"splice the brain of {manifest.port.name}"
-        try:
-            games = self.games(manifest)
-            task = self.workers.submit(SPLICE, label, self.splice_brain, manifest, games)
-        except places.Missing as error:
-            self._splice = (manifest, PortBrain(errors=(error.words,)))
-        else:
-            self._splice = (manifest, task)
+        if gap := self._games_gap(manifest):
+            self._splice = (manifest, PortBrain(errors=(gap,)))
+            return
+        label, games = f"splice the brain of {manifest.port.name}", self.games(manifest)
+        task = self.workers.submit(errands.POOL, label, self.splice_brain, manifest, games)
+        self._splice = (manifest, task)
+
+    def _drop_splice(self) -> None:
+        """Nobody takes the splice; one not started yet no longer holds up a Send."""
+        if self._splice is not None and isinstance(self._splice[1], Task):
+            self._splice[1].cancel()
+        self._splice = None
 
     def splicing(self) -> bool:
         """`splice_port` is under way."""
@@ -1817,17 +1824,16 @@ class MonsterWorkspace(Workspace):
             return None
         manifest, made = self._splice
         if manifest is not self.manifest:
-            if isinstance(made, Task):
-                made.cancel()
-            self._splice = None
+            self._drop_splice()
             return None
         if isinstance(made, PortBrain):
             return made
         if not made.done():
             return None
+        self._splice = None  # what is no refusal is raised once, not at every look
         try:
             got = made.result()
-        except (OSError, ValueError, LookupError) as error:
+        except errands.REFUSED as error:
             got = PortBrain(errors=(str(error),))
         self._splice = (manifest, got)
         return got

@@ -3,7 +3,7 @@
 """What goes to the game with a port's own moves worked out (Play in game, Send, Push, Export):
 off the GUI thread, one at a time. No toolkit.
 
-Working the moves out takes up to a minute and keeps caches that are one thread's
+Working the moves out takes a minute or two and keeps caches that are one thread's
 (`mhfu_port.brain.own.expand`): `POOL`'s, so nothing else in the studio may derive.
 """
 
@@ -21,7 +21,7 @@ from mhfu_studio.shell.workers import Task, Workers
 Made = TypeVar("Made")
 
 POOL = "derive"
-"""The one thread that derives."""
+"""The one thread that derives, for the splice of the Brain tab too."""
 REFUSED = (LookupError, OSError, ValueError, DebuggerError)
 """What a build or a game refuses with: a message, not a failure of the studio."""
 

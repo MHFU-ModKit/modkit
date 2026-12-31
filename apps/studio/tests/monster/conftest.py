@@ -22,7 +22,7 @@ from mhfu_live.brain import UNLIMITED, Slot
 from mhfu_port import behaviour, build, donors, hit_tables, lua_modules, manifest
 from mhfu_port import fixtures as port_fixtures
 from mhfu_port.data import Data
-from mhfu_port.manifest import Manifest
+from mhfu_port.manifest import Brain, Manifest
 from mhfu_port.testing import manifest_head, model_pac
 from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.core.scene import Scene
@@ -433,6 +433,20 @@ def loaded_workspace(
 ) -> MonsterWorkspace:
     """The workspace with the port loaded and no viewport."""
     return load_port(port_doc, synthetic_pac, intel75, tmp_path / "t.bin")
+
+
+@pytest.fixture
+def bare_brain(loaded_workspace: MonsterWorkspace) -> MonsterWorkspace:
+    """A port with a `[brain]` and no table of its own."""
+
+    def change(port_manifest: Manifest) -> None:
+        for field_name in ("hurtboxes", "hitzones", "hitboxes", "attacks", "effects"):
+            setattr(port_manifest, field_name, [])
+        port_manifest.brain = Brain(donor=23)
+
+    assert loaded_workspace.doc is not None
+    loaded_workspace.doc.edit(change)
+    return loaded_workspace
 
 
 @pytest.fixture

@@ -3,14 +3,13 @@
 import re
 import threading
 import time
-from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
 from mhfu_studio.shell import workers as workers_module
 from mhfu_studio.shell.studio import Studio
-from mhfu_studio.shell.testing import Clock, FakeWorkspace, Inline
+from mhfu_studio.shell.testing import Clock, FakeWorkspace, Inline, wait_until
 from mhfu_studio.shell.workers import STUCK_AFTER, TAKE_WITHIN, Task, Workers
 
 SRC = Path(workers_module.__file__).parents[1]
@@ -29,13 +28,6 @@ def clock() -> Clock:
 @pytest.fixture
 def inline(clock: Clock) -> Workers:
     return Workers(lambda pool: Inline(), clock)
-
-
-def wait_until(check: Callable[[], bool], seconds: float = 5.0) -> None:
-    end = time.monotonic() + seconds
-    while not check():
-        assert time.monotonic() < end, "timed out"
-        time.sleep(0.01)
 
 
 def test_a_300_ms_task_keeps_the_studio_busy_until_taken() -> None:
@@ -120,6 +112,23 @@ def test_shutdown_stops_only_the_named_pools(inline: Workers) -> None:
     assert list(inline.pools) == ["reads"] and [task.label for task in inline.pending()] == ["b"]
     inline.shutdown()
     assert inline.pools == {} and inline.pending() == []
+
+
+def test_a_pool_says_what_it_is_at_taken_or_not() -> None:
+    gate, started = threading.Event(), threading.Event()
+    workers = Workers()
+    try:
+        first = workers.submit("brain", "first", lambda: started.set() or gate.wait(20))
+        workers.submit("brain", "second", int)
+        assert started.wait(20)
+        first.cancel()
+        assert workers.running("brain") == "first" and workers.running("reads") == ""
+    finally:
+        gate.set()
+    wait_until(lambda: not workers.running("brain") and workers.pending()[0].done())
+    failed = workers.submit("brain", "third", int, "x")
+    wait_until(failed.done)
+    assert workers.running("brain") == ""
 
 
 def test_a_task_of_nobody_is_untracked() -> None:
