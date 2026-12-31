@@ -418,6 +418,15 @@ def test_the_word_behind_the_table_holds_its_own_bytes():
     assert block.links[-1].holds == first[:4]
 
 
+def test_a_set_more_or_less_moves_no_records(make):
+    def records(sets: int) -> int:
+        block = hit_tables.plan(make(), HOST, brought=hit_tables.Brought(sets=((),) * sets))
+        return next(at for at, name in block.names.items() if name == "attack records")
+
+    assert records(0) == records(1) == records(hit_tables.SET_ROOM)
+    assert records(hit_tables.SET_ROOM + 1) == records(1) + 4 * hit_tables.SET_ROOM
+
+
 def test_blocks_laid_out_differently_have_their_own_keys(make):
     def planned(rows: int) -> hit_tables.Block:
         host = replace(HOST, actions=(b"\1" * 8,) * rows)

@@ -76,6 +76,8 @@ LEVERS = {
 +0x01, which counts the frames the node is active (measured)."""
 WORD = 4
 SETS = addresses.EM75_VOLUME_SETS.count
+SET_ROOM = 16
+"""The port's own set words come in this many."""
 """The sets of the host's table, which the framework copies in front of a port's own."""
 MAGIC = b"MPB1"
 """Opens the header in front of a block's hurtboxes: then the block's size and its key."""
@@ -526,11 +528,14 @@ def plan(
     if attacked and not linked:
         out.tables["sets"] = out.size
         out.size += WORD * SETS  # the framework's
+        # room for the port's set words in whole SET_ROOMs: a set more or less moves nothing
+        room = SET_ROOM * max(1, -(-len(added) // SET_ROOM))
         if added:
             words = range(0, WORD * len(added), WORD)
             pointers = out.put(
                 bytes(WORD * len(added)), "the port's sets", "", words, "attack sets"
             )
+        out.size += WORD * (room - len(added))
     actions = 0
     if brought.actions:
         if not host.actions:
