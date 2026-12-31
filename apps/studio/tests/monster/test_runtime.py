@@ -158,7 +158,7 @@ def test_the_spare_record_lands_in_the_block(mhfu_world: World, brute, em75):
     port_manifest.port.name = "t"  # the port `run` defines
     host = hit_tables.host(em75)
     block = hit_tables.plan(port_manifest, host, source)
-    assert list(block.tables) == ["hurtboxes", "hitzones", "attacks", "sets"]
+    assert list(block.tables) == ["attacks", "sets", "hitzones", "hurtboxes"]
     text = hit_tables.lua(port_manifest, host, source)
     assert not block.notes and "donor 26" in text
     base = same_both_ways(mhfu_world, block, text)

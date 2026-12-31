@@ -52,10 +52,13 @@ def attach() -> Iterator[tuple[Game, str]]:
 
 
 def block_at(game: Game, block: Block) -> int:
-    """Where the block lies if the game holds it: before the hurtboxes of the row that leads to
-    it."""
+    """Where the block lies if the game holds it, from the hurtbox pointer of the row that leads
+    to it; `Refused` where that is no place for one."""
     row = addresses.SPECIES_TABLE + block.number * addresses.SPECIES.stride
-    return game.mem.u32(row + addresses.SPECIES.HURTBOX_SET) - block.tables["hurtboxes"]
+    at = game.mem.u32(row + addresses.SPECIES.HURTBOX_SET) - block.tables["hurtboxes"]
+    if at < addresses.RAM.start:
+        raise Refused(STALE.format(why=f"no row leads to one for species 0x{block.number:02X}"))
+    return at
 
 
 def to_game(manifest: Manifest, host: Host | None, source: str = "") -> Pushed:

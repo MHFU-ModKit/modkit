@@ -177,19 +177,19 @@ def test_cli(data, tmp_path):
     port_manifest = manifest.load(toml)
     port = port_manifest.port
     assert (tmp_path / "inject" / port.pac).read_bytes() == out.read_bytes()
+    held = Head.parse((tmp_path / "brain" / f"{port.name}.mhai").read_bytes())
+    named = f"  brain_id = 0x{held.id:08X},\n"  # written into an empty directory, so before it
+    assert named in (lib / hit_tables.module_name(port_manifest)).read_text()
     for module in (
         layout.module_name(port_manifest),
         layout.turns_module_name(port_manifest),
         moves.module_name(port_manifest),
         hit_tables.module_name(port_manifest),
-    ):
-        assert (lib / module).read_text() == (out.parent / module).read_text()
+    ):  # `build` makes no container, so its module names none
+        assert (lib / module).read_text().replace(named, "") == (out.parent / module).read_text()
     assert (
         "  charge = 101,  -- MHP3rd 61\n" in (lib / layout.module_name(port_manifest)).read_text()
     )
-    held = Head.parse((tmp_path / "brain" / f"{port.name}.mhai").read_bytes())
-    named = f"  brain_id = 0x{held.id:08X},\n"  # written into an empty directory, so before it
-    assert named in (lib / hit_tables.module_name(port_manifest)).read_text()
     stamp = (lib / moves.module_name(port_manifest)).stat().st_mtime_ns
     assert (
         main(["inject", str(toml), "--dir", str(tmp_path / "inject"), "--lib", str(lib), *games])

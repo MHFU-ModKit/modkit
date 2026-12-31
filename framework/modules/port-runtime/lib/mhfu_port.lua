@@ -1106,19 +1106,38 @@ end
 --- `block` written into memory of the port's own: the addresses mhfu.own_species_tables takes, the
 --- address and the bytes reserved, nil without room. A reservation never grows, so it is asked for
 --- in whole KiB: a hurtbox more still fits. The bytes between segments are the framework's and stay.
+---
+--- The game plays on while this runs. Only the words that differ are written, all found before the
+--- first write, and from the highest address down: a new end stands before the old one goes, and the
+--- words that lead there, in front, come last.
 local function write_block(name, block)
   local room = (block.size + 1023) // 1024 * 1024
   local base = mhfu.reserve("hit_" .. name, room)
   if base == nil then return nil end
   local relocated = {}
   for _, offset in ipairs(block.base) do relocated[offset] = true end
-  for _, segment in ipairs(block.data) do
-    local bin = unhex(table.concat(segment))
-    for index = 0, #bin - 4, 4 do
-      local at = segment.at + index
-      local value = word(bin, index + 1)
-      if relocated[at] then value = value + base end
-      mhfu.write_u32(base + at, value)
+  local bins, changed = {}, {}
+  for number, segment in ipairs(block.data) do bins[number] = unhex(table.concat(segment)) end
+  local function value_at(number, index)
+    local value = word(bins[number], index + 1)
+    if relocated[block.data[number].at + index] then value = value + base end
+    return value
+  end
+  for number, segment in ipairs(block.data) do
+    local differ = {}
+    for index = 0, #bins[number] - 4, 4 do
+      local held = mhfu.read_u32(base + segment.at + index)
+      if held & 0xFFFFFFFF ~= value_at(number, index) & 0xFFFFFFFF then
+        differ[#differ + 1] = index
+      end
+    end
+    changed[number] = differ
+  end
+  for number = #block.data, 1, -1 do
+    local differ = changed[number]
+    for place = #differ, 1, -1 do
+      local index = differ[place]
+      mhfu.write_u32(base + block.data[number].at + index, value_at(number, index))
     end
   end
   local tables = {}

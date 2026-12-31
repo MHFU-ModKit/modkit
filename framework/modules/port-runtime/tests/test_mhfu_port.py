@@ -3,6 +3,7 @@
 """mhfu_port as a library, on the simulator."""
 
 import struct
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -1566,8 +1567,9 @@ def walk(world: World, at: int) -> list[bytes]:
     raise AssertionError(f"no end of set behind 0x{at:08X}")
 
 
-def donor(volumes: int, hurtboxes: int = 0) -> str:
-    """`zin`'s module with an attack of the port's own walking `volumes` volumes."""
+def donor(volumes: int, hurtboxes: int = 0, sets: int = 1) -> str:
+    """`zin`'s module with an attack of the port's own walking `volumes` volumes of its first
+    of `sets` sets."""
     port_manifest = manifest.loads(manifest_head(name="zin", species=TIGREX))
     port_manifest.hurtboxes = [manifest.Hurtbox(2, 1.0, 1, 3)] * hurtboxes
     record = bytearray(RECORD)
@@ -1575,7 +1577,7 @@ def donor(volumes: int, hurtboxes: int = 0) -> str:
     brought = replace(
         BROUGHT,
         records=(bytes(record),),
-        sets=((b"\xbb" * REC,) * volumes,),
+        sets=((b"\xbb" * REC,) * volumes,) * sets,
     )
     return hit_tables.lua(port_manifest, HOST, brought=brought)
 
@@ -1608,6 +1610,64 @@ def test_a_rebuilt_layout_keeps_what_the_game_holds(world: World, tmp_path: Path
         assert world.memory.u32(action_list) == second["actions"], "a living monster follows"
     assert list(world._host.reserved.values()) == reserved
     assert not [line for line in world.log if "FAILED" in line]
+
+
+def each_write(world: World, start: int, size: int, check: Callable[[], None]) -> list[int]:
+    """The addresses written in the block from now on, `check` run after each one."""
+    written: list[int] = []
+    write = world.memory.write
+
+    def note(address: int, data: bytes) -> None:
+        write(address, data)
+        if start <= address < start + size:
+            written.append(address)
+            check()
+
+    world.memory.write = note
+    return written
+
+
+def held_sets(world: World, tables: dict[str, int]) -> list[int]:
+    """The addresses the set words of the port and the hurtbox pointer hold now."""
+    at = tables["sets"] + 4 * hit_tables.SETS
+    found = [world.memory.u32(at + 4 * number) for number in range(hit_tables.SET_ROOM)]
+    return [address for address in found if address] + [tables["hurtboxes"]]
+
+
+@pytest.mark.parametrize(
+    "after", [(9, 8, 1), (4, 3, 1), (6, 6, 2)], ids=["longer", "shorter", "a set more"]
+)
+def test_the_block_reads_whole_after_every_write(
+    world: World, tmp_path: Path, after: tuple[int, int, int]
+) -> None:
+    prepare(world)
+    done = numbers(world)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(donor(6, hurtboxes=6))
+    world.screen = 17
+    world.lua.execute(DEFINE)
+    tables = dict(done[-1][2])
+    base = tables["attacks"] - hit_tables.HEADER
+    (size,) = world._host.reserved.values()
+    old = held_sets(world, tables)
+    records = world.memory.u32(tables["attacks"])
+    whole = world.memory.read(records, len(b"".join(HOST.attacks.records)) + RECORD)
+
+    def check() -> None:
+        for address in old + held_sets(world, tables):
+            assert base <= address < base + size
+            walk(world, address)
+            assert address + REC * (len(walk(world, address)) + 1) <= base + size
+        assert world.memory.u32(tables["attacks"]) == records
+        assert world.memory.read(records, len(whole)) == whole
+
+    written = each_write(world, base, size, check)
+    reload(world, donor(*after))
+    assert not [line for line in world.log if "FAILED" in line]
+    assert written == sorted(written, reverse=True), "from the highest address down"
+    assert written and len(held_sets(world, tables)) == after[2] + 1
+    written.clear()
+    reload(world, donor(*after))
+    assert not written, "the same module again writes nothing"
 
 
 def test_dropping_the_last_own_attack_keeps_what_the_code_reads(
