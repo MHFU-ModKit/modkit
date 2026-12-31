@@ -431,6 +431,7 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib.mhfu_em_host_latches.argtypes = [ctypes.c_uint32]
     lib.host_target.argtypes = [ctypes.c_int, ctypes.c_uint32, ctypes.c_int]
     lib.host_big.argtypes = [ctypes.c_uint32]
+    lib.host_own.argtypes = [ctypes.c_int, ctypes.c_uint32]
     lib.mhfu_em_host_spawn.argtypes = [ctypes.c_uint32]
     lib.mhfu_em_var.argtypes = [ctypes.c_int]
     lib.mhfu_em_set_var.argtypes = [ctypes.c_int, ctypes.c_int]
@@ -2623,6 +2624,26 @@ def test_a_quest_without_groups_asks_the_species_list(game: Game) -> None:
     assert latches(game, POPO_ID) == 0
 
 
+OWN_ID = int(addresses.OWN_SPECIES)
+
+
+@pytest.mark.parametrize("first", [TIGREX_ID, OWN_ID], ids=["native_first", "port_first"])
+def test_in_a_quest_with_the_claimed_number_only_it_latches(game: Game, first: int) -> None:
+    """Whatever spawns first; a later wave's port alike, as the list is the quest's."""
+    game.lib.host_target(0, TIGREX_ID, 1)
+    game.lib.host_big(1)
+    game.lib.host_own(1, 0)
+    order = [first, TIGREX_ID, OWN_ID]
+    assert [latches(game, species) for species in order] == [species == OWN_ID for species in order]
+
+
+def test_without_the_claimed_number_in_the_list_the_first_big_one_latches(game: Game) -> None:
+    game.lib.host_target(0, TIGREX_ID, 1)
+    game.lib.host_big(1)
+    game.lib.host_own(0, 0)
+    assert latches(game, TIGREX_ID) == 1
+
+
 HUB, SCRIPT_PAIR = (0, 2), (1, 3)  # the carrier of g.own; the pair the AI script enters next
 
 
@@ -3272,3 +3293,16 @@ def test_the_transform_waits_for_the_tail_cut(game: Game) -> None:
     ]
     drop(game)
     game.until(lambda: game.chg().charged == 1, 20)
+
+
+def test_the_numbers_copied_vtable_is_a_big_monsters(game: Game) -> None:
+    copy, band = 0x09F00004, int(addresses.VTABLE_BAND)  # noaddr
+    game.lib.host_own(1, copy)
+    assert game.lib.mhfu_em_host_in_band(copy) and game.lib.mhfu_em_host_in_band(band)
+    assert not game.lib.mhfu_em_host_in_band(copy + 4)
+    assert not game.lib.mhfu_em_host_in_band(int(addresses.VTABLE_BAND_END))
+
+
+def test_a_species_left_unwrapped_is_told_once(game: Game) -> None:
+    told = [game.lib.mhfu_em_host_first_skip(species) for species in (70, 71, 70, 71, 6, 38)]
+    assert told == [1, 1, 0, 0, 1, 1]

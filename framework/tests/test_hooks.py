@@ -165,6 +165,8 @@ def lib(host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFact
     lib.host_cave.argtypes = [ctypes.POINTER(ctypes.POINTER(u32))]
     lib.host_log_drain.argtypes = [ctypes.c_char_p]
     lib.mhfu_hook_install.argtypes = [ctypes.c_int, ctypes.POINTER(Target)]
+    lib.mhfu_hook_original.restype = u32
+    lib.mhfu_hook_original.argtypes = [u32]
     lib.mhfu_hook_address.restype = u32
     lib.mhfu_hook_address.argtypes = [ctypes.c_int, u32]
     lib.mhfu_hook_pristine.argtypes = [ctypes.c_int, u32]
@@ -280,6 +282,22 @@ def test_a_slot_wrapper_calls_what_the_slot_held(hooks: Hooks) -> None:
     words = hooks.cave(wrapper, WRAP_WORDS)
     assert hooks.peek(P) == [wrapper]
     assert {asm.jal(PRE), asm.jal(ORIGINAL), asm.jal(POST)} <= set(words)
+
+
+def test_the_original_of_a_hooked_word_is_what_it_held(hooks: Hooks) -> None:
+    hooks.poke(P, ORIGINAL)
+    hooks.poke(Q, 0x1234)
+    assert hooks.install("slot_p", b"a", pre=PRE, post=POST) == Status.OK
+    assert hooks.mhfu_hook_original(P) == ORIGINAL != hooks.peek(P)[0]
+    assert hooks.mhfu_hook_original(Q) == 0x1234
+
+
+def test_a_released_hooks_words_are_no_longer_originals(hooks: Hooks) -> None:
+    hooks.poke(P, ORIGINAL)
+    assert hooks.install("slot_p", b"a", pre=PRE, post=POST) == Status.OK
+    hooks.mhfu_hook_release(b"a")
+    hooks.poke(P, 0x1234)
+    assert hooks.mhfu_hook_original(P) == 0x1234
 
 
 def test_slots_of_one_shape_share_their_wrapper(hooks: Hooks) -> None:

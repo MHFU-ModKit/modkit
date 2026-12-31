@@ -11,10 +11,15 @@
  * A quest takes the number (quest.h) only once it is ready: claimed before the game read the
  * quest's code, so at boot rather than in the village.
  *
- * Where the file at path is missing or too big, the number gets the family's model. */
+ * Where the file at path is missing or too big, the number gets the family's model.
+ *
+ * Its monsters have a vtable of their own, a copy of the family's. In a quest whose list holds the
+ * number, the big-monster vtable seams (em_vhook.h) take only such a monster: every mhfu_em_* call
+ * acts on it, and a native beside it, one of an earlier wave included, stays as the game has it. */
 #ifndef MHFU_OWN_SPECIES_H
 #define MHFU_OWN_SPECIES_H
 
+#include <stdint.h>
 #include "mhfu/ids.h"
 
 #ifdef __cplusplus
@@ -27,6 +32,12 @@ int mhfu_own_species_claim(mhfu_monster_type_t family, const char *path);
 
 /* The species whose code number runs: the family of the claimed number, else number. */
 int mhfu_own_species_family(int number);
+
+/* The vtable `vtable` stands for: the family's where it is the claimed number's copy. */
+uint32_t mhfu_own_species_class(uint32_t vtable);
+
+/* 1 in a quest whose monster list holds the claimed number, in any wave. */
+int mhfu_own_species_listed(void);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -7,7 +7,8 @@
 -- While a tail cut waits for its drop (em75's (4,4), on a model with the dropped tail's mesh 1),
 -- requests, plays, own moves and rules wait with it; events seen meanwhile reach rules after it.
 
----True while a big monster's vtable is wrapped: from its spawn to the next quest.
+---True while a big monster's vtable is wrapped: from its spawn to the next quest. In a quest
+---listing a claimed number (`mhfu.own_species_claim`) only that number's monsters are.
 ---@return boolean
 function mhfu.em_installed() end
 
@@ -489,6 +490,8 @@ function mhfu.em_charge_status() end
 ---Calls callback when a big monster notices the player (its ENTITY.AWARE bit for the player rises).
 ---Monster events come from em_vhook's brain on the wrapped species, one AI frame after the
 ---engine's change, and are raised on the 5 Hz registry poll. Register at load.
+---In a quest listing a claimed number, only its monsters raise the eight events from this one to
+---on_bigmonster_calmed.
 ---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
 function mhfu.on_bigmonster_noticed(callback, priority) end

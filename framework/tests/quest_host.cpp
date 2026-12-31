@@ -58,6 +58,9 @@ void mhfu_log(const char *fmt, ...)
 
 static uint32_t (*g_overlay)(uint32_t species);
 static int g_own_number, g_own_family, g_own_ready;
+static int g_listed = -1;
+
+void mhfu_own_species_note_quest(int listed) { g_listed = listed; }
 
 int mhfu_own_species_ready(void) { return g_own_ready; }
 
@@ -73,7 +76,8 @@ extern "C" uint32_t mhfu_call(uint32_t address, uint32_t a0, uint32_t, uint32_t,
     return address == MHFU_SPECIES_OVERLAY_FILE ? g_overlay(a0) : 0;
 }
 
-void mhfu_event_fire(mhfu_event_id_t, const void *) {}
+static int (*g_handler)(void);
+void mhfu_event_fire(mhfu_event_id_t, const void *) { if (g_handler) g_handler(); }
 mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t, const mhfu_hook_target_t *) { return MHFU_HOOK_OK; }
 
 extern "C" {
@@ -85,11 +89,21 @@ void host_own(int number, int family, int ready)
     g_own_family = family;
     g_own_ready = ready;
 }
+void host_handler(int (*handler)(void)) { g_handler = handler; }
+int host_targets(uint32_t quest)
+{
+    mhfu_regs_t regs = {};
+    regs.a0 = quest;
+    targets_pre(&regs);
+    return g_listed;
+}
 const char *host_log(void) { return g_log.c_str(); }
 void host_reset(void)
 {
     memset(g_arena.data(), 0, g_arena.size());
     g_log.clear();
     g_own_number = g_own_ready = 0;
+    g_listed = -1;
+    g_handler = 0;
 }
 }

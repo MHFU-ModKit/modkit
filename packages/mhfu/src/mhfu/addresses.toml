@@ -558,6 +558,7 @@ SCRIPT = { offset = 0x14, type = "ptr", doc = "NPC.SCRIPT: 20-byte rows, the fir
 
 [struct.MONSTER_VTABLE]
 doc = "a species entity vtable (ENTITY.VTABLE): slot k at +8 + 4k, after the offset-to-top and typeinfo pair"
+size = 0xFC
 [struct.MONSTER_VTABLE.fields]
 PICK_ACTION = { offset = 0x20, type = "ptr", doc = "vt[8] action picker, ACTION_PICKER on the small-monster-shaped species; a data word, so swapping it is JIT-safe" }
 AI_STEP = { offset = 0x7C, type = "ptr", doc = "per-frame AI step (slot 29), about 30 dispatches a second" }

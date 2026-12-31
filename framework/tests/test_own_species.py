@@ -207,6 +207,40 @@ def test_a_refused_hook_or_file_claims_nothing(game: Game, hooks: int, inject: i
     assert game.lib.mhfu_own_species_family(OWN) == OWN
 
 
+VTABLE = int(addresses.TIGREX_VTABLE)
+VTABLE_WORDS = addresses.MONSTER_VTABLE.size // 4
+
+
+def copied(game: Game) -> list[int]:
+    """The word before the copy, then the copy."""
+    game.lib.host_vtable.restype = ctypes.POINTER(ctypes.c_uint32)
+    return game.lib.host_vtable()[: VTABLE_WORDS + 1]
+
+
+def test_the_claim_copies_the_familys_vtable_as_loaded(game: Game) -> None:
+    words = [0x1000 + index for index in range(VTABLE_WORDS + 1)]  # the last is another's
+    game.write(VTABLE, struct.pack(f"<{len(words)}I", *words))
+    game.lib.host_hooked(VTABLE + 0x7C, 0xABCD)  # a swapped slot
+    game.claim()
+    want = words[:-1]
+    want[0x7C // 4] = 0xABCD
+    assert copied(game) == [VTABLE, *want]
+    game.lib.mhfu_own_species_class.restype = ctypes.c_uint32
+    ours = ctypes.addressof(game.lib.host_vtable().contents) + 4
+    assert game.lib.mhfu_own_species_class(ctypes.c_uint32(ours)) == VTABLE
+    assert game.lib.mhfu_own_species_class(VTABLE) == VTABLE
+    assert game.lib.mhfu_own_species_class(0x1234) == 0x1234
+
+
+def test_only_a_claimed_number_is_listed(game: Game) -> None:
+    game.lib.mhfu_own_species_note_quest(1)
+    assert not game.lib.mhfu_own_species_listed()
+    game.claim()
+    assert game.lib.mhfu_own_species_listed()
+    game.lib.mhfu_own_species_note_quest(0)
+    assert not game.lib.mhfu_own_species_listed()
+
+
 def test_every_chunk_is_patched_as_it_lands(game: Game) -> None:
     game.claim()
     for name in MODULES:
@@ -439,6 +473,16 @@ def family_table() -> bytes:
     return bytes(TIGREX if number == OWN else number for number in range(256))
 
 
+class HostFamily(ctypes.Structure):
+    """own_family_t as the host's compiler lays it out."""
+
+    _fields_ = [
+        ("table", ctypes.c_void_p),
+        ("number", ctypes.c_uint32),
+        ("vtable", ctypes.c_uint32),
+    ]
+
+
 class HostMap(ctypes.Structure):
     """own_map_t as the host's compiler lays it out."""
 
@@ -453,15 +497,20 @@ def stubs(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     return lib
 
 
-def built(lib: ctypes.CDLL, name: str, original: int, inputs: Any = TABLE_AT) -> list[int]:
-    words = (ctypes.c_uint32 * 6)()
-    target = Target(at=words, cap=6, inputs=inputs)
+def built(lib: ctypes.CDLL, name: str, original: int, inputs: Any, cap: int = 6) -> list[int]:
+    words = (ctypes.c_uint32 * cap)()
+    target = Target(at=words, cap=cap, inputs=inputs)
     assert getattr(lib, name)(original, ctypes.byref(target))
     return list(words)
 
 
 def run_stub(
-    mips: type, words: list[int], registers: dict[str, int], number: int, until: int = CALLEE
+    mips: type,
+    words: list[int],
+    registers: dict[str, int],
+    number: int,
+    until: int = CALLEE,
+    entity_vtable: int = 0,
 ) -> Any:
     """`jal stub` at SITE, run until `until`; the entity at ENTITY holds `number`."""
     machine = mips(size=0)
@@ -470,6 +519,7 @@ def run_stub(
     machine.write(CODE, words)
     machine.write(SITE, [asm.jal(CODE), asm.NOP])
     machine.unicorn.mem_write(TABLE_AT, family_table())
+    machine.write(ENTITY, [entity_vtable])
     machine.unicorn.mem_write(ENTITY + SPECIES, bytes([number]))
     for name, value in registers.items():
         machine.set_reg(name, value)
@@ -481,9 +531,15 @@ def run_stub(
 def test_the_byte_stub_writes_the_family_and_calls_on(
     stubs: ctypes.CDLL, mips: type, number: int
 ) -> None:
-    words = built(stubs, "mhfu_own_build_family", CALLEE)
-    machine = run_stub(mips, words, {"s0": ENTITY, "a0": 0x11, "a1": 0x22}, number)
+    before, ours = 0x089B0000, 0x09D89004  # noaddr
+    inputs = HostFamily(TABLE_AT, OWN, ours)
+    words = built(stubs, "mhfu_own_build_family", CALLEE, ctypes.addressof(inputs), 12)
+    assert not [word for word in words if word >> 26 in (1, 4, 5, 6, 7, 20, 21)]  # no branch
+    machine = run_stub(
+        mips, words, {"s0": ENTITY, "a0": 0x11, "a1": 0x22}, number, entity_vtable=before
+    )
     assert machine.unicorn.mem_read(ENTITY + FAMILY, 1)[0] == family_table()[number]
+    assert machine.read(ENTITY) == [ours if number == OWN else before]
     assert (machine.reg("a0"), machine.reg("a1"), machine.reg("ra")) == (0x11, 0x22, SITE + 8)
 
 

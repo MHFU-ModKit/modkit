@@ -7,9 +7,17 @@
 
 #include <stdint.h>
 
-#define OWN_STUB_WORDS 6
+#define OWN_STUB_WORDS   6
+#define OWN_FAMILY_WORDS 12
 
-/* target->inputs of an "own.map" row; "own.family" takes the table itself. */
+/* target->inputs of an "own.family" row. */
+typedef struct {
+    const uint8_t *table;    /* 256 bytes */
+    uint32_t       number;   /* the claimed one */
+    uint32_t       vtable;   /* what its entities get at +0 */
+} own_family_t;
+
+/* target->inputs of an "own.map" row. */
 typedef struct {
     const uint8_t *table;   /* 256 bytes */
     uint8_t        reg;     /* the register holding the number */

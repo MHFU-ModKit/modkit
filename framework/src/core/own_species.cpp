@@ -3,7 +3,8 @@
 /*
  * The second species number (mhfu/own_species.h). The number is written to ENTITY.SPECIES as any
  * other; ENTITY.FAMILY holds whose code it runs, and the loads that must test that read it
- * (own_species_sites.inc, made by `mhfu own-species`).
+ * (own_species_sites.inc, made by `mhfu own-species`). Its entities also get a vtable of their
+ * own, so what swaps a slot of the family's leaves theirs alone, and the other way round.
  *
  * Everything is written from the overlay loader's postfix, chunk by chunk, while the code is cold:
  * the loads of the module the chunk belongs to, then the rows of its tables once both are there.
@@ -36,6 +37,7 @@ typedef struct {
 #define LOAD_WORD (0x90000000u | MHFU_ENTITY_SPECIES)
 #define FAMILY_LOAD_WORD (0x90000000u | MHFU_ENTITY_FAMILY)
 #define PATH_BYTES 160
+#define VTABLE_WORDS (MHFU_MONSTER_VTABLE_SIZE / 4)
 
 enum { GAME_TASK, GAME_SUB, FAMILY_EM, MODULES };
 
@@ -72,15 +74,36 @@ static uint32_t *g_choose, *g_build[2], *g_size[SIZE_ROWS];
 static uint8_t   g_claimed;
 static uint8_t   g_refused;
 static uint8_t   g_boot_rows;
+static uint8_t   g_listed;
+/* the family's address, then the copy of its vtable */
+static uint32_t  g_vtable[1 + VTABLE_WORDS] __attribute__((aligned(16)));
+static own_family_t g_family_map = {g_family, MHFU_OWN_SPECIES, 0};
 
 extern "C" int mhfu_own_species_family(int number)
 {
     return g_claimed && number == MHFU_OWN_SPECIES ? MHFU_OWN_SPECIES_FAMILY : number;
 }
 
-static int install_stub(mhfu_hook_id_t id, uint32_t *at, const void *inputs)
+extern "C" uint32_t mhfu_own_species_class(uint32_t vtable)
 {
-    const mhfu_hook_target_t target = {.owner = OWNER, .at = at, .cap = OWN_STUB_WORDS,
+    return g_claimed && vtable == (uint32_t)(uintptr_t)&g_vtable[1] ? g_vtable[0] : vtable;
+}
+
+extern "C" void mhfu_own_species_note_quest(int listed) { g_listed = listed != 0; }
+
+extern "C" int mhfu_own_species_listed(void) { return g_claimed && g_listed; }
+
+static void copy_vtable(void)
+{
+    g_vtable[0] = MHFU_TIGREX_VTABLE;
+    for (uint32_t word = 0; word < VTABLE_WORDS; word++)
+        g_vtable[1 + word] = mhfu_hook_original(MHFU_TIGREX_VTABLE + 4 * word);
+    g_family_map.vtable = (uint32_t)(uintptr_t)&g_vtable[1];
+}
+
+static int install_stub(mhfu_hook_id_t id, uint32_t *at, int words, const void *inputs)
+{
+    const mhfu_hook_target_t target = {.owner = OWNER, .at = at, .cap = words,
                                        .inputs = inputs};
     return mhfu_hook_install(id, &target) == MHFU_HOOK_OK;
 }
@@ -200,7 +223,8 @@ static int install_overlay_stubs(uint32_t chunk, uint32_t bytes)
         const mhfu_hook_target_t effect = {.owner = OWNER, .post = effect_post};
         if (id == MHFU_HOOK_OWN_EFFECT
                 ? mhfu_hook_install(id, &effect) == MHFU_HOOK_OK
-                : install_stub(id, g_build[id == MHFU_HOOK_OWN_FAMILY_WAVE], g_family))
+                : install_stub(id, g_build[id == MHFU_HOOK_OWN_FAMILY_WAVE], OWN_FAMILY_WORDS,
+                               &g_family_map))
             continue;
         refuse(site, mhfu_mem_read_u32(site));
         return 0;
@@ -292,7 +316,8 @@ static int install_size_stubs(void)
 {
     for (int index = 0; index < SIZE_ROWS; index++) {
         if (!g_size[index]) g_size[index] = mhfu_cave_alloc(OWN_STUB_WORDS);
-        if (!g_size[index] || !install_stub(k_size_rows[index], g_size[index], &k_size_map))
+        if (!g_size[index]
+            || !install_stub(k_size_rows[index], g_size[index], OWN_STUB_WORDS, &k_size_map))
             return 0;
     }
     return 1;
@@ -305,11 +330,12 @@ static int set_up(const char *path)
     g_family[MHFU_OWN_SPECIES] = MHFU_OWN_SPECIES_FAMILY;
     if (!g_choose) g_choose = mhfu_cave_alloc(OWN_STUB_WORDS);
     for (int index = 0; index < 2; index++)
-        if (!g_build[index]) g_build[index] = mhfu_cave_alloc(OWN_STUB_WORDS);
+        if (!g_build[index]) g_build[index] = mhfu_cave_alloc(OWN_FAMILY_WORDS);
+    copy_vtable();
     const uint32_t file = MHFU_OWN_SPECIES + MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW;
     if (!(g_choose && g_build[0] && g_build[1] && mhfu_ai_install_overlay_loaded() == 0
-          && install_stub(MHFU_HOOK_OWN_CHOOSE_CALL, g_choose, &k_choose_map)
-          && install_stub(MHFU_HOOK_OWN_CHOOSE_JUMP, g_choose, &k_choose_map)
+          && install_stub(MHFU_HOOK_OWN_CHOOSE_CALL, g_choose, OWN_STUB_WORDS, &k_choose_map)
+          && install_stub(MHFU_HOOK_OWN_CHOOSE_JUMP, g_choose, OWN_STUB_WORDS, &k_choose_map)
           && install_size_stubs() && install_save() && mhfu_inject_register(file, path) == 0))
         return 0;
     /* the number's own file on the disc is another species' rig */

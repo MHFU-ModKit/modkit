@@ -53,6 +53,23 @@ def test_slot_actions(ram):
     assert (entity.name, entity.action, entity.slot_actions) == ("Tigrex", 0x2B, (0x2B, 0x2B, 0x2B))
 
 
+def test_a_copied_vtable_stands_for_its_source(ram):
+    """A claimed number's copy lies outside the band, its source in the word before."""
+    copy = MONSTER + 0x1000
+    entity = Entity(ram, MONSTER)
+    ram.write_u32(copy - 4, addresses.TIGREX_VTABLE)
+    entity.vtable = copy
+    assert (entity.vtable, entity.vtable_word, entity.name) == (
+        addresses.TIGREX_VTABLE,
+        copy,
+        "Tigrex",
+    )
+    ram.write_u32(copy - 4, 0x1234)
+    assert entity.vtable == copy
+    entity.vtable = 4  # no word before it
+    assert entity.vtable == 4
+
+
 def test_resize(ram):
     entity = Entity(ram, MONSTER)
     entity.resize(1.5)

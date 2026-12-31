@@ -15,6 +15,8 @@ static uint8_t g_mem[SIZE];
 static uint8_t g_hunter[0x300];
 static uint8_t g_quest[0x900];   /* the quest singleton, MHFU_QUEST_SINGLETON */
 static uint32_t g_big_answer;       /* what mhfu_entity_is_bigmonster answers */
+static int g_listed;                /* the quest's list holds the claimed number */
+static uint32_t g_copy;             /* its vtable copy, 0: none claimed */
 static uint32_t g_calls[64][5];
 static int g_call_count;
 static float g_clip_end = 100;
@@ -58,6 +60,18 @@ void mhfu_log(const char *, ...) {}
 uint32_t mhfu_host_usec(void) { return 0; }
 void mhfu_event_fire(mhfu_event_id_t, const void *) {}
 int mhfu_entity_is_bigmonster(uint32_t) { return (int)g_big_answer; }
+
+/* own_species.cpp's answers, for the claimed number as in addresses */
+int mhfu_own_species_listed(void) { return g_listed; }
+int mhfu_own_species_family(int number)
+{
+    return number == MHFU_OWN_SPECIES ? MHFU_OWN_SPECIES_FAMILY : number;
+}
+uint32_t mhfu_own_species_class(uint32_t vtable)
+{
+    return g_copy && vtable == g_copy ? MHFU_TIGREX_VTABLE : vtable;
+}
+void host_own(int listed, uint32_t copy) { g_listed = listed; g_copy = copy; }
 
 /* the quest's target group: members monsters, the first of species em_id */
 void host_target(int group, uint32_t em_id, int members)
@@ -150,6 +164,8 @@ void     host_reset(float clip_end)
     memset(g_hunter, 0, sizeof(g_hunter));
     memset(g_quest, 0, sizeof(g_quest));
     g_big_answer = 0;
+    g_listed = 0;
+    g_copy = 0;
     g_clip_end = clip_end;
     g_gate_answer = 1;
     g_call_count = 0;

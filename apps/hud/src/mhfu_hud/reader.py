@@ -30,6 +30,7 @@ from mhfu.structs import (
     QuestTarget,
     Screen,
     Species,
+    vtable_class,
 )
 from mhfu.views import Value, View, ptr, ptrs, u8, u16, u16s, u32, u32s, vec3
 from ppsspp_debug import Client, DebuggerError
@@ -191,7 +192,7 @@ AREA = region([(0, G.area_index)])
 PLAYER = region(
     [
         (addresses.PLAYER_ENTITY, value_spec)
-        for value_spec in (Player.vtable, Player.rotation, Player.position, Player.health)
+        for value_spec in (Player.vtable_word, Player.rotation, Player.position, Player.health)
     ]
     + [(addresses.PLAYER_ENTITY, value_spec) for value_spec in (Player.hp_cap, Player.max_hp)]
     + [
@@ -549,8 +550,17 @@ class MemoryReader:
                 out.append(monster)
         return tuple(out)
 
+    def _vtable(self, entity: HudEntity) -> int:
+        """vtable_class, a copy's source read from the game: it lies outside the entity's
+        image."""
+        word = entity.vtable_word
+        try:
+            return vtable_class(lambda address: self._read(address, 4).u32(address), word)
+        except DEBUGGER_ERRORS:
+            return word
+
     def _monster(self, slot: int, entity: HudEntity, targets: frozenset[int]) -> MonsterHUD | None:
-        vtable = entity.vtable
+        vtable = self._vtable(entity)
         if not addresses.VTABLE_BAND <= vtable < addresses.VTABLE_BAND_END:
             return None
         pos = _vec(entity.position)

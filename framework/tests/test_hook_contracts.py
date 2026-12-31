@@ -80,9 +80,10 @@ SHIM = """
 static emv_inputs_t g_inputs;
 static uint8_t g_numbers[256];
 static own_map_t g_map = {g_numbers, 4, 0};
+static own_family_t g_family = {g_numbers, 0x48, 0};
 extern "C" const void *contract_own_inputs(const char *stub)
 {
-    return strcmp(stub, "own.map") ? (const void *)g_numbers : (const void *)&g_map;
+    return strcmp(stub, "own.map") ? (const void *)&g_family : (const void *)&g_map;
 }
 extern "C" const void *contract_em_inputs(uint32_t config, uint32_t return_stub, uint32_t brain,
                                           uint32_t moves, uint32_t charge)
@@ -97,7 +98,8 @@ extern "C" int contract_cap(const char *stub)
     if (!strcmp(stub, "em_vhook.act")) return STUB_ACT_INSNS;
     if (!strcmp(stub, "em_vhook.events")) return STUB_EVT_INSNS;
     if (!strcmp(stub, "em_vhook.query")) return STUB_QRY_INSNS;
-    if (!strncmp(stub, "own.", 4)) return OWN_STUB_WORDS;
+    if (!strcmp(stub, "own.family")) return OWN_FAMILY_WORDS;
+    if (!strcmp(stub, "own.map")) return OWN_STUB_WORDS;
     return 0;
 }
 """

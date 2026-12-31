@@ -23,6 +23,12 @@ static int g_lands = 1;          /* enter-action writes the pair cells */
 static float g_clip_end = 228;   /* what the executor installs on every part */
 static int g_blend;              /* blend frames the executor installs (CLIP_BLOCK.BLEND) */
 
+/* own_species.cpp's answer, for the claimed number as in addresses */
+extern "C" int mhfu_own_species_family(int number)
+{
+    return number == MHFU_OWN_SPECIES ? MHFU_OWN_SPECIES_FAMILY : number;
+}
+
 /* BREAK_TABLE, where the game has it */
 static uint8_t g_breaks[MHFU_BREAK_TABLE_COUNT * MHFU_BREAK_ROW_SIZE];
 

@@ -45,6 +45,8 @@ uint32_t *mhfu_cave_alloc(int insn_count);   /* bump allocator; 0 if exhausted *
 
 /* --- hook arbitration (hooks.cpp, install.cpp, anchors.cpp) --- */
 void mhfu_hook_init(void);
+/* The word at addr as it was before any hook of the framework's wrote it. */
+uint32_t mhfu_hook_original(uint32_t addr);
 /* 1 while code row id's site holds what the row displaces (a call row: `jal callee`). */
 int  mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t base);
 /* Every owner's patches, on module stop. */
@@ -81,6 +83,8 @@ int  mhfu_ai_on_chunk(mhfu_chunk_fn handler);
 void mhfu_own_species_chunk(uint32_t chunk_addr, uint32_t bytes);
 /* 1 while a quest may take the claimed number: claimed, not refused, the quest's code patched. */
 int  mhfu_own_species_ready(void);
+/* The buildTargets wrapper, behind its handlers: whether the quest lists the claimed number. */
+void mhfu_own_species_note_quest(int listed);
 
 /* --- files from the memory stick (inject.cpp) --- */
 /* The game file read where the registered file_id's own cannot be served, size answer included. */

@@ -6,6 +6,7 @@
  * record, the poll moves TAIL after reading one. The block lives in partition memory, like the
  * move player's, because thread stacks reach into the PRX image. */
 #include "mhfu/monster_events.h"
+#include "mhfu/own_species.h"
 #include "mhfu/memory.h"
 #include "mhfu/log.h"
 #include "addresses.gen.h"
@@ -130,7 +131,7 @@ static uint8_t lowest(uint16_t bits)
 }
 
 /* The BREAK_TABLE row of the species' part, or 0: PART_BREAK walks the table to its zero row. The
- * species is compared as the row has it. */
+ * species is compared as the row has it, which for a claimed number is its family's. */
 static uint32_t break_row(uint8_t species, uint8_t part)
 {
     for (int row_index = 0; row_index < MHFU_BREAK_TABLE_COUNT; row_index++) {
@@ -172,7 +173,8 @@ extern "C" uint16_t mhfu_monster_events_frame(uint32_t ent, int stale, uint8_t *
          * data the row's BREAK_ID bit. The count only grows, so it is once per part */
         uint8_t broke_now = 0;
         uint16_t claimed = 0;
-        const uint8_t species = mhfu_mem_read_u8(ent + MHFU_ENTITY_SPECIES);
+        const uint8_t species =
+            (uint8_t)mhfu_own_species_family(mhfu_mem_read_u8(ent + MHFU_ENTITY_SPECIES));
         for (uint8_t part_index = 0; flinched && part_index < 8; part_index++) {
             if (!((flinched >> part_index) & 1)) continue;
             const uint32_t row = break_row(species, part_index);

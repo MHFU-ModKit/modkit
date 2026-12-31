@@ -112,6 +112,7 @@
 #include "mhfu/hooks.h"
 #include "mhfu/log.h"
 #include "mhfu/memory.h"
+#include "mhfu/own_species.h"
 #include "mhfu/move.h"
 #include "mhfu/monster_events.h"
 #include "internal.h"
@@ -121,6 +122,7 @@
 #include "fatigue_logic.h"
 #include "look_logic.h"
 #include <stddef.h>
+#include <string.h>
 
 #ifndef MHFU_HOST
 #include <pspsysmem.h>
@@ -2125,20 +2127,41 @@ extern "C" int mhfu_em_sever_gate(int pct)
     return 1;
 }
 
-/* ent is a big monster, so its species vtable may take the latch. The vtable band alone passes
+/* ent is a big monster, so its species vtable may take the latch. In a quest that lists the
+ * claimed number (own_species.h) only its monsters do, whatever spawns first. The vtable band alone passes
  * any species, a Popo's too, and the first spawn seen took the latch. A big monster is one of the
  * framework's species list (a port's host, which a swap may spawn under another target's record)
  * or of the quest's target groups that hold a monster. */
 static int latches(uint32_t ent)
 {
-    if (mhfu_entity_is_bigmonster(ent)) return 1;
     const uint8_t species = mhfu_mem_read_u8(ent + MHFU_ENTITY_SPECIES);
+    if (mhfu_own_species_listed()) return species == MHFU_OWN_SPECIES;
+    if (mhfu_entity_is_bigmonster(ent)) return 1;
     for (uint32_t group = 0; group < MHFU_QUEST_TARGETS_COUNT; group++) {
         const uint32_t target_address = MHFU_QUEST_SINGLETON + MHFU_QUEST_TARGETS + group * MHFU_QUEST_TARGET_SIZE;
         if ((int8_t)mhfu_mem_read_u8(target_address + MHFU_QUEST_TARGET_COUNT) <= 0) continue;
         if ((mhfu_mem_read_u32(target_address + MHFU_QUEST_TARGET_EM_ID) & 0xFF) == species) return 1;
     }
     return 0;
+}
+
+/* 1 for a big monster's vtable, a claimed number's copy by the one it stands for. Every species
+ * entity vtable lies in the band: a corrupt pointer never makes us write elsewhere. */
+static int in_band(uint32_t vtable)
+{
+    const uint32_t stands_for = mhfu_own_species_class(vtable);
+    return stands_for >= MHFU_VTABLE_BAND && stands_for < MHFU_VTABLE_BAND_END;
+}
+
+static uint32_t g_skipped[8];   /* a bit a species left unwrapped, this quest's */
+
+/* 1 the first time species is left unwrapped in a quest. */
+static int first_skip(uint8_t species)
+{
+    const uint32_t bit = 1u << (species & 31);
+    if (g_skipped[species >> 5] & bit) return 0;
+    g_skipped[species >> 5] |= bit;
+    return 1;
 }
 
 /* A new quest: no move is ours and the board belongs to no monster yet. */
@@ -2249,15 +2272,19 @@ static void install_for(uint32_t entity)
 {
     if (g_installed || !entity) return;
     if (!latches(entity)) {
-        mhfu_log("[%s] entity 0x%08X species 0x%02X is no target of the quest - skipping", OWNER,
-                 (unsigned)entity, (unsigned)mhfu_mem_read_u8(entity + MHFU_ENTITY_SPECIES));
+        const uint8_t species = mhfu_mem_read_u8(entity + MHFU_ENTITY_SPECIES);
+        if (!first_skip(species)) return;
+        if (mhfu_own_species_listed() && mhfu_entity_is_bigmonster(entity))
+            mhfu_log("[%s] species 0x%02X left alone: the quest lists 0x%02X", OWNER, species,
+                     (unsigned)MHFU_OWN_SPECIES);
+        else
+            mhfu_log("[%s] entity 0x%08X species 0x%02X is no target of the quest - skipping",
+                     OWNER, (unsigned)entity, species);
         return;
     }
     if (alloc_block() < 0) return;
     uint32_t vtable = mhfu_mem_read_u32(entity);
-    /* every species entity vtable lies in this band: a corrupt pointer never
-     * makes us write elsewhere */
-    if (vtable < MHFU_VTABLE_BAND || vtable >= MHFU_VTABLE_BAND_END) {
+    if (!in_band(vtable)) {
         mhfu_log("[%s] entity 0x%08X vtable 0x%08X outside the species band "
                  "- not a big monster, skipping", OWNER,
                  (unsigned)entity, (unsigned)vtable);
@@ -2339,6 +2366,7 @@ static void on_quest(const mhfu_event_ctx_t *ctx)
      * longer describe resident code: drop the hook and everything declared for
      * the old monster, and re-latch on the next big-monster spawn */
     uninstall();
+    memset(g_skipped, 0, sizeof g_skipped);
     g_config->ai_ticks = g_config->act_enters = 0;
     g_config->sub_hits = g_config->sub_landed = g_config->brain_fires = 0;
     g_config->muted = 0;
@@ -2391,6 +2419,10 @@ extern "C" int mhfu_em_init(void)
 
 /* install_for's gate on a spawned entity */
 extern "C" int mhfu_em_host_latches(uint32_t ent) { return latches(ent); }
+
+/* install_for's gate on the vtable, and whether a species left unwrapped is told */
+extern "C" int mhfu_em_host_in_band(uint32_t vtable) { return in_band(vtable); }
+extern "C" int mhfu_em_host_first_skip(uint8_t species) { return first_skip(species); }
 
 /* the species vtable latched, as install_for's */
 extern "C" void mhfu_em_host_latch(uint32_t vtable) { g_tail->vtable = vtable; }

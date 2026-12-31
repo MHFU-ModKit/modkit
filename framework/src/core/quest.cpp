@@ -327,6 +327,9 @@ static void targets_pre(mhfu_regs_t *regs)
     ctx.event_id = MHFU_EVENT_QUEST_TARGETS_BUILDING;
     ctx.quest    = mhfu_mem_valid(regs->a0) ? regs->a0 : 0;
     mhfu_event_fire(MHFU_EVENT_QUEST_TARGETS_BUILDING, &ctx);
+    /* behind the handlers, which may have put the number in the list */
+    mhfu_own_species_note_quest(ctx.quest
+                                && mhfu_quest_has(ctx.quest, (mhfu_monster_type_t)MHFU_OWN_SPECIES));
 }
 
 /* The registry calls this once, for the first QUEST_TARGETS_BUILDING subscriber. The call site
