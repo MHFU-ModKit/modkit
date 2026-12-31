@@ -114,6 +114,8 @@ container; the CLI and the studio both call it. It returns a `Built`: the lift, 
 program, the image, the findings (apply's, then the checks', then `PAIR_UNKNOWN` when species intel
 is given), the run budget, and the container and its id. A finding with level `error` leaves no
 container. A row the file has no edits for builds the game's own bytes.
+A port's own brain needs none of the commands: `mhfu-port inject` writes it as
+`brain/<name>.mhai`, which `mhfu_port.lua` installs on the port's number.
 
 ```bash
 uv run mhfu brain build  --doc brains/em75.toml -o row.mhai     # the container alone

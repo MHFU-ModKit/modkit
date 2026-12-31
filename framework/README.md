@@ -65,7 +65,7 @@ PSP/PLUGINS/mhfu_framework/
     plugin.ini          PPSSPP only
     mods/*.lua          Lua mods, loaded at boot and reloaded when they change
     mods/lib/*.lua      Lua libraries, run by require and reloaded when they change
-    brain/*.mhai        AI script containers, installed by a mod (`mhfu brain deploy`)
+    brain/*.mhai        AI script containers, installed by a mod (`mhfu brain deploy`) or a port
     framework.log       written at run time
 ```
 
@@ -325,7 +325,8 @@ with `[brain] charge` (docs/formats/p3rd_ai_script.md).
 
 `mhfu brain deploy EM [FILE]` writes a species' AI script as an `MHAI` stick container,
 `brain/brain_row_NN.mhai`, and a mod beside the others, `mods/brain_row_NN.lua`, that calls
-`mhfu.brain_install(path)` (`mhfu brain build` writes the container alone). The framework checks
+`mhfu.brain_install(path)` (`mhfu brain build` writes the container alone). A port with a
+`[brain]` needs no mod: `mhfu_port.lua` installs its `brain/<name>.mhai`. The framework checks
 the container, stages it and points the species row's header words at it now and after every quest
 load re-reads the overlay (`include/mhfu/brain.h`): a monster that starts its script later runs it,
 one already running keeps the game's. `brain_install` returns the row, or nil and why; installing a

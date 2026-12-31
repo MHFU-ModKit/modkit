@@ -204,9 +204,10 @@ def _unmarked_ports(scenario: model.Scenario, root: Path) -> list[str]:
 NO_PORT = "--port needs a [[monster]] with port = true and no port in [build]"
 PORT_REPORT = "port.json"
 """The facts `mhfu-port inject --report` writes beside a built port's directories."""
-"""The spliced brain `mhfu-port inject --brain` writes there when the manifest has a `[brain]`."""
 INJECT_DIR = inject.INJECT_SUBDIR.rpartition("/")[2]
+"""A built port's model PAC."""
 BRAIN_DIR = inject.BRAIN_SUBDIR.rpartition("/")[2]
+"""A built port's brain container, when its manifest has a `[brain]`."""
 
 
 def _run_inject(manifest: Path, built: Path) -> None:

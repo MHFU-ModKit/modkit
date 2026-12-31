@@ -6,8 +6,9 @@
 -- Needs, once: the port built and placed for injection, from modkit with $MHFU_DATA and
 -- $MHP3RD_DATA naming the extracted games,
 --     uv run mhfu-port inject ports/zinogre.toml
--- (zinogre.bin in PLUGINS/mhfu_framework/inject/, zinogre_clips.lua and zinogre_moves.lua in
--- mods/lib/); mhfu_port.lua in mods/lib/; `memory = 64` in plugin.ini.
+-- (zinogre.bin in PLUGINS/mhfu_framework/inject/, zinogre.mhai in brain/, zinogre_clips.lua,
+-- zinogre_moves.lua and zinogre_hit.lua in mods/lib/); mhfu_port.lua in mods/lib/;
+-- `memory = 64` in plugin.ini.
 --
 -- port.define reads the manifest's moves and rules from zinogre_moves.lua: the lunge claimed for
 -- the host's charges and its skid, and rules that play the own move `stamp` in C on every AI

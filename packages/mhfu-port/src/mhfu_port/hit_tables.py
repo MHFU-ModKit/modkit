@@ -383,7 +383,7 @@ def _fits(port_manifest: Manifest, host: Host | None, source: str) -> None:
         *((f"set {index}", len(vols)) for index, vols in sets_of(port_manifest).items()),
     ):
         if count > MAX_SET:
-            raise ManifestError(f"{source}: {what}: {count} volumes, the engine walks {MAX_SET}")
+            raise ManifestError(f"{source}: {what}: {count} volumes, at most {MAX_SET}")
     if attacks is None:
         return
     for hitbox in port_manifest.hitboxes:

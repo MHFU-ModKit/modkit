@@ -173,7 +173,7 @@ class PartSession:
 
     @property
     def over_capacity(self) -> int:
-        """Volumes that would not fit in place at runtime."""
+        """Volumes over what a set takes."""
         return max(0, len(self.manifest.hurtboxes) - MAX_SET)
 
     def severable(self, index: int) -> bool:

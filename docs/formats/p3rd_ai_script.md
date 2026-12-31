@@ -328,9 +328,9 @@ own move's attack plays the spare's id.
   Markers, bones off
   the rig and empty volumes are left out.
 
-The tables reach the game through one write plan (`mhfu_port.hit_tables`), not the moves module:
+The tables reach the game as one block of the port's own (`mhfu_port.hit_tables`), not the moves module:
 `mhfu-port build` and `inject` write it as `<name>_hit.lua` beside the moves, and `mhfu_port.lua`
-applies it with the port; the studio sends the same module or pushes the same writes. A move that
+applies it with the port; the studio sends the same module or pushes the same block. A move that
 plays a spare record without its tables plays the species-76 or 88 record of that id.
 
 ### Fatigue

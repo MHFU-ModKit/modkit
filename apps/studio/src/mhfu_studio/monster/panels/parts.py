@@ -649,7 +649,7 @@ class PartsPanel(VolumePanel):
             return
         head = f"{len(vols)} hurtbox(es)"
         self.vols_head.setText(head)
-        self.over.setText(f"{sess.over_capacity} more than the engine walks: the build refuses")
+        self.over.setText(f"{sess.over_capacity} more than a set takes: the build refuses")
         self.over.setVisible(sess.over_capacity > 0)
         self.only.setVisible(bool(vols) and workspace.selected_part is not None)
         self.only.setText(f"Only part {workspace.selected_part}")

@@ -821,7 +821,7 @@ def _parts(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
         )
         out.append(_finding("warning", "HITZONE_STATE_COUNT", "hitzone", msg))
     if len(manifest.hurtboxes) > MAX_SET:
-        msg = f"{len(manifest.hurtboxes)} hurtboxes, the engine walks {MAX_SET}."
+        msg = f"{len(manifest.hurtboxes)} hurtboxes, at most {MAX_SET}."
         target = ("hurtbox", MAX_SET)
         out.append(_finding("error", "HURTBOX_OVER_CAPACITY", "hurtbox", msg, target))
     if manifest.hurtboxes and not manifest.parts:
@@ -864,7 +864,7 @@ def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
             continue
         mine = sum(hitbox.set == set_index for hitbox in manifest.hitboxes)
         if mine > MAX_SET:
-            msg = f"hit group {set_index}: {mine} hitboxes, the engine walks {MAX_SET}."
+            msg = f"hit group {set_index}: {mine} hitboxes, at most {MAX_SET}."
             out.append(_finding("error", "HITBOX_OVER_CAPACITY", "hitbox", msg, target))
         if not host_set.rigged:
             msg = (
