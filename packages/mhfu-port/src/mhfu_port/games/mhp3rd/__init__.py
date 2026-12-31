@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from ...behaviour import need
 from ...donors import Game
 from ...p3files import MHP3RD, files
+from ...records import SOURCE_BANK
 
 if TYPE_CHECKING:
     from ...manifest import Manifest
@@ -25,4 +26,6 @@ GAME = Game(
     folders=(MHP3RD,),
     files=lambda source: f"MHP3rd file {files(source).anim}",
     check=_check,
+    place=lambda number: divmod(number, SOURCE_BANK),
+    walks=True,
 )

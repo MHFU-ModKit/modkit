@@ -28,6 +28,7 @@ from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.shell import places
 from mhfu_studio.shell.testing import Clock
 from mhp_formats import Channel, Clip, Keyframe, Track
 
@@ -37,6 +38,7 @@ games = port_fixtures.data
 #: the `[port]` and `[source]` tables every synthetic port starts with
 HEAD = manifest_head(name="t", model=5248)
 BASE = HEAD
+ESPINAS = Path("frontier") / "espinas.toml"
 
 
 @pytest.fixture
@@ -387,6 +389,16 @@ def warm_up(workspace: MonsterWorkspace, path: Path) -> None:
     warm = workspace.warmup(path)
     assert warm is not None and warm.done is not None
     warm.done(warm.run())
+
+
+@pytest.fixture(scope="module")
+def espinas(mhfu_data: Path, mhfz_data: Path, mhfz_unpacked: Path, ports: Path) -> MonsterWorkspace:
+    """A workspace with the port from Frontier open, over its games."""
+    given = {"MHFU_DATA": mhfu_data, "MHFZ_DATA": mhfz_data, "MHFZ_UNPACKED": mhfz_unpacked}
+    workspace = MonsterWorkspace(places.games(given))
+    warm_up(workspace, ports / ESPINAS)
+    workspace.open(ports / ESPINAS)
+    return workspace
 
 
 def built_hit(port_manifest: manifest.Manifest, games: Data) -> str:

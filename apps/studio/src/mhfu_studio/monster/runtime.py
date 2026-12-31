@@ -43,6 +43,11 @@ def derives(port_manifest: Manifest) -> bool:
     return donors.of_port(port_manifest).derives(port_manifest)
 
 
+def walks(port_manifest: Manifest) -> bool:
+    """`expanded` works the port's own moves out of its donor's script, minutes the first time."""
+    return port_manifest.brain is not None and donors.game(port_manifest.source.game).walks
+
+
 class HitModule(NamedTuple):
     """What the module is written from, as `hit_tables.plan` takes it."""
 

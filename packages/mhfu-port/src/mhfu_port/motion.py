@@ -31,6 +31,7 @@ from mhp_formats.skeleton import Skeleton
 from numpy.typing import ArrayLike
 
 from .fk import Floats, entry_of, entry_slot, part_clip, part_joints, rig_clip, spline
+from .records import SOURCE_BANK
 
 __all__ = [
     "KEY_STEP",
@@ -63,8 +64,6 @@ _MIN_SPAN = 2
 KEY_STEP = int(addresses.STEER_KEY_STEP)
 """Clip frames between the keys `travel.carry` bakes and `travel.Turn` holds, and between travel
 samples: the engine's clip speed, so its cursor lands on them; the framework's constant."""
-SOURCE_BANK = 100
-"""MHP3rd motion ids per stream: a clip's id is `stream * SOURCE_BANK + slot`."""
 
 
 def clip_id(stream: int, slot: int) -> int:

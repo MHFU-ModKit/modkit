@@ -160,7 +160,7 @@ DEBOUNCE = 0.15
 #: and builds have their own, so a decode never queues behind the survey
 READS, BRAIN = "reads", "brain"
 NOT_PLAYED = "not played in the game"
-FIRST = " (the first time works out the port's own moves: up to a minute)"
+FIRST = " (the first time works out the port's own moves: a minute or two)"
 BRAIN_HINT = (
     "Edit the script in the Brain tab: pick a node, then change it in the bar or the palette"
 )
@@ -197,23 +197,24 @@ def port_files() -> list[Path]:
     return list(found)
 
 
-def _port_tables(path: Path) -> dict[str, Any]:
-    """What a manifest says, unchecked; empty for one that does not read."""
+def _port_table(path: Path, name: str) -> dict[str, Any]:
+    """A manifest's table `name`, unchecked; empty for one that does not read or has none."""
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
+        table = tomllib.loads(path.read_text(encoding="utf-8")).get(name)
     except (OSError, tomllib.TOMLDecodeError):
         return {}
+    return table if isinstance(table, dict) else {}
 
 
 def port_game(path: Path) -> str:
     """The game a manifest's donor is from; the usual one where it says none there is."""
-    game = _port_tables(path).get("source", {}).get("game")
+    game = _port_table(path, "source").get("game")
     return game if game in donors.GAMES else donors.GAMES[0]
 
 
 def port_choice(path: Path) -> Choice:
     """A port manifest as the start page lists it: its name, on its base monster."""
-    port = _port_tables(path).get("port", {})
+    port = _port_table(path, "port")
     name = " ".join(word.capitalize() for word in str(port.get("name", path.stem)).split("_"))
     host = port.get("host_species")
     base = species.label(host if isinstance(host, int) else None)
@@ -1171,7 +1172,7 @@ class MonsterWorkspace(Workspace):
             return
         ahead = self.workers.running(errands.POOL)
         self.errands.start(self.workers, errand)
-        first = self.manifest is not None and runtime.derives(self.manifest)
+        first = self.manifest is not None and runtime.walks(self.manifest)
         why = f" (waits until this ends: {ahead})" if ahead else FIRST if first else ""
         self.message = f"{errand.what}\u2026{why}"
 

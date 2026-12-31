@@ -75,6 +75,10 @@ class Game:
     """The donor's, as a generated module names them."""
     check: Callable[[Manifest], None]
     """Raises `ManifestError` for what a port from this game cannot say."""
+    place: Callable[[int], tuple[int, int] | None] = lambda number: None
+    """The stream and slot of a clip by the number a port file gives it; None: it is its entry."""
+    walks: bool = False
+    """A `[brain]` has its own moves worked out from the donor's script: minutes the first time."""
     brings_records: bool = False
     """The port brings attack records of the donor's, so only its build knows every attack id."""
 

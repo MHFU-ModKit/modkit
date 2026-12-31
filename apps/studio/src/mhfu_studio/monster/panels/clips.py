@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The Clips panel: every clip of the original by MHP3rd id, the anim it plays in, what is
+"""The Clips panel: every clip of the original by its id there, the anim it plays in, what is
 really in that anim (an idle copy plays idle, and forcing it looks exactly like a failed
 override), and its name; naming, placing and Play in game."""
 
@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from mhfu.findings import Level
-from mhfu_port import continuity
+from mhfu_port import continuity, donors
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
@@ -130,7 +130,7 @@ class ClipsPanel(kit.Panel):
         lay.addWidget(self.order_note)
         self.table = kit.Table(
             ["Id", "Anim", "Frames", "Travel", "Name", "Fit", "Used in"],
-            tip="Every clip of the original by its MHP3rd id (stream x 100 + slot), and the anim"
+            tip="Every clip of the original by the id it has there, and the anim"
             " that plays it: what a script passes to force it. Click one, or step with the arrow"
             " keys, to play it from the start; a clip that repeats says loop after its frames;"
             " Travel is how far the clip carries the body; Fit, when ordered by it, is the mean"
@@ -340,9 +340,10 @@ class ClipsPanel(kit.Panel):
         self._picked = self._editing()
         if donor:
             ids = [row for row in self._rows if row.id is not None]
-            streams = len({row.stream for row in ids})
+            streams = len({row.place[0] for row in ids if row.place})
             named = sum(bool(row.name) for row in ids)
-            self.count.setText(f"{len(ids)} clips in {streams} streams, {named} named")
+            where = f" in {streams} streams" if streams else ""
+            self.count.setText(f"{len(ids)} clips{where}, {named} named")
         else:
             self.count.setText(
                 f"{len(scene.clips)} clips, {sum(clip.loop for clip in scene.clips)} looping"
@@ -421,12 +422,14 @@ class ClipsPanel(kit.Panel):
             DEFAULT_SPEED if viewport is None or viewport.actor is None else viewport.playback.speed
         )
         fit = self._fits()
+        manifest = workspace.manifest
+        game = "" if manifest is None else donors.game(manifest.source.game).name
         rows, data, colors, tips, levels = [], [], [], [], []
         for row in rated_first(self._rows, fit):
             cov = None if row.entry is None else vocab.coverage.slots.get(row.entry)
             text = " ".join(
                 [
-                    "" if row.id is None else f"{row.id} stream {row.stream}",
+                    "" if row.id is None else f"{row.id}{stream_text(row)}",
                     f"anim {row.entry}" if row.entry is not None else "unplaced",
                     row.name or "unnamed",
                     kind_text(cov),
@@ -436,6 +439,7 @@ class ClipsPanel(kit.Panel):
             )
             if needle and needle not in text.lower():
                 continue
+            rated = None if row.id is None else fit.get(row.id)
             net = 0.0 if row.entry is None else workspace.travel(row.entry)[0]
             rows.append(
                 (
@@ -444,13 +448,13 @@ class ClipsPanel(kit.Panel):
                     f"{row.frames} loop" if row.loop else str(row.frames),
                     f"{net:.0f}" if net >= 1.0 else "",
                     row.name,
-                    fit_text(fit.get(row.id)) if row.id is not None else "",
+                    fit_text(rated),
                     ", ".join(row.used),
                 )
             )
             data.append(row.key)
             colors.append(None if cov is None else COVERAGE[cov.kind])
-            tips.append(row_tip(row, cov, speed, fit.get(row.id) if row.id is not None else None))
+            tips.append(row_tip(row, game, cov, speed, rated))
             levels.append(level_of(cov))
         playing = self._playing()
         with QSignalBlocker(self.table):
@@ -497,7 +501,7 @@ class ClipsPanel(kit.Panel):
         where = (
             ""
             if row.id is None
-            else f"  stream {row.stream}, "
+            else f" {stream_text(row)}{',' if row.place else ''} "
             + (f"anim {row.entry}" if row.entry is not None else "no anim")
         )
         self.slot.setText(head + where)
@@ -551,15 +555,23 @@ def fit_text(degrees: float | None) -> str:
     return "" if degrees is None else f"{degrees:.0f}\u00b0 {continuity.word(degrees)}"
 
 
+def stream_text(source_clip: SourceClip) -> str:
+    """The stream its game keeps it in; empty in a game that numbers a clip by its entry."""
+    return "" if source_clip.place is None else f" stream {source_clip.place[0]}"
+
+
 def row_tip(
-    source_clip: SourceClip, cov: SlotCoverage | None, speed: float, fit: float | None = None
+    source_clip: SourceClip,
+    game: str,
+    cov: SlotCoverage | None,
+    speed: float,
+    fit: float | None = None,
 ) -> str:
     lines = []
     if source_clip.id is not None:
-        lines.append(
-            f"MHP3rd clip {source_clip.id}: stream {source_clip.stream}, slot "
-            f"{source_clip.id % 100}"
-        )
+        place = source_clip.place
+        where = "" if place is None else f": stream {place[0]}, slot {place[1]}"
+        lines.append(f"{game} clip {source_clip.id}{where}")
     lines.append(cov.why() if cov else UNPLACED if source_clip.entry is None else "Kind unknown")
     lines.append(f"{wall_clock(source_clip.frames, speed):.2f} s at speed {speed:.2f}")
     if fit is not None:

@@ -80,7 +80,7 @@ Play in game saves, writes the port's modules to the memory stick's `mods/lib` a
 whose clip sits in another anim than in the saved manifest, since the game holds the build
 injected from the file. It writes only the modules that changed, and asks for the move from the
 moves module just built, so a new or edited move plays once the game has re-run that module.
-A port with a `[brain]` has its own moves worked out from the donor first, up to a minute the first
+A port with a `[brain]` has its own moves worked out from the donor first, a minute or two the first
 time and seconds after that. It runs in the background, as Send, Push and Export do: edit on, the
 buttons wait and the status line says what came of it. What goes out is the port as it was at the
 click; closing the studio or opening another document calls it off.

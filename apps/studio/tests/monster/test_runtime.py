@@ -63,6 +63,14 @@ def test_only_a_port_whose_donor_can_add_tables_is_expanded(make):
             runtime.expanded(port, HOST, games)
 
 
+def test_only_an_mhp3rd_brain_takes_minutes(make):
+    brain = '[brain]\ndonor = 23\nsplice = "base_3"\nentry = "base_12"\n'
+    port_manifest = make(brain)
+    assert runtime.walks(port_manifest) and not runtime.walks(make())
+    port_manifest.source.game = "frontier"
+    assert runtime.derives(port_manifest) and not runtime.walks(port_manifest)
+
+
 def test_library():
     assert runtime.library() == FRAMEWORK / "modules" / "port-runtime" / "lib" / runtime.LIBRARY
 

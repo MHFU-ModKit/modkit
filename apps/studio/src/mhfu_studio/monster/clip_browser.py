@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Every donor clip by its id (MHP3rd's: `stream * 100 + slot`): the executor entry the document's
+"""Every donor clip by its id (what `[clips] source` says): the executor entry the document's
 layout gives it, its name and what it shows; placing one is a document edit.
 
 A name pins nothing, so it moves no clip (`name`, `clips.LabelSession`); placing pins and swaps
@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
-from mhfu_port import build, layout, motion
+from mhfu_port import build, donors, layout, motion
 from mhfu_port.data import Data
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import Manifest, ManifestError
@@ -37,10 +37,8 @@ class SourceClip:
     label: str = ""
     used: tuple[str, ...] = ()
     """The moves that play it."""
-
-    @property
-    def stream(self) -> int | None:
-        return None if self.id is None else self.id // motion.SOURCE_BANK
+    place: tuple[int, int] | None = None
+    """`Game.place`: its stream and slot."""
 
     @property
     def key(self) -> tuple[str, int]:
@@ -82,13 +80,14 @@ class ClipBrowser:
     def rows(self, others: Iterable[SourceClip] = ()) -> list[SourceClip]:
         """Every donor clip by id, then `others`."""
         ids, manifest = self.layout().ids, self.doc.manifest
+        place = donors.game(manifest.source.game).place
         named = {clip.id: (name, clip.label) for name, clip in manifest.clips.items()}
         out = []
         for cid in sorted(self.donor):
             frames, loop = self.prints[cid]
             name, label = named.get(cid, ("", ""))
             used = tuple(sequences.used_in(manifest, name)) if name else ()
-            out.append(SourceClip(cid, ids.get(cid), frames, loop, name, label, used))
+            out.append(SourceClip(cid, ids.get(cid), frames, loop, name, label, used, place(cid)))
         return [*out, *others]
 
     def name(self, cid: int, name: str, label: str, build: str | None = None) -> str:

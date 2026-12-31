@@ -6,12 +6,11 @@ from pathlib import Path
 
 import pytest
 from mhfu_port import hit_tables, layout
-from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.monster.workspace import FIRST, MonsterWorkspace
 from mhfu_studio.shell import places
 
-from .conftest import await_errand, built_hit, hit_lines, warm_up
+from .conftest import ESPINAS, await_errand, built_hit, hit_lines
 
-ESPINAS = Path("frontier") / "espinas.toml"
 FOLDERS = {place.env for place in places.of_port("frontier")}
 
 
@@ -41,15 +40,6 @@ def test_open_names_the_folder_that_is_missing(
     assert places.DONORS[absent].name in error.value.words
 
 
-@pytest.fixture(scope="module")
-def espinas(mhfu_data: Path, mhfz_data: Path, mhfz_unpacked: Path, ports: Path) -> MonsterWorkspace:
-    given = {"MHFU_DATA": mhfu_data, "MHFZ_DATA": mhfz_data, "MHFZ_UNPACKED": mhfz_unpacked}
-    workspace = MonsterWorkspace(places.games(given))
-    warm_up(workspace, ports / ESPINAS)
-    workspace.open(ports / ESPINAS)
-    return workspace
-
-
 def test_it_opens_and_is_checked(espinas: MonsterWorkspace, mhfu_data: Path) -> None:
     assert espinas.scene is not None and espinas.doc is not None
     placed = espinas.scene.layout
@@ -64,6 +54,7 @@ def test_its_clips_play(espinas: MonsterWorkspace, mhfu_data: Path) -> None:
     rows = espinas.source_rows()
     numbers = [row.id for row in rows if row.id is not None]
     # None: a clip that moves no body
+    assert not any(row.place for row in rows)
     assert numbers and all(row.entry in (row.id, None) for row in rows[: len(numbers)])
     held = {row.entry for row in rows[len(numbers) :]}
     assert held and not held & {row.entry for row in rows[: len(numbers)]}  # the host's
@@ -78,6 +69,7 @@ def test_it_sends_what_the_build_writes(
     port = espinas.manifest
     assert port is not None
     espinas.export_hit()
+    assert FIRST not in espinas.message, "nothing takes minutes here"
     await_errand(espinas)
     written = Path(hit_tables.module_name(port)).read_text()
     assert hit_lines(written) == hit_lines(built_hit(port, espinas.games(port))), espinas.message

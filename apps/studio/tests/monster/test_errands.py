@@ -78,7 +78,8 @@ def port(
         return lambda *_args, **_kwargs: sent.append(what) or answer
 
     workspace = loaded_workspace
-    monkeypatch.setattr(runtime, "derives", lambda manifest: True)
+    for name in ("derives", "walks"):
+        monkeypatch.setattr(runtime, name, lambda manifest: True)
     monkeypatch.setattr(
         runtime,
         "expanded",
