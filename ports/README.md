@@ -98,9 +98,9 @@ curve for `mhfu move play --curve`; moves carry their own, so the game never loa
 ## Moves and behaviour
 
 A move with `main` and `sub` paints a host pair: the pair keeps its hitbox, damage and timing,
-the clip is the port's. A move without them is the port's own, played by the framework's move
-player on its carrier (none given: the host's hub, `mhfu_port.moves.HUBS`: em75's `(0,2)`, em01's
-`(0,17)`):
+the clip is the port's, and the game ends it (no `after`). A move without them is the port's own,
+played by the framework's move player on its carrier (none given: the host's hub,
+`mhfu_port.moves.HUBS`: em75's `(0,2)`, em01's `(0,17)`):
 
 ```toml
 [moves.stamp]
@@ -391,8 +391,7 @@ An own move asked while the monster's notice runs waits for combat, so the "!" a
 cut; a `force` block plays it at once (its carrier `[0, 4]` is the roar pair, which the notice
 enters itself).
 
-A schema 1 file lists `[[rule]]` tables instead; it loads as one chain of blocks a rule, in the
-same order, and the next save writes schema 2.
+A schema 1 file, with `[[rule]]` tables, is refused: load and save it with mhfu-port 0.2.0.
 
 `build` and `inject` also write `<name>_moves.lua`, the moves and the compiled rules as the game
 runs them: each own move's executor entry and turn keys come from the same build as the clips module, and
@@ -516,8 +515,6 @@ first):
    `topple_right`; of any part `break_howl`. A topple is a sequence: fall, lie helpless, get up,
    then `stamp` (`after`).
 4. The signal `roar` plays `notice_howl`.
-5. While the lunge (1, 4) plays, em75's own interrupts skid it by distance and time
-   (`lunge_stop`).
 
 His tail cuts only below 50% HP (`sever_below`); natural rage stays on.
 

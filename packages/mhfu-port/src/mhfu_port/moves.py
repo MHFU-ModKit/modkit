@@ -594,12 +594,6 @@ def pair_move(move: Move) -> dict[str, Any]:
         out["anim"] = move.anim
     if move.latch != 1:
         out["latch"] = move.latch
-    if move.min_gap != 2:
-        out["min_gap"] = move.min_gap
-    if move.after is not None:
-        out["after"] = move.after
-    if move.hold_max is not None:
-        out["hold_max"] = move.hold_max
     if move.claim is not None:
         claim: dict[str, Any] = {"main": move.claim.mains}
         if move.claim.sub is not None:

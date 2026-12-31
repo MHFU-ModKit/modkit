@@ -11,8 +11,9 @@
 -- `memory = 64` in plugin.ini.
 --
 -- port.define reads the manifest's moves and rules from zinogre_moves.lua: rules that play own
--- moves in C on every AI frame, such as the howl at the notice. The brain adds one decision at 2 Hz: the hunter 1500 to 3000 away and nothing playing,
--- so the own move `dash` at him, at most every 10 s; its `after` plays the stop.
+-- moves in C on every AI frame, such as the howl at the notice. The brain adds one decision at
+-- 2 Hz: the hunter 1500 to 3000 away and nothing playing, so the own move `dash` at him, at most
+-- every 10 s; its `after` plays the stop.
 
 local GAP = 20   -- ticks between two dashes
 

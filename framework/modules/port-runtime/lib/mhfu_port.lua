@@ -215,8 +215,8 @@ end
 --   clips   name -> executor a1, the port's own animation vocabulary; by default every clip of
 --           its source, from the module `mhfu-port inject` writes (port.layout)
 --   moves   name -> { main, sub, clip }: which of the port's clips is shown while the engine runs
---           that host behaviour, for `latch` executor dispatches (1). `claim = { main = 1 }` (or `{ main = {0, 1}, sub = 7 }`)
---           enters this move in place of every host-brain pair in that set, so a port with one
+--           that host behaviour, for `latch` executor dispatches (1). `claim = { main = 1 }` (or
+--           `{ main = {0, 1}, sub = 7 }`) enters this move in place of every host-brain pair in that set, so a port with one
 --           attack rides the host's whole attack timing. A move with `entry` and no `main` is
 --           an own move (port:move) and takes the registry slot of its `slot` (the manifest's
 --           module numbers its own moves, which the brain splice's `enter` names), else the

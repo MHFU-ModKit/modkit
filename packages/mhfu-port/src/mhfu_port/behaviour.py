@@ -14,7 +14,6 @@ This module sits under `manifest`: the names the manifest and the graph share ar
 
 from __future__ import annotations
 
-import dataclasses
 import itertools
 import math
 import re
@@ -23,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from mhfu import addresses, hitzone
-from mhfu.codec import decode, key_of, keyed
+from mhfu.codec import keyed
 
 if TYPE_CHECKING:
     from .manifest import Manifest
@@ -64,7 +63,6 @@ __all__ = [
     "drop_move",
     "event_of",
     "loose",
-    "migrate",
     "names",
     "need",
     "new_id",
@@ -1181,96 +1179,7 @@ def drop_move(port_manifest: Manifest, move: str) -> None:
     port_manifest.behaviour.moves.pop(move, None)
 
 
-# schema 1
-
 ROW, COLUMN, LEFT = 200, 280, 400
-"""The canvas grid `migrate` lays chains on: a rule a row, a block a column from `LEFT`. The
+"""The canvas grid the studio places new nodes on: a row, a block's column and the first one. The
 studio draws a block 241 wide and up to 224 high (`counter_is`) and a move 355 by 77: a column
-leaves a gap, a row under a `counter_is` does not. A move that a rule starts from sits left of
-`LEFT`, at x = 0."""
-
-
-_SINCE_V1 = frozenset({"conds", "effects", "signal"})
-"""The `Rule` fields a schema 1 rule does not have."""
-
-
-def _legacy(raw: dict[str, Any], where: str) -> Rule:
-    """A schema 1 rule: `Rule` without the `_SINCE_V1` keys, whose `play` is required."""
-    since = {key_of(item) for item in dataclasses.fields(Rule) if item.name in _SINCE_V1}
-    problems = [f"{where}: unknown key {key!r}" for key in sorted(set(raw) & since)]
-    rule = decode(
-        Rule, {key: value for key, value in raw.items() if key not in since}, where, problems
-    )
-    if rule is None or problems:
-        raise ManifestError("; ".join(problems))
-    return rule
-
-
-def _chain(rule: Rule, where: str) -> list[tuple[str, dict[str, Any]]]:
-    """The blocks a schema 1 rule becomes, in order."""
-    need(bool(rule.from_move or rule.from_main or rule.event), where, "needs from, from_main or on")
-    need(rule.event in (None, *EVENTS), where, "on is one of " + ", ".join(map(repr, EVENTS)))
-    need(rule.part is None or rule.event in PART_EVENTS, where, "part goes with a flinch or break")
-    need(not (rule.receding and rule.closing), where, "cannot be receding and closing")
-    low, high = rule.dist
-    chain: list[tuple[str, dict[str, Any]]] = []
-    if rule.from_main:
-        chain.append(("host_state", {"mains": list(rule.from_main)}))
-    if rule.event:
-        chain.append((_ON_PREFIX + rule.event, {} if rule.part is None else {"part": rule.part}))
-    if rule.min_frames:
-        chain.append(("played_for", {"frames": rule.min_frames}))
-    if rule.dist != Rule("").dist:
-        chain.append(
-            (
-                "distance",
-                ({"lo": low} if low else {}) | ({"hi": high} if high != UNLIMITED_DIST else {}),
-            )
-        )
-    if rule.receding or rule.closing:
-        chain.append(("hunter_moving", {"way": "away" if rule.receding else "closer"}))
-    if rule.mode:
-        chain.append(("mode", {"mode": rule.mode}))
-    if rule.force:
-        chain.append(("force", {}))
-    if rule.cooldown:
-        chain.append(("cooldown", {"frames": rule.cooldown}))
-    if rule.count is not None:
-        chain.append(("limit", {"times": rule.count}))
-    need(bool(chain), where, f"from {rule.from_move!r} alone has no block to carry it")
-    return chain
-
-
-def migrate(rules: list[dict[str, Any]]) -> Behaviour:
-    """The graph a schema 1 `[[rule]]` list becomes: one chain a row, in rule order."""
-    graph = Behaviour()
-    from_row: dict[str, int] = {}
-    play_row: dict[str, int] = {}
-    width = 0
-    for row, raw in enumerate(rules):
-        where = f"rule[{row}]"
-        rule = _legacy(raw, where)
-        play: str = raw["play"]  # `_legacy` saw it
-        chain = _chain(rule, where)
-        ids = []
-        for col, (kind, params) in enumerate(chain):
-            ids.append(new_id(graph))
-            graph.blocks[ids[-1]] = Block(
-                kind, (float(LEFT + col * COLUMN), float(row * ROW)), params
-            )
-        for here, there in itertools.pairwise(ids):
-            graph.blocks[here].next.append(there)
-        graph.blocks[ids[0]].label = rule.label
-        graph.blocks[ids[-1]].play.append(play)
-        if rule.from_move is not None:
-            from_row.setdefault(rule.from_move, row)
-            graph.moves.setdefault(rule.from_move, MoveNode((0.0, 0.0))).during.append(ids[0])
-        play_row.setdefault(play, row)
-        graph.moves.setdefault(play, MoveNode((0.0, 0.0)))
-        width = max(width, len(chain))
-    for name, node in graph.moves.items():
-        if name in from_row:
-            node.position = (0.0, float(from_row[name] * ROW))
-        else:
-            node.position = (float(LEFT + width * COLUMN), float(play_row[name] * ROW))
-    return graph
+leaves a gap, a row under a `counter_is` does not. A move left of `LEFT` sits at x = 0."""

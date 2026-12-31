@@ -93,14 +93,13 @@ def test_chain(make, species, make_pair):
         in found(validate.validate(port_manifest, intel=parks), "MOVE_PAIR_PARKS").message
     )
     chained = make(
-        CLIP + MOVE.format(1, 4) + 'after = "stop"\n\n[moves.stop]\nmain = 0\nsub = 6\nanim = 3\n'
+        CLIP + MOVE.format(1, 4) + "\n[moves.stop]\nmain = 0\nsub = 6\nanim = 3\n"
         '\n[behaviour.blocks.b1]\nkind = "played_for"\nat = [0.0, 0.0]\nframes = 30\n'
         'play = ["stop"]\n'
         '\n[behaviour.moves.m]\nat = [0.0, 0.0]\nduring = ["b1"]\n'
     )
     out = found(validate.validate(chained, intel=intel))
-    assert "MOVE_PAIR_PARKS" not in out and "MOVE_BUDGET_ROOT_MOTION" not in out
-    assert out["MOVE_AFTER_ENGINE"].level == "info"
+    assert "MOVE_BUDGET_ROOT_MOTION" not in out
     budget = {"gated": True, "phase0_seeds": [60], "post_hook_owns": False}
     intel = species([make_pair(1, 4, ends_on="budget", budget=budget)])
     assert (

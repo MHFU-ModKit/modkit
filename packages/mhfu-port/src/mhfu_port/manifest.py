@@ -5,8 +5,7 @@ the port's own clips, moves, behaviour graph, volumes, attacks and effects.
 
 A key left out takes its default, and `dumps` leaves out every value equal to its default. The
 files carry no comments: an editor changes the dataclasses and writes the whole file with
-`save`, which refuses a manifest that would not load back. A schema 1 file, whose behaviour is a
-`[[rule]]` list, loads as the graph `behaviour.migrate` makes of it.
+`save`, which refuses a manifest that would not load back.
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ from mhfu.structs import species_label
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour
-from .behaviour import Behaviour, Block, Rule, migrate, validate
+from .behaviour import Behaviour, Block, validate
 from .records import ANIM, GEO
 
 __all__ = [
@@ -95,8 +94,6 @@ __all__ = [
 ]
 
 SCHEMA = 2
-LEGACY_SCHEMA = 1
-"""Read as well: its behaviour is a `[[rule]]` list."""
 
 Game = Literal["mhp3rd", "frontier"]
 FRONTIER: Game = "frontier"
@@ -549,8 +546,7 @@ class Move:
     pair, an own move the framework's move player plays.
 
     On a pair, the pair owns the hitbox, damage and effects; `clip` (a name in `clips`) or
-    `anim` (a raw a1) only the animation. `after` is the move handed to when this one ends or
-    has stood `hold_max` ticks; `claim` substitutes it for the host brain's own picks.
+    `anim` (a raw a1) only the animation; `claim` substitutes it for the host brain's own picks.
 
     An own move plays its clip on every body part, riding `carrier` (None: the host's hub),
     spawns `attacks`, `projectiles` and `flames` at its clip frames and turns as `steer` says; the
@@ -564,15 +560,12 @@ class Move:
     clip: str | None = None
     anim: int | None = None
     latch: int = 1
-    """Executor dispatches one forced move covers."""
-    min_gap: int = 2
-    """Ticks before the same move may be issued again."""
+    """Executor dispatches per entry of the pair that show the clip."""
     allow_unentered: bool = False
     """Bind the pair even though the census never saw the engine enter it."""
     after: str | None = None
-    """What follows this move in place when it ends; an own move's may be a picker of the two
-    halves, left (0 to 127) and right. A picker's follows each of its variants."""
-    hold_max: int | None = None
+    """The move that follows an own move in place when it ends; may be a picker of the two halves,
+    left (0 to 127) and right. A picker's follows each of its variants."""
     claim: Claim | None = None
     attacks: list[AttackWindow] = field(default_factory=list, metadata=keyed("attack"))
     steer: Steer = field(default_factory=Steer)
@@ -1154,9 +1147,7 @@ def _projectile(projectile: Projectile | Shot, where: str) -> None:
 
 
 def _own_move(move: Move, where: str) -> None:
-    _need(
-        move.claim is None and move.hold_max is None, where, "an own move has no claim or hold_max"
-    )
+    _need(move.claim is None, where, "an own move has no claim")
     _need(
         len(move.attacks) + len(launches(move)) <= MOVE_ATTACKS,
         where,
@@ -1555,18 +1546,15 @@ def _validate(port_manifest: Manifest) -> None:
         _need(move.after != name, where, "after names the move itself")
         follower = None if move.after is None else port_manifest.moves[move.after]
         _need(
-            follower is None or not follower.picker or (move.own and follower.ways is not None),
+            follower is None or not follower.picker or follower.ways is not None,
             where,
-            f"after {move.after!r} picks among more than left, right and ahead"
-            if move.own
-            else f"after {move.after!r} is a picker, for an own move",
+            f"after {move.after!r} picks among more than left, right and ahead",
         )
         _need(
             follower is None or not follower.picker or follower.after is None,
             where,
             f"after {move.after!r} is a picker with an after of its own",
         )
-        _need(move.hold_max is None or move.hold_max >= 1, where, "hold_max is at least 1 tick")
         _need(
             (move.main is None) == (move.sub is None), where, "needs both main and sub, or neither"
         )
@@ -1721,23 +1709,40 @@ def _chosen_at_install(raw: dict[str, Any]) -> None:
     )
 
 
+def _ends_by_itself(raw: dict[str, Any]) -> None:
+    """Refuses the keys that ended a pair move from a script."""
+    moves = raw.get("moves")
+    for name, move in moves.items() if isinstance(moves, dict) else ():
+        if not isinstance(move, dict):
+            continue
+        pair_only = ("after",) if "main" in move else ()
+        for key in ("hold_max", "min_gap", *pair_only):
+            _need(
+                key not in move,
+                f"moves.{name}.{key}",
+                "is gone, delete it: the game ends a pair; for a follow-up of your own use a "
+                "move without main and sub, whose after works",
+            )
+
+
 def loads(text: str, path: str | Path | None = None) -> Manifest:
     """Parse and validate a manifest; `path` only labels errors and `Manifest.path`."""
     try:
         raw = tomllib.loads(text)
-        schema = raw.pop("schema", LEGACY_SCHEMA if "rule" in raw else SCHEMA)
-        old = schema == LEGACY_SCHEMA
-        _need(old or schema == SCHEMA, "schema", f"{schema!r} is not {LEGACY_SCHEMA} or {SCHEMA}")
-        legacy = raw.pop("rule", []) if old else []
-        _need(not old or "behaviour" not in raw, "behaviour", f"is for schema {SCHEMA}")
+        schema = raw.pop("schema", SCHEMA)
+        _need(
+            schema != 1 and "rule" not in raw,
+            "schema",
+            "1, a [[rule]] list, is no longer read: load and save the file with mhfu-port 0.2.0 "
+            f"(tag mhfu-port-v0.2.0), which writes schema {SCHEMA}",
+        )
+        _need(schema == SCHEMA, "schema", f"{schema!r} is not {SCHEMA}")
         _chosen_at_install(raw)
+        _ends_by_itself(raw)
         problems: list[str] = []
         port_manifest = _CODEC.decode(Manifest, raw, "", problems)
-        rules = _CODEC.decode(list[Rule], legacy, "rule", problems) if old else []
         if port_manifest is None or problems:
             raise ManifestError("; ".join(problems))
-        if old:
-            port_manifest.behaviour = migrate([_CODEC.encode(rule) for rule in rules or []])
         _validate(port_manifest)
     except tomllib.TOMLDecodeError as error:
         raise ManifestError(f"{path or '<string>'}: {error}") from error
