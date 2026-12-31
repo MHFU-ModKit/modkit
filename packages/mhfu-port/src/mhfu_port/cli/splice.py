@@ -21,7 +21,7 @@ from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
 from mhfu_ai_script.build import Built, lift_row
 
-from .. import data, manifest, moves
+from .. import data, lua_modules, manifest, moves
 from ..brain import charge, fatigue, frontier, own, p3, splice
 
 if TYPE_CHECKING:
@@ -34,6 +34,7 @@ __all__ = [
     "frontier_report",
     "register",
     "routines",
+    "place_port",
     "ship_brain",
     "splice_report",
     "summary",
@@ -117,6 +118,22 @@ def ship_brain(built: Built, port_manifest: manifest.Manifest, folder: Path) -> 
     if stale.is_file():
         print(f"{stale} still changes {em_label(species)}'s script: remove it unless it is yours")
     return stick.ship_port(built, port_manifest.port.name, folder)
+
+
+def place_port(
+    brain: tuple[Built, Path] | None,
+    port_manifest: manifest.Manifest,
+    made: Mapping[str, str],
+    lib: Path,
+) -> list[Path]:
+    """The brain's container into its directory, then the modules `made` into `lib`, which name its
+    id: a game that reloads a module finds that brain. What was written."""
+    written = []
+    if brain is not None:
+        written.append(ship_brain(brain[0], port_manifest, brain[1]))
+    if made:
+        written += lua_modules.place(made, lib)
+    return written
 
 
 def brain_file(report: SpliceReport, port_manifest: manifest.Manifest) -> brainfile.BrainFile:

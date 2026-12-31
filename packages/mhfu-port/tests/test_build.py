@@ -8,8 +8,20 @@ from types import SimpleNamespace
 import pytest
 from mhfu import checkout, codec, inject
 from mhfu_ai_script.container import Head
-from mhfu_port import build, constraints, hit_tables, layout, manifest, mesh, moves, verify
-from mhfu_port.cli import main
+from mhfu_port import (
+    build,
+    constraints,
+    hit_tables,
+    layout,
+    lua_modules,
+    manifest,
+    mesh,
+    moves,
+    verify,
+)
+from mhfu_port.cli import build as cli_build
+from mhfu_port.cli import frontier as cli_frontier
+from mhfu_port.cli import main, splice
 from mhfu_port.manifest import Build
 from mhfu_port.mesh import Part
 from mhfu_port.model import SKELETON, TEXTURES
@@ -178,7 +190,7 @@ def test_cli(data, tmp_path):
     port = port_manifest.port
     assert (tmp_path / "inject" / port.pac).read_bytes() == out.read_bytes()
     held = Head.parse((tmp_path / "brain" / f"{port.name}.mhai").read_bytes())
-    named = f"  brain_id = 0x{held.id:08X},\n"  # written into an empty directory, so before it
+    named = f"  brain_id = 0x{held.id:08X},\n"  # the id of the container beside them
     assert named in (lib / hit_tables.module_name(port_manifest)).read_text()
     for module in (
         layout.module_name(port_manifest),
@@ -304,3 +316,13 @@ def test_an_unknown_monster_name_lists_the_close_ones(capsys):
     with pytest.raises(SystemExit):
         main(["inject", "x.toml", "--replace", "Giadrom"])
     assert "unknown monster 'Giadrom': Giadrome" in capsys.readouterr().err
+
+
+def test_the_container_is_written_before_the_modules(monkeypatch, tmp_path):
+    """Both commands place a port through `place_port`."""
+    order = []
+    monkeypatch.setattr(splice, "ship_brain", lambda *args: order.append("container") or tmp_path)
+    monkeypatch.setattr(lua_modules, "place", lambda *args: order.append("modules") or [])
+    splice.place_port((object(), tmp_path), object(), {"t_hit.lua": ""}, tmp_path)
+    assert order == ["container", "modules"]
+    assert cli_build.place_port is cli_frontier.place_port is splice.place_port

@@ -16,7 +16,7 @@ from .. import data, install, layout, lua_modules, manifest
 from ..brain import own
 from ..build import build
 from .own import say
-from .splice import brain_file, compile_brain, ship_brain, splice_report
+from .splice import brain_file, compile_brain, place_port, splice_report
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -83,12 +83,9 @@ def run_inject(args: argparse.Namespace) -> int:
         brain = compile_brain(report, port_manifest, games.mhfu)
     container = None if brain is None else brain.container
     made = lua_modules.texts(port_manifest, built, games, say, container)
-    # everything is made: nothing above writes, so a failure leaves the stick as it was. The
-    # container first, whose id the modules name
-    written = []
-    if brain is not None:
-        written.append(ship_brain(brain, port_manifest, _brain_dir(args.dir)))
-    written += lua_modules.place(made, lib)
+    # everything is made: nothing above writes, so a failure leaves the stick as it was
+    shipped = None if brain is None else (brain, _brain_dir(args.dir))
+    written = place_port(shipped, port_manifest, made, lib)
     path = inject.write_inject_bytes(
         built.pac, port_manifest.port.host_frame, args.dir, name=port_manifest.port.pac
     )

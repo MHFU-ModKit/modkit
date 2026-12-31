@@ -13,9 +13,9 @@ from mhfu import inject
 from mhfu.files import Extracted, monster_pac
 from mhp_formats.pac import Pac
 
-from .. import frontier, frontier_port, install, lua_modules, manifest, projectiles
+from .. import frontier, frontier_port, install, manifest, projectiles
 from ..brain.frontier import find
-from .splice import compile_brain, frontier_report, ship_brain
+from .splice import compile_brain, frontier_report, place_port
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -93,11 +93,11 @@ def run(args: argparse.Namespace) -> int:
             brain = compile_brain(frontier_report(port, game, client), port, game)
         container = None if brain is None else brain.container
         made = frontier_port.texts(port, converted, game, client, args.enemies, container)
-    # everything is made: the container first, whose id the modules name, the model last
-    if port is not None and brain is not None:
-        print(f"wrote {ship_brain(brain, port, args.out.parent)}")
-    for path in lua_modules.place(made, args.out.parent) if made else []:
-        print(f"wrote {path}")
+    # everything is made: the model last
+    if port is not None:
+        shipped = None if brain is None else (brain, args.out.parent)
+        for path in place_port(shipped, port, made, args.out.parent):
+            print(f"wrote {path}")
     args.out.write_bytes(pac)
     for clip in converted.left_out:
         print(f"left out: {clip}")
