@@ -1,6 +1,6 @@
 # Ports
 
-A manifest, `<name>.toml`, describes one monster ported from MHP3rd: the donor's files
+A manifest, `<name>.toml`, describes one monster ported from MHP3rd or Frontier: the donor's files
 (`[source]`), the MHFU monster it rides (`[port]`), how it is built (`[build]`), and what the
 studio and the Lua runtime read: its clips, moves, behaviour, hurtboxes, parts, hitboxes, attacks
 and effects. The schema is `mhfu_port.manifest`; a key left out takes its default. The files are
@@ -15,8 +15,8 @@ uv run mhfu-port inject ports/brute_tigrex.toml   # built and placed on the memo
 ```
 
 `build` writes the model PAC that `[port] pac` names, from the extracted games in `MHFU_DATA`
-and `MHP3RD_DATA`, and `<name>_clips.lua`, `<name>_turns.lua`, `<name>_moves.lua` and
-`<name>_hit.lua` (the hurtboxes, the damage grid, the attacks and their volumes) beside it;
+and `MHP3RD_DATA`, and `<name>_clips.lua`, `<name>_moves.lua`, `<name>_hit.lua` (the hurtboxes, the
+damage grid, the attacks and their volumes) and, where a clip turns, `<name>_turns.lua` beside it;
 `inject` puts those modules in the memory stick's `mods/lib/` (`--lib` elsewhere) and, for a port
 with a `[brain]`, its script as `brain/<name>.mhai`. The built files are game data: never commit
 them. A port on any host but the Tigrex has no species number of its own: a real monster of the
