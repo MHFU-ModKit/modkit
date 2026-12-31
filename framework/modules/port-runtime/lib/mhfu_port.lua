@@ -59,7 +59,6 @@ local OFF_ACTIONS   = ENTITY_OFFSETS.ACTION_LIST
 local OFF_HP        = ENTITY_OFFSETS.HP             -- current HP; MAX_HP is only the clamp
 local OFF_MAX_HP    = ENTITY_OFFSETS.MAX_HP
 local OFF_HZ_STATE  = ENTITY_OFFSETS.HITZONE_STATE
-local OFF_ACTIONS   = ENTITY_OFFSETS.ACTION_LIST
 local OFF_FLAGS     = ENTITY_OFFSETS.FLAGS          -- 0x8000 visible, 0x20 enraged
 local OFF_MESH_MASK = ENTITY_OFFSETS.MESH_MASK      -- a byte per mesh, 0 leaves it undrawn
 local OFF_FREEZE    = ENTITY_OFFSETS.FREEZE_GATE
@@ -194,7 +193,7 @@ local install   -- below, beside the hit tables
 
 -- What a redefine keeps: the spawn event that bound `ent` will not fire again (ent = 0 would stop
 -- the brain).
-local KEEP = { "ent", "_in_seam", "_words" }
+local KEEP = { "ent", "_in_seam", "_words", "_room", "_actions_from" }
 
 --- A port's clips, name -> executor entry, from mods/lib/<name>_clips.lua: `mhfu-port inject`
 --- generates it from the manifest with the PAC, so the two agree. Empty, logged once, without it.
@@ -1098,10 +1097,12 @@ function port.hit_tables(name)
   end
 end
 
---- `block` written into memory of the port's own: the addresses mhfu.own_species_tables takes, nil
---- without room. The bytes between its segments are the framework's and stay.
+--- `block` written into memory of the port's own: the addresses mhfu.own_species_tables takes, the
+--- address and the bytes reserved, nil without room. A reservation never grows, so it is asked for
+--- in whole KiB: a hurtbox more still fits. The bytes between segments are the framework's and stay.
 local function write_block(name, block)
-  local base = mhfu.reserve("hit_" .. name, block.size)
+  local room = (block.size + 1023) // 1024 * 1024
+  local base = mhfu.reserve("hit_" .. name, room)
   if base == nil then return nil end
   local relocated = {}
   for _, offset in ipairs(block.base) do relocated[offset] = true end
@@ -1115,9 +1116,11 @@ local function write_block(name, block)
     end
   end
   local tables = {}
-  for name, offset in pairs(block.tables) do tables[name] = base + offset end
-  return tables, base
+  for table_name, offset in pairs(block.tables) do tables[table_name] = base + offset end
+  return tables, base, room
 end
+
+local lead_tables   -- below
 
 --- Gives a port with a number what its module holds: the brain, then the tables. A brain that
 --- cannot be installed keeps the port off: the host's script would run the port's clips.
@@ -1139,7 +1142,9 @@ install = function(handle)
   handle._linked = nil
   if block == nil then return end
   if block.data then
-    plan._tables, plan._base = write_block(handle.name, block)
+    local tables, base, room = write_block(handle.name, block)
+    plan._tables, plan._base = tables, base
+    if tables then handle._room = math.max(room, handle._room or 0) end
     if plan._tables == nil then
       log("[port:%s] hit tables FAILED: no memory for %d bytes (a block that grew needs a new "
           .. "game start)", handle.name, block.size)
@@ -1150,14 +1155,18 @@ install = function(handle)
       log("[port:%s] hit tables: %s", handle.name, note)
     end
   end
-  if plan._tables == nil or plan.links then return end   -- links are made in the area
-  if mhfu.own_species_tables(handle.number, plan._tables) then
+  if plan._tables == nil then return end
+  if plan.links then
+    -- the host's words are only there in the area; the tick keeps them
+  elseif mhfu.own_species_tables(handle.number, plan._tables) then
     log("[port:%s] HIT TABLES APPLIED: %d byte(s)  id=%s", handle.name, block.size,
         tostring(plan.id))
   else
     log("[port:%s] hit tables FAILED: the framework refused them for 0x%02X", handle.name,
         handle.number)
   end
+  -- in the call that wrote them: what the game holds of the old layout must not wait a tick
+  if mhfu.get_screen_state() == 17 then lead_tables(handle) end
 end
 
 --- A word `what` leads to, as the game holds it: its hex.
@@ -1165,24 +1174,24 @@ local function hex_of(value)
   return string.format("%08X", string.unpack(">I4", string.pack("<I4", value & 0xFFFFFFFF)))
 end
 
+--- Whether `value` leads into the port's block.
+local function ours(handle, value)
+  local base = handle._installed._base
+  return value >= base and value < base + handle._room
+end
+
 --- The host's pointer words of a port that stands in for it, on its block: written when they do not
 --- lead there (each quest loads them afresh), all or none, and only while each holds what it holds
 --- as loaded or leads into the block already. A word the rebuilt port no longer names gets that back.
---- A monster made before has the host's action rows still.
-local function link_tick(handle)
-  local plan = handle._installed
-  if type(plan) ~= "table" or not plan.links or not plan._base then return end
+local function link_tick(handle, plan)
   local base, intact, wrong = plan._base, true, nil
-  local function ours(value)
-    return value >= base and value < base + mhfu.addr.RESERVED_BYTES
-  end
   local named = {}
   for _, link in ipairs(plan.links) do
     named[link.at] = true
     local reads = mhfu.read_u32(link.at) & 0xFFFFFFFF
     if reads ~= base + link.to then
       intact = false
-      if not ours(reads) and hex_of(reads) ~= link.holds then
+      if not ours(handle, reads) and hex_of(reads) ~= link.holds then
         wrong = string.format("%s: 0x%08X reads %08X", link.what, link.at, reads)
       end
     end
@@ -1194,12 +1203,12 @@ local function link_tick(handle)
           handle.name, wrong)
     end
     handle._link_fail = (handle._link_fail or 0) + 1
-    return
+    return false
   end
   handle._words = handle._words or {}
   for at, holds in pairs(handle._words) do
     if not named[at] then
-      if ours(mhfu.read_u32(at) & 0xFFFFFFFF) then
+      if ours(handle, mhfu.read_u32(at) & 0xFFFFFFFF) then
         mhfu.write_u32(at, (string.unpack("<I4", unhex(holds))))
       end
       handle._words[at] = nil
@@ -1214,13 +1223,32 @@ local function link_tick(handle)
         tostring(plan.id))
   end
   handle._linked, handle._link_fail = plan, 0
+  return true
+end
+
+--- A monster keeps the action list it was made with: one that has the host's, or leads into the
+--- block where an older layout had the rows, takes the rows where they are now (the host's when
+--- the port has none any more).
+local function follow_actions(handle, plan)
   local actions = plan.actions
-  if not actions then return end
+  if actions then handle._actions_from = actions.from end
+  local from = handle._actions_from
+  if not from then return end
+  local to = actions and plan._base + actions.to or from
   for _, ent in ipairs(mhfu.entities_of_type(handle.number)) do
-    if mhfu.read_u32(ent + OFF_ACTIONS) & 0xFFFFFFFF == actions.from then
-      mhfu.write_u32(ent + OFF_ACTIONS, base + actions.to)
+    local reads = mhfu.read_u32(ent + OFF_ACTIONS) & 0xFFFFFFFF
+    if reads ~= to and (reads == from or ours(handle, reads)) then
+      mhfu.write_u32(ent + OFF_ACTIONS, to)
     end
   end
+end
+
+--- What leads the game to the port's block: links, and living monsters' action lists.
+lead_tables = function(handle)
+  local plan = handle._installed
+  if type(plan) ~= "table" or not plan._base then return end
+  if plan.links and not link_tick(handle, plan) then return end
+  follow_actions(handle, plan)
 end
 
 --- What rage changes on the port's monsters. The second damage grid is asked for only once the
@@ -1250,7 +1278,11 @@ end
 -- The monster is the port's from here on, unless the game's own model is in. A new one is a new
 -- quest's: its seam starts empty.
 local function adopt(handle, ent)
-  if handle._off or not model_in(handle) then
+  if handle._off then   -- said when it went off
+    handle:_take_off()
+    return false
+  end
+  if not model_in(handle) then
     if handle._declined ~= ent then
       handle._declined = ent
       log("[port:%s] its model is not the one loaded: the port stays off 0x%08X", handle.name, ent)
@@ -1440,7 +1472,7 @@ function mhfu_tick()
     handle._tick = g_tick
     if package.loaded[handle.name .. "_hit"] ~= handle._installed then install(handle) end
     -- no entity but one of the port's number is live: adopt it (a missed spawn event, or a reload)
-    if handle.ent ~= 0 and (handle._off or not model_in(handle)) then
+    if handle.ent ~= 0 and (handle._off or not handle.number or not model_in(handle)) then
       handle:_take_off()
     end
     if handle.ent == 0 and handle.number and not handle._off then
@@ -1581,7 +1613,7 @@ function mhfu_tick()
         handle.slip = 0
       end
       if mhfu.get_screen_state() == 17 then
-        link_tick(handle)
+        lead_tables(handle)
         rage_tick(handle)
       end
       if handle._brain then

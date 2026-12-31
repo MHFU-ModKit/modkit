@@ -117,6 +117,23 @@ def linked_roots(memory: Memory, disc: Disc) -> dict[str, int]:
     }
 
 
+def segment(block, offset: int) -> bytes:
+    """The bytes of the module's segment at `offset`."""
+    held = next(one for one in block["data"].values() if one["at"] == offset)
+    return bytes.fromhex("".join(held[row] for row in range(1, len(held) + 1)))
+
+
+def counts(block) -> dict[str, int]:
+    """The attack records and action rows a block holds, where it has any."""
+    tables, out = block["tables"], {}
+    if tables["attacks"] is not None:
+        records = struct.unpack_from("<I", segment(block, tables["attacks"]))[0]
+        out["records"] = len(segment(block, records)) // 24
+    if tables["actions"] is not None:
+        out["rows"] = len(segment(block, tables["actions"])) // 8
+    return out
+
+
 def view(game: Extracted, species: int, module: str) -> str:
     """`resolved` of a hit module's block, laid out as `mhfu_port.lua` and the framework do."""
     disc = Disc(game, species)
@@ -133,9 +150,6 @@ def view(game: Extracted, species: int, module: str) -> str:
         data[segment["at"] : segment["at"] + len(held)] = held
     tables = dict(block["tables"].items())
     memory = Space([*disc.images, Image(data, BLOCK_AT)])
-    if "attacks" in tables:
-        records = (tables["sets"] - tables["attacks"] - 4) // 24
-    rows = (tables["hurtboxes"] - 12 - tables["actions"]) // 8 if "actions" in tables else 0
     if links is not None:  # the host's words, then what they lead to
         for link in links.values():
             assert memory.read(link["at"], 4) == bytes.fromhex(link["holds"]), link["what"]
@@ -150,11 +164,7 @@ def view(game: Extracted, species: int, module: str) -> str:
             roots["attacks"] = memory.u32(BLOCK_AT + tables["attacks"])
             games = Space(disc.images).read(disc.sets, 4 * disc.set_count)
             memory.write(BLOCK_AT + tables["sets"], games)
-    if "attacks" in tables:
-        roots["records"] = records
-    if rows:
-        roots["rows"] = rows
-    return resolved(memory, disc, roots)
+    return resolved(memory, disc, roots | counts(block))
 
 
 def test_table_lists_the_ports():

@@ -51,11 +51,16 @@ def walked(block, number):
     """The volumes of the port's set `number`."""
     data = laid(block)
     offset = word(data, block.tables["sets"] + 4 * number) - AT
-    out = []
-    while data[offset : offset + 2] != hitzone.SENTINEL[:2]:
-        out.append(data[offset : offset + REC])
-        offset += REC
-    return out
+    end = ends(data, offset)
+    return [data[at : at + REC] for at in range(offset, end, REC)]
+
+
+def ends(data, offset):
+    """Where a walk of a set from `offset` stops, inside `data`."""
+    for at in range(offset, len(data) - REC + 1, REC):
+        if data[at : at + 2] == hitzone.SENTINEL[:2]:
+            return at
+    raise AssertionError(f"no end of set behind {offset}")
 
 
 def levered(index, **levers):
@@ -97,13 +102,12 @@ def test_block(make):
     port_manifest = with_attacks(with_hurtboxes(make()))
     block = hit_tables.plan(port_manifest, HOST)
     data = laid(block)
-    assert list(block.tables) == ["hurtboxes", "hitzones", "attacks", "sets"]
+    assert list(block.tables) == ["attacks", "sets", "hurtboxes", "hitzones"]
     own = [hit_tables.volume(box) for box in port_manifest.hurtboxes]
     at = block.tables["hurtboxes"]
     assert data[at : at + (len(own) + 1) * REC] == b"".join(own) + hitzone.SENTINEL
-    assert (
-        data[block.header : at] == hit_tables.MAGIC + block.size.to_bytes(4, "little") + block.key
-    )
+    head = hit_tables.MAGIC + block.size.to_bytes(4, "little") + block.key
+    assert data[: hit_tables.HEADER] == head
     grids = [word(data, block.tables["hitzones"] + 4 * state) - AT for state in (0, 1)]
     assert data[grids[0] :][:72] == bytes(HITZONE_ROW) + bytes(60) + GRIDS[0][70:]
     assert data[grids[1] :][:72] == GRIDS[1]
@@ -120,6 +124,39 @@ def test_the_framework_fills_the_games_sets(make):
         length = sum(len(piece) for piece, _ in pieces)
         assert offset + length <= start or offset >= end
     assert hit_tables.SETS == addresses.EM75_VOLUME_SETS.count
+
+
+def test_the_front_of_a_rebuilt_block_does_not_move(make):
+    port_manifest = with_attacks(with_hurtboxes(make()))
+    first = hit_tables.plan(port_manifest, HOST)
+    port_manifest.hurtboxes = port_manifest.hurtboxes[1:]
+    port_manifest.hitboxes = [*port_manifest.hitboxes, Hitbox(1, 1.0, 4), Hitbox(1, 1.0, 9)]
+    brought = hit_tables.Brought(actions=(b"\3" * 8,))
+    second = hit_tables.plan(port_manifest, replace(HOST, actions=(b"\1" * 8,)))
+    third = hit_tables.plan(make(), replace(HOST, actions=(b"\1" * 8,)), brought=brought)
+    for block in (first, second):
+        assert block.header == 0
+        assert (block.tables["attacks"], block.tables["sets"]) == (12, 16)
+    assert first.tables["hurtboxes"] % REC == 0 == second.tables["hurtboxes"] % REC
+    assert third.tables["actions"] >= 12
+
+
+def test_an_old_set_address_walks_to_an_end_in_a_rebuilt_block(make):
+    port_manifest = make()
+    port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)] * 5
+    port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * 4 + [Hitbox(9, 2.0, 13)] * 3
+    first = laid(hit_tables.plan(port_manifest, HOST))
+    old = [word(first, 16 + 4 * number) - AT for number in (56, 57)]
+    old.append(hit_tables.plan(port_manifest, HOST).tables["hurtboxes"])
+    for hurtboxes, hitboxes in ((4, 7), (5, 6), (6, 7)):
+        second_manifest = make()
+        second_manifest.hurtboxes = port_manifest.hurtboxes[:1] * hurtboxes
+        second_manifest.hitboxes = port_manifest.hitboxes[:hitboxes]
+        block = hit_tables.plan(second_manifest, HOST)
+        data = laid(block)
+        for offset in old:
+            assert offset % REC == 0
+            assert ends(data, offset) < block.size
 
 
 def test_a_set_the_port_authors_has_a_number_of_its_own(make):
@@ -159,7 +196,8 @@ def test_brought(make):
     host = replace(HOST, actions=(b"\1" * 8, b"\2" * 8))
     block = hit_tables.plan(make(), host, brought=brought)
     data = laid(block)
-    assert block.tables["actions"] == 0 and data[:24] == b"".join((*host.actions, b"\3" * 8))
+    rows = block.tables["actions"]
+    assert data[rows : rows + 24] == b"".join((*host.actions, b"\3" * 8))
     assert records(block, 108)[-1] == b"r" * RECORD
     assert walked(block, hit_tables.SETS) == [volume]
     second = word(data, block.tables["hitzones"] + 4) - AT
@@ -228,8 +266,8 @@ def test_another_host_is_led_to_the_block_by_its_own_words():
         tables["actions"],
         tables["hurtboxes"],
         tables["hitzones"],
-        tables["attacks"] + 4,
-    ], "each word to its own table, the attacks' past the block's handle"
+        word(laid(block), tables["attacks"]) - AT,
+    ], "each word to its own table, the attacks' to the records and not the block's handle"
     port_manifest.hitboxes = [Hitbox(2, 1.0, 5)]
     block = hit_tables.plan(port_manifest, LINKED)
     words = {link.address: link for link in block.links}

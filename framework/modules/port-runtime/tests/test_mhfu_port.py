@@ -1298,6 +1298,7 @@ OWN_NUMBER = int(addresses.OWN_SPECIES)
 TIGREX = int(addresses.OWN_SPECIES_FAMILY)
 HURT = b"h" * addresses.HIT_VOLUME.step + hitzone.SENTINEL
 RECORD = addresses.ATTACK_RECORD.step
+REC = addresses.HIT_VOLUME.step
 ROWS = (b"\1" * 8, b"\2" * 8)
 GRID = (b"g" * 72, b"G" * 72)
 HOST = hit_tables.Host(
@@ -1395,7 +1396,7 @@ def test_a_port_runs_on_a_number_of_its_own(world: World, tmp_path: Path) -> Non
         ("tables", OWN_NUMBER),
     ], "once each, the brain before the tables"
     assert done[1] == ("brain", path, OWN_NUMBER)
-    base = done[2][2]["actions"]
+    base = done[2][2]["attacks"] - hit_tables.HEADER
     assert done[2][2] == {name: base + offset for name, offset in block.tables.items()}
     for address, what, pieces in block.filled(base):
         data = b"".join(piece for piece, _ in pieces)
@@ -1506,7 +1507,7 @@ def test_hit_reload(world: World, tmp_path: Path) -> None:
     done = numbers(world)
     (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(module())
     world.lua.execute(DEFINE + "ticks(2)")
-    base = done[-1][2]["actions"]
+    base = done[-1][2]["attacks"] - hit_tables.HEADER
     grid = base + block_of().tables["hitzones"]
     second = world.memory.u32(grid + 4)
     assert world.memory.read(second, 70) == b"\2" * 70
@@ -1518,7 +1519,92 @@ def test_hit_reload(world: World, tmp_path: Path) -> None:
     changed = replace(BROUGHT, grids=(b"\4" * 70, b"\5" * 70))
     world.lua.execute(f"package.loaded.zin_hit = (function() {module(changed)} end)(); ticks(2)")
     assert world.memory.read(second, 70) == b"\5" * 70, "a re-run module applies"
-    assert [call[0] for call in done].count("tables") == 3 and done[-1][2]["actions"] == base
+    given = done[-1][2]["attacks"] - hit_tables.HEADER
+    assert [call[0] for call in done].count("tables") == 3 and given == base
+
+
+def attack(world: World, words: int, sets: int, record: int = 4) -> list[bytes]:
+    """An attack as the game resolves it: the record through the word at `words`, its set through
+    the table at `sets`, then the volumes to the end."""
+    data = world.memory.read(world.memory.u32(words) + record * RECORD, RECORD)
+    number = data[addresses.ATTACK_RECORD.VOLUME_SET]
+    return walk(world, world.memory.u32(sets + 4 * number))
+
+
+def walk(world: World, at: int) -> list[bytes]:
+    out = []
+    for row in range(at, at + 64 * REC, REC):
+        data = world.memory.read(row, REC)
+        if data[:2] == hitzone.SENTINEL[:2]:
+            return out
+        out.append(data)
+    raise AssertionError(f"no end of set behind 0x{at:08X}")
+
+
+def donor(volumes: int, hurtboxes: int = 0) -> str:
+    """`zin`'s module with an attack of the port's own walking `volumes` volumes."""
+    port_manifest = manifest.loads(manifest_head(name="zin", species=TIGREX))
+    port_manifest.hurtboxes = [manifest.Hurtbox(2, 1.0, 1, 3)] * hurtboxes
+    record = bytearray(RECORD)
+    record[addresses.ATTACK_RECORD.VOLUME_SET] = hit_tables.SETS
+    brought = replace(
+        BROUGHT,
+        records=(bytes(record),),
+        sets=((b"\xbb" * REC,) * volumes,),
+    )
+    return hit_tables.lua(port_manifest, HOST, brought=brought)
+
+
+def reload(world: World, text: str) -> None:
+    world.lua.execute(f"package.loaded.zin_hit = (function() {text} end)(); ticks(1)")
+
+
+def test_a_rebuilt_layout_keeps_what_the_game_holds(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    done = numbers(world)
+    action_list = ENT + int(addresses.ENTITY.ACTION_LIST)
+    world.stub("entities_of_type", lambda number: [ENT] if number == OWN_NUMBER else [])
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(donor(3, hurtboxes=3))
+    world.screen = 17
+    world.lua.execute(DEFINE)
+    first = dict(done[-1][2])
+    old_sets = [world.memory.u32(first["sets"] + 4 * hit_tables.SETS), first["hurtboxes"]]
+    world.memory.write_u32(action_list, first["actions"])
+    reserved = list(world._host.reserved.values())
+    assert reserved == [1024], "whole KiB"
+
+    for volumes, hurtboxes in ((3, 2), (3, 4), (2, 1)):
+        reload(world, donor(volumes, hurtboxes))
+        second = dict(done[-1][2])
+        assert [second[name] for name in ("attacks", "sets")] == [first["attacks"], first["sets"]]
+        assert attack(world, first["attacks"], first["sets"]) == [b"\xbb" * REC] * volumes
+        for address in old_sets:
+            walk(world, address)
+        assert world.memory.u32(action_list) == second["actions"], "a living monster follows"
+    assert list(world._host.reserved.values()) == reserved
+    assert not [line for line in world.log if "FAILED" in line]
+
+
+def test_a_living_monster_gets_the_hosts_actions_back(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    numbers(world)
+    action_list = ENT + int(addresses.ENTITY.ACTION_LIST)
+    world.stub("entities_of_type", lambda number: [ENT] if number == OWN_NUMBER else [])
+    host = replace(HOST, actions_va=HEAP + 0x13000)
+    port_manifest = manifest.loads(manifest_head(name="zin", species=TIGREX))
+    rows = hit_tables.lua(port_manifest, host, brought=BROUGHT)
+    none = hit_tables.lua(port_manifest, host, brought=replace(BROUGHT, actions=()))
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(rows)
+    world.memory.write_u32(action_list, host.actions_va)
+    world.screen = 17
+    world.lua.execute(DEFINE)
+    moved = world.memory.u32(action_list)
+    assert moved != host.actions_va
+    reload(world, none)
+    assert world.memory.u32(action_list) == host.actions_va
+    world.memory.write_u32(action_list, 0x1234)
+    reload(world, rows)
+    assert world.memory.u32(action_list) == 0x1234, "another list is left"
 
 
 OTHER = 1

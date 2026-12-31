@@ -5,10 +5,13 @@ host species' data, and two routes fill it: the module the port's build writes (
 framework's `mhfu_port.lua`) and the studio's push through the debugger (`push_plan`). No data of
 the game's is written over.
 
-The block is the only layout. Action rows the host has none for come first (a living monster keeps
-its ENTITY.ACTION_LIST over a hot reload); then a header the push finds the block by, the hurtboxes
-(the port's, else the host's), the damage grids, a word with the attack records' address and the
-records, and the volume sets. A part the port neither authors nor brings is left out.
+The block is the only layout, and a rebuilt one is written over the last in a running game. So its
+front never moves: a header the push finds the block by, the word with the attack records' address
+and the set table, all of which the game keeps reading where it saw them at the code's load. Then
+the action rows the host has none for, and every record of a volume (hurtboxes and sets) on one
+raster of its size: an attack alive over a rewrite has its old set's address, lands on a record and
+walks to an end inside the block. Damage grids and attack records follow, then one more end. A part
+the port neither authors nor brings is left out.
 
 What leads to it goes by the host. On `OWN_SPECIES_FAMILY` the port has a number of its own: the
 framework points that number's rows at the tables, and writes the game's `SETS` volume sets'
@@ -27,6 +30,7 @@ import hashlib
 import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from typing import ClassVar
 
 from mhfu import addresses, hitzone, inject
 from mhfu.em import intel
@@ -192,24 +196,22 @@ class Block:
     key: bytes = b""
     """Over the port and the offsets: two blocks with one size and key lie alike."""
     notes: tuple[str, ...] = ()
+    names: Mapping[int, str] = field(default_factory=dict)
+    """What starts at an offset, where no table does."""
     number: int = addresses.OWN_SPECIES
     """The species whose row leads to the block: the port's number, or the host it stands in for."""
     links: tuple[Link, ...] = ()
     """The host's words to point here; none for a port with a number."""
     actions_from: int = 0
-    """With a link to longer action rows: the list a monster made before it has."""
+    """With longer action rows: the list a monster made before them has."""
 
-    @property
-    def header(self) -> int:
-        return self.tables["hurtboxes"] - HEADER
+    header: ClassVar[int] = 0
 
     def filled(self, address: int) -> list[tuple[int, str, Pieces]]:
         """(where, what, pieces) of every segment for a block at `address`."""
         out = []
         relocated = set(self.base)
-        names = {offset: name for name, offset in self.tables.items()}
-        if "sets" in self.tables:  # the port's own, behind the words the framework writes
-            names[self.tables["sets"] + WORD * SETS] = "attack sets"
+        names = {offset: name for name, offset in self.tables.items()} | dict(self.names)
         for start, pieces in self.segments:
             placed, offset = [], start
             for data, label in pieces:
@@ -433,24 +435,50 @@ class _Layout:
         self.segments: list[tuple[int, list[tuple[bytes, str]]]] = []
         self.base: list[int] = []
         self.tables: dict[str, int] = {}
+        self.names: dict[int, str] = {}
         self.links: list[Link] = []
 
     def link(self, what: str, address: int, offset: int, holds: int | bytes) -> None:
         held = holds if isinstance(holds, bytes) else _u32(holds)
         self.links.append(Link(what, address, offset, held))
 
-    def put(self, data: bytes, label: str = "", table: str = "", words: Sequence[int] = ()) -> int:
-        """`data` next, a new segment for a `table`; `words` are the offsets in it of words that
-        hold offsets into the block."""
+    def put(
+        self,
+        data: bytes,
+        label: str = "",
+        table: str = "",
+        words: Sequence[int] = (),
+        name: str = "",
+    ) -> int:
+        """`data` next, a new segment for a `table` or a `name`; `words` are the offsets in it of
+        words that hold offsets into the block."""
         offset = self.size
-        if table or not self.segments or self.segments[-1][0] + self._length() != offset:
+        gap = not self.segments or self.segments[-1][0] + self._length() != offset
+        if table or name or gap:
             self.segments.append((offset, []))
         if table:
             self.tables[table] = offset
+        if name:
+            self.names[offset] = name
         self.segments[-1][1].append((_pad(data), label))
         self.base += [offset + word for word in words]
         self.size += len(_pad(data))
         return offset
+
+    def fill(self, offset: int, data: bytes) -> None:
+        """Puts `data` in place of the piece of its length at `offset`."""
+        for start, pieces in self.segments:
+            at = start
+            for index, (held, label) in enumerate(pieces):
+                if at == offset and len(held) == len(data):
+                    pieces[index] = (data, label)
+                    return
+                at += len(held)
+        raise AssertionError(f"no piece of {len(data)} bytes at {offset}")
+
+    def raster(self) -> None:
+        """Skips to the next place a volume record may lie."""
+        self.size += -self.size % addresses.HIT_VOLUME.step
 
     def _length(self) -> int:
         return sum(len(data) for data, _ in self.segments[-1][1])
@@ -473,15 +501,33 @@ def plan(
     notes: list[str] = []
     linked = _linked(port_manifest)
     row = addresses.SPECIES_TABLE + host.species * addresses.SPECIES.stride
+    own_sets = sets_of(port_manifest)
+    attacked = bool(port_manifest.attacks or own_sets or brought.records or brought.sets)
+    records: list[bytes] = []
+    added: dict[int, list[tuple[bytes, str]]] = {}
+    if attacked:
+        records, added = _attacks(port_manifest, host, brought, own_sets, notes)
+
+    # what never moves: the game keeps these addresses over a rewrite
+    out.put(bytes(HEADER), name="header")
+    word = out.put(bytes(WORD), "the records' address", "attacks", [0]) if attacked else 0
+    pointers = 0
+    if attacked and not linked:
+        out.tables["sets"] = out.size
+        out.size += WORD * SETS  # the framework's
+        if added:
+            words = range(0, WORD * len(added), WORD)
+            pointers = out.put(
+                bytes(WORD * len(added)), "the port's sets", "", words, "attack sets"
+            )
+    actions = 0
     if brought.actions:
         if not host.actions:
             raise ManifestError(f"{host.label}: its action rows are unknown")
-        at = out.put(b"".join((*host.actions, *brought.actions)), table="actions")
-        if linked:
-            pointer = addresses.ACTION_LISTS + WORD * host.species
-            out.link("action rows", pointer, at, host.actions_va)
-    # the header the push looks for, then what the number's species row leads to
-    header = out.put(bytes(HEADER))
+        actions = out.put(b"".join((*host.actions, *brought.actions)), table="actions")
+
+    # volume records, all on one raster
+    out.raster()
     if port_manifest.hurtboxes:
         rows = [
             (volume(hurtbox), hurtbox.label or ("marker" if hurtbox.is_marker else ""))
@@ -492,9 +538,15 @@ def plan(
         rows = [(host.hurtboxes, "the host's")]
     for index, (data, label) in enumerate(rows):
         out.put(data, label, "" if index else "hurtboxes")
-    if linked:
-        pointer = row + addresses.SPECIES.HURTBOX_SET
-        out.link("hurtboxes", pointer, out.tables["hurtboxes"], host.hurtboxes_va)
+    starts: dict[int, int] = {}
+    for number, volumes in added.items():
+        starts[number] = out.size
+        for index, (data, label) in enumerate(volumes):
+            out.put(data, label, name="" if index or len(starts) > 1 else "attack volumes")
+        out.put(hitzone.SENTINEL, f"end of set {number}")
+    if pointers:
+        out.fill(pointers, b"".join(map(_u32, starts.values())))
+
     grids = list(brought.grids)
     if port_manifest.hitzones:
         count = min(len(port_manifest.hitzones), len(host.grids))
@@ -507,8 +559,8 @@ def plan(
         for state, zone in enumerate(port_manifest.hitzones[:count]):
             own = b"".join(bytes(row) for row in zone.rows)
             grids[state] = own + host.grids[state][len(own) :]
+    table = out.size
     if grids:
-        table = out.size
         first = table + WORD * len(grids)
         offsets = [first + sum(len(_pad(grid)) for grid in grids[:at]) for at in range(len(grids))]
         out.put(
@@ -517,14 +569,29 @@ def plan(
             "hitzones",
             range(0, WORD * len(grids), WORD),
         )
-        if linked:
-            pointer = row + addresses.SPECIES.HITZONE_STATES
-            out.link("grid states", pointer, table, host.grids_va)
         for state, grid in enumerate(grids):
             out.put(grid, f"state {state}")
-    own_sets = sets_of(port_manifest)
-    if port_manifest.attacks or own_sets or brought.records or brought.sets:
-        _attacks(out, port_manifest, host, brought, own_sets, notes)
+    at_records = out.size
+    if attacked:
+        labels = {attack.id: attack.label for attack in port_manifest.attacks}
+        for index, record in enumerate(records):
+            label = labels.get(index) or f"attack {index}"
+            out.put(record, label, name="" if index else "attack records")
+        out.fill(word, _u32(at_records))
+    out.raster()
+    out.put(hitzone.SENTINEL, "ends a walk of an older layout", name="closing end")
+
+    if linked:  # the host's own words, each with what it holds as loaded
+        if brought.actions:
+            pointer = addresses.ACTION_LISTS + WORD * host.species
+            out.link("action rows", pointer, actions, host.actions_va)
+        pointer = row + addresses.SPECIES.HURTBOX_SET
+        out.link("hurtboxes", pointer, out.tables["hurtboxes"], host.hurtboxes_va)
+        if grids:
+            pointer = row + addresses.SPECIES.HITZONE_STATES
+            out.link("grid states", pointer, table, host.grids_va)
+        if attacked:
+            _link_sets(out, host, at_records, starts, bool(brought.sets))
     shape = ",".join(f"{name}={offset}" for name, offset in out.tables.items())
     key = hashlib.sha1(f"{port_manifest.port.name}:{shape}".encode()).digest()[:WORD]
     block = Block(
@@ -534,25 +601,26 @@ def plan(
         tuple(out.base),
         key,
         tuple(notes),
+        out.names,
         host.species if linked else addresses.OWN_SPECIES,
         tuple(out.links),
-        host.actions_va if linked and brought.actions else 0,
+        host.actions_va if brought.actions else 0,
     )
     if block.size > addresses.RESERVED_BYTES:
         raise ManifestError(
             f"{source}: a block of {block.size} bytes, mhfu.reserve holds "
             f"{int(addresses.RESERVED_BYTES)}"
         )
-    return _with_header(block, header)
+    return _with_header(block)
 
 
-def _with_header(block: Block, header: int) -> Block:
+def _with_header(block: Block) -> Block:
     data = MAGIC + _u32(block.size) + block.key
     segments = []
     for start, pieces in block.segments:
         offset, placed = start, []
         for piece, label in pieces:
-            if offset == header:
+            if offset == Block.header:
                 piece, label = data, "header: size and key"
             placed.append((piece, label))
             offset += len(piece)
@@ -571,14 +639,13 @@ def _numbers(authored: Sequence[int], first_free: int | None) -> dict[int, int]:
 
 
 def _attacks(
-    out: _Layout,
     port_manifest: Manifest,
     host: Host,
     brought: Brought,
     own_sets: Mapping[int, list[Hitbox]],
     notes: list[str],
-) -> None:
-    """The records behind the word that leads to them, then the volume sets."""
+) -> tuple[list[bytes], dict[int, list[tuple[bytes, str]]]]:
+    """The block's attack records, and the volumes of each set it holds by the set's number."""
     attacks = host.attacks
     if attacks is None:
         raise ManifestError(f"{host.label}: its attack tables are unknown")
@@ -593,67 +660,35 @@ def _attacks(
         if not linked and index in CODE_SETS.get(host.species, ()):
             notes.append(f"set {index}: the host's code names it too and walks the game's")
     records = _records(port_manifest, host, brought, numbers)
-    word = out.size
-    out.put(_u32(word + WORD), "the records' address", "attacks", [0])
-    labels = {attack.id: attack.label for attack in port_manifest.attacks}
-    for index, record in enumerate(records):
-        out.put(record, labels.get(index) or f"attack {index}")
     added: dict[int, list[tuple[bytes, str]]] = {
         (attacks.set_count if linked else SETS) + nth: [(data, "") for data in volumes]
         for nth, volumes in enumerate(brought.sets)
     }
     for index, hitboxes in own_sets.items():
         added[numbers[index]] = [(attack_volume(box), _hit_label(box)) for box in hitboxes]
-    table = out.size
-    out.tables["sets"] = table
-    if linked:
-        _link_sets(out, host, attacks, word + WORD, added, bool(brought.sets))
-        return
-    out.size += WORD * SETS
-    if added:
-        sizes = [
-            sum(len(data) for data, _ in rows) + len(hitzone.SENTINEL) for rows in added.values()
-        ]
-        first = out.size + WORD * len(added)
-        offsets = [first + sum(sizes[:nth]) for nth in range(len(added))]
-        out.put(
-            b"".join(map(_u32, offsets)), "the port's sets", "", range(0, WORD * len(added), WORD)
-        )
-        for number, rows in added.items():
-            _put_set(out, number, rows)
-
-
-def _put_set(out: _Layout, number: int, rows: Sequence[tuple[bytes, str]]) -> int:
-    start = out.size
-    for data, label in rows:
-        out.put(data, label)
-    out.put(hitzone.SENTINEL, f"end of set {number}")
-    return start
+    return records, added
 
 
 def _link_sets(
-    out: _Layout,
-    host: Host,
-    attacks: AttackTables,
-    records: int,
-    added: Mapping[int, Sequence[tuple[bytes, str]]],
-    brought: bool,
+    out: _Layout, host: Host, records: int, starts: Mapping[int, int], brought: bool
 ) -> None:
-    """The host's words for a port that stands in for it: the records' handle and each set's
-    pointer. A number past its last set takes the word behind its table, where its records lay."""
+    """The host's words to the records and to each set the block holds. A number past its last set
+    takes the word behind its table, where its records lay."""
+    attacks = host.attacks
+    assert attacks is not None  # _attacks refused a host without them
     held = b"".join(attacks.records)
     end = attacks.volumes_va + WORD * attacks.set_count
-    if brought and (end != attacks.records_va or WORD * len(added) > len(held)):
+    if brought and (end != attacks.records_va or WORD * len(starts) > len(held)):
         raise ManifestError(f"{host.label}: no room behind its table of volume sets")
     out.link("attack records", attacks.handle, records, attacks.records_va)
-    for number, rows in added.items():
+    for number, offset in starts.items():
         word = attacks.volumes_va + WORD * number
         if number in attacks.set_vas:
             old: int | bytes = attacks.set_vas[number]
         else:
             start = word - attacks.records_va
             old = held[start : start + WORD]
-        out.link(f"attack set {number}", word, _put_set(out, number, rows), old)
+        out.link(f"attack set {number}", word, offset, old)
 
 
 # --- the module ---
@@ -698,14 +733,14 @@ def _link_lines(block: Block | None) -> list[str]:
             f' holds = "{_hex(link.holds)}" }},'
         )
     out.append("  },")
-    if block is not None and block.actions_from:
-        rows = block.tables["actions"]
-        out.append(f"  actions = {{ from = 0x{block.actions_from:08X}, to = {rows} }},")
     return out
 
 
 def lua(
-    port_manifest: Manifest, host: Host | None, source: str = "", brought: Brought | None = None
+    port_manifest: Manifest,
+    host: Host | None,
+    source: str = "",
+    brought: Brought | None = None,
 ) -> str:
     """The module's text, what `mhfu_port.lua` reads: the brain container of a port with a
     `[brain]`, the `links` of one that stands in for its host and, for one that authors or is
@@ -728,6 +763,9 @@ def lua(
         out.append(f"  brain = {_lua_str(path)},")
     if _linked(port_manifest):
         out += _link_lines(block)
+    if block is not None and block.actions_from:
+        rows = block.tables["actions"]
+        out.append(f"  actions = {{ from = 0x{block.actions_from:08X}, to = {rows} }},")
     if block is not None:
         if block.notes:
             out.append(f"  notes = {{ {', '.join(_lua_str(note) for note in block.notes)} }},")
