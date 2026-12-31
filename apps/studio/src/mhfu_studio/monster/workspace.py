@@ -36,7 +36,7 @@ from mhfu.em.intel import (
 )
 from mhfu.files import Extracted, em_label
 from mhfu.findings import Finding
-from mhfu_ai_script import brainfile, gamewords, ir, stick
+from mhfu_ai_script import brainfile, combat, combat_model, combat_text, gamewords, ir, stick
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import graph as script_graph
 from mhfu_ai_script.brainfile import BrainFileError
@@ -49,7 +49,10 @@ from mhfu_live import script_push
 from mhfu_live.script import Trace
 from mhfu_port import continuity, hit_tables, layout, sequence, slots
 from mhfu_port.behaviour import Trigger
+from mhfu_port.brain import own
 from mhfu_port.build import Built as PortBuilt
+from mhfu_port.cli.splice import brain_file as spliced_file
+from mhfu_port.cli.splice import splice_report
 from mhfu_port.data import Data
 from mhfu_port.manifest import MOVE_ATTACKS, AttackWindow, Manifest, ManifestError, Move
 from mhfu_port.manifest import Clip as ManifestClip
@@ -155,6 +158,8 @@ DEBOUNCE = 0.15
 #: the pools: the host survey and the game reads (Follow, Watch, Count) share one; decodes, scans
 #: and builds have their own, so a decode never queues behind the survey
 READS, BRAIN = "reads", "brain"
+#: a port's splice has a pool of its own: minutes long, and no decode waits for it
+SPLICE = "splice"
 """Seconds after the last change before the script builds again."""
 NOT_PLAYED = "not played in the game"
 FIRST = " (the first time works out the port's own moves: up to a minute)"
@@ -313,6 +318,41 @@ class _Brain:
     """That intel, read on the worker when the cache had none (building it takes seconds)."""
 
 
+@dataclass(frozen=True)
+class CombatSheets:
+    """A program's combat sheets for one header, as the brain worker read them."""
+
+    model: combat_model.Combat
+    program: ir.Program
+    groups: list[combat_text.Group]
+
+
+@dataclass(frozen=True)
+class PortBrain:
+    """The open port's own brain, the splice of its `[brain]`; `errors` say why there is none."""
+
+    program: ir.Program | None = None
+    brain_file: brainfile.BrainFile | None = None
+    errors: tuple[str, ...] = ()
+
+
+def _sheets_of(program: ir.Program, header: str) -> CombatSheets:
+    """On the brain worker: `program` as the header named runs it."""
+    picked = next(item for item in program.headers() if item.name == header)
+    model = combat.read(program, picked)
+    return CombatSheets(model, program, combat_text.groups(model, program))
+
+
+def _splice(manifest: Manifest, games: Data) -> PortBrain:
+    """On the splice worker: what `mhfu-port splice` builds of `manifest`."""
+    manifest, derived = own.expand(manifest, games)
+    report = splice_report(manifest, games, derived)
+    errors = tuple(str(finding) for finding in report.findings if finding.level == "error")
+    if errors:
+        return PortBrain(errors=errors)
+    return PortBrain(report.built.program, spliced_file(report, manifest))
+
+
 class MonsterWorkspace(Workspace):
     name = "monster"
     filters = ("Port manifest or brain file", "*.toml", "Monster PAC", "*.bin *.pac")
@@ -400,6 +440,11 @@ class MonsterWorkspace(Workspace):
         self._brain_errors: dict[tuple[Path, int], str] = {}
         self._brain_rows: dict[Path, dict[int, int]] = {}
         self._brain_scans: dict[Path, Task[dict[int, int]]] = {}
+        #: the Brain tab's page, `table` or `script`, for the session
+        self.brain_page = "table"
+        #: what `brain_pairs` gives without a species: one object, as callers compare them
+        self._no_pairs: dict[Pair, str] = {}
+        self.splice_brain: Callable[[Manifest, Data], PortBrain] = _splice
         self._reset()
 
     def _reset(self) -> None:
@@ -510,6 +555,13 @@ class MonsterWorkspace(Workspace):
         self._due = 0.0
         self._pairs: tuple[tuple[object, ...], dict[Pair, str]] | None = None
         self._words: tuple[tuple[object, ...], cat.Words] | None = None
+        #: by row, header and whether it is the port's: the sheets last read (or why there are
+        #: none) and of which program, and the read under way
+        self._combats: dict[tuple[int, str, bool], tuple[ir.Program, CombatSheets | str]] = {}
+        self._combat_jobs: dict[tuple[int, str, bool], tuple[ir.Program, Task[CombatSheets]]] = {}
+        #: the splice of the manifest, under way or done
+        self._splice: tuple[Manifest, Task[PortBrain] | PortBrain] | None = None
+        self._port_words: tuple[tuple[object, ...], cat.Words] | None = None
         #: the build Send last wrote to the stick
         self._sent_brain: int | None = None
         self._pushed_brain: int | None = None
@@ -993,7 +1045,7 @@ class MonsterWorkspace(Workspace):
             self._viewport.release()
             self._viewport = None
         self.errands.drop()
-        self.workers.shutdown(READS, BRAIN, errands.POOL)
+        self.workers.shutdown(READS, BRAIN, SPLICE, errands.POOL)
 
     # what the document says
 
@@ -1593,35 +1645,156 @@ class MonsterWorkspace(Workspace):
         edit_set = None if self.species_doc is None else self.species_doc.brainfile.edits(row)
         return {} if edit_set is None else dict(edit_set.notes)
 
-    def brain_pairs(self) -> dict[Pair, str]:
-        """What names a move pair of the open file's overlay: the file's own names, else what
-        the species' intel says plays (`plays`). Labels the graph and the bar's pair list."""
+    def brain_pairs(self, row: int | None = None) -> dict[Pair, str]:
+        """What names a move pair of `row`'s script (the open file's overlay without one): the
+        file's own names where it takes edits for the row, else what the species' intel says
+        plays (`plays`). Labels the graph and the bar's pair list."""
         doc = self.species_doc
-        if doc is None:
-            return {}
-        species_intel = self.intel_cache.get(doc.overlay)
-        key = (id(species_intel), *sorted(doc.brainfile.pairs.items()))
+        if doc is not None and (row is None or self.brain_editable(row)):
+            overlay: int | None = doc.overlay
+            named = doc.brainfile.pairs
+        else:
+            overlay, named = None if row is None else self._overlay_of(row), {}
+        if overlay is None:
+            return self._no_pairs
+        species_intel = self.intel_cache.get(overlay)
+        key = (overlay, id(species_intel), id(self.manifest), *sorted(named.items()))
         if self._pairs is None or self._pairs[0] != key:
             labels: dict[Pair, str] = {}
             if species_intel is not None:
                 for pair_intel in species_intel:
-                    what = self.plays(pair_intel.main, pair_intel.sub, species=doc.overlay)
+                    what = self.plays(pair_intel.main, pair_intel.sub, species=overlay)
                     if what.slot is not None:
                         labels[pair_intel.main, pair_intel.sub] = what.text()
-            self._pairs = (key, labels | doc.brainfile.pairs)
+            self._pairs = (key, labels | named)
         return self._pairs[1]
+
+    def _overlay_of(self, row: int) -> int | None:
+        """The species whose overlay serves script row `row`."""
+        game = self._brain_game()
+        if row in files.EM_SPECIES or game is None:
+            return row if row in files.EM_SPECIES else None
+        return self._brain_rows.get(game.root, {}).get(row)
 
     def brain_words(self, row: int) -> cat.Words:
         """What the numbers of `row`'s script are called (`gamewords.read`): one object while what
         it is made of stays."""
         doc, game = self.species_doc, self._brain_game()
-        species_intel = None if doc is None else self.intel_cache.get(doc.overlay)
-        key = (row, game, id(doc), None if doc is None else doc.version, id(species_intel))
+        pairs = self.brain_pairs(row)
+        key = (row, game, id(doc), None if doc is None else doc.version, id(pairs))
         if self._words is None or self._words[0] != key:
             brain_file = None if doc is None else doc.brainfile
             names = self.brain_names(row)
-            self._words = (key, gamewords.read(game, row, self.brain_pairs(), names, brain_file))
+            self._words = (key, gamewords.read(game, row, pairs, names, brain_file))
         return self._words[1]
+
+    # the combat sheets
+
+    def brain_combat(
+        self, row: int, header: str | None = None, *, port: bool = False
+    ) -> CombatSheets | None:
+        """The combat sheets of `row` as `header` runs them: of the build shown with a brain file
+        open, else of the game's program, or of the port's spliced brain. Read on the brain
+        worker, once per program and header; while another program's are read the last ones
+        stay. None until the first, and `brain_combat_error` says why there will be none."""
+        program = self._combat_program(row, header, port)
+        if program is None:
+            return None
+        key = (row, brain.pick_header(program, header), port)
+        job = self._combat_jobs.get(key)
+        if job is not None and job[1].done():
+            del self._combat_jobs[key]
+            try:
+                self._combats[key] = (job[0], job[1].result())
+            except (OSError, ValueError, LookupError) as error:
+                self._combats[key] = (job[0], f"reading the combat sheets failed ({error})")
+            job = None
+        held = self._combats.get(key)
+        if job is None and (held is None or held[0] is not program):
+            label = f"read the combat sheets of {species.label(row)}"
+            task = self.workers.submit(BRAIN, label, _sheets_of, program, key[1])
+            self._combat_jobs[key] = (program, task)
+        return held[1] if held is not None and isinstance(held[1], CombatSheets) else None
+
+    def brain_combat_error(self, row: int, header: str | None = None, *, port: bool = False) -> str:
+        """Why `brain_combat` has no sheets to give; empty while they are on their way."""
+        program = self._combat_program(row, header, port)
+        if program is None:
+            return ""
+        held = self._combats.get((row, brain.pick_header(program, header), port))
+        return held[1] if held is not None and isinstance(held[1], str) else ""
+
+    def brain_combat_pending(self) -> bool:
+        """Some combat sheets are still being read."""
+        return bool(self._combat_jobs)
+
+    def _combat_program(self, row: int, header: str | None, port: bool) -> ir.Program | None:
+        if port:
+            spliced = self.port_brain()
+            return None if spliced is None else spliced.program
+        if self.brain_view(row, header) is None:  # the decode, or the build
+            return None
+        if self.brain_editable(row):
+            return self._shown[row].built.program
+        return self.brain_lift(row)
+
+    def splices(self, row: int) -> bool:
+        """The open port has a `[brain]` of its own for `row`: the base monster's script with the
+        donor's moves spliced in."""
+        manifest = self.manifest
+        return manifest is not None and manifest.brain is not None and row == self.host_species
+
+    def splice_port(self) -> None:
+        """Starts splicing the open port's `[brain]`, unless it is already for this manifest."""
+        manifest = self.manifest
+        if manifest is None or manifest.brain is None:
+            return
+        if self._splice is not None and self._splice[0] is manifest:
+            return
+        label = f"splice the brain of {manifest.port.name}"
+        try:
+            task = self.workers.submit(SPLICE, label, self.splice_brain, manifest, self.games())
+        except places.Missing as error:
+            self._splice = (manifest, PortBrain(errors=(error.words,)))
+        else:
+            self._splice = (manifest, task)
+
+    def splicing(self) -> bool:
+        """`splice_port` is under way."""
+        return self.port_brain() is None and self._splice is not None
+
+    def port_brain(self) -> PortBrain | None:
+        """What `splice_port` came to; None while it runs, before it is asked, and after the
+        manifest changed."""
+        if self._splice is None:
+            return None
+        manifest, made = self._splice
+        if manifest is not self.manifest:
+            if isinstance(made, Task):
+                made.cancel()
+            self._splice = None
+            return None
+        if isinstance(made, PortBrain):
+            return made
+        if not made.done():
+            return None
+        try:
+            got = made.result()
+        except (OSError, ValueError, LookupError) as error:
+            got = PortBrain(errors=(str(error),))
+        self._splice = (manifest, got)
+        return got
+
+    def port_words(self, row: int) -> cat.Words:
+        """`brain_words` for the port's spliced brain: its own moves named."""
+        spliced, game = self.port_brain(), self._brain_game()
+        made = None if spliced is None else spliced.brain_file
+        pairs = self.brain_pairs(row)
+        key = (row, game, id(made), id(pairs))
+        if self._port_words is None or self._port_words[0] != key:
+            named = pairs if made is None else pairs | made.pairs
+            self._port_words = (key, gamewords.read(game, row, named, {}, made))
+        return self._port_words[1]
 
     def brain_built(self, row: int) -> Built | None:
         """The newest build of `row` that is done: while the next computes this one stays, and

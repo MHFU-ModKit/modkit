@@ -125,8 +125,21 @@ monster's HP is under that percent, 0 at any HP.
 
 ## The Brain tab
 
-The Brain tab (View > Panels) shows the AI script that picks a big monster's next move. With a
-port or a monster PAC open it reads, as code: the species of the port's base monster, else of the
+The Brain tab (View > Panels) shows the AI script that picks a big monster's next move, on two
+pages: Table, which it opens on, and Script.
+
+Table shows the script as the combat sheets of `mhfu script EM --table all`
+([combat sheet](../../docs/formats/ai_script.md#combat-sheet)): the places where the script
+decides on the left, fights first, and the one picked as a table of combos by where the hunter is,
+with the chance. It only reads. A row picked shows its steps, its weights, the ways into the sheet
+and its moves, each played in miniature where the mouse rests on it; Show in script, or a double-click,
+opens the Script page at its first line. Without a brain file the sheets are the game's own; with
+one open, of the build shown. With a port that has a `[brain]` the page shows the base monster's,
+and "Show the port's" splices and shows the port's own, which takes from seconds to minutes and is
+kept until the manifest changes. Asking for a line (find, Follow the game, a finding, the graph)
+opens Script.
+
+Script: with a port or a monster PAC open it reads, as code: the species of the port's base monster, else of the
 PAC; the species box picks any other of the 42 species the overlays carry a script for. The
 lines are `mhfu script EM --source`'s, in a tree: a routine opens to everything in it, an
 underlined call, goto or walk follows on a double-click or Return, and Back and Forward (Alt+Left,

@@ -143,6 +143,27 @@ def test_every_group_is_shown_when_asked():
     assert "Other decision 1: 0 sheets" in text and "any case: move 2-1 (base_1)" in text
 
 
+def test_the_parts_say_what_each_cell_is():
+    program = synthetic()
+    model = combat.read(program)
+    found = combat_text.groups(model, program)
+    group = found[0]
+    common, _ = combat_text.titles(group, cat.NO_WORDS)
+    names = combat_text.sheet_names(found, cat.NO_WORDS)
+    calm = combat_text.sheet_table(group.sheets[1], common, names, cat.NO_WORDS)
+    assert combat_text.heading(group, cat.NO_WORDS) == "Fight: 2 sheets"
+    assert calm.heads == ("touch", "near", "mid", "far", "beyond")
+    assert calm.notes == ("goes on to: the special case of base_0",)
+    (part,) = calm.parts
+    assert part.coming_from == ""
+    assert [(cell.text, cell.kind) for cell in part.rows[0].cells[:2]] == [
+        ("50%", "share"),
+        ("-", "none"),
+    ]
+    line = combat_text.special_line(group.specials[0], common, cat.NO_WORDS)
+    assert line == ("calm", "move 2-2", "base_0")
+
+
 def test_the_detail_has_the_shares_and_the_calls():
     program = synthetic()
     sheet = combat.read(program).sheets[0]

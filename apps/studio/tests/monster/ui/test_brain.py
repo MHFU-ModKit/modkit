@@ -84,8 +84,13 @@ def browsing_workspace(brain_ws: MonsterWorkspace) -> MonsterWorkspace:
     return brain_ws
 
 
-def make(qtbot: Any, workspace: MonsterWorkspace, *, ready: bool = True) -> BrainPanel:
-    """Shown, synced as the window would, and waited for until it shows a script."""
+def make(
+    qtbot: Any, workspace: MonsterWorkspace, *, ready: bool = True, page: str | None = "script"
+) -> BrainPanel:
+    """Shown on `page` (None: the one last picked), synced as the window would, and waited for
+    until it has a script."""
+    if page is not None:
+        workspace.brain_page = page
     studio = Studio([workspace])
     brain_panel = BrainPanel(workspace, studio)
     studio.listen(brain_panel.sync)

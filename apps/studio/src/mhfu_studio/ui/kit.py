@@ -26,6 +26,7 @@ from PySide6.QtGui import (
     QPaintEvent,
     QPalette,
     QPixmap,
+    QResizeEvent,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -71,6 +72,7 @@ MIN_FIELD = 56
 #: a data-colour square's side
 SWATCH = 12
 LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 Slot = Callable[..., object]
 WidgetT = TypeVar("WidgetT", bound=QWidget)
 
@@ -779,26 +781,34 @@ def fit_rows(table: QTableWidget, most: int) -> None:
     )
 
 
-#: a shown row: cells, data, swatch colour, tip, level
-_Row = tuple[tuple[str, ...], Hashable, tuple[float, ...] | None, str, Level | None]
+#: a shown row: cells, data, swatch colour, tip, level, the columns drawn muted
+_Row = tuple[tuple[str, ...], Hashable, tuple[float, ...] | None, str, Level | None, frozenset[int]]
 
 
 class Table(QTableWidget):
     """Rows of text, rebuilt only when they change; `picked` carries a clicked row's data.
 
     A row may also carry a data colour (a swatch in `swatch_column`), a tip and a level, whose
-    colour follows the theme."""
+    colour follows the theme, and cells drawn muted. With `numbers_from`, the columns from there
+    on are right aligned and those before it take the spare room, their text wrapped."""
 
     picked = Signal(object)
 
     def __init__(
-        self, headers: Sequence[str], *, name: str, tip: str, swatch_column: int = 0
+        self,
+        headers: Sequence[str],
+        *,
+        name: str,
+        tip: str,
+        swatch_column: int = 0,
+        numbers_from: int | None = None,
     ) -> None:
         super().__init__(0, len(headers))
         named(self, name)
         _tip(self, tip)
         self.swatch_column = swatch_column
-        self.setHorizontalHeaderLabels(list(headers))
+        self.numbers_from = numbers_from
+        self._headers: tuple[str, ...] = ()
         self.verticalHeader().hide()
         head = self.horizontalHeader()
         head.setStretchLastSection(True)
@@ -810,7 +820,27 @@ class Table(QTableWidget):
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setShowGrid(False)
         self._shown: list[_Row] | None = None
+        self.set_headers(headers)
         self.cellClicked.connect(lambda row, _: self._pick(row))
+
+    def set_headers(self, headers: Sequence[str]) -> None:
+        """Other columns; the rows go when they differ."""
+        if tuple(headers) == self._headers:
+            return
+        self._headers, self._shown = tuple(headers), None
+        self.setRowCount(0)
+        self.setColumnCount(len(headers))
+        self.setHorizontalHeaderLabels(list(headers))
+        if self.numbers_from is None:
+            return
+        head = self.horizontalHeader()
+        head.setStretchLastSection(False)
+        for column in range(len(headers)):
+            number = column >= self.numbers_from
+            mode = QHeaderView.ResizeMode.ResizeToContents
+            head.setSectionResizeMode(column, mode if number else QHeaderView.ResizeMode.Stretch)
+            if (item := self.horizontalHeaderItem(column)) is not None:
+                item.setTextAlignment(RIGHT if number else LEFT)
 
     def set_rows(
         self,
@@ -820,6 +850,7 @@ class Table(QTableWidget):
         colors: Sequence[Sequence[float] | None] | None = None,
         tips: Sequence[str] | None = None,
         levels: Sequence[Level | None] | None = None,
+        muted: Sequence[Sequence[int]] | None = None,
     ) -> bool:
         """True when it rebuilt."""
         keyed: list[_Row] = []
@@ -837,13 +868,14 @@ class Table(QTableWidget):
                     None if row_colour is None else tuple(row_colour),
                     tip,
                     level,
+                    frozenset(() if muted is None else muted[index]),
                 )
             )
         if keyed == self._shown:
             return False
         self._shown = keyed
         self.setRowCount(len(keyed))
-        for index, (cells, row_data, color, tip, level) in enumerate(keyed):
+        for index, (cells, row_data, color, tip, level, quiet) in enumerate(keyed):
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, row_data)
@@ -851,10 +883,21 @@ class Table(QTableWidget):
                     item.setToolTip(tip)
                 if level is not None:
                     item.setForeground(theme.level(level))
+                if column in quiet:
+                    item.setForeground(theme.text(muted=True))
+                if self.numbers_from is not None and column >= self.numbers_from:
+                    item.setTextAlignment(RIGHT)
                 if color is not None and column == self.swatch_column:
                     item.setIcon(swatch_icon(color))
                 self.setItem(index, column, item)
+        if self.numbers_from is not None:
+            self.resizeRowsToContents()
         return True
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.numbers_from is not None:  # the wrapped columns changed width
+            self.resizeRowsToContents()
 
     def fit(self, most: int = 8) -> None:
         fit_rows(self, most)
@@ -863,13 +906,15 @@ class Table(QTableWidget):
         super().changeEvent(event)
         if event.type() == QEvent.Type.StyleChange:  # a theme switch: level colours follow
             for index, row in enumerate(self._shown or []):
-                level = row[4]
-                if level is None:
-                    continue
+                level, quiet = row[4], row[5]
                 for column in range(self.columnCount()):
                     item = self.item(index, column)
-                    if item is not None:
+                    if item is None:
+                        continue
+                    if level is not None:
                         item.setForeground(theme.level(level))
+                    if column in quiet:
+                        item.setForeground(theme.text(muted=True))
 
     def select_data(self, data: Hashable) -> None:
         for index, row in enumerate(self._shown or []):
@@ -965,6 +1010,16 @@ class Grid(QTableWidget):
 # ---- panels ------------------------------------------------------------------------------ #
 
 
+def scroller(inner: QWidget) -> QScrollArea:
+    """`inner` in a scroll area as wide as it, both letting the surface behind them through."""
+    mark(inner, "body")
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidget(inner)
+    return area
+
+
 class Panel(QWidget):
     """A dock's content: a card on the window gradient. Add to `body`; implement `sync()`."""
 
@@ -975,18 +1030,11 @@ class Panel(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         inner = QWidget()
-        mark(inner, "body")
+        mark(inner, "body")  # also without a scroll area
         self.body = QVBoxLayout(inner)
         self.body.setContentsMargins(10, 8, 10, 8)
         self.body.setSpacing(12)
-        if scroll:
-            area = QScrollArea()
-            area.setWidgetResizable(True)
-            area.setFrameShape(QFrame.Shape.NoFrame)
-            area.setWidget(inner)
-            outer.addWidget(area)
-        else:
-            outer.addWidget(inner)
+        outer.addWidget(scroller(inner) if scroll else inner)
 
     def sync(self) -> None:
         """Re-reads what the panel shows; cheap and idempotent, called after every change."""
