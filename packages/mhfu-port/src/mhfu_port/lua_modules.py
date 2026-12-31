@@ -22,14 +22,14 @@ def texts(
     built: Built,
     games: data.Data,
     report: own.Report | None = None,
-    container: Path | None = None,
+    container: bytes | None = None,
 ) -> dict[str, str]:
     """The port's clips, turns, moves and hit table modules by file name. `built` is of
     `port_manifest` as `own.expanded` leaves it: a build of the manifest before it lacks the lifted
     copies of jumps the moves play. The moves module carries the own moves `[brain.pairs]` derive (a
     no-op on an expanded `port_manifest`), the look (`look.table`) and, with `[brain] fatigue` and
     `charge`, the stamina and charge tables (`fatigue.table`, `charge.table`), each finding of which
-    goes to `report`; `container` is the brain's, written before (`hit_tables.lua`). Raises
+    goes to `report`; `container` is the brain's (`hit_tables.lua`). Raises
     `ManifestError` for a move or a hit table the game cannot carry."""
     port_manifest = own.expanded(port_manifest, games, report)
     stamina = fatigue.expanded(port_manifest, games, report)
@@ -65,7 +65,7 @@ def write(
     where: Path,
     games: data.Data,
     report: own.Report | None = None,
-    container: Path | None = None,
+    container: bytes | None = None,
 ) -> list[Path]:
     """Write `texts` into `where`, each whole and only when it changed, since the game re-runs a
     module that changed on disk; those written. None is where one cannot be made."""

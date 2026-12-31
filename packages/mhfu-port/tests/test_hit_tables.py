@@ -300,13 +300,16 @@ def brain_container(content_id):
 def test_a_rebuilt_brain_changes_the_module(make, tmp_path):
     port_manifest = make()
     port_manifest.brain = Brain(donor=1)
-    container = tmp_path / "t.mhai"
-    without = hit_tables.lua(port_manifest, HOST, container=container)
+    assert hit_tables.shipped(tmp_path / "mods", "t") is None
+    without = hit_tables.lua(port_manifest, HOST)
     assert "brain_id" not in without
     texts = []
     for content_id in (0x11, 0x90000002):
-        container.write_bytes(brain_container(content_id))
-        texts.append(hit_tables.lua(port_manifest, HOST, container=container))
+        path = tmp_path / "brain" / "t.mhai"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(brain_container(content_id))
+        held = hit_tables.shipped(tmp_path / "mods", "t")
+        texts.append(hit_tables.lua(port_manifest, HOST, container=held))
         assert f"brain_id = 0x{content_id:08X}," in texts[-1]
     assert len({without, *texts}) == 3
 

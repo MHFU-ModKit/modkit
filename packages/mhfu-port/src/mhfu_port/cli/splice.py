@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 __all__ = [
     "SpliceReport",
     "brain_file",
+    "compile_brain",
     "frontier_report",
     "register",
     "routines",
@@ -98,13 +99,18 @@ def run(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-def ship_brain(
-    report: SpliceReport, port_manifest: manifest.Manifest, mhfu: Extracted, folder: Path
-) -> Path:
-    """The port's container in the brain directory `folder`, built as `mhfu brain deploy --doc`
-    builds `brain_file`'s."""
+def compile_brain(report: SpliceReport, port_manifest: manifest.Manifest, mhfu: Extracted) -> Built:
+    """`brain_file`'s row as `mhfu brain deploy --doc` builds it, nothing written; ValueError
+    when there is no container."""
     made = brain_file(report, port_manifest)
     built = script_build.compile(made, mhfu, made.overlay)
+    if built.container is None:
+        raise ValueError(f"row {built.row} has errors, so there is no container to ship")
+    return built
+
+
+def ship_brain(built: Built, port_manifest: manifest.Manifest, folder: Path) -> Path:
+    """The port's container in the brain directory `folder`."""
     return stick.ship_port(built, port_manifest.port.name, folder)
 
 

@@ -14,7 +14,7 @@ from mhp_formats.pac import Pac
 
 from .. import frontier, frontier_port, lua_modules, manifest, projectiles
 from ..brain.frontier import find
-from .splice import frontier_report, ship_brain
+from .splice import compile_brain, frontier_report, ship_brain
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -79,6 +79,17 @@ def run(args: argparse.Namespace) -> int:
             raise ValueError("--port needs --enemies")
         client = find(args.client)
     pac = converted.pac.to_bytes()
+    brain, made = None, {}
+    if port is not None:
+        if port.brain is not None:
+            brain = compile_brain(frontier_report(port, game, client), port, game)
+        container = None if brain is None else brain.container
+        made = frontier_port.texts(port, converted, game, client, args.enemies, container)
+    # everything is made: the container first, whose id the modules name, the model last
+    if port is not None and brain is not None:
+        print(f"wrote {ship_brain(brain, port, args.out.parent)}")
+    for path in lua_modules.place(made, args.out.parent) if made else []:
+        print(f"wrote {path}")
     args.out.write_bytes(pac)
     for clip in converted.left_out:
         print(f"left out: {clip}")
@@ -88,14 +99,4 @@ def run(args: argparse.Namespace) -> int:
         print("another rig than the host's: its empty slots stay empty, and a move of the host")
         print("that plays one never ends")
     print(f"wrote {args.out}: {len(pac)} bytes, {converted.clips} clips")
-    if port is None:
-        return 0
-    container = None
-    if port.brain is not None:  # before the modules, which name the container's id
-        report = frontier_report(port, game, client)
-        container = ship_brain(report, port, game, args.out.parent)
-        print(f"wrote {container}")
-    made = frontier_port.texts(port, converted, game, client, args.enemies, container)
-    for path in lua_modules.place(made, args.out.parent):
-        print(f"wrote {path}")
     return 0

@@ -352,6 +352,12 @@ def module_name(port_manifest: Manifest) -> str:
     return inject.port_module(port_manifest.port.name, "hit")
 
 
+def shipped(folder: Path, port: str) -> bytes | None:
+    """The brain container of the port `port` beside `folder`, the stick's `mods/`, if any."""
+    path = inject.port_brain_beside(folder, port)
+    return path.read_bytes() if path.is_file() else None
+
+
 def check(port_manifest: Manifest, host: Host | None, source: str = "") -> None:
     """Raises `ManifestError` with why `port_manifest` cannot be written over `host`."""
     source = source or source_of(port_manifest)
@@ -743,12 +749,12 @@ def lua(
     host: Host | None,
     source: str = "",
     brought: Brought | None = None,
-    container: Path | None = None,
+    container: bytes | None = None,
 ) -> str:
     """The module's text, what `mhfu_port.lua` reads: the brain container of a port with a
     `[brain]`, the `links` of one that stands in for its host and, for one that authors or is
-    brought a table, the `block`. With the brain's `container` written already, its id too: a
-    rebuilt brain changes the text, so the running game takes it."""
+    brought a table, the `block`. With the brain's `container`, its id too: a rebuilt brain
+    changes the text, so the running game takes it."""
     source = source or source_of(port_manifest)
     block = None
     if brought is not None or has_tables(port_manifest):
@@ -765,8 +771,8 @@ def lua(
     if port_manifest.brain is not None:
         path = inject.port_brain_path(port_manifest.port.name)
         out.append(f"  brain = {_lua_str(path)},")
-        if container is not None and container.is_file():
-            out.append(f"  brain_id = 0x{Head.parse(container.read_bytes()).id:08X},")
+        if container is not None:
+            out.append(f"  brain_id = 0x{Head.parse(container).id:08X},")
     if _linked(port_manifest):
         out += _link_lines(block)
     if block is not None and block.actions_from:

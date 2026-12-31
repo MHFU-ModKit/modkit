@@ -16,7 +16,7 @@ from .. import data, layout, lua_modules, manifest
 from ..brain import own
 from ..build import build
 from .own import say
-from .splice import brain_file, ship_brain, splice_report
+from .splice import brain_file, compile_brain, ship_brain, splice_report
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -74,14 +74,18 @@ def run_inject(args: argparse.Namespace) -> int:
     port_manifest = own.expanded(manifest.load(args.manifest), games, say)
     built = build(port_manifest, games)
     lib = args.lib or inject.memstick() / inject.MODS_SUBDIR / layout.LIB
-    report, container, shipped = None, None, []
-    if port_manifest.brain is not None:  # before the modules, which name the container's id
+    report, brain = None, None
+    if port_manifest.brain is not None:
         report = splice_report(port_manifest, games)
-        container = ship_brain(report, port_manifest, games.mhfu, _brain_dir(args.dir))
-        shipped.append(container)
-    written = shipped + lua_modules.write(
-        port_manifest, built, lib, games, say, container=container
-    )
+        brain = compile_brain(report, port_manifest, games.mhfu)
+    container = None if brain is None else brain.container
+    made = lua_modules.texts(port_manifest, built, games, say, container)
+    # everything is made: nothing above writes, so a failure leaves the stick as it was. The
+    # container first, whose id the modules name
+    written = []
+    if brain is not None:
+        written.append(ship_brain(brain, port_manifest, _brain_dir(args.dir)))
+    written += lua_modules.place(made, lib)
     path = inject.write_inject_bytes(
         built.pac, port_manifest.port.host_frame, args.dir, name=port_manifest.port.pac
     )

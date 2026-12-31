@@ -200,6 +200,31 @@ def test_cli(data, tmp_path):
     )
 
 
+def test_inject_writes_nothing_when_the_splice_fails(data, tmp_path, capsys):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    text = (PORTS / "zinogre.toml").read_text(encoding="utf-8")
+    assert "\nfatigue = true\n" in text
+    (tmp_path / "zinogre.toml").write_text(text, encoding="utf-8")
+    stick = tmp_path / "stick"
+    args = ["--dir", str(stick / "inject"), "--lib", str(stick / "mods" / "lib"), *games]
+    assert main(["inject", str(tmp_path / "zinogre.toml"), *args]) == 0
+
+    def held():
+        return {
+            path.relative_to(stick): path.read_bytes()
+            for path in stick.rglob("*")
+            if path.is_file()
+        }
+
+    before = held()
+    broken = text.replace("\nfatigue = true\n", "\n")
+    (tmp_path / "zinogre.toml").write_text(broken, encoding="utf-8")
+    capsys.readouterr()
+    assert main(["inject", str(tmp_path / "zinogre.toml"), *args]) == 1
+    assert "the splice has errors" in capsys.readouterr().err
+    assert held() == before
+
+
 def test_inject_writes_the_brain_splice_writes(data, tmp_path):
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     toml = PORTS / "brute_tigrex.toml"

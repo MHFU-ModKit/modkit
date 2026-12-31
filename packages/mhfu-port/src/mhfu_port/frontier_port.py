@@ -38,11 +38,10 @@ def texts(
     game: Extracted,
     client: Path,
     enemies: Path,
-    container: Path | None = None,
+    container: bytes | None = None,
 ) -> dict[str, str]:
     """The port's clips, moves and hit table modules by file name, the hits as `frontier_hits.carry`
-    reads them from the library `client` and the file `enemies`; `container` is the brain's,
-    written before."""
+    reads them from the library `client` and the file `enemies`; `container` is the brain's."""
     species = port_manifest.port.host_species
     host = hit_tables.host_in(game, species)
     if host is None:

@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from mhfu import checkout, inject
+from mhfu import checkout
 from mhfu_port import hit_tables, layout, manifest
 from mhfu_port.brain import own
 from mhfu_port.data import Data
@@ -67,7 +67,7 @@ def export(
     out: Path | None,
     host: Host | None,
     source: str = "",
-    container: Path | None = None,
+    container: bytes | None = None,
 ) -> Path:
     """Write the module to `out`, by default `hit_tables.module_name` here; `ManifestError` for a
     port without tables."""
@@ -139,6 +139,6 @@ def ship(
     """`port_manifest` as it is now, exported to `out` and deployed: the one way a module reaches
     the memory stick."""
     mods = mods_dir if mods_dir is not None else places.mods_dir()
-    container = inject.port_brain_beside(mods, port_manifest.port.name)  # as `inject` left it
+    container = hit_tables.shipped(mods, port_manifest.port.name)  # as `inject` left it
     module = export(port_manifest, out, host, source, container)
     return deploy(module, mods, library_path)
