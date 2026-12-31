@@ -12,7 +12,7 @@ from mhfu_port.brain import frontier_hits
 from mhfu_port.brain.frontier import Client
 from mhfu_port.cli import main
 from mhfu_port.data import Data
-from mhfu_port.games.frontier import LIBRARY, monster
+from mhfu_port.games.frontier import LIBRARY, monster, unpacked
 from mhfu_port.manifest import EffectMesh, ManifestError
 from mhfu_port.mesh import GLOW_BLEND, GLOW_LIGHTING, PALETTE, rigid_group
 from mhp_formats import Pac, Pmo, Tmh, fu, pmo
@@ -257,13 +257,22 @@ def hits(monkeypatch):
     monkeypatch.setattr(moves, "spawner", lambda game, species: 0x1234)
 
 
-def test_inject(given, port, hits, tmp_path):
+def injected(given, port, tmp_path):
+    """The modules' folder on the stick of an `inject`."""
     (tmp_path / LIBRARY).write_bytes(b"")
     (tmp_path / TABLES).write_bytes(b"")
     stick, given = tmp_path / "stick", given | {"MHFZ_DATA": tmp_path}
     lib = stick / "mods" / "lib"
     places = ["--dir", str(stick / "inject"), "--lib", str(lib)]
     assert main(["inject", str(port), *places, *options(given)]) == 0
+    return lib
+
+
+def test_inject(given, port, hits, tmp_path, capsys):
+    lib = injected(given, port, tmp_path)
+    said = capsys.readouterr().out
+    assert "left out: stream 0 slot 2: keys of an unknown form\n" in said
+    assert "the host's clip: stream 0: slots 1, 5\n" in said
     assert inject.read_port_mod(lib.parent / "nine.lua") == (HOST, [])
     assert {path.name for path in lib.iterdir()} == {
         "mhfu_port.lua",
@@ -271,13 +280,27 @@ def test_inject(given, port, hits, tmp_path):
         "nine_hit.lua",
         "nine_moves.lua",
     }
-    pac = Pac.from_bytes((stick / "inject" / "nine.bin").read_bytes())
+    pac = Pac.from_bytes((tmp_path / "stick" / "inject" / "nine.bin").read_bytes())
     assert len(Pmo.from_bytes(pac.entries[1]).meshes) == 2
     text = (lib / "nine_moves.lua").read_text()
     assert "enraged = { hitzones = true, meshes = { 1 } }" in text and "attacks={{1,6}}" in text
     listed = (lib / "nine_clips.lua").read_text()
     assert "clip_00 = 0,  -- Frontier 0" in listed and "-- em900 by executor entry" in listed
     assert "block = {" in (lib / "nine_hit.lua").read_text()
+
+
+def test_one_damage_grid_stays_in_rage(given, port, hits, tmp_path, monkeypatch):
+    grid = hit_tables.Brought((b"r" * 24,), (), (b"a" * 70,))
+    monkeypatch.setattr(frontier_hits, "carry", lambda port, *rest: (port, grid))
+    text = (injected(given, port, tmp_path) / "nine_moves.lua").read_text()
+    assert "enraged = { meshes = { 1 } }" in text
+
+
+def test_the_last_step_of_an_unpacking_is_read(tmp_path):
+    last = f"{TABLES}.again.bin"
+    for name in ("mhfemd.bin", TABLES, last):
+        (tmp_path / name).write_bytes(b"")
+    assert unpacked(tmp_path, "mhfemd.bin", ".bin").name == last
 
 
 @pytest.mark.parametrize(

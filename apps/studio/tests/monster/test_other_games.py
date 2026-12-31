@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 from mhfu_port import hit_tables, layout
+from mhfu_studio.cli import main
+from mhfu_studio.monster import move_game
 from mhfu_studio.monster.workspace import FIRST, MonsterWorkspace
 from mhfu_studio.shell import places
 
@@ -56,6 +58,8 @@ def test_its_clips_play(espinas: MonsterWorkspace, mhfu_data: Path) -> None:
     # None: a clip that moves no body
     assert not any(row.place for row in rows)
     assert numbers and all(row.entry in (row.id, None) for row in rows[: len(numbers)])
+    assert espinas.scene is not None
+    assert {clip.slot for clip in espinas.scene.clips} <= {row.entry for row in rows}, "each anim"
     held = {row.entry for row in rows[len(numbers) :]}
     assert held and not held & {row.entry for row in rows[: len(numbers)]}  # the host's
     for row in (rows[0], next(row for row in rows if row.entry is None)):
@@ -73,3 +77,29 @@ def test_it_sends_what_the_build_writes(
     await_errand(espinas)
     written = Path(hit_tables.module_name(port)).read_text()
     assert hit_lines(written) == hit_lines(built_hit(port, espinas.games(port))), espinas.message
+
+
+def test_the_command_line_writes_it_too(
+    espinas: MonsterWorkspace,
+    ports: Path,
+    mhfu_data: Path,
+    mhfz_data: Path,
+    mhfz_unpacked: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    port = espinas.manifest
+    assert port is not None
+    folders = ["--data", mhfu_data, "--frontier-data", mhfz_data]
+    folders += ["--frontier-unpacked", mhfz_unpacked]
+    assert main(["port", "hit", str(ports / ESPINAS), "--print", *map(str, folders)]) == 0
+    shown = capsys.readouterr().out
+    assert hit_lines(shown) == hit_lines(built_hit(port, espinas.games(port)))
+
+
+def test_play_writes_it_too(espinas: MonsterWorkspace, mhfu_data: Path, tmp_path: Path) -> None:
+    port = espinas.manifest
+    assert port is not None
+    games = espinas.games(port)
+    move_game.deploy(*move_game.make(port, games), games, tmp_path)
+    written = (tmp_path / "lib" / hit_tables.module_name(port)).read_text()
+    assert hit_lines(written) == hit_lines(built_hit(port, games))

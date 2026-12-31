@@ -39,10 +39,8 @@ def entries(workspace: MonsterWorkspace) -> dict[int, int]:
 def test_rows(zinogre):
     rows = zinogre.source_rows()
     assert len(rows) == 102 and all(row.id is not None and row.entry is not None for row in rows)
-    by_stream = {
-        stream: sum(row.place == divmod(row.id, 100) and row.place[0] == stream for row in rows)
-        for stream in (0, 1, 2)
-    }
+    assert all(row.place == divmod(row.id, 100) for row in rows)
+    by_stream = {stream: sum(row.place[0] == stream for row in rows) for stream in (0, 1, 2)}
     assert by_stream == {0: 42, 1: 21, 2: 39}
     assert {row.entry for row in rows if row.id in (248, 253, 257, 258)} == {50, 53, 55, 56}
     named = {row.name: row.id for row in rows if row.name}

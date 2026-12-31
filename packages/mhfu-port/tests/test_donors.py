@@ -10,8 +10,11 @@ from types import SimpleNamespace
 import pytest
 from mhfu import checkout
 from mhfu.data_folders import VARIABLES
+from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.build import EditSet, lift_row
+from mhfu_ai_script.check import finding_at
 from mhfu_port import build, data, donors, folders, games, layout, lua_modules, manifest
+from mhfu_port.brain import charge, fatigue, p3, splice
 from mhfu_port.brain.splice import Spliced
 from mhfu_port.testing import skeleton
 from mhp_formats.anim import Clip, Track
@@ -70,6 +73,17 @@ def test_a_game_answers_all_of_it(port, files, mhfu_data):  # named here: the lo
     assert (tables.fatigue is None) == (graft.stamina is None)
     texts = lua_modules.texts(prepared, made, files)
     assert (layout.turns_module_name(port) in texts) == bool(made.layout.turns)
+
+
+def test_what_the_tables_find_is_the_splices_to_say(monkeypatch):
+    tiring, powered = (finding_at("error", "TEST", text) for text in ("tiring", "powered"))
+    monkeypatch.setattr(fatigue, "table", lambda *_: (None, [tiring]))
+    monkeypatch.setattr(charge, "table", lambda *_: (None, [powered]))
+    for module, name in ((p3, "lift"), (script_vars, "survey"), (splice, "splice")):
+        monkeypatch.setattr(module, name, lambda *_: None)
+    files = SimpleNamespace(mhfu=SimpleNamespace(species_overlay=lambda row: None), p3rd=None)
+    port = manifest.load(checkout.ports() / "lagombi.toml")
+    assert donors.of_port(port).graft(port, files, None).findings == [tiring, powered]
 
 
 class ThirdMonster(donors.Monster):
