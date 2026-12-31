@@ -242,7 +242,7 @@ def aggro(shell: Shell, args: argparse.Namespace) -> str:
     species = shell.game.species(monster.species)
     sight = shell.sight_radii
     if args.on == "off":
-        # ENGAGE alone is rewritten every frame; no sight stops the next notice
+        # ENGAGE alone is rewritten every frame; no sight only delays the next notice
         sight.setdefault(monster.species, species.sight_radii)
         species.sight_radii = NO_SIGHT
         monster.engage = 0.0

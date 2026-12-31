@@ -104,11 +104,7 @@ class HudEntity(Entity):
     herd_members = ptrs(addresses.ENTITY.HERD_MEMBERS)
 
 
-class HudSpecies(Species):
-    """Species plus every field the species panel lists."""
-
-
-E, S, G = HudEntity, HudSpecies, HudGame
+E, S, G = HudEntity, Species, HudGame
 AI_CELLS: tuple[Value[Any], ...] = (
     E.main_state,
     E.sub_state,

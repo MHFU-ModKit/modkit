@@ -5,9 +5,9 @@ small ones.
 
 These are debugger writes, not play: a guarded run shows that a route exists, not that a hunter
 survives it. Calming beats healing, because a big monster knocks the player down and drags him
-and a tumbled walk makes no progress at any HP. A species sight radius of 1 stops new notices by
-sight and a zero ENGAGE drops the aggro already there. Small monsters shove a hunter standing
-still, so a test culls them.
+and a tumbled walk makes no progress at any HP. A species sight radius of 1 delays a new notice
+(another sense still raises AWARENESS) and a zero ENGAGE drops the aggro already there. Small
+monsters shove a hunter standing still, so a test culls them.
 """
 
 from __future__ import annotations

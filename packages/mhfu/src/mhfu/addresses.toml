@@ -155,6 +155,12 @@ EFFECT_SPAWN = { eu = 0x09ACB3E0, type = "fn", doc = "species-biased spawn of a 
 TIGREX_ATTACK_SPAWN = { eu = 0x09B661E8, type = "fn", doc = "em75-family attack spawner (unused, entity, attack id) -> node, 0 out of section; natives pass *COLLISION_WORLD_PTR; works from any game-thread frame" }
 
 # --- overlays and species ---
+SIZE_LISTED = { eu = 0x0886D644, type = "fn", doc = "(ctx, species) -> 1 for a species the game rolls, shows and records a size of" }
+SIZE_LISTED_SLAIN = { eu = 0x0886D8A8, type = "fn", doc = "SIZE_LISTED's twin, asked when a monster is slain" }
+SIZE_ROLL_CALL = { eu = 0x0886DB90, type = "code", doc = "quest setup: SIZE_LISTED on the species of a quest record" }
+SIZE_SLAIN_CALL = { eu = 0x0886A8F8, type = "code", doc = "a monster slain: SIZE_LISTED_SLAIN on ENTITY.SPECIES" }
+SIZE_KILL_CALL = { eu = 0x0886AC2C, type = "code", doc = "a kill counted: SIZE_LISTED before its size goes to the quest's cells" }
+SIZE_CAPTURE_CALL = { eu = 0x0886ADE4, type = "code", doc = "a capture counted: as SIZE_KILL_CALL" }
 OVERLAY_CHOICE_CALL = { eu = 0x08871484, type = "code", doc = "EBOOT: jal SPECIES_OVERLAY_FILE for each species of a quest row, the number in a0" }
 OVERLAY_CHOICE_JUMP = { eu = 0x088714F0, type = "code", doc = "EBOOT: the other way into SPECIES_OVERLAY_FILE, a tail jump with the number in a0" }
 OVERLAY_LOAD_CALL = { eu = 0x0884E9F8, type = "code", doc = "jal into OVERLAY_SEGMENT_LOAD for every DATA.BIN chunk read; hooked to learn when the AI overlay or the lobby's NPC table has landed" }

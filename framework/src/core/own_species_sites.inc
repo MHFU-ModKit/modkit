@@ -97,5 +97,21 @@ static const own_table_t k_tables[] = {
     {0x09cd8f7cu, 0x34u},
     {0x09ceef90u, 0x4u},
 };
-/* 1172 uses of the number the binaries do not settle,
- * pinned: ff272e0e1673f64e387082b43f8bb0f6b8f3339a7d866ef0f7159141efe9976e */
+/* 1026 uses of the number the binaries do not settle:
+ * eboot opaque 22
+ * eboot store 43
+ * eboot unknown 57
+ * eboot virtual 5
+ * em75 opaque 4
+ * em75 store 2
+ * em75 unknown 1
+ * em75 virtual 4
+ * game_sub opaque 60
+ * game_sub store 41
+ * game_sub unknown 54
+ * game_task opaque 196
+ * game_task returned 3
+ * game_task store 202
+ * game_task unknown 329
+ * game_task virtual 3
+ */

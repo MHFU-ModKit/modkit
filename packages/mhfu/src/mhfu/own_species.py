@@ -11,8 +11,8 @@ indexes needs a row for the own number.
 from __future__ import annotations
 
 import bisect
-import hashlib
 import struct
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -25,6 +25,7 @@ from .files import EM_SPECIES, Extracted, em_label
 from .memory import Space, Unmapped
 from .mips import (
     EQUALITY_BRANCHES,
+    EXTEND_WIDTHS,
     IMMEDIATE_OPS,
     REGISTER_OPS,
     SHIFT_OPS,
@@ -34,11 +35,22 @@ from .mips import (
     Code,
     Gpr,
     move_source,
+    sign_extend,
     signed,
 )
 from .overlay import Overlay
 
-__all__ = ["Analysis", "Event", "Found", "Load", "Table", "analyse", "classify", "render"]
+__all__ = [
+    "Analysis",
+    "Event",
+    "Found",
+    "Load",
+    "MAPPED_CALLS",
+    "Table",
+    "analyse",
+    "classify",
+    "render",
+]
 
 OWN = int(addresses.OWN_SPECIES)
 FAMILY = int(addresses.OWN_SPECIES_FAMILY)
@@ -49,6 +61,16 @@ _OWN, _FAMILY, _ZERO, _PLAYER, _COMRADE = range(5)
 FAMILY_OVERLAY = em_label(FAMILY) if FAMILY in EM_SPECIES else ""
 MODULES = ("eboot", "game_task", "game_sub", FAMILY_OVERLAY)
 _SPECIES = int(addresses.ENTITY.SPECIES)
+MAPPED_CALLS = frozenset(
+    int(one)
+    for one in (
+        addresses.SIZE_ROLL_CALL,
+        addresses.SIZE_SLAIN_CALL,
+        addresses.SIZE_KILL_CALL,
+        addresses.SIZE_CAPTURE_CALL,
+    )
+)
+"""Calls that take the number in a1 and are handed its family by a stub (rows of hooks.toml)."""
 _ARGUMENTS = (Gpr.a0, Gpr.a1, Gpr.a2, Gpr.a3, Gpr.t0, Gpr.t1, Gpr.t2, Gpr.t3)
 _CLOBBERED = (Gpr.at, Gpr.v0, Gpr.v1, Gpr.t4, Gpr.t5, Gpr.t6, Gpr.t7, Gpr.t8, Gpr.t9, Gpr.ra)
 _SIZES = {
@@ -312,6 +334,8 @@ class _Walk:
         return True
 
     def call(self, address: int, target: int | None, state: State) -> None:
+        if address in MAPPED_CALLS and _tainted(numbers := state.get(Gpr.a1, _NOTHING)):
+            state[Gpr.a1] = frozenset(map(_mapped, numbers))
         passed: State = {
             register: values
             for register in _ARGUMENTS
@@ -412,6 +436,9 @@ class _Walk:
         elif unique_id in SHIFT_OPS:
             shift, amount = SHIFT_OPS[unique_id], ins.sa
             self.apply(state, destination, [ins.rt], lambda word: shift(word, amount))
+        elif unique_id in EXTEND_WIDTHS:
+            width = EXTEND_WIDTHS[unique_id]
+            self.apply(state, destination, [ins.rt], lambda word: sign_extend(word, width))
         elif unique_id in REGISTER_OPS:
             self.apply(state, destination, [ins.rs, ins.rt], REGISTER_OPS[unique_id])
         elif unique_id in (InstrId.cpu_movz, InstrId.cpu_movn):
@@ -519,6 +546,13 @@ class _Walk:
             self.put(state, ("sp", offset), stored)
         elif _tainted(stored) or _tainted(self.get(state, ins.rs)):
             self.note("store", ins.vram)
+
+
+def _mapped(value: Value) -> Value:
+    """The number as the stub of a MAPPED_CALLS call passes it on."""
+    lanes = list(value.lanes)
+    lanes[_OWN] = lanes[_FAMILY]
+    return Value(tuple(lanes), value.tainted)
 
 
 def _tainted(values: Iterable[Value]) -> set[Value]:
@@ -691,8 +725,8 @@ def render(found: Found) -> str:
     lines.append("static const own_table_t k_tables[] = {")
     lines += [f"    {{{one.address:#010x}u, {one.stride:#x}u}}," for one in found.tables]
     lines.append("};")
-    listed = "".join(f"{one.kind} {one.module} {one.address:x}\n" for one in found.undecided)
-    digest = hashlib.sha256(listed.encode()).hexdigest()
-    lines.append(f"/* {len(found.undecided)} uses of the number the binaries do not settle,")
-    lines.append(f" * pinned: {digest} */")
+    lines.append(f"/* {len(found.undecided)} uses of the number the binaries do not settle:")
+    counts = Counter((one.module, one.kind) for one in found.undecided)
+    lines += [f" * {module} {kind} {count}" for (module, kind), count in sorted(counts.items())]
+    lines.append(" */")
     return "\n".join(lines) + "\n"
