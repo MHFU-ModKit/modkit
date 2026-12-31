@@ -497,14 +497,14 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Fatigue | None, list[Fin
     except ValueError as error:
         return None, [finding_at("error", "P3_FATIGUE_DONOR", str(error), None, "fatigue")]
     species = port_manifest.port.host_species
-    hosts = host_reactions(data.mhfu, species)
+    reactions = host_reactions(data.mhfu, species)
     found: list[Finding] = []
-    if not hosts:
+    if not reactions:
         text = f"{no_reactions(species)}: hits cost nothing"
         found.append(finding_at("warning", "P3_FATIGUE_REACTIONS", text, None, "fatigue"))
     charged = charges(port_manifest)
     fat, more = derive(
-        donor, hosts, brain_spec, carriers(port_manifest), charged, followers(port_manifest)
+        donor, reactions, brain_spec, carriers(port_manifest), charged, followers(port_manifest)
     )
     return fat, [*found, *more]
 
