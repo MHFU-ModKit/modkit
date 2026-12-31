@@ -217,6 +217,9 @@ class Layout:
             for off, node_id in edit.ids_by_offset(image).items()
             if node_id in row_of
         }
+        self.rows_by_offset |= {  # a run can resume at the `nop` in front of an opener
+            off: row_of[block_id] for block_id, off in image.pads.items() if block_id in row_of
+        }
         self.closes = {
             off: row_of[block_id] for block_id, off in image.closes.items() if block_id in row_of
         }
