@@ -9,7 +9,7 @@ from mhfu_port.manifest import Move
 from mhfu_studio.monster.panels import graph
 
 MOVES = {
-    "lunge": Move(1, 4, clip="c", after="lunge_stop"),
+    "lunge": Move(1, 4, clip="c"),
     "lunge_stop": Move(1, 3, clip="s"),
 }
 
@@ -54,7 +54,7 @@ def test_a_pair_in_the_picture_is_not_rerooted(intel75: SpeciesIntel) -> None:
 def test_info_and_walk_lines(intel75: SpeciesIntel) -> None:
     lay = graph.build(intel75, MOVES, None, "moves")
     lines = graph.info_lines(intel75, (1, 4), lay, MOVES)
-    assert lines[0].startswith("(1,4)  lunge -> clip c  (after = lunge_stop)")
+    assert lines[0] == "(1,4)  lunge -> clip c"
     assert any("-> (0,3)" in line and "run budget spent" in line for line in lines)
     assert any(line.startswith("comes from: the brain") for line in lines)
     assert any(
@@ -84,12 +84,13 @@ def test_em75_lays_the_zinogre_chain_out(em75: SpeciesIntel, ports: Any) -> None
     from mhfu_port import manifest
 
     port_manifest = manifest.load(ports / "zinogre.toml")
-    lay = graph.build(em75, port_manifest.moves, (1, 4), "moves")
+    moves = {**port_manifest.moves, "lunge": Move(1, 4, anim=17)}
+    lay = graph.build(em75, moves, (1, 4), "moves")
     layers = {node_id: node.layer for node_id, node in lay.nodes.items()}
     assert layers[(1, 4)] == 0 and layers[(0, 3)] == 1
     assert lay.nodes[(1, 4)].move == "lunge"
     assert layers[(0, 1)] == 0 and lay.nodes[(0, 1)].move == "idle", "a bound hub is a root"
-    big = graph.build(em75, port_manifest.moves, None, "attacks")
+    big = graph.build(em75, moves, None, "attacks")
     assert 20 <= len(big.nodes) <= 60 and len(big.arrows) < 400
 
 

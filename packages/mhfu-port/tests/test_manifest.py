@@ -45,8 +45,6 @@ slot = 21
 main = 1
 sub = 4
 clip = "run"
-after = "stop"
-hold_max = 12
 claim = { main = [1, 0, 1], sub = 7 }
 
 [moves.stop]
@@ -100,21 +98,6 @@ id = 42
 bone = 33
 """
 
-RULES = """
-[[rule]]
-from = "run"
-min_frames = 15
-dist = [250, 1000]
-receding = true
-play = "stop"
-cooldown = 30
-count = 2
-
-[[rule]]
-from_main = [1]
-play = "stop"
-"""
-
 GRAPH = """
 [behaviour.blocks.b1]
 kind = "played_for"
@@ -160,20 +143,14 @@ during = ["b1"]
 """
 
 FULL = "schema = 2\n" + BODY + GRAPH
-SCHEMA_1_DOC = "schema = 1\n" + BODY + RULES
 
 
 def _with(extra: str) -> str:
     return MINIMAL + extra
 
 
-def _schema_1_with(extra: str) -> str:
-    return "schema = 1\n" + MINIMAL + extra
-
-
 MOVE = "[moves.m]\nmain = 1\nsub = 4\nanim = 17\n"
 SEVER = "[parts.p]\nindex = 3\nseverable = true\n"
-RULE = "[[rule]]\nfrom_main = [1]\nplay = 'm'\n"
 OWN = "[moves.o]\nanim = 46\n"
 STAMP = (
     OWN
@@ -598,11 +575,6 @@ def test_only_a_frontier_model_glows():
         manifest.loads(_with(MOVE + "[build]\nglow = [1]\n"))
 
 
-def test_bad_v1_type():
-    with pytest.raises(ManifestError, match=r"rule\[0\].dist: expected 2 values"):
-        manifest.loads(_schema_1_with("[[rule]]\nfrom_main = [1]\nplay = 'm'\ndist = [1]\n"))
-
-
 def test_every_problem_names_its_key_path():
     with pytest.raises(ManifestError) as refused:
         manifest.loads(_with("[build]\nanimated = 'x'\nhops = 1\n[clips.a]\nslot = '1'\n"))
@@ -628,11 +600,34 @@ def test_missing():
 def test_schema():
     with pytest.raises(ManifestError, match="schema"):
         manifest.loads("schema = 3\n" + MINIMAL)
-    with pytest.raises(ManifestError, match="behaviour: is for schema 2"):
-        manifest.loads(_schema_1_with(FULL[FULL.index("[behaviour") :]))
-    with pytest.raises(ManifestError, match="unknown key.*rule"):
-        manifest.loads("schema = 2\n" + BODY + RULES)
-    assert manifest.loads(BODY + RULES) == manifest.loads(SCHEMA_1_DOC)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "schema = 1\n" + MINIMAL,
+        MINIMAL + "[[rule]]\nfrom_main = [1]\nplay = 'm'\n",
+        "schema = 2\n" + MINIMAL + "[[rule]]\nplay = 'm'\n",
+    ],
+)
+def test_schema_1_names_the_release_that_reads_it(text):
+    with pytest.raises(ManifestError, match="schema: 1.*mhfu-port-v0.2.0"):
+        manifest.loads(text)
+
+
+@pytest.mark.parametrize(
+    ("extra", "key"),
+    [
+        (MOVE + "after = 'o'\n" + OWN, "moves.m.after"),
+        (MOVE + "hold_max = 9\n", "moves.m.hold_max"),
+        (OWN + "hold_max = 9\n", "moves.o.hold_max"),
+        (MOVE + "min_gap = 2\n", "moves.m.min_gap"),
+        (OWN + "min_gap = 2\n", "moves.o.min_gap"),
+    ],
+)
+def test_the_keys_that_ended_a_pair_are_refused(extra, key):
+    with pytest.raises(ManifestError, match=f"{key}: is gone, delete it"):
+        manifest.loads(_with(extra))
 
 
 def test_bad_toml_names_path():
@@ -646,7 +641,7 @@ def test_block_params_are_flat():
     assert '[behaviour.blocks.b2]\nkind = "distance"' in text and "params" not in text
     assert port_manifest.behaviour.blocks["b2"].params == {"lo": 250, "hi": 1000}
     assert port_manifest.behaviour.blocks["b2"].position == (220.0, 0.0)
-    assert manifest.loads(text) == port_manifest and "[[rule]]" not in text
+    assert manifest.loads(text) == port_manifest
 
 
 def test_steer_window():
@@ -690,16 +685,6 @@ def test_brain_attacks():
         manifest.loads(_with(BRAIN + "[brain.attacks]\n'26' = -1\n"))
 
 
-def test_v1_loads_as_the_graph():
-    old = manifest.loads(SCHEMA_1_DOC)
-    assert behaviour.compile(old) == behaviour.compile(
-        manifest.loads(FULL.replace('label = "any run"\n', ""))
-    )
-    back = manifest.dumps(old)
-    assert back.startswith("schema = 2\n") and "[[rule]]" not in back
-    assert behaviour.compile(manifest.loads(back)) == behaviour.compile(old)
-
-
 def test_own_move():
     port_manifest = manifest.loads(_with(STAMP))
     move = port_manifest.moves["o"]
@@ -733,7 +718,7 @@ FIXED = {"turn": "'fixed'", "angle": "5", "frames": "4"}
 ANGLE_GOES = "moves.o.steer: angle goes with turn = fixed, or aim across a window"
 SLIDES_ARE = "moves.o.steer: slides are (angle of 1 to 32768 YAW units, x, z) by angle"
 OWN_REFUSED = [
-    ("hold_max = 5\n", "moves.o: an own move has no claim or hold_max"),
+    ("claim = 1\n", "moves.o: an own move has no claim"),
     (
         _attacks(5, id=1, frame=1),
         "moves.o: the move player holds 4 attacks, projectiles and flames together",
@@ -946,9 +931,8 @@ def test_cuts_share_a_source():
     [
         ("[moves.m]\nmain = 1\nsub = 4\n", "moves.m: needs clip or anim"),
         ("[moves.m]\nmain = 1\nsub = 4\nclip = 'nope'\n", "moves.m: clip 'nope' is not in clips"),
-        (MOVE + "after = 'nope'\n", "moves.m: after 'nope' is not in moves"),
-        (MOVE + "after = 'm'\n", "moves.m: after names the move itself"),
-        (MOVE + "hold_max = 0\n", "moves.m: hold_max is at least 1 tick"),
+        (OWN + "after = 'nope'\n", "moves.o: after 'nope' is not in moves"),
+        (OWN + "after = 'o'\n", "moves.o: after names the move itself"),
         (MOVE + "claim = 8\n", "moves.m: claim main 8 is not a main state"),
         (
             MOVE + "claim = 1\n[moves.n]\nmain = 1\nsub = 5\nanim = 1\nclaim = 1\n",
@@ -989,7 +973,7 @@ def test_cuts_share_a_source():
         (MOVE + "start = 9\n", "for an own move"),
         (MOVE + "stop = 9\n", "for an own move"),
         (MOVE + "[[moves.m.attack]]\nid = 6\nframe = 1\n", "for an own move"),
-        (OWN + "hold_max = 9\n", "no claim or hold_max"),
+        (OWN + "claim = 1\n", "no claim"),
         (OWN + "[[moves.o.attack]]\nid = 6\nframe = 1\n" * 5, "holds 4 attacks"),
         (OWN + "[[moves.o.attack]]\nid = 6\nframe = 9\nend = 9\n", "after frame"),
         (OWN + "length = 0\n", "length"),
@@ -1061,27 +1045,6 @@ def test_invalid(extra, why):
 def test_invalid_block(extra, why):
     with pytest.raises(ManifestError, match=why):
         manifest.loads(_with(MOVE + extra))
-
-
-@pytest.mark.parametrize(
-    ("extra", "why"),
-    [
-        ("[[rule]]\nplay = 'm'\n", r"rule\[0\]: needs from, from_main or on"),
-        ("[[rule]]\nfrom = 'm'\nplay = 'n'\n", r"rule\[0\]: from 'm' alone has no block"),
-        ("[[rule]]\nfrom_main = [1]\nplay = 'n'\n", "'n' is not in moves"),
-        ("[[rule]]\nfrom_main = [9]\nplay = 'm'\n", "not a list of main states"),
-        (RULE + "count = 0\n", "0 is under 1"),
-        (RULE + "receding = true\nclosing = true\n", "cannot be receding and closing"),
-        ("[[rule]]\non = 'roared'\nplay = 'm'\n", "on is one of"),
-        ("[[rule]]\non = 'noticed'\npart = 0\nplay = 'm'\n", "part goes with"),
-        ("[[rule]]\non = 'flinch'\npart = 8\nplay = 'm'\n", "8 is not a part"),
-        ("[[rule]]\nfrom_main = [1]\n", "play: missing"),
-        ("[[rule]]\nfrom_main = [1]\nplay = 'm'\ntypo = 1\n", "unknown key"),
-    ],
-)
-def test_invalid_v1(extra, why):
-    with pytest.raises(ManifestError, match=why):
-        manifest.loads(_schema_1_with(MOVE + extra))
 
 
 def test_at_is_two_numbers():
@@ -1387,7 +1350,6 @@ SIDE = '[moves.side]\npick = [[128, 255, "right"], [0, 127, "left"]]\n'
             "'turn' picks among more than left, right and ahead",
         ),
         (THEN + "[moves.o]\nanim = 9\nafter = 'turn'\n", "'turn' is a picker with an after"),
-        (SIDE + PICKED + "[moves.p]\nmain = 1\nsub = 2\nanim = 4\nafter = 'side'\n", "for an own"),
     ],
 )
 def test_a_picker_that_follows_is_checked(text, why):
@@ -1416,11 +1378,10 @@ def test_a_host_pair_move_has_no_pick():
         "[clips.a]\nslot = 1\nstart = 0\nframes = 2\nlift = [0, 2047, -2047]\n",
         "[clips.a]\nslot = 1\nstart = 0\nframes = 4\n"
         "[clips.b]\nslot = 2\nsource = 1\nstart = 4\nframes = 4\n",
-        MOVE + "hold_max = 1\n",
         MOVE + "claim = { main = [0, 7], sub = 1 }\n",
         MOVE + "claim = { main = [1], sub = 1 }\n"
         "[moves.n]\nmain = 2\nsub = 1\nanim = 5\nclaim = { main = [1], sub = 2 }\n",
-        MOVE + "after = 'n'\n[moves.n]\nmain = 2\nsub = 1\nanim = 5\n",
+        OWN + "after = 'n'\n[moves.n]\nmain = 2\nsub = 1\nanim = 5\n",
     ],
 )
 def test_bounds_pass(extra):

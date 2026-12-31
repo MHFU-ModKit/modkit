@@ -30,9 +30,8 @@ from mhp_formats.skeleton import Skeleton
 
 PORT = checkout.ports() / "zinogre.toml"
 OWN, COMBO = addresses.OWN_MOVE_MAIN, addresses.OWN_COMBO_MAIN
-KEPT = {f"b{index}" for index in [*range(1, 7), *range(12, 22), 36]}
-"""The hand-built rules that stay: the lunge's skids, the notice, the combat flag, the part breaks
-and the roar signal."""
+KEPT = {f"b{index}" for index in [*range(12, 22), 36]}
+"""The hand-built rules that stay: the notice, the combat flag, the part breaks and the roar."""
 
 
 @pytest.fixture(scope="module")
@@ -322,7 +321,6 @@ def test_what_fought_the_brain_is_gone(zinogre):
     ) or "flinches" not in behaviour.vars(port_manifest)
     plays = {played for blk in port_manifest.behaviour.blocks.values() for played in blk.play}
     assert plays == {
-        "lunge_stop",
         "notice_howl",
         "flinch_head",
         "topple_left",

@@ -331,20 +331,20 @@ def test_the_zinogre_opens(
     canvas_workspace.all_view = behaviour.CANVAS  # a loaded document starts in order
     panel = make(qtbot, canvas_workspace)
     manifest = zin.manifest
-    assert len(manifest.behaviour.blocks) == 17 and len(panel.view._shown) == 17 + len(
+    assert len(manifest.behaviour.blocks) == 11 and len(panel.view._shown) == 11 + len(
         manifest.moves
     )
     plays = sorted(
         badge(panel, block_id) for block_id in manifest.behaviour.blocks if badge(panel, block_id)
     )
-    assert plays == sorted(f"#{index}" for index in range(1, 11))
+    assert plays == sorted(f"#{index}" for index in range(1, 9))
     for place, path in enumerate(
         behaviour.read(manifest).paths, 1
     ):  # a path that plays nothing has its place too
         assert badge(panel, path.blocks[-1]) == rank(place)
     assert [badge(panel, index) for index in ("b15", "b17")] == [rank(index) for index in (1, 2)]
-    assert badge(panel, "b4") == rank(3) and badge(panel, "b6") == rank(4)
-    assert badge(panel, "b36") == rank(10) and panel.rage.isChecked()
+    assert badge(panel, "b13") == rank(3)
+    assert badge(panel, "b36") == rank(8) and panel.rage.isChecked()
     assert options(panel, "b15", "flag") == ["in_combat"]
     assert all(
         panel.view._shown[block_id].view.opacity() == 1.0 for block_id in manifest.behaviour.blocks
@@ -354,12 +354,10 @@ def test_the_zinogre_opens(
         block_id: panel.view._shown[block_id].view.xy_pos for block_id in manifest.behaviour.blocks
     }
     assert wrote["b12"] == [float(model.LEFT), 4.0 * model.ROW]
-    assert summary(panel, "b18") == "head" and summary(panel, "b2") == "250 \u2013 1000"
+    assert summary(panel, "b18") == "head"
     select(qtbot, panel, "b18")
     assert panel.bar.note is not None and panel.bar.note.get_value().startswith("horns break")
     assert panel.bar.controls["part"].get_value() == 0
-    select(qtbot, panel, "b2")
-    assert panel.bar.controls["hi"].get_value() == 1000.0
 
 
 def test_a_new_name_leaves_the_other_node_sizes_on_the_zinogre(

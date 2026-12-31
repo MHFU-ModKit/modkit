@@ -103,16 +103,18 @@ def test_rename_delete_and_users(workspace: MonsterWorkspace) -> None:
     assert "own move" in monster_workspace.message
     assert monster_workspace.doc is not None
     monster_workspace.doc.edit(
-        lambda port_manifest: setattr(port_manifest.moves["charge"], "after", "stomp")
+        lambda port_manifest: port_manifest.moves.__setitem__(
+            "follow", Move(clip="walk", after="stomp")
+        )
     )
     monster_workspace.select_move("stomp")
     monster_workspace.delete_move()
     assert (
-        "still used by moves.charge" in monster_workspace.message
+        "still used by moves.follow" in monster_workspace.message
         and monster_workspace.move == "stomp"
     )
     monster_workspace.doc.edit(
-        lambda port_manifest: setattr(port_manifest.moves["charge"], "after", None)
+        lambda port_manifest: setattr(port_manifest.moves["follow"], "after", None)
     )
     monster_workspace.delete_move()
     assert monster_workspace.move is None and "stomp" not in monster_workspace.manifest.moves  # type: ignore[union-attr]

@@ -27,8 +27,8 @@ slot = 3
 [moves.charge]
 main = 1
 sub = 4
+latch = 2
 clip = "walk"
-after = "stamp"
 [moves.stamp]
 clip = "roar"
 after = "stamp_2"
@@ -83,7 +83,7 @@ def test_append_at_the_end_and_to_a_lone_move(seq: PortDocument) -> None:
     assert chain(seq, "solo") == ["solo", "solo_2"]
     assert seq.manifest.moves["solo_2"].carrier is None, "solo has none to copy"
     sequences.append_step(seq, "stamp_2", "walk")
-    assert chain(seq, "charge")[-2:] == ["stamp_2", "charge_2"], "named after the head, a pair"
+    assert chain(seq, "stamp") == ["stamp", "stamp_2", "stamp_3"], "named after the head"
 
 
 def test_append_keeps_a_loop(doc: Open) -> None:
@@ -118,7 +118,7 @@ def test_remove_relinks(seq: PortDocument) -> None:
 def test_remove_a_head_and_a_ring(doc: Open) -> None:
     document = doc(BODY)
     sequences.remove_step(document, "topple")
-    assert sequence.heads(document.manifest) == ["charge", "topple_2", "solo"]
+    assert sequence.heads(document.manifest) == ["charge", "stamp", "topple_2", "solo"]
     ring = doc(
         '[clips.walk]\nslot = 1\n[clips.roar]\nslot = 2\n[moves.a]\nclip = "walk"\nafter = "b"\n'
         '[moves.b]\nclip = "roar"\nafter = "a"\n'
@@ -130,8 +130,6 @@ def test_remove_a_head_and_a_ring(doc: Open) -> None:
 def test_remove_refusals(seq: PortDocument) -> None:
     with pytest.raises(ManifestError, match="not an own move"):
         sequences.remove_step(seq, "charge")
-    with pytest.raises(ManifestError, match="rides"):
-        sequences.remove_step(seq, "stamp")  # the move before it is a pair move
     seq.edit(
         lambda port_manifest: port_manifest.moves.__setitem__(
             "solo", Move(clip="roar", after="topple_3")
@@ -150,7 +148,9 @@ def test_remove_takes_its_node_along(doc: Open) -> None:
 
 
 def test_remove_refused_while_a_block_or_effect_names_it(doc: Open) -> None:
-    document = doc(BODY + '[[rule]]\nplay = "topple_2"\non = "noticed"\n')
+    document = doc(
+        BODY + '[behaviour.blocks.b1]\nkind = "on_noticed"\nat = [0, 0]\nplay = ["topple_2"]\n'
+    )
     with pytest.raises(ManifestError, match="still used by .*block b1 plays it"):
         sequences.remove_step(document, "topple_2")
     document = doc(BODY + '[[effect]]\nmove = "solo"\nframe = 1\nid = 5\nbone = 1\n')
@@ -166,7 +166,7 @@ def test_move_swaps_neighbours(seq: PortDocument) -> None:
     assert undone(seq, before)
     sequences.move_step(seq, "topple_2", -1)
     assert chain(seq, "topple_2") == ["topple_2", "topple", "topple_3"]
-    assert sequence.heads(seq.manifest) == ["charge", "topple_2", "solo"]
+    assert sequence.heads(seq.manifest) == ["charge", "stamp", "topple_2", "solo"]
 
 
 def test_move_keeps_a_loop(doc: Open) -> None:
@@ -181,8 +181,6 @@ def test_move_refusals(seq: PortDocument) -> None:
         sequences.move_step(seq, "topple_3", 1)
     with pytest.raises(ManifestError, match="already the first step"):
         sequences.move_step(seq, "topple", -1)
-    with pytest.raises(ManifestError, match="not an own move"):
-        sequences.move_step(seq, "stamp", -1)  # the pair move's `after` would change
     with pytest.raises(ManifestError, match="already the last"):
         sequences.move_step(seq, "solo", 1)
     with pytest.raises(ManifestError, match="already"):
@@ -192,13 +190,11 @@ def test_move_refusals(seq: PortDocument) -> None:
 def test_split(seq: PortDocument) -> None:
     before = seq.manifest
     assert sequences.split(seq, "topple_2") == "topple_2 starts a sequence of its own"
-    assert sequence.heads(seq.manifest) == ["charge", "topple", "topple_2", "solo"]
+    assert sequence.heads(seq.manifest) == ["charge", "stamp", "topple", "topple_2", "solo"]
     assert chain(seq) == ["topple"] and chain(seq, "topple_2") == ["topple_2", "topple_3"]
     assert undone(seq, before)
     with pytest.raises(ManifestError, match="already starts"):
         sequences.split(seq, "topple")
-    with pytest.raises(ManifestError, match="not an own move"):
-        sequences.split(seq, "stamp")
 
 
 def test_set_clip(seq: PortDocument) -> None:

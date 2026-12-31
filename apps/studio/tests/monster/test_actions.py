@@ -134,10 +134,7 @@ LUA = (
         main=1,
         sub=4,
         clip="lunge_forward",
-        after="halt",
-        hold_max=12,
         latch=2,
-        min_gap=4,
         label="not in the Lua",
         claim={"main": [0, 1], "sub": 7},
     )
@@ -149,7 +146,7 @@ LUA = (
 def lua_fields(move: Move) -> tuple[object, ...]:
     """What `mhfu_port.lua` reads of a move."""
     claim = None if move.claim is None else (tuple(move.claim.mains), move.claim.sub)
-    return move.main, move.sub, move.clip, move.anim, move.latch, move.after, move.hold_max, claim
+    return move.main, move.sub, move.clip, move.anim, move.latch, claim
 
 
 def define(world: World, snippet: str) -> Any:
@@ -177,8 +174,6 @@ def back(port: Any) -> tuple[dict[str, int], dict[str, tuple[object, ...]]]:
             lua_move.clip,
             lua_move.anim,
             lua_move.latch or 1,
-            after=lua_move.after,
-            hold_max=lua_move.hold_max,
         )
         move.claim = claim
         out[name] = lua_fields(move)

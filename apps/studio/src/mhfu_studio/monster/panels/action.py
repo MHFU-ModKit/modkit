@@ -182,7 +182,7 @@ class ActionsPanel(kit.Panel):
             name="unbind",
         )
         self.name = kit.text_field(
-            tip="The move's name: your mod's Lua plays it by this name (m:play(\"lunge\"))",
+            tip="The move's name: rules, after and your mod's Lua refer to it",
             placeholder="move name",
             name="move_name",
         )
@@ -360,7 +360,6 @@ class ActionsPanel(kit.Panel):
         self.handler = kit.label(role="mono", selectable=True)
         self.handler.setToolTip("Where the action's code is in the game, and the anims it names")
         self.then = Strip(column=True)
-        self.declared = kit.label(role="muted")
         self.show_findings = kit.check(
             "Every finding",
             tip="Every check on the picked action against its clip, with what it means",
@@ -398,7 +397,6 @@ class ActionsPanel(kit.Panel):
             self.pairs,
             self.handler,
             self.then,
-            self.declared,
             self.show_findings,
             self.findings,
             self.show_effects,
@@ -822,26 +820,6 @@ class ActionsPanel(kit.Panel):
 
         self.then.setVisible(bool(nxt))
         self.then.fill(tuple(str(entry) for entry in nxt), build)
-        manifest = workspace.manifest
-        move_def = (
-            None
-            if manifest is None or alignment is None or not alignment.move
-            else manifest.moves.get(alignment.move)
-        )
-        text = ""
-        if manifest is not None and move_def is not None and move_def.after:
-            next_move = manifest.moves.get(move_def.after)
-            pair = None if next_move is None else next_move.pair
-            target = (
-                " (no such move!)"
-                if next_move is None
-                else " (own move)"
-                if pair is None
-                else f" ({pair[0]},{pair[1]})"
-            )
-            text = f"your move goes on to {move_def.after}{target}"
-        self.declared.setText(text)
-        self.declared.setVisible(bool(text))
 
     def _findings(self, alignment: Alignment | None) -> None:
         found = [] if alignment is None else alignment.findings

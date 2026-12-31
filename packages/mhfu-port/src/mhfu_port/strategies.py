@@ -274,8 +274,6 @@ def _moves(draw: st.DrawFn, clips: Sequence[str]) -> dict[str, Move]:
         move = Move(
             clip=draw(st.sampled_from(clips)) if clips and has_clip else None,
             latch=draw(st.integers(1, 5)),
-            min_gap=draw(st.integers(0, 9)),
-            after=draw(st.none() | st.sampled_from(sorted(moves)) if moves else st.none()),
             label=draw(_TEXT),
         )
         if move.clip is None:
@@ -283,6 +281,7 @@ def _moves(draw: st.DrawFn, clips: Sequence[str]) -> dict[str, Move]:
         if own:
             move.clip = draw(st.sampled_from(clips))
             move.anim = None
+            move.after = draw(st.none() | st.sampled_from(sorted(moves)) if moves else st.none())
             move.attacks = draw(_attack_windows())
             move.steer = draw(_steer())
             move.length = draw(st.none() | st.integers(1, 900))
@@ -303,7 +302,6 @@ def _moves(draw: st.DrawFn, clips: Sequence[str]) -> dict[str, Move]:
         else:
             move.main, move.sub = draw(_MAIN), draw(_BYTE)
             move.allow_unentered = draw(st.booleans())
-            move.hold_max = draw(st.none() | st.integers(1, 99))
             main = draw(st.sampled_from(MAIN_STATES))
             if main not in claimed and draw(st.booleans()):
                 claimed.add(main)

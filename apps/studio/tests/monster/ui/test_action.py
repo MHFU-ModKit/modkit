@@ -102,7 +102,7 @@ def test_the_base_monster_beside(panel: ActionsPanel, workspace: MonsterWorkspac
 def test_change_clip_in_place(panel: ActionsPanel, workspace: MonsterWorkspace) -> None:
     manifest_before = workspace.manifest
     assert manifest_before is not None
-    manifest_before.moves["charge"].hold_max = 9  # what the bind keeps
+    manifest_before.moves["charge"].latch = 9  # what the bind keeps
     click_row(panel.table, (1, 4, "charge"))
     button(panel, "Change clip").click()
     assert panel.picker.isVisible() and panel.clips.rowCount() == 2
@@ -114,7 +114,7 @@ def test_change_clip_in_place(panel: ActionsPanel, workspace: MonsterWorkspace) 
     panel.use.click()
     manifest = workspace.manifest
     assert manifest is not None and list(manifest.moves) == ["charge"]
-    assert (manifest.moves["charge"].clip, manifest.moves["charge"].hold_max) == ("clip_02", 9)
+    assert (manifest.moves["charge"].clip, manifest.moves["charge"].latch) == ("clip_02", 9)
     assert cells(panel.table, 0)[1] == "clip_02" and not panel.preview.isVisible()
     assert not panel.picker.isVisible(), "the list closes once the clip is used"
 

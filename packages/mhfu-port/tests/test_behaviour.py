@@ -261,16 +261,15 @@ def test_triggers_list_every_kind_and_group_the_zinogre_by_what_starts_it():
     assert held == {
         "on_combat_entered": (1,),
         "on_combat_left": (2,),
-        "during:lunge": (3, 4),
-        "on_noticed": (5,),
-        "on_part_broken": (6, 7, 8, 9),
-        "on_signal:roar": (10,),
+        "on_noticed": (3,),
+        "on_part_broken": (4, 5, 6, 7),
+        "on_signal:roar": (8,),
     }
-    assert [trigger.key for trigger in triggers if trigger.section == "move"] == ["during:lunge"]
+    assert [trigger.key for trigger in triggers if trigger.section == "move"] == []
     by_rank = sorted((rank, path) for trigger in triggers for rank, path in trigger.rules)
     assert [path for _, path in by_rank] == port_behaviour.paths(port_manifest) and [
         rank for rank, _ in by_rank
-    ] == list(range(1, 11))
+    ] == list(range(1, 9))
 
 
 def test_a_flinch_of_any_part_is_one_trigger():
@@ -1062,155 +1061,6 @@ def test_the_new_blocks_survive_a_round_trip():
     )
 
 
-# schema 1
-
-SCHEMA_1_RULES = (
-    """
-schema = 1
-"""
-    + BASE
-    + """
-[[rule]]
-from_main = [1, 0]
-min_frames = 30
-dist = [100, 700]
-closing = true
-mode = 2
-cooldown = 90
-count = 3
-play = "m"
-label = "close in"
-
-[[rule]]
-from = "o"
-dist = [0, 500]
-play = "n"
-
-[[rule]]
-from = "o"
-count = 1
-play = "m"
-
-[[rule]]
-on = "flinch"
-part = 2
-force = true
-play = "o"
-label = "flinch"
-
-[[rule]]
-from = "m"
-on = "noticed"
-dist = [50, 1.0e9]
-receding = true
-play = "n"
-"""
-)
-V1_RULES = [
-    Rule(
-        "m",
-        from_main=[1, 0],
-        min_frames=30,
-        dist=(100.0, 700.0),
-        closing=True,
-        mode=2,
-        cooldown=90,
-        count=3,
-        label="close in",
-    ),
-    Rule("n", from_move="o", dist=(0.0, 500.0)),
-    Rule("m", from_move="o", count=1),
-    Rule("o", event="flinch", part=2, force=True, label="flinch"),
-    Rule(
-        "n",
-        event="noticed",
-        from_move="m",
-        dist=(50.0, port_behaviour.UNLIMITED_DIST),
-        receding=True,
-    ),
-]
-
-
-def test_v1_keeps_the_rules_in_order():
-    port_manifest = manifest.loads(SCHEMA_1_RULES)
-    assert port_behaviour.compile(port_manifest) == V1_RULES
-    assert port_behaviour.loose(port_manifest) == []
-    back = manifest.dumps(port_manifest)
-    assert back.startswith("schema = 2\n") and "[[rule]]" not in back
-    assert port_behaviour.compile(manifest.loads(back)) == V1_RULES
-
-
-def test_migrate_lays_a_chain_a_row():
-    port_manifest = manifest.loads(SCHEMA_1_RULES)
-    behaviour = port_manifest.behaviour
-    first = [
-        blk_.position
-        for blk_ in behaviour.blocks.values()
-        if blk_.position[0] == port_behaviour.LEFT
-    ]
-    assert first == [(port_behaviour.LEFT, index * port_behaviour.ROW) for index in range(5)]
-    assert [x.kind for x in list(behaviour.blocks.values())[:6]] == [
-        "host_state",
-        "played_for",
-        "distance",
-        "hunter_moving",
-        "mode",
-        "cooldown",
-    ]
-    assert behaviour.blocks["b1"].label == "close in" and behaviour.blocks["b2"].label == ""
-    assert behaviour.moves["o"].during == ["b8", "b9"] and behaviour.moves["o"].position[0] == 0
-    assert behaviour.moves["n"].position[0] == port_behaviour.LEFT + 7 * port_behaviour.COLUMN
-
-
-def test_migrate_grid_clears_the_nodes():
-    """The studio draws a block up to 241 by 174 and a move 355 by 77."""
-    assert port_behaviour.COLUMN > 241 and port_behaviour.ROW > 174 and port_behaviour.LEFT > 355
-
-
-def test_migrate_order_is_the_old_order_at_the_seam():
-    rules = [
-        {"play": "m", "on": "noticed", "cooldown": index + 1}
-        for index in range(manifest.SEAM_RULES)
-    ]
-    got = [rule.cooldown for rule in port_behaviour.compile(_graph_of(rules))]
-    assert got == list(range(1, manifest.SEAM_RULES + 1))
-
-
-def _graph_of(rules):
-    port_manifest = manifest.loads(BASE)
-    port_manifest.behaviour = port_behaviour.migrate(rules)
-    return port_manifest
-
-
-@pytest.mark.parametrize(
-    ("rules", "why"),
-    [
-        (
-            [{"play": "m", "on": "noticed"}, {"play": "n", "from": "m"}],
-            r"rule\[1\]: from 'm' alone",
-        ),
-        ([{"play": "m"}], r"rule\[0\]: needs from, from_main or on"),
-        ([{"play": "m", "on": "noticed", "typo": 1}], r"rule\[0\]: unknown key 'typo'"),
-        ([{"on": "noticed"}], r"rule\[0\].play: missing key"),
-        ([{"play": "m", "on": "noticed", "cooldown": "x"}], r"rule\[0\].cooldown: expected int"),
-    ],
-)
-def test_migrate_refuses_what_it_cannot_carry(rules, why):
-    with pytest.raises(ManifestError, match=why):
-        port_behaviour.migrate(rules)
-
-
-def test_migrate_has_no_conds_effects_or_signal():
-    for key, value in (("conds", [["chance", 0, 5]]), ("effects", []), ("signal", 0)):
-        rule = {"play": "m", "on": "noticed", key: value}
-        with pytest.raises(ManifestError, match=rf"rule\[0\]: unknown key '{key}'"):
-            port_behaviour.migrate([rule])
-
-
-def test_migrate_nothing():
-    assert port_behaviour.migrate([]) == port_behaviour.Behaviour()
-
-
 # the ports
 
 
@@ -1227,16 +1077,6 @@ ZINOGRE = [  # the paths that play nothing, then the rest
         effects=[("var_set", 0, 0)],
         label="combat end -> clear in_combat",
     ),
-    Rule(
-        "lunge_stop",
-        from_move="lunge",
-        min_frames=15,
-        dist=(250.0, 1000.0),
-        receding=True,
-        cooldown=30,
-        label="just past you -> skid",
-    ),
-    Rule("lunge_stop", from_move="lunge", min_frames=75, cooldown=30, label="run budget by time"),
     Rule(
         "notice_howl",
         event="noticed",
@@ -1259,9 +1099,6 @@ def test_zinogre_compiles_to_its_rules():
     assert port_behaviour.vars(port_manifest) == {"in_combat": 0} and port_behaviour.signals(
         port_manifest
     ) == {"roar": 0}
-    skids = [rule for rule in ZINOGRE if rule.from_move and rule.play]
-    assert len(skids) == 2
-    assert all(not rule.conds and not rule.effects and rule.signal is None for rule in skids)
     assert len(ZINOGRE) <= port_behaviour.SEAM_RULES
     assert not [rule for rule in ZINOGRE if rule.from_main == [0]], (
         "nothing picks from idle but the brain"

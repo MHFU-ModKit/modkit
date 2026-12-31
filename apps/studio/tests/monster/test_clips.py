@@ -140,11 +140,9 @@ def test_label(doc):
 
 REBIND = (
     LABELS
-    + """hold_max = 40
-latch = 3
+    + """latch = 3
 label = "the rush"
 anim = 9
-after = "stop"
 
 [moves.stop]
 main = 0
@@ -169,7 +167,7 @@ def test_rebind_keeps_the_move(doc):
     assert session.bind_move("charge", 1, 4, 5) == "moves.charge = (1,4) on clip_05"
     move = document.manifest.moves["charge"]
     assert (move.main, move.sub, move.clip, move.anim) == (1, 4, "clip_05", None)
-    assert (move.hold_max, move.latch, move.label, move.after) == (40, 3, "the rush", "stop")
+    assert (move.latch, move.label) == (3, "the rush")
     assert document.manifest.clips["clip_05"].frames == 30, "the unnamed slot is named"
     document.undo()
     assert "clip_05" not in document.manifest.clips and document.manifest.moves["charge"].main == 2
@@ -192,13 +190,11 @@ at = [9.0, 9.0]
 def test_unbind_and_rename(doc):
     document = doc(REBIND + GRAPH)
     session = clips.LabelSession(document, {61: (382, False)})
-    with pytest.raises(
-        ManifestError, match="stop is still used by moves.charge .after., block b1 plays it"
-    ):
+    with pytest.raises(ManifestError, match="stop is still used by block b1 plays it"):
         session.unbind_move("stop")
     assert session.rename_move("stop", "skid") == "moves.stop is now moves.skid"
     port_manifest = document.manifest
-    assert port_manifest.moves["charge"].after == "skid" and "stop" not in port_manifest.moves
+    assert "stop" not in port_manifest.moves
     assert port_manifest.behaviour.blocks["b1"].play == ["skid"]
     assert list(port_manifest.behaviour.moves) == ["charge", "skid"], "its node follows"
     assert session.rename_move("charge", "rush") and port_manifest is not document.manifest
@@ -210,7 +206,6 @@ def test_unbind_and_rename(doc):
     with pytest.raises(ManifestError, match="still used by .*while charge plays"):
         session.unbind_move("charge")
     document.edit(lambda port_manifest: port_manifest.behaviour.blocks["b1"].play.clear())
-    document.edit(lambda port_manifest: setattr(port_manifest.moves["charge"], "after", None))
     assert session.unbind_move("stop") == "moves.stop removed" and list(
         document.manifest.moves
     ) == ["charge"]
