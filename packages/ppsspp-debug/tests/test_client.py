@@ -120,6 +120,33 @@ async def test_paused_block(client, fake):
     assert fake.stepping
 
 
+async def test_a_paused_block_runs_on_after_another_clients_stop(client, fake):
+    """The other client lets the CPU go between this one's look and its stop."""
+    look = fake._table["cpu.status"]
+
+    async def let_go_after(websocket, msg):
+        await look(websocket, msg)
+        fake.stepping = False
+
+    fake.stepping = True
+    fake._table["cpu.status"] = let_go_after
+    async with client.paused():
+        pass
+    assert not fake.stepping
+
+
+async def test_a_paused_block_ends_a_stop_it_got_no_answer_for(client, fake, monkeypatch):
+    monkeypatch.setattr(_client, "PAUSE_SLICE", 0.05)
+
+    async def stop_unsaid(websocket, msg):
+        fake.stepping = True
+
+    fake._table["cpu.stepping"] = stop_unsaid
+    async with client.paused():
+        assert fake.stepping
+    assert not fake.stepping
+
+
 async def test_requests_while_stopped(client, fake):
     await client.pause()
     fake.regs["a0"] = 5
