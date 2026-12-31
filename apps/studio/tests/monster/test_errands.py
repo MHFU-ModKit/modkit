@@ -80,7 +80,9 @@ def port(
     workspace = loaded_workspace
     monkeypatch.setattr(runtime, "derives", lambda manifest: True)
     monkeypatch.setattr(
-        runtime, "expanded", lambda manifest, games, source: (maker(manifest), source)
+        runtime,
+        "expanded",
+        lambda manifest, host, games, source: runtime.HitModule(maker(manifest).manifest, host),
     )
     monkeypatch.setattr(move_game, "make", lambda manifest, games: (maker(manifest), None))
     monkeypatch.setattr(move_game, "deploy", takes("modules", ([], 1)))

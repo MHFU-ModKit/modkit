@@ -20,8 +20,9 @@ from mhfu import addresses
 from mhfu.structs import Game
 from mhfu.writes import Pushed, Refused, apply
 from mhfu_port import hit_tables
-from mhfu_port.hit_tables import Block, Brought, Host
-from mhfu_port.manifest import Manifest
+from mhfu_port.hit_tables import Block
+
+from mhfu_studio.monster.runtime import HitModule
 
 ATTACH_TIMEOUT = 5.0
 """Seconds to wait for the debugger before a push gives up."""
@@ -61,11 +62,9 @@ def block_at(game: Game, block: Block) -> int:
     return at
 
 
-def to_game(
-    manifest: Manifest, host: Host | None, source: str = "", brought: Brought | None = None
-) -> Pushed:
-    """`manifest`'s block into the running game; `Refused` (or `ManifestError`) says why not."""
-    block = hit_tables.plan(manifest, host, source, brought)
+def to_game(module: HitModule) -> Pushed:
+    """The block of `module` into the running game; `Refused` (or `ManifestError`) says why not."""
+    block = hit_tables.plan(*module)
     with attach() as (game, where):
         writes = hit_tables.push_plan(block, block_at(game, block))
         return apply(game.mem, writes, where, STALE)

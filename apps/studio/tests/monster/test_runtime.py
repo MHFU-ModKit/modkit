@@ -11,11 +11,12 @@ from mhfu.memory import Image
 from mhfu.structs import Screen
 from mhfu.writes import apply
 from mhfu_port import hit_tables, manifest
-from mhfu_port.donors import Prepared
+from mhfu_port.data import Data
 from mhfu_port.manifest import Attack, HitzoneState
 from mhfu_port.testing import HITZONE_ROW, with_attacks, with_hurtboxes
 from mhfu_sim.world import World
 from mhfu_studio.monster import runtime
+from mhfu_studio.monster.runtime import HitModule
 
 FRAMEWORK = Path(__file__).parents[4] / "framework"
 HOST = hit_tables.Host(75, hitzone.SENTINEL, grids=(bytes(72),))
@@ -26,7 +27,7 @@ AT = int(addresses.RAM.start) + 0x400000
 def test_export_and_deploy(make, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     port_manifest = with_hurtboxes(make())
-    path = runtime.export(port_manifest, None, HOST)
+    path = runtime.export(HitModule(port_manifest, HOST))
     assert path == Path("t_hit.lua") and path.read_text().startswith("-- t_hit.lua, GENERATED")
     lib = tmp_path / "mhfu_port.lua"
     lib.write_text("-- the library\n")
@@ -45,24 +46,21 @@ def test_export_and_deploy(make, tmp_path, monkeypatch):
     assert runtime.deploy(path, mods, lib).library is None
 
 
-def boom() -> None:
+def boom(folder: object) -> Path:
     raise AssertionError("no game data is read")
 
 
 def test_only_a_port_whose_donor_can_add_tables_is_expanded(make):
-    port_manifest = with_attacks(make())
-    assert not runtime.derives(port_manifest) and runtime.expanded(
-        port_manifest, boom, "ports/t.toml"
-    ) == (
-        Prepared(port_manifest),
-        "ports/t.toml",
-    )  # type: ignore[arg-type]
+    port_manifest, games = with_attacks(make()), Data(find=boom)
+    module = runtime.expanded(port_manifest, HOST, games, "ports/t.toml")
+    assert not runtime.derives(port_manifest)
+    assert module == HitModule(port_manifest, HOST, "ports/t.toml")
     brain = '[brain]\ndonor = 23\nsplice = "base_3"\nentry = "base_12"\n'
     # the pairs a brain does not list are its donor's to name
     for port in (make(brain), make(brain + '[brain.pairs]\n"7,13" = "own"\n')):
         assert runtime.derives(port)
         with pytest.raises(AssertionError, match="no game data"):
-            runtime.expanded(port, boom)  # type: ignore[arg-type]
+            runtime.expanded(port, HOST, games)
 
 
 def test_library():
@@ -145,8 +143,8 @@ def brute(games: Any, ports: Path) -> tuple[Any, str]:
     assert not hit_tables.has_tables(port_manifest), (
         "every table of the plan comes from the derivation"
     )
-    prepared, source = runtime.expanded(port_manifest, lambda: games)
-    return prepared.manifest, source
+    module = runtime.expanded(port_manifest, None, games)
+    return module.manifest, module.source
 
 
 def feet(port_manifest: Any) -> Attack:
@@ -186,11 +184,11 @@ def test_ship_brings_the_ports_own_mod_up_to_date(make, tmp_path):
     mods = tmp_path / "mods"
     (mods / "lib").mkdir(parents=True)
     port_manifest = with_hurtboxes(make())
-    name = port_manifest.port.name
-    runtime.ship(port_manifest, tmp_path / "out.lua", HOST, mods_dir=mods, library_path=lib)
+    module, name = HitModule(port_manifest, HOST), port_manifest.port.name
+    runtime.ship(module, tmp_path / "out.lua", mods_dir=mods, library_path=lib)
     assert not list(mods.glob("*.lua")), "none is made"
     inject.write_port_mod(mods, name, "old.bin", 75, [77])
-    runtime.ship(port_manifest, tmp_path / "out.lua", HOST, mods_dir=mods, library_path=lib)
+    runtime.ship(module, tmp_path / "out.lua", mods_dir=mods, library_path=lib)
     assert (mods / f"{name}.lua").read_text() == inject.port_mod(
         name, port_manifest.port.pac, 75, [77]
     )

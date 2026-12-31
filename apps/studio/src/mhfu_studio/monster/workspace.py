@@ -93,6 +93,7 @@ from mhfu_studio.monster.panels import viewport
 from mhfu_studio.monster.panels.graph import MoveGraph
 from mhfu_studio.monster.parts import PartSession
 from mhfu_studio.monster.render.preview import MovePreview
+from mhfu_studio.monster.runtime import HitModule
 from mhfu_studio.monster.sends import (
     PUSH_BRAIN,
     SEND_BRAIN,
@@ -128,7 +129,6 @@ if TYPE_CHECKING:
     from mhfu.writes import Pushed
     from mhfu_ai_script import asm
     from mhfu_live.session import Session
-    from mhfu_port.hit_tables import Brought, Host
     from mhfu_port.model import Clip as SceneClip
 
     from mhfu_studio.monster.render.hitboxes import HitboxOverlay
@@ -363,7 +363,6 @@ def _splice(manifest: Manifest, games: Data) -> PortBrain:
     return PortBrain(report.built.program, spliced_file(report, manifest))
 
 
-_Tables = tuple[Manifest, "Host | None", str, "Brought | None"]
 """What `runtime.export` and `push.to_game` take."""
 
 
@@ -1154,23 +1153,15 @@ class MonsterWorkspace(Workspace):
     def _tables(manifest: Manifest) -> bool:
         return hit_tables.has_tables(manifest) or runtime.derives(manifest)
 
-    def _module(self) -> Callable[[], _Tables]:
-        """Takes the document as it is now. Called, it returns what `runtime.export` takes: with a
-        `[brain]`, the spare attack records its own moves play are derived from the games, so
-        only an errand's `make` calls it."""
+    def _module(self) -> Callable[[], HitModule]:
+        """Takes the document as it is now. Called, it derives what the port's donor adds from the
+        games, so only an errand's `make` calls it."""
         if self.doc is None:
             raise ValueError("no port manifest open")
         manifest, host = self.doc.manifest, hit_tables.host(self.host_intel())
         source = f"{layout.source_of(manifest)}, unsaved edits" if self.doc.dirty else ""
-        if not runtime.derives(manifest):
-            return lambda: (manifest, host, source, None)
-        games = self.games(manifest)
-
-        def derive() -> _Tables:
-            full, said = runtime.expanded(manifest, lambda: games, source)
-            return full.manifest, runtime.host_for(full, host, lambda: games), said, full.brought
-
-        return derive
+        games = self.games(manifest) if runtime.derives(manifest) else Data()
+        return lambda: runtime.expanded(manifest, host, games, source)
 
     def _start(self, errand: Errand[Any]) -> None:
         """Runs `errand` on its worker unless one is under way; `finished` takes what came of
@@ -1193,10 +1184,9 @@ class MonsterWorkspace(Workspace):
     def export_hit(self) -> None:
         """`<name>_hit.lua` in the working directory."""
 
-        def send(module: _Tables) -> str:
-            manifest, host, source, brought = module
-            path = runtime.export(manifest, None, host, source, brought).resolve()
-            return f"wrote {path} (id {hit_tables.content_id(manifest, brought)})"
+        def send(module: HitModule) -> str:
+            path = runtime.export(module).resolve()
+            return f"wrote {path} (id {hit_tables.content_id(module.manifest, module.brought)})"
 
         try:
             make = self._module()
@@ -1210,15 +1200,15 @@ class MonsterWorkspace(Workspace):
         to the memory stick's mods folder."""
         mods, shown = self.mods_dir(), self.manifest
 
-        def send(module: _Tables) -> str:
-            manifest, host, source, brought = module
+        def send(module: HitModule) -> str:
+            manifest = module.manifest
             out = runtime.cache_dir() / hit_tables.module_name(manifest)
-            dep = runtime.ship(manifest, out, host, mods_dir=mods, source=source, brought=brought)
+            dep = runtime.ship(module, out, mods_dir=mods)
             lib = "" if dep.library is None else f" and {runtime.LIB_SUBDIR}/{runtime.LIBRARY}"
             return (
                 f"sent {dep.module.name}{lib} to {_home(dep.module.parent)}; it applies when a mod"
                 f" defines the port '{manifest.port.name}' and the monster is in the area (id"
-                f" {hit_tables.content_id(manifest, brought)})"
+                f" {hit_tables.content_id(manifest, module.brought)})"
             )
 
         def sent() -> None:
@@ -1313,8 +1303,8 @@ class MonsterWorkspace(Workspace):
             self.message = f"push failed: {error}"
             return
 
-        def send(module: _Tables) -> str:
-            return push.to_game(*module).describe()
+        def send(module: HitModule) -> str:
+            return push.to_game(module).describe()
 
         self._start(Errand("pushing the hitboxes into the game", "push failed", make, send))
 
