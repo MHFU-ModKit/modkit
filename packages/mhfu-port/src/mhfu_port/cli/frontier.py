@@ -56,6 +56,8 @@ def register(sub: Subparsers) -> None:
 def run(args: argparse.Namespace) -> int:
     monster = frontier.read(args.folder)
     if args.out is None:
+        if args.replace or args.no_mod:
+            raise ValueError("--replace and --no-mod go with --out")
         materials, images = monster.model.materials(), monster.model.textures()
         for index, mesh in enumerate(monster.model.meshes()):
             slots = {materials[material] for material in mesh.triangles}
@@ -72,10 +74,10 @@ def run(args: argparse.Namespace) -> int:
     if port is None and (args.replace or args.no_mod):
         raise ValueError("--replace and --no-mod go with --port")
     again = "run this mhfu-port frontier command with --replace NAME"
+    game = Extracted.find(args.data)
     choice = None
     if port is not None:
-        choice = install.choice(args, port.port, args.out.parent, again)
-    game = Extracted.find(args.data)
+        choice = install.choice(args, port.port, args.out.parent, again, game)
     frame = Pac.from_bytes(game.read(monster_pac(host)))
     glow = args.glow if port is None else port.build.glow or []
     effect_meshes = {} if port is None else port.effect_meshes
@@ -107,8 +109,8 @@ def run(args: argparse.Namespace) -> int:
         print("another rig than the host's: its empty slots stay empty, and a move of the host")
         print("that plays one never ends")
     print(f"wrote {args.out}: {len(pac)} bytes, {converted.clips} clips")
-    install.place(choice)
     if port is not None:
+        install.place(choice, args.out.parent)
         mod = "" if choice is None else f"{inject.port_mod_name(port.port.name)} in mods/, "
         print(
             f"on the stick: {mod}the other .lua files in mods/lib/, the .mhai in brain/ and the "

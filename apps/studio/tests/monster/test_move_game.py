@@ -70,6 +70,8 @@ def test_saves_deploys_and_asks(
     assert doc is not None
     name, _ = own_and_pair(workspace)
     workspace.select_move(name)
+    host = manifest.load(doc.path).port  # type: ignore[arg-type]
+    inject.write_port_mod(mods, host.name, "old.bin", host.host_species, [77])
     assert workspace.set_move(label="edited, unsaved") and doc.dirty
     assert workspace.play_move_blocker() is None
     workspace.play_move_in_game()
@@ -82,6 +84,7 @@ def test_saves_deploys_and_asks(
     assert f"{name} = {{ entry = " in text
     assert (lib / layout.module_name(port_manifest)).is_file()
     assert (lib / runtime.LIBRARY).read_bytes() == runtime.library().read_bytes()
+    assert f'pac = "{port_manifest.port.pac}"' in (mods / f"{host.name}.lua").read_text()
     assert workspace.message.startswith(f"{name} plays in the game; saved, ")
     assert moves.module_name(port_manifest) in workspace.message
     workspace.play_move_in_game(force=True)

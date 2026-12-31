@@ -9,7 +9,7 @@
 --
 -- Needs, once: the port built and placed for injection, from modkit with $MHFU_DATA and
 -- $MHP3RD_DATA naming the extracted games,
---     uv run mhfu-port inject ports/zinogre.toml
+--     uv run mhfu-port inject ports/zinogre.toml --no-mod
 -- (zinogre.bin in PLUGINS/mhfu_framework/inject/, zinogre_clips.lua in mods/lib/);
 -- `memory = 64` in plugin.ini. Cold boot, then walk into the village.
 --

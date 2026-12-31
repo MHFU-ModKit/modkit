@@ -4,7 +4,7 @@
 --
 -- Needs, once: the port built and placed for injection, from modkit with $MHFU_DATA and
 -- $MHP3RD_DATA naming the extracted games,
---     uv run mhfu-port inject ports/brute_tigrex.toml
+--     uv run mhfu-port inject ports/brute_tigrex.toml --no-mod
 -- (brute_tigrex.bin in the memory stick's PLUGINS/mhfu_framework/inject/); mhfu_port.lua in
 -- mods/lib/; `memory = 64` in plugin.ini.
 --

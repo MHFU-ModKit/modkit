@@ -1782,7 +1782,7 @@ def test_a_port_on_another_host_leads_the_hosts_words_to_its_block(
     assert [call[0] for call in done] == ["brain"] and done[0][2] == OTHER, "no number claimed"
     assert swapped == [(ENT, 2, OTHER)] and world.lua.eval("zin.number") == OTHER
     assert world.memory.u32(action_list) == base + block.tables["actions"]
-    assert any("in place of species 1: a real one becomes the port" in line for line in world.log)
+    assert any("every em 1 becomes zin" in line for line in world.log)
     allowed = {*words, action_list, addresses.MAP_PAINT}
     assert not [
         hex(at) for at, _ in written if at not in allowed and not base <= at < base + block.size
@@ -2249,7 +2249,7 @@ def test_a_redefine_outside_an_area_leads_no_word(world: World, tmp_path: Path) 
 
 @pytest.mark.parametrize(
     ("replaces", "said"),
-    [([], "nothing: mhfu-port inject FILE --replace NAME"), ([77, 75], "em 77, 75")],
+    [([], "nothing: install it with --replace NAME"), ([77, 75], "em 77, 75")],
 )
 def test_the_generated_mod_defines_the_port_and_says_who_gives_way(
     world: World, replaces: list[int], said: str
