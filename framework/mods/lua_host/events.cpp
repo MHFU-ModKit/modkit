@@ -99,6 +99,14 @@ lua_Integer mhfu_lua_int_at(lua_State *L, int table, int position, lua_Integer f
     return pop_int(L, fallback);
 }
 
+lua_Integer mhfu_lua_need_int_at(lua_State *L, int table, int position)
+{
+    lua_rawgeti(L, table, position);
+    const lua_Integer value = luaL_checkinteger(L, -1);
+    lua_pop(L, 1);
+    return value;
+}
+
 lua_Number mhfu_lua_number(lua_State *L, int table, const char *key, lua_Number fallback)
 {
     lua_getfield(L, table, key);

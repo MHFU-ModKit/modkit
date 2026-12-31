@@ -212,11 +212,9 @@ int lb_em_tip(lua_State *L)
     for (int position = 0; position < count; position++) {
         lua_rawgeti(L, 1, position + 1);
         luaL_checktype(L, -1, LUA_TTABLE);
-        lua_rawgeti(L, -1, 1);
-        lua_rawgeti(L, -2, 2);
-        pairs[position][0] = (uint8_t)luaL_checkinteger(L, -2);
-        pairs[position][1] = (uint8_t)luaL_checkinteger(L, -1);
-        lua_pop(L, 3);
+        pairs[position][0] = (uint8_t)mhfu_lua_need_int_at(L, -1, 1);
+        pairs[position][1] = (uint8_t)mhfu_lua_need_int_at(L, -1, 2);
+        lua_pop(L, 1);
     }
     lua_pushboolean(L, mhfu_em_tip(pairs, count));
     return 1;
@@ -244,20 +242,18 @@ int lb_em_look(lua_State *L)
     for (uint32_t index = 0; index < look.joint_count; index++) {
         lua_rawgeti(L, -2, (lua_Integer)index + 1);
         luaL_checktype(L, -1, LUA_TTABLE);
-        for (int field = 1; field <= 3; field++) lua_rawgeti(L, -field, field);
-        look.joints[index].joint = (uint8_t)luaL_checkinteger(L, -3);
-        look.joints[index].end = (uint8_t)luaL_checkinteger(L, -2);
-        look.joints[index].reach = (uint16_t)luaL_checkinteger(L, -1);
-        lua_pop(L, 4);
+        look.joints[index].joint = (uint8_t)mhfu_lua_need_int_at(L, -1, 1);
+        look.joints[index].end = (uint8_t)mhfu_lua_need_int_at(L, -1, 2);
+        look.joints[index].reach = (uint16_t)mhfu_lua_need_int_at(L, -1, 3);
+        lua_pop(L, 1);
     }
     for (uint32_t index = 0; index < look.clip_count; index++) {
         lua_rawgeti(L, -1, (lua_Integer)index + 1);
         luaL_checktype(L, -1, LUA_TTABLE);
-        lua_rawgeti(L, -1, 1);
-        lua_rawgeti(L, -2, 2);
-        look.clips[index].input = (uint32_t)luaL_checkinteger(L, -2);
+        look.clips[index].input = (uint32_t)mhfu_lua_need_int_at(L, -1, 1);
+        lua_rawgeti(L, -1, 2);
         look.clips[index].rate = (float)luaL_checknumber(L, -1);
-        lua_pop(L, 3);
+        lua_pop(L, 2);
     }
     lua_pushboolean(L, mhfu_em_look(&look));
     return 1;
@@ -336,17 +332,14 @@ static int fatigue_pairs(lua_State *L, mhfu_fatigue_cfg_t *config)
     for (int position = 0; position < count; position++) {
         lua_rawgeti(L, -1, position + 1);
         luaL_checktype(L, -1, LUA_TTABLE);
-        lua_rawgeti(L, -1, 1);
-        lua_rawgeti(L, -2, 2);
-        lua_rawgeti(L, -3, 3);   /* main, sub, cost at -3, -2, -1 */
-        const lua_Integer main_state = luaL_checkinteger(L, -3), sub_state = luaL_checkinteger(L, -2);
-        const lua_Integer cost = luaL_checkinteger(L, -1);
+        const lua_Integer main_state = mhfu_lua_need_int_at(L, -1, 1), sub_state = mhfu_lua_need_int_at(L, -1, 2);
+        const lua_Integer cost = mhfu_lua_need_int_at(L, -1, 3);
         luaL_argcheck(L, main_state >= 0 && main_state <= 255 && sub_state >= 0 && sub_state <= 255, 1, "a pair past a byte");
         luaL_argcheck(L, cost >= -32768 && cost <= 32767, 1, "a cost past a s16");
         config->pairs[position].main = (uint8_t)main_state;
         config->pairs[position].sub = (uint8_t)sub_state;
         config->pairs[position].cost = (int16_t)cost;
-        lua_pop(L, 4);
+        lua_pop(L, 1);
     }
     config->pair_count = (uint16_t)count;
     return 1;
@@ -452,13 +445,11 @@ static int charge_pairs(lua_State *L, mhfu_charge_cfg_t *config)
     for (int position = 0; position < count; position++) {
         lua_rawgeti(L, -1, position + 1);
         luaL_checktype(L, -1, LUA_TTABLE);
-        lua_rawgeti(L, -1, 1);
-        lua_rawgeti(L, -2, 2);   /* main, sub at -2, -1 */
-        const lua_Integer main_state = luaL_checkinteger(L, -2), sub_state = luaL_checkinteger(L, -1);
+        const lua_Integer main_state = mhfu_lua_need_int_at(L, -1, 1), sub_state = mhfu_lua_need_int_at(L, -1, 2);
         luaL_argcheck(L, main_state >= 0 && main_state <= 255 && sub_state >= 0 && sub_state <= 255, 1, "a pair past a byte");
         config->pairs[position].main = (uint8_t)main_state;
         config->pairs[position].sub = (uint8_t)sub_state;
-        lua_pop(L, 3);
+        lua_pop(L, 1);
     }
     config->pair_count = (uint8_t)count;
     return 1;

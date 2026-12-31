@@ -44,6 +44,8 @@ void mhfu_lua_set_int(lua_State *L, const char *name, lua_Integer value);
 /* table[key] or table[position], fallback where nil; another type raises. */
 lua_Integer mhfu_lua_int(lua_State *L, int table, const char *key, lua_Integer fallback);
 lua_Integer mhfu_lua_int_at(lua_State *L, int table, int position, lua_Integer fallback);
+/* table[position], which has to be an integer. */
+lua_Integer mhfu_lua_need_int_at(lua_State *L, int table, int position);
 lua_Number mhfu_lua_number(lua_State *L, int table, const char *key, lua_Number fallback);
 int mhfu_lua_flag(lua_State *L, int table, const char *key);
 /* table[key]'s index in names, fallback where nil. */
