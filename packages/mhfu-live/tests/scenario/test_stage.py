@@ -118,7 +118,7 @@ def ports(root, tmp_path, monkeypatch):
         calls=[],
         raw="",
         manifest=manifest,
-        facts=inject.PortFacts("zin", "zin.bin", 75, [77], moves=True),
+        facts=inject.PortFacts("zin", "zin.bin", 75, moves=True),
         brain=False,
     )
 
@@ -129,21 +129,24 @@ def ports(root, tmp_path, monkeypatch):
         report = state.raw or json.dumps(codec.encode(state.facts, defaults=True))
         (built / run.PORT_REPORT).write_text(report)
         if state.brain:
-            brainfile.save(brainfile.new(75, "zin"), built / run.PORT_BRAIN)
+            (built / "brain").mkdir(exist_ok=True)
+            (built / "brain/zin.mhai").write_bytes(b"MHAI")
 
     monkeypatch.setattr(run, "_run_inject", fake_run_inject)
     return state
 
 
-PORT_BUILD = SCENARIO.replace("[build]", '[build]\nports = ["ports/zin.toml"]')
+PORT_BUILD = SCENARIO.replace(
+    "[build]", '[build]\nports = ["ports/zin.toml"]\nreplaces = ["Giadrome", "75"]'
+)
 
 
 def test_a_port_rides_on_the_facts_the_builder_reports(root, tmp_path, ports):
     tree = run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
     assert ports.calls == ["zin.toml"]
     assert tree["inject/zin.bin"] == b"pac" and tree["mods/lib/zin_moves.lua"] == b"return {}"
-    rider = tree["mods/zin_rig.lua"].decode()
-    assert "species = 75" in rider and "replace = { 77 }" in rider and "moves = {}" not in rider
+    rider = tree["mods/zin.lua"].decode()
+    assert rider == inject.port_mod("zin", "zin.bin", 75, [77, 75])
     assert {"mods/cli_bridge.lua", "mods/lib/mhfu_port.lua"} <= set(tree)
 
 
@@ -151,7 +154,7 @@ def test_port_assets_come_without_a_rider_or_bridge(root, tmp_path, ports):
     text = SCENARIO.replace("[build]", '[build]\nport_assets = ["ports/zin.toml"]')
     tree = run.stage(model.loads(text), root, tmp_path / "work")
     assert tree["inject/zin.bin"] == b"pac" and "mods/lib/mhfu_port.lua" in tree
-    assert not {"mods/zin_rig.lua", "mods/cli_bridge.lua"} & set(tree)
+    assert not {"mods/zin.lua", "mods/cli_bridge.lua"} & set(tree)
 
 
 @pytest.fixture
@@ -167,28 +170,22 @@ def shipped(monkeypatch):
     return paths
 
 
-def test_a_riding_port_brings_its_spliced_brain(root, tmp_path, ports, shipped):
+def test_a_port_brings_its_own_brain_container(root, tmp_path, ports, shipped):
+    """It goes in by name, for the port's number; nothing ships onto the host's row."""
     ports.brain = True
-    run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
-    run.stage(scenario(), root, tmp_path / "work", port=ports.manifest)
-    assert [path.name for path in shipped] == [run.PORT_BRAIN] * 2
-    assets = SCENARIO.replace("[build]", '[build]\nport_assets = ["ports/zin.toml"]')
-    run.stage(model.loads(assets), root, tmp_path / "work")
-    assert len(shipped) == 2
-
-
-def test_two_brains_of_one_overlay_are_refused(root, tmp_path, ports, shipped):
-    ports.brain = True
+    tree = run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
+    assert tree["brain/zin.mhai"] == b"MHAI" and not shipped
+    assert not [name for name in tree if name.startswith("mods/brain_row")]
     brainfile.save(brainfile.new(75), root / "em75.toml")
     text = PORT_BUILD.replace("[build]", '[build]\nbrains = ["em75.toml"]')
-    with pytest.raises(run.RunError, match="em75 has"):
-        run.stage(model.loads(text), root, tmp_path / "work")
+    tree = run.stage(model.loads(text), root, tmp_path / "work")
+    assert tree["brain/zin.mhai"] == b"MHAI" and len(shipped) == 1, "the native's brain mod too"
 
 
 def test_a_port_without_moves_rides_brainless(root, tmp_path, ports):
     ports.facts = dataclasses.replace(ports.facts, moves=False)
     tree = run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
-    assert "moves = {}" in tree["mods/zin_rig.lua"].decode()
+    assert "moves = {}" in tree["mods/zin.lua"].decode()
 
 
 def test_a_built_port_is_cached_by_its_manifest(root, tmp_path, ports):
@@ -253,19 +250,6 @@ def test_inject_port_failure_names_the_manifest(tmp_path, monkeypatch):
     )
     with pytest.raises(run.RunError, match="no game data"):
         run._run_inject(tmp_path / "p.toml", tmp_path)
-
-
-def test_inject_writes_the_brain_beside_the_report(tmp_path, monkeypatch):
-    commands = []
-
-    def fake_run(command, **kwargs):
-        commands.append(command)
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    run._run_inject(tmp_path / "p.toml", tmp_path)
-    command = commands[0]
-    assert command[command.index("--brain") + 1] == str(tmp_path / run.PORT_BRAIN)
 
 
 def test_install_of_a_stage_is_idempotent(root, tmp_path):
@@ -354,10 +338,10 @@ def test_a_port_monster_rides_the_given_port_or_stands_in_natively(root, tmp_pat
     scenario = model.loads(PORT_MONSTER)
     native = run.stage(scenario, root, tmp_path / "work")
     assert native["mods/native.lua"] == b"native" and not ports.calls
-    assert not {"mods/zin_rig.lua", "mods/cli_bridge.lua"} & set(native)
+    assert not {"mods/zin.lua", "mods/cli_bridge.lua"} & set(native)
     ridden = run.stage(scenario, root, tmp_path / "work", ports.manifest)
     assert ports.calls == ["zin.toml"] and "mods/native.lua" not in ridden
-    assert ridden["inject/zin.bin"] == b"pac" and "mods/zin_rig.lua" in ridden
+    assert ridden["inject/zin.bin"] == b"pac" and "mods/zin.lua" in ridden
 
 
 def test_the_port_is_part_of_the_cache_key(root, tmp_path, ports, monkeypatch):
@@ -386,6 +370,30 @@ def test_the_port_monster_binds_its_own_number_else_the_hosts(monkeypatch, prese
     assert world.monsters["port"].species == bound
 
 
+@pytest.mark.parametrize("listed", ["ports", "port_assets"])
+def test_a_builds_port_on_the_tigrex_is_bound_by_its_number(root, monkeypatch, listed):
+    (root / "ports").mkdir(exist_ok=True)
+    (root / "ports/own.toml").write_text("[port]\nhost_species = 75\n")
+    built = f'[build]\n{listed} = ["ports/own.toml"]\n'
+    text = PORT_MONSTER.replace('[build]\nnative_mods = ["mods/native.lua"]\n', built)
+    scenario = model.loads(text)
+    monsters = [SimpleNamespace(species=number, base=number) for number in (0x4B, 0x48)]
+    monkeypatch.setattr(run, "big_monsters", lambda session: monsters)
+    monkeypatch.setattr(run, "port_facts", lambda manifest: SimpleNamespace(host_species=75))
+    session = SimpleNamespace(wait=lambda found, timeout, what: found())
+    world = run._world(SimpleNamespace(session=session), scenario, root, None)
+    run._bind(world)
+    assert world.monsters["port"].species == 0x48
+    assert not [problem for problem in run.check(scenario, root) if "port" in problem]
+    unmarked = model.loads(text.replace("port = true\n", ""))
+    problems = [problem for problem in run.check(unmarked, root) if "port = true" in problem]
+    if listed == "port_assets":  # a mod may leave the port out, or bring a Tigrex beside it
+        assert not problems
+    else:
+        (problem,) = problems
+        assert "'port'" in problem and "ports/own.toml" in problem
+
+
 def test_native_mods_must_exist(root):
     scenario = model.loads(PORT_MONSTER)
     assert any("native_mods" in problem for problem in run.check(scenario, root))
@@ -406,3 +414,9 @@ def test_a_build_is_staged_per_port_and_lane(tmp_path, monkeypatch):
 
 def test_port_facts_read_the_builders_report(root, ports):
     assert run.port_facts(ports.manifest) == ports.facts
+
+
+def test_the_given_port_rides_on_the_scenarios_choice(root, tmp_path, ports):
+    text = PORT_MONSTER.replace("[build]", '[build]\nreplaces = ["Giadrome"]')
+    tree = run.stage(model.loads(text), root, tmp_path / "work", ports.manifest)
+    assert tree["mods/zin.lua"].decode() == inject.port_mod("zin", "zin.bin", 75, [77])

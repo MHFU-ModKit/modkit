@@ -1258,15 +1258,9 @@ class MonsterWorkspace(Workspace):
         except (OSError, ValueError) as error:
             self.message = f"push failed: {error}"
             return
-        mods_dir = self.mods_dir
 
         def send(module: tuple[Manifest, Host | None, str]) -> str:
-            done = push.to_game(*module)
-            try:
-                stale = push.stick_differs(module[0], mods_dir())
-            except OSError:  # no stick: nothing there to fight the push
-                stale = ""
-            return done.describe() + stale
+            return push.to_game(*module).describe()
 
         self._start(Errand("pushing the hitboxes into the game", "push failed", make, send))
 
@@ -2253,16 +2247,12 @@ class MonsterWorkspace(Workspace):
     def part_session(self) -> PartSession | None:
         if self._parts is None and self.doc is not None and self.scene is not None:
             self._parts = PartSession(self.doc, self.scene.rig.joint_count)
-            host = self.host_parts()
-            self._parts.capacity = None if host is None else host.capacity
         return self._parts
 
     @property
     def attack_session(self) -> AttackSession | None:
         if self._attacks is None and self.doc is not None and self.scene is not None:
             self._attacks = AttackSession(self.doc, self.scene.rig.joint_count)
-            host = hit_tables.host(self.host_intel())
-            self._attacks.tables = None if host is None else host.attacks
         return self._attacks
 
     # clips

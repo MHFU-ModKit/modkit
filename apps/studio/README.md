@@ -4,7 +4,7 @@ One Qt window for authoring MHFU mods offline, with the commands behind it. Two 
 
 - **Monster**: a ported monster's clips, labels, parts, hitboxes and moves, kept in its manifest
   in [`ports/`](../../ports), checked against the base monster's data from the game. Its hit
-  tables are one set of writes over the base monster's, sent as the Lua module the port's build
+  tables are a block of the port's own memory that the game is led to, sent as the Lua module the port's build
   writes too (`<name>_hit.lua`) or pushed into the running game through PPSSPP's debugger; a port
   with a `[brain]` also ships the spare attack records its own moves play, derived from both games
   each time and never saved. Its Brain tab reads the base monster's AI script.

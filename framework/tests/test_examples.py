@@ -113,8 +113,8 @@ def test_ported_brute_reports_section_changes(world: World) -> None:
 
 def test_ported_brute_loads_on_mhfu_port(world: World) -> None:
     load_example(world, "ported_brute")
-    ((fid, pac),) = world.calls("inject_register")
-    assert fid == 6186
+    ((family, pac),) = world.calls("own_species_claim")
+    assert family == addresses.OWN_SPECIES_FAMILY
     assert pac.endswith("/brute_tigrex.bin")
 
 

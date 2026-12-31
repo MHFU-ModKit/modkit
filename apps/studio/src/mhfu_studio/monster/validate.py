@@ -21,7 +21,8 @@ from collections.abc import Mapping, Sequence
 
 from mhfu.em.intel import MIN_DWELL_TICKS, Handoff, SpeciesIntel
 from mhfu.findings import Finding, Level
-from mhfu_port import behaviour, hit_tables, layout, moves
+from mhfu.hitbox import MAX_SET
+from mhfu_port import behaviour, layout, moves
 from mhfu_port.behaviour import KINDS, Behaviour, Rule
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import (
@@ -31,6 +32,8 @@ from mhfu_port.manifest import (
     Manifest,
     ManifestError,
     Move,
+    Projectile,
+    Shot,
     launches,
 )
 from mhfu_port.records import ANIM, GEO
@@ -166,6 +169,30 @@ def validate(
         *_hub(manifest, intel, sources or {}),
         *_parts(manifest, intel),
         *_attacks(manifest, intel),
+        *_projectiles(manifest),
+    ]
+
+
+def _projectiles(manifest: Manifest) -> list[Finding]:
+    shots: list[tuple[str, Projectile | Shot]] = [
+        (f"moves.{name}", shot)
+        for name, move in manifest.moves.items()
+        for shot in move.projectiles
+    ]
+    if manifest.brain is not None:
+        shots += [
+            (f"brain.projectiles.{key}", shot) for key, shot in manifest.brain.projectiles.items()
+        ]
+    return [
+        _finding(
+            "warning",
+            "PROJECTILE_KIND_MESH",
+            where,
+            f"a mesh on the game's kind {shot.kind} changes what every monster of the quest throws:"
+            " give the port a kind of its own in [projectile_kinds] and name it",
+        )
+        for where, shot in shots
+        if isinstance(shot.kind, int) and shot.mesh is not None
     ]
 
 
@@ -793,14 +820,10 @@ def _parts(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
             "one is never used."
         )
         out.append(_finding("warning", "HITZONE_STATE_COUNT", "hitzone", msg))
-    cap = parts_intel.capacity if parts_intel is not None else None
-    if manifest.hurtboxes and cap is not None and len(manifest.hurtboxes) > cap:
-        msg = (
-            f"{len(manifest.hurtboxes)} hurtboxes but the base monster's table holds {cap}: the "
-            "game "
-            "drops the rest."
-        )
-        out.append(_finding("warning", "HURTBOX_OVER_CAPACITY", "hurtbox", msg, ("hurtbox", cap)))
+    if len(manifest.hurtboxes) > MAX_SET:
+        msg = f"{len(manifest.hurtboxes)} hurtboxes, at most {MAX_SET}."
+        target = ("hurtbox", MAX_SET)
+        out.append(_finding("error", "HURTBOX_OVER_CAPACITY", "hurtbox", msg, target))
     if manifest.hurtboxes and not manifest.parts:
         msg = f"{len(manifest.hurtboxes)} hurtbox(es) and no [parts] naming their parts."
         used = sorted({hurtbox.part for hurtbox in manifest.hurtboxes if hurtbox.part is not None})
@@ -830,8 +853,6 @@ def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
         )
         out.append(_finding("warning", "HITBOX_UNCHECKED", "hitbox", msg))
         return out
-    tables = hit_tables.host(intel)
-    rooms = tables.attacks.rooms(manifest) if tables is not None and tables.attacks else {}
     set_count = len(attacks.sets)
     record_count = len(attacks.primary.attacks) if attacks.primary else 0
     for set_index in sorted({hitbox.set for hitbox in manifest.hitboxes}):
@@ -842,12 +863,9 @@ def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
             out.append(_finding("error", "HITBOX_SET_UNKNOWN", "hitbox", msg, target))
             continue
         mine = sum(hitbox.set == set_index for hitbox in manifest.hitboxes)
-        if mine > (fit := rooms.get(set_index, host_set.capacity)):
-            msg = (
-                f"hit group {set_index}: {mine} hitboxes but the base monster's holds {fit}; "
-                "the game drops the rest."
-            )
-            out.append(_finding("warning", "HITBOX_OVER_CAPACITY", "hitbox", msg, target))
+        if mine > MAX_SET:
+            msg = f"hit group {set_index}: {mine} hitboxes, at most {MAX_SET}."
+            out.append(_finding("error", "HITBOX_OVER_CAPACITY", "hitbox", msg, target))
         if not host_set.rigged:
             msg = (
                 f"hit group {set_index} is on no joint in the base monster (the attack's own "

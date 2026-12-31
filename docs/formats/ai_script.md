@@ -309,7 +309,8 @@ with the CPU paused. It lasts until the next quest load re-reads the overlay. Ov
 no maps, so its monsters restart. `mhfu brain restore` moves the words and monsters back across the
 same maps, to the game's own script, and clears the container.
 
-The framework loads a stick container: `mhfu brain deploy` writes `brain_row_NN.mhai` to
+The framework loads a stick container: a port's build writes `brain/<name>.mhai`, installed on the
+port's number by `mhfu_port.lua`, and `mhfu brain deploy` writes `brain_row_NN.mhai` to
 `PLUGINS/mhfu_framework/brain` and a mod, `mods/brain_row_NN.lua`, that calls
 `mhfu.brain_install(path)` and carries the container's id, so a changed build is a changed mod
 and the Lua host runs it again (`mhfu.brain_status(row).id` is checked against it). The framework

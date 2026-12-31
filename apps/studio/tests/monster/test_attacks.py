@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
 from mhfu.em.intel import HitSphere
-from mhfu_port.hit_tables import AttackTables
+from mhfu.hitbox import MAX_SET
 from mhfu_port.manifest import Hitbox, ManifestError
 from mhfu_studio.monster import attacks
 
@@ -46,9 +46,12 @@ def test_adopt_set(doc):
 def test_volumes(doc):
     document = doc(SETS)
     session = attacks.AttackSession(document)
-    session.tables = AttackTables(0, 0, (), 0, {0: (0x1000, 1), 2: (0x2000, 1)})
-    assert session.over_capacity(2) == 1 and session.over_capacity(0) == 0
-    assert session.over_capacity_all() == {2: 1}
+    assert not session.over_capacity_all()
+    for _ in range(MAX_SET):
+        session.add_volume(Hitbox(bone=1, radius=5.0, set=2))
+    assert session.over_capacity(2) == 2 and session.over_capacity(0) == 0
+    assert session.over_capacity_all() == {2: 2}
+    document.edit(lambda draft: draft.hitboxes.__delitem__(slice(-MAX_SET, None)))
     session.scale_volume(0, 0.5)
     assert document.manifest.hitboxes[0].radius == 75.0 and session.volume_changed(0)
     with pytest.raises(ManifestError, match="set is 0 or more"):

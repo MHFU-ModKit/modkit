@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import mhfu_ai_script as script
+from mhfu import addresses
 from mhfu.cli import arguments
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
@@ -63,11 +64,13 @@ def register(sub: Subparsers) -> None:
         "push", help="a species' script, as lifted or edited, into the game"
     )
     source(command_parser)
+    port_flag(command_parser, "onto the port's own number, not the species'")
     live_args(command_parser)
     command_parser.set_defaults(run=push)
 
     command_parser = modes.add_parser("restore", help="the game's own script back")
     target(command_parser)
+    port_flag(command_parser, "the port's own number, as pushed with --port")
     live_args(command_parser)
     command_parser.set_defaults(run=restore)
 
@@ -86,6 +89,10 @@ def register(sub: Subparsers) -> None:
     where.add_argument("--stick", type=Path, help="the memory stick's PSP folder (default: found)")
     where.add_argument("--lane", type=int, help="the memory stick of a hidden PPSSPP, numbered")
     command_parser.set_defaults(run=deploy)
+
+
+def port_flag(command_parser: argparse.ArgumentParser, what: str) -> None:
+    command_parser.add_argument("--port", action="store_true", help=what)
 
 
 def target(command_parser: argparse.ArgumentParser) -> None:
@@ -184,13 +191,27 @@ def live(args: argparse.Namespace, act: Callable[[Session], int]) -> int:
         return 1
 
 
+def numberless(args: argparse.Namespace, row: int) -> bool:
+    """`--port` for a row no port has a number beside; says so."""
+    family = int(addresses.OWN_SPECIES_FAMILY)
+    if not args.port or row == family:
+        return False
+    print(
+        f"mhfu brain: --port: only a port on row {family} has a number of its own, not on "
+        f"row {row}",
+        file=sys.stderr,
+    )
+    return True
+
+
 def push(args: argparse.Namespace) -> int:
     got = pick(args)
-    if got is None:
+    if got is None or numberless(args, got.program.row):
         return 1
 
     def act(session: Session) -> int:
-        pushed = script_push.push(session, got.program, got.image, timeout=args.timeout)
+        onto = addresses.OWN_SPECIES if args.port else None
+        pushed = script_push.push(session, got.program, got.image, timeout=args.timeout, onto=onto)
         print(pushed.describe())
         return int(bool(pushed.mismatched))
 
@@ -198,8 +219,12 @@ def push(args: argparse.Namespace) -> int:
 
 
 def restore(args: argparse.Namespace) -> int:
+    if numberless(args, row_of(args)):
+        return 1
+
     def act(session: Session) -> int:
-        pushed = script_push.restore(session, row_of(args), timeout=args.timeout)
+        onto = addresses.OWN_SPECIES if args.port else None
+        pushed = script_push.restore(session, row_of(args), timeout=args.timeout, onto=onto)
         print(pushed.describe())
         return int(bool(pushed.mismatched))
 

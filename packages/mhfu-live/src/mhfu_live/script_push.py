@@ -204,6 +204,30 @@ def _old(home: bytes, row: int) -> Container | None:
     return old
 
 
+@dataclass(frozen=True)
+class Beside:
+    """Another row that can run this script, a port's number or the species': its header words and
+    live monsters, which a push or restore leaves where they are."""
+
+    row: int
+    words: Sequence[int]
+    live: Sequence[ScriptState]
+
+
+def _left(box: Container | None, beside: Sequence[Beside]) -> None:
+    """Refused while another row leads into `box`, the pushed container."""
+    if box is None:
+        return
+    for other in beside:
+        held = (*other.words, *(script_state.header for script_state in other.live))
+        if any(word in box.head.addresses for word in held):
+            flag = " --port" if other.row == addresses.OWN_SPECIES else ""
+            raise Refused(
+                f"row {other.row} runs the script at SCRIPT_PUSH; restore it first "
+                f"(mhfu brain restore {box.row}{flag})"
+            )
+
+
 def _placed(program: ir.Program, source: asm.Image | Container) -> bytes:
     """The container written for an image at SCRIPT_PUSH."""
     load = int(addresses.SCRIPT_PUSH) + IMAGE_OFF
@@ -237,13 +261,19 @@ def plan(
     row_words: Sequence[int],
     home: bytes,
     staged: Sequence[Container] = (),
+    onto: int | None = None,
+    beside: Sequence[Beside] = (),
 ) -> Plan:
     """The writes that put `source` at SCRIPT_PUSH, point the row at it and rebind the live
     monsters running it. `row_words` are the row's header words and `home` the bytes at
     SCRIPT_PUSH (the whole container if there is one) as the game holds them; `staged` the stick
-    containers they point into (`around`), whose monsters restart on `source` (no maps)."""
-    _check_row(program.row, row_words)
+    containers they point into (`around`), whose monsters restart on `source` (no maps). `onto`
+    names the row that runs it where that is not the script's own: a port's number. `beside` are
+    the other rows that may run it: `Refused` while one leads into the pushed container."""
+    row = program.row if onto is None else onto
+    _check_row(row, row_words)
     old = _old(home, program.row)
+    _left(old, beside)
     data = _placed(program, source)
     if len(data) > PUSH_SIZE:
         raise Refused(f"the container is {len(data)} bytes; SCRIPT_PUSH holds {PUSH_SIZE}")
@@ -266,22 +296,18 @@ def plan(
     hits = [word in headers for word in row_words]
     if not any(hits):
         raise Refused(
-            f"none of row {program.row}'s header words is this script's (not in a quest, or "
-            "another game)"
+            f"none of row {row}'s header words is this script's (not in a quest, or another game)"
         )
     moved = [remap(word) if hit else word for word, hit in zip(row_words, hits, strict=True)]
     if None in moved:
-        raise Refused(f"a header word of row {program.row} has no place in the new script")
+        raise Refused(f"a header word of row {row} has no place in the new script")
     route = _Route(headers, mine, remap, new.entry)
     push_address = int(addresses.SCRIPT_PUSH)
     label = f"container 'MHAI' row {program.row} id {new.head.id:08X}"
     writes = [
         Write("container", push_address, ((data, label),), ((push_address, bytes(home[:GUARD])),)),
         _row_write(
-            program.row,
-            row_words,
-            [word for word in moved if word is not None],
-            f"row {program.row} headers",
+            row, row_words, [word for word in moved if word is not None], f"row {row} headers"
         ),
     ]
     notes = []
@@ -291,7 +317,7 @@ def plan(
         writes += more
         notes.append(note)
     if not targets:
-        notes.append(f"no live monster runs row {program.row}'s script")
+        notes.append(f"no live monster runs row {row}'s script")
     return Plan(tuple(writes), tuple(notes))
 
 
@@ -301,14 +327,19 @@ def plan_restore(
     row_words: Sequence[int],
     home: bytes,
     entry: Callable[[int], int | None],
+    onto: int | None = None,
+    beside: Sequence[Beside] = (),
 ) -> Plan:
     """The writes that put the game's own script back: the row's header words and the monsters
     running the container at SCRIPT_PUSH, which is then cleared. `entry(header)` is the routine
-    in slot 0 of the base list of a native header, where a restarted monster begins."""
+    in slot 0 of the base list of a native header, where a restarted monster begins. `row` is the
+    script's; `onto` and `beside` as `plan` takes them."""
+    script_row, row = row, row if onto is None else onto
     _check_row(row, row_words)
-    old = _old(home, row)
+    old = _old(home, script_row)
     if old is None:
         raise Refused("nothing is pushed: SCRIPT_PUSH holds no container")
+    _left(old, beside)
     headers = frozenset(old.headers.values())
     route = _Route(headers, old.head.addresses.__contains__, old.native, entry)
     hits = [word in headers for word in row_words]
@@ -349,6 +380,7 @@ class _Snapshot:
     live: list[ScriptState]
     row_words: tuple[int, ...]
     home: bytes
+    beside: tuple[Beside, ...]
 
 
 def _row_at(row: int) -> int:
@@ -441,10 +473,23 @@ def _species(mem: Memory, row: int) -> list[ScriptState]:
     ]
 
 
-def _snapshot(mem: Memory, row: int) -> _Snapshot:
-    live = _species(mem, row)
-    words = struct.unpack(f"<{VARIANTS}I", mem.read(_row_at(row), 4 * VARIANTS))
-    return _Snapshot(live, words, _home(mem))
+def _row_words(mem: Memory, row: int) -> tuple[int, ...]:
+    return struct.unpack(f"<{VARIANTS}I", mem.read(_row_at(row), 4 * VARIANTS))
+
+
+def _snapshot(mem: Memory, row: int, script_row: int | None = None) -> _Snapshot:
+    """`row`'s state, and that of the other rows that can run `script_row`'s (default its own)
+    script."""
+    script_row = row if script_row is None else script_row
+    others = [script_row]
+    if script_row == addresses.OWN_SPECIES_FAMILY:
+        others.append(addresses.OWN_SPECIES)
+    beside = tuple(
+        Beside(other, _row_words(mem, other), _species(mem, other))
+        for other in others
+        if other != row
+    )
+    return _Snapshot(_species(mem, row), _row_words(mem, row), _home(mem), beside)
 
 
 def _stop(client: Client, entities: Sequence[int], timeout: float) -> str:
@@ -462,7 +507,13 @@ def _stop(client: Client, entities: Sequence[int], timeout: float) -> str:
     return "the game, paused"
 
 
-def _act(session: Session, row: int, timeout: float, build: Callable[[_Snapshot], Plan]) -> Pushed:
+def _act(
+    session: Session,
+    row: int,
+    script_row: int,
+    timeout: float,
+    build: Callable[[_Snapshot], Plan],
+) -> Pushed:
     """Stop the game, read what a plan needs, apply it and let the game run."""
     mem, client = session.mem, session.client
     try:
@@ -472,7 +523,7 @@ def _act(session: Session, row: int, timeout: float, build: Callable[[_Snapshot]
     entities = [monster.entity for monster in _species(mem, row)]
     try:
         where = _stop(client, entities, timeout)
-        return apply(mem, build(_snapshot(mem, row)), where)
+        return apply(mem, build(_snapshot(mem, row, script_row)), where)
     finally:
         with suppress(Disconnected):
             if client.status().stepping:
@@ -480,13 +531,20 @@ def _act(session: Session, row: int, timeout: float, build: Callable[[_Snapshot]
 
 
 def push(
-    session: Session, program: ir.Program, img: asm.Image, *, timeout: float = TIMEOUT
+    session: Session,
+    program: ir.Program,
+    img: asm.Image,
+    *,
+    timeout: float = TIMEOUT,
+    onto: int | None = None,
 ) -> Pushed:
-    """Put `img` into the running game: the container at SCRIPT_PUSH, the row's header words and
-    every monster of the species on it. Written in one stop at SCRIPT_TICK, which no entity is
-    inside; with no monster to wait for, or none ticking within `timeout`, with the CPU paused."""
+    """Put `img` into the running game: the container at SCRIPT_PUSH, the row's (or `onto`'s)
+    header words and every monster of that row on it. Written in one stop at SCRIPT_TICK, which no
+    entity is inside; with no monster to wait for, or none ticking within `timeout`, with the CPU
+    paused."""
     return _act(
         session,
+        program.row if onto is None else onto,
         program.row,
         timeout,
         lambda snapshot: plan(
@@ -496,6 +554,8 @@ def push(
             snapshot.row_words,
             snapshot.home,
             _staged(session.mem, program, snapshot),
+            onto,
+            snapshot.beside,
         ),
     )
 
@@ -521,8 +581,11 @@ def _staged(mem: Memory, program: ir.Program, snapshot: _Snapshot) -> list[Conta
     return found
 
 
-def restore(session: Session, row: int, *, timeout: float = TIMEOUT) -> Pushed:
-    """Put the game's own script back: the row's header words and the monsters on the container,
+def restore(
+    session: Session, row: int, *, timeout: float = TIMEOUT, onto: int | None = None
+) -> Pushed:
+    """Put the game's own script back: the row's (or `onto`'s) header words and the monsters on
+    the container,
     which is cleared. A restarted monster begins at the first base routine of the game's header."""
     mem = session.mem
 
@@ -534,9 +597,12 @@ def restore(session: Session, row: int, *, timeout: float = TIMEOUT) -> Pushed:
 
     return _act(
         session,
+        row if onto is None else onto,
         row,
         timeout,
-        lambda snapshot: plan_restore(row, snapshot.live, snapshot.row_words, snapshot.home, first),
+        lambda snapshot: plan_restore(
+            row, snapshot.live, snapshot.row_words, snapshot.home, first, onto, snapshot.beside
+        ),
     )
 
 

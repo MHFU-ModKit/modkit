@@ -18,7 +18,6 @@ BODY = """
 name = "x"
 host_species = 75
 pac = "x.bin"
-replace = [77]
 
 [source]
 model = 100
@@ -397,6 +396,13 @@ def test_a_pair_plays_the_move_another_pair_derives():
     ).brain
     assert alone is not None and alone.shared() == set()
     assert alone.derived() == {"p3_7_0": (7, 0), "p3_7_1": (7, 1)}
+
+
+def test_a_port_name_fits_the_reservation_named_after_it():
+    most = "a" * manifest.NAME_MOST
+    assert manifest.loads(MINIMAL.replace('"x"', f'"{most}"')).port.name == most
+    with pytest.raises(ManifestError, match="port.name: over 19 bytes"):
+        manifest.loads(MINIMAL.replace('"x"', f'"{most}a"'))
 
 
 def test_the_pairs_that_play_a_move_follow_its_name():
@@ -1418,3 +1424,18 @@ def test_a_host_pair_move_has_no_pick():
 )
 def test_bounds_pass(extra):
     manifest.loads(_with(extra))
+
+
+@pytest.mark.parametrize(
+    ("old", "how"),
+    [
+        ("[77, 75]", ": pass --replace Giadrome --replace Tigrex when you install it"),
+        ("[6]", ": pass --replace 'Yian Kut-Ku' when you install it"),
+        ("[]", ""),
+    ],
+)
+def test_the_old_replace_key_is_refused_with_the_flag(old, how):
+    text = manifest_head(name="x", model=100).replace("[port]\n", f"[port]\nreplace = {old}\n")
+    with pytest.raises(ManifestError) as caught:
+        manifest.loads(text)
+    assert str(caught.value) == f"port.replace is chosen at the install now{how}; delete the key"

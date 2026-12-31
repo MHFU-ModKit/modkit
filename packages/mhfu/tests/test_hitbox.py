@@ -83,6 +83,7 @@ def test_the_records_and_sets_of_a_shared_table():
     asked = [0, 1, 2] * 11 + [3, 4, 1]
     assert hitbox.spare_sets(75, asked, 6) == {3, 4, 5}
     assert hitbox.spare_sets(2, asked, 6) == {5}
+    assert hitbox.spare_sets(75, asked, 15) == {*range(3, 15)} - {12, 13}, "the code's own"
 
 
 def test_records_run_on_over_free_neighbours():

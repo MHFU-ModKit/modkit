@@ -5,7 +5,7 @@ suites = [
     "smoke",
 ]
 monster = [
-    { label = "brute", species = "Tigrex", summon = { distance = 600.0 } },
+    { label = "brute", species = "Tigrex", summon = { distance = 600.0 }, port = true },
 ]
 metric = [
     { name = "moves", count = { changes = "brute.slot_actions" } },
@@ -21,6 +21,9 @@ expect = [
 [build]
 ports = [
     "ports/brute_tigrex.toml",
+]
+replaces = [
+    "Giadrome",
 ]
 
 [start]

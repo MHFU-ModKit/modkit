@@ -130,7 +130,7 @@ def test_send_derives_the_spare_records_of_a_brain_port(
     text = (mods / "lib" / "brute_tigrex_hit.lua").read_text()
     assert workspace.message.startswith("sent brute_tigrex_hit.lua and lib/mhfu_port.lua to ")
     assert "ports/brute_tigrex.toml + the donor's spare attack records" in text
-    assert 'what = "attack set ' in text and "-- donor 26" in text
+    assert "sets = " in text and "-- donor 26" in text
     assert workspace._sent is workspace.manifest, (
         "the document, not the derived copy, counts as sent"
     )

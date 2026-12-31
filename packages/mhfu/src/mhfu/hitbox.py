@@ -32,6 +32,7 @@ __all__ = [
     "Attack",
     "AttackTable",
     "ID_OFFSETS",
+    "MAX_SET",
     "RECORD",
     "covered",
     "id_offset",
@@ -45,7 +46,7 @@ __all__ = [
 
 RECORD: int = addresses.ATTACK_RECORD.step
 MAX_SET = 64
-"""A longer walk ran off its set."""
+"""A longer walk ran off its set: the most volumes a set holds."""
 MAX_RADIUS = 4000.0
 MAX_SHAPE = 1
 MIN_TABLE = 4
@@ -56,6 +57,10 @@ STORE_AFTER = 16
 ID_OFFSETS: dict[int, dict[int, int]] = {75: {75: 0, 76: 33, 88: 70}}
 """{overlay species: {entity species: offset}}: em75's initialiser adds the offset to the
 handler's attack id, one table serving three species. Other overlays are unread."""
+
+CODE_SETS: dict[int, frozenset[int]] = {75: frozenset({12, 13})}
+"""Sets an overlay's code names itself, so no record does: em75's for the second phase of attacks
+0x15 and 0x16."""
 
 
 def id_offset(overlay_species: int, entity_species: int) -> int | None:
@@ -72,9 +77,9 @@ def own_ids(species: int, count: int) -> range:
 
 
 def spare_sets(species: int, asked: Sequence[int], sets: int) -> frozenset[int]:
-    """The volume sets of a table of `sets` that no record of `species` walks; `asked` is each
-    record's set."""
-    own = {asked[index] for index in own_ids(species, len(asked))}
+    """The volume sets of a table of `sets` that neither a record of `species` (`asked` is each
+    record's set) nor its code (`CODE_SETS`) walks."""
+    own = {asked[index] for index in own_ids(species, len(asked))} | CODE_SETS.get(species, set())
     return frozenset(range(sets)) - own
 
 

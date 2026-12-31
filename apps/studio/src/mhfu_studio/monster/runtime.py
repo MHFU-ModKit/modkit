@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from mhfu import checkout
+from mhfu import checkout, inject
 from mhfu_port import hit_tables, layout, manifest
 from mhfu_port.brain import own
 from mhfu_port.data import Data
@@ -62,12 +62,18 @@ def expanded(
     return out, (source or layout.source_of(port_manifest)) + " + the donor's spare attack records"
 
 
-def export(port_manifest: Manifest, out: Path | None, host: Host | None, source: str = "") -> Path:
+def export(
+    port_manifest: Manifest,
+    out: Path | None,
+    host: Host | None,
+    source: str = "",
+    container: bytes | None = None,
+) -> Path:
     """Write the module to `out`, by default `hit_tables.module_name` here; `ManifestError` for a
     port without tables."""
     hit_tables.check(port_manifest, host, source)
     path = out or Path(hit_tables.module_name(port_manifest))
-    text = hit_tables.lua(port_manifest, host, source)
+    text = hit_tables.lua(port_manifest, host, source, container=container)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
@@ -86,15 +92,10 @@ class Deployment:
 
 
 def sync_library(mods_dir: Path, source: Path) -> Path | None:
-    """Copy `source` to `mods/lib/` when they differ, and drop a copy left in `mods/` itself,
-    where it would run as a mod; the destination when it copied."""
+    """`inject.sync_library` into `mods/lib/`; a copy left in `mods/` itself, where it would run
+    as a mod, goes."""
     (mods_dir / LIBRARY).unlink(missing_ok=True)
-    dst = mods_dir / LIB_SUBDIR / LIBRARY
-    if dst.is_file() and dst.read_bytes() == source.read_bytes():
-        return None
-    dst.parent.mkdir(exist_ok=True)
-    shutil.copyfile(source, dst)
-    return dst
+    return inject.sync_library(mods_dir / LIB_SUBDIR, source)
 
 
 def deploy(
@@ -132,4 +133,15 @@ def ship(
 ) -> Deployment:
     """`port_manifest` as it is now, exported to `out` and deployed: the one way a module reaches
     the memory stick."""
-    return deploy(export(port_manifest, out, host, source), mods_dir, library_path)
+    mods = mods_dir if mods_dir is not None else places.mods_dir()
+    container = hit_tables.shipped(mods, port_manifest.port.name)  # as `inject` left it
+    module = export(port_manifest, out, host, source, container)
+    done = deploy(module, mods, library_path)
+    refresh_mod(port_manifest, mods)
+    return done
+
+
+def refresh_mod(port_manifest: Manifest, mods: Path) -> None:
+    """The port's generated mod in `mods`, if it has one, as `port_manifest` is now."""
+    port = port_manifest.port
+    inject.refresh_port_mod(mods, port.name, port.pac, port.host_species)

@@ -7,6 +7,7 @@ framework's blocks (`FrameworkStatus`, the move player's `MoveState`, the own-mo
 
 from __future__ import annotations
 
+import difflib
 import math
 import struct
 from collections.abc import Callable, Iterable
@@ -127,6 +128,32 @@ SPECIES_IDS = {
     0x51: "Nargacuga",
 }
 """ENTITY.SPECIES (the em id) -> name, for the ids checked in the game."""
+
+
+def species_label(number: int) -> str:
+    """`SPECIES_IDS`'s name, else the number."""
+    return SPECIES_IDS.get(number, str(number))
+
+
+def _folded(name: str) -> str:
+    return "".join(filter(str.isalnum, name.lower()))
+
+
+def species_id(word: str) -> int:
+    """A species by number or by its `SPECIES_IDS` name (the lowest of a shared one), spaces and
+    dashes left out; ValueError lists the close names."""
+    try:
+        number = int(word, 0)
+    except ValueError:
+        ids = {_folded(name): number for number, name in reversed(SPECIES_IDS.items())}
+        if _folded(word) in ids:
+            return ids[_folded(word)]
+        close = difflib.get_close_matches(_folded(word), ids, n=5, cutoff=0.5)
+        near = ", ".join(SPECIES_IDS[ids[name]] for name in close) or "no name is close"
+        raise ValueError(f"unknown monster {word!r}: {near} (or give its number)") from None
+    if not 0 < number <= 0xFF:
+        raise ValueError(f"unknown monster {word!r}: a number is 1..255")
+    return number
 
 
 class Screen(IntEnum):

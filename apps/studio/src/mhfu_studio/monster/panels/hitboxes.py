@@ -635,7 +635,7 @@ class HitboxesPanel(VolumePanel):
                     " projectile. Nothing here to move onto a joint."
                 )
             if over:
-                tip.append(f"{over} more than fit: the game drops the rest")
+                tip.append(f"{over} more than the engine walks: the build refuses")
             tips.append("\n".join(tip))
             colors.append(set_color(set_index))
             levels.append("error" if over else None)
@@ -697,16 +697,13 @@ class HitboxesPanel(VolumePanel):
             return
         rows = rows_of if set_index is not None else list(enumerate(vols))
         if set_index is not None:
-            cap = sess.capacities.get(set_index)
-            head = f"Hit group {set_index}: {len(rows)} hitbox(es)" + (
-                "" if cap is None else f", {cap} fit"
-            )
+            head = f"Hit group {set_index}: {len(rows)} hitbox(es)"
             over = sess.over_capacity(set_index)
         else:
             head = f"{len(vols)} hitbox(es) in {len(sess.sets())} hit group(s)"
             over = sum(sess.over_capacity_all().values())
         self.vols_head.setText(head)
-        self.over.setText(f"{over} more than fit: the game drops the rest of the group")
+        self.over.setText(f"{over} more than the engine walks in a group: the build refuses")
         self.over.setVisible(over > 0)
         cells, data, colors, tips = [], [], [], []
         for index, volume in rows:

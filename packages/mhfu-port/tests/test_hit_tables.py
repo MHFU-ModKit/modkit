@@ -1,22 +1,27 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import re
+import struct
 from dataclasses import replace
 
 import pytest
-from mhfu import addresses, hitzone
+from mhfu import addresses, hitzone, inject
+from mhfu.hitbox import MAX_SET
 from mhfu.hitzone import HitVolume
 from mhfu.memory import Image
+from mhfu_ai_script import container as brain_formats
 from mhfu_port import hit_tables, manifest
-from mhfu_port.manifest import Attack, Hitbox, Hurtbox, ManifestError
+from mhfu_port.manifest import Attack, Brain, Hitbox, Hurtbox, ManifestError
 from mhfu_port.testing import HITZONE_ROW, manifest_head, with_attacks, with_hurtboxes
 
-SETS = {index: (0x7000 + 0x100 * index, 10 if index == 2 else 5) for index in range(56)}
 RECORDS = tuple(bytes([index] * addresses.ATTACK_RECORD.step) for index in range(107))
-TABLES = hit_tables.AttackTables(0x5000, 0x6000, RECORDS, 0x7800, SETS)
-HOST = hit_tables.Host(75, 0x1000, 3, 0x3100, (0x3000, 0x3048), TABLES)
+TABLES = hit_tables.AttackTables(RECORDS, frozenset(range(56)))
+HURT = b"h" * addresses.HIT_VOLUME.step + hitzone.SENTINEL
+GRIDS = (b"g" * 72, b"G" * 72)
+HOST = hit_tables.Host(75, HURT, GRIDS, TABLES)
 HV = addresses.HIT_VOLUME
 REC = HV.step
+RECORD = addresses.ATTACK_RECORD.step
+AT = int(addresses.RAM.start) + 0x400000
 
 
 @pytest.fixture
@@ -24,13 +29,46 @@ def make():
     return lambda: manifest.loads(manifest_head(name="t", model=5248))
 
 
-def record(index, **levers):
-    """Where record `index` lies, and the host's bytes with `levers` set."""
-    fields = addresses.ATTACK_RECORD
+def laid(block):
+    """A block filled in at `AT`, the words the framework writes left zero."""
+    data = bytearray(block.size)
+    for address, _, pieces in block.filled(AT):
+        held = b"".join(piece for piece, _ in pieces)
+        data[address - AT : address - AT + len(held)] = held
+    return bytes(data)
+
+
+def word(data, offset):
+    return struct.unpack_from("<I", data, offset)[0]
+
+
+def records(block, count):
+    data = laid(block)
+    start = word(data, block.tables["attacks"]) - AT
+    return [data[start + index * RECORD : start + (index + 1) * RECORD] for index in range(count)]
+
+
+def walked(block, number):
+    """The volumes of the port's set `number`."""
+    data = laid(block)
+    offset = word(data, block.tables["sets"] + 4 * number) - AT
+    end = ends(data, offset)
+    return [data[at : at + REC] for at in range(offset, end, REC)]
+
+
+def ends(data, offset):
+    """Where a walk of a set from `offset` stops, inside `data`."""
+    for at in range(offset, len(data) - REC + 1, REC):
+        if data[at : at + 2] == hitzone.SENTINEL[:2]:
+            return at
+    raise AssertionError(f"no end of set behind {offset}")
+
+
+def levered(index, **levers):
     data = bytearray(RECORDS[index])
     for name, value in levers.items():
-        data[getattr(fields, name)] = value
-    return 0x6000 + index * fields.step, bytes(data)
+        data[getattr(addresses.ATTACK_RECORD, name)] = value
+    return bytes(data)
 
 
 def test_records():
@@ -61,109 +99,236 @@ def test_records():
     )
 
 
-def test_plan(make):
+def test_block(make):
     port_manifest = with_attacks(with_hurtboxes(make()))
-    plan = hit_tables.plan(port_manifest, HOST)
-    whats = [write.what for write in plan.writes]
-    assert whats == [
-        "hurtboxes",
-        "grid state 0",
-        "attack set 2",
-        "attack 6",
-        "attack 31",
-    ]
-    hurtboxes_write, grid, second_write, power, vol = plan.writes
-    assert (
-        hurtboxes_write.address == 0x1000
-        and len(hurtboxes_write.data) == 3 * REC
-        and hurtboxes_write.data[-REC:] == hitzone.SENTINEL
-    )
-    field = addresses.SPECIES_TABLE + 75 * addresses.SPECIES.stride
-    assert hurtboxes_write.guards == (
-        (field + addresses.SPECIES.HURTBOX_SET, (0x1000).to_bytes(4, "little")),
-        (0x1000 + 3 * REC, b"\xff\xff"),
-    )
-    assert grid.address == 0x3000 and grid.data == bytes(HITZONE_ROW) + bytes(60)
-    assert grid.guards[1] == (0x3100, (0x3000).to_bytes(4, "little"))
-    assert second_write.address == 0x7200 and len(second_write.data) == 4 * REC
-    assert second_write.guards == (
-        (0x7808, (0x7200).to_bytes(4, "little")),
-        (0x7200 + 10 * REC, b"\xff\xff"),
-    )
-    assert (power.address, power.data) == record(6, POWER=40)
-    assert (vol.address, vol.data) == record(31, VOLUME_SET=5)
-    assert power.guards == ((0x5000, (0x6000).to_bytes(4, "little")),)
-    assert plan.notes == ("grid: 1 state(s), host em75 has 2: 1 written",)
+    block = hit_tables.plan(port_manifest, HOST)
+    data = laid(block)
+    assert list(block.tables) == ["attacks", "sets", "hitzones", "hurtboxes"]
+    own = [hit_tables.volume(box) for box in port_manifest.hurtboxes]
+    at = block.tables["hurtboxes"]
+    assert data[at : at + (len(own) + 1) * REC] == b"".join(own) + hitzone.SENTINEL
+    header = addresses.HIT_BLOCK
+    head = hit_tables.MAGIC + block.size.to_bytes(4, "little") + block.key
+    assert data[: header.NAME] == head
+    name = data[header.NAME : header.ATTACKS]
+    assert name == port_manifest.port.name.encode().ljust(20, b"\0")
+    counts = data[header.ATTACKS : hit_tables.HEADER]
+    assert struct.unpack("<HH", counts) == (107, 1)
+    grids = [word(data, block.tables["hitzones"] + 4 * state) - AT for state in (0, 1)]
+    assert data[grids[0] :][:72] == bytes(HITZONE_ROW) + bytes(60) + GRIDS[0][70:]
+    assert data[grids[1] :][:72] == GRIDS[1]
+    held = records(block, 107)
+    assert held[6] == levered(6, POWER=40) and held[31] == levered(31, VOLUME_SET=5)
+    assert held[0] == RECORDS[0] and held[106] == RECORDS[106]
+    assert block.notes == ("grid: 1 state(s), host em75 has 2: 1 written",)
 
 
-def test_plan_carries_a_spare_record(make):
+def test_the_framework_fills_the_games_sets(make):
+    block = hit_tables.plan(with_attacks(make()), HOST)
+    start, end = block.tables["sets"], block.tables["sets"] + 4 * hit_tables.SETS
+    for offset, pieces in block.segments:
+        length = sum(len(piece) for piece, _ in pieces)
+        assert offset + length <= start or offset >= end
+    assert hit_tables.SETS == addresses.EM75_VOLUME_SETS.count
+
+
+def test_an_old_set_address_walks_to_an_end_in_a_rebuilt_block(make):
     port_manifest = make()
-    port_manifest.hitboxes = [Hitbox(9, 130.0, 19, offset=[0.0, 1.0, 2.0], label="donor 26")]
+    port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)] * 5
+    port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * 4 + [Hitbox(9, 2.0, 13)] * 3
+    block = hit_tables.plan(port_manifest, HOST)
+    first = laid(block)
+    old = [word(first, block.tables["sets"] + 4 * number) - AT for number in (56, 57)]
+    old.append(block.tables["hurtboxes"])
+    for hurtboxes, hitboxes in ((4, 7), (5, 6), (6, 7)):
+        second_manifest = make()
+        second_manifest.hurtboxes = port_manifest.hurtboxes[:1] * hurtboxes
+        second_manifest.hitboxes = port_manifest.hitboxes[:hitboxes]
+        block = hit_tables.plan(second_manifest, HOST)
+        data = laid(block)
+        for offset in old:
+            assert offset % REC == 0
+            assert ends(data, offset) < block.size
+
+
+def test_a_number_keeps_the_records_and_sets_without_an_attack_of_its_own(make):
+    port_manifest = with_attacks(with_hurtboxes(make()))
+    first = hit_tables.plan(port_manifest, HOST)
+    port_manifest.attacks, port_manifest.hitboxes = [], []
+    second = hit_tables.plan(port_manifest, HOST)
+    assert second.tables["attacks"] == first.tables["attacks"]
+    assert second.tables["sets"] == first.tables["sets"]
+    assert records(second, len(RECORDS)) == list(RECORDS)
+    hole = range(second.tables["sets"], second.tables["sets"] + 4 * hit_tables.SETS)
+    for offset, pieces in second.segments:
+        length = sum(len(piece) for piece, _ in pieces)
+        assert offset + length <= hole.start or offset >= hole.stop, "the game's sets stay"
+
+
+def test_a_set_the_port_authors_has_a_number_of_its_own(make):
+    port_manifest = make()
+    port_manifest.hitboxes = [Hitbox(9, 130.0, 19), Hitbox(9, 1.0, 13), Hitbox(8, 2.0, 19)]
     port_manifest.attacks = [Attack(34, power=18, volume=19, kind=2, active=59, label="donor 26")]
-    plan = hit_tables.plan(port_manifest, HOST)
-    assert [write.what for write in plan.writes] == ["attack set 19", "attack 34"]
-    write = plan.writes[1]
-    assert (write.address, write.data) == record(34, POWER=18, VOLUME_SET=19, KIND=2, UNKNOWN_01=59)
+    brought = None
+    block = hit_tables.plan(port_manifest, HOST, brought=brought)
+    named = {record[addresses.ATTACK_RECORD.VOLUME_SET] for record in records(block, 107)}
+    number = records(block, 35)[34][addresses.ATTACK_RECORD.VOLUME_SET]
+    assert number >= hit_tables.SETS
+    assert walked(block, number) == [
+        hit_tables.attack_volume(box) for box in port_manifest.hitboxes if box.set == 19
+    ]
+    assert records(block, 35)[34] == levered(34, POWER=18, VOLUME_SET=number, KIND=2, UNKNOWN_01=59)
+    assert not named & {19, 13}, "no record keeps the game's number of an authored set"
+    assert any("set 13" in note for note in block.notes)
 
 
-def test_a_set_runs_on_over_the_unused_ones_behind_it(make):
-    port_manifest = make()
-    port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * 4
-    near = {index: (0x7000 + 3 * REC * index, 2) for index in range(56)}
-
-    def write(spare, **more):
-        tables = replace(TABLES, sets=near, spare=frozenset(spare), **more)
-        plan = hit_tables.plan(port_manifest, replace(HOST, attacks=tables))
-        return plan.writes[0], plan.notes
-
-    got, notes = write({19, 20})
-    assert len(got.data) == 5 * REC and notes == ()
-    assert got.guards[1] == (near[20][0] + 2 * REC, b"\xff\xff"), "the last one's own sentinel"
-    got, (note,) = write({19})
-    assert len(got.data) == 3 * REC and "4 volume(s), the host's set holds 2" in note
-    port_manifest.attacks = [Attack(34, volume=20)]
-    assert len(write({19, 20})[0].data) == 3 * REC, "a set the port uses is no room"
-
-
-def test_plan_leaves_out(make):
+def test_nothing_authored_is_nothing_written(make):
     port_manifest = with_hurtboxes(make())
-    port_manifest.hurtboxes *= 2
-    plan = hit_tables.plan(port_manifest, HOST)
-    assert len(plan.writes[0].data) == 4 * REC, "three fit, then the sentinel"
-    assert "hurtboxes: 4 volume(s), the host's set holds 3" in plan.notes[0]
+    port_manifest.hitzones = []
+    block = hit_tables.plan(port_manifest, HOST)
+    assert list(block.tables) == ["attacks", "sets", "hitzones", "hurtboxes"]
+    port_manifest = make()
+    port_manifest.attacks = [Attack(6, power=40)]
+    block = hit_tables.plan(port_manifest, HOST)
+    data = laid(block)
+    at = block.tables["hurtboxes"]
+    assert data[at : at + len(HURT)] == HURT, "the host's, so the push finds the block"
+
+
+def test_brought(make):
+    volume, grid = b"v" * REC, bytes(range(70))
+    brought = hit_tables.Brought((b"r" * RECORD,), ((volume,),), (grid, grid), (b"\3" * 8,))
+    host = replace(HOST, actions=(b"\1" * 8, b"\2" * 8))
+    block = hit_tables.plan(make(), host, brought=brought)
+    data = laid(block)
+    rows = block.tables["actions"]
+    assert data[rows : rows + 24] == b"".join((*host.actions, b"\3" * 8))
+    assert records(block, 108)[-1] == b"r" * RECORD
+    assert walked(block, hit_tables.SETS) == [volume]
+    second = word(data, block.tables["hitzones"] + 4) - AT
+    assert data[second : second + 70] == grid
+    with pytest.raises(ManifestError, match="action rows are unknown"):
+        hit_tables.plan(make(), HOST, brought=brought)
 
 
 def test_module(make):
     port_manifest = with_attacks(with_hurtboxes(make()))
     text = hit_tables.lua(port_manifest, HOST, source="ports/t.toml")
+    block = hit_tables.plan(port_manifest, HOST)
     assert text.startswith("-- t_hit.lua, GENERATED by mhfu-port from ports/t.toml")
-    assert "\nreturn {\n  species = 75,\n" in text
-    assert 'what = "hurtboxes", at = 0x00001000, guard = {' in text
-    assert '{ 0x00001078, "FFFF" }' in text
+    assert f"    size = {block.size},\n" in text
+    assert "species" not in text.split("return {")[1] and "brain" not in text
     assert '"02000000 00000100 00000000 00001644 00000000 00005C42 00000000 00000000' in text
     assert "-- one big sphere" in text and "-- head" in text and "-- softer" in text
-    assert text.count('what = "') == 5
     assert 'notes = { "grid: 1 state(s), host em75 has 2: 1 written" },' in text
 
 
-def test_module_names_a_guard_once(make):
-    text = hit_tables.lua(with_attacks(make()), HOST)
-    assert text.count("0x00005000") == 1, "both attack records stand behind the one handle"
-    attacks = re.findall(r'what = "attack \d+", at = \w+,( guard)?', text)
-    assert attacks == [" guard", ""]
+def test_a_port_with_a_brain_names_its_container(make):
+    port_manifest = make()
+    port_manifest.brain = Brain(donor=1)
+    text = hit_tables.lua(port_manifest, HOST)
+    assert f'brain = "{inject.port_brain_path("t")}",' in text and "block = {" not in text
+
+
+FAKE = int(addresses.RAM.start) + 0x800000
+LINKED_SETS = {index: FAKE + 0x100 * index for index in range(8)}
+LINKED = hit_tables.Host(
+    1,
+    HURT,
+    GRIDS,
+    hit_tables.AttackTables(
+        RECORDS,
+        frozenset(LINKED_SETS),
+        FAKE + 0x100000,
+        FAKE + 0x200020,
+        FAKE + 0x200000,
+        LINKED_SETS,
+    ),
+    (b"\1" * 8,),
+    hurtboxes_va=FAKE + 0x300000,
+    grids_va=FAKE + 0x400000,
+    actions_va=FAKE + 0x500000,
+)
+
+
+def test_another_host_is_led_to_the_block_by_its_own_words():
+    port_manifest = manifest.loads(manifest_head(name="t", species=1, model=5248))
+    brought = hit_tables.Brought(
+        (RECORDS[0],), ((b"\2" * REC,),), (b"\3" * 70, b"\4" * 70), (b"\5" * 8,)
+    )
+    block = hit_tables.plan(port_manifest, LINKED, brought=brought)
+    row = addresses.SPECIES_TABLE + addresses.SPECIES.stride
+    assert [(link.address, link.holds) for link in block.links] == [
+        (addresses.ACTION_LISTS + 4, struct.pack("<I", FAKE + 0x500000)),
+        (row + addresses.SPECIES.HURTBOX_SET, struct.pack("<I", FAKE + 0x300000)),
+        (row + addresses.SPECIES.HITZONE_STATES, struct.pack("<I", FAKE + 0x400000)),
+        (FAKE + 0x100000, struct.pack("<I", FAKE + 0x200020)),
+        (FAKE + 0x200020, RECORDS[0][:4]),
+    ], "a number past the last set takes the word behind the table"
+    assert block.number == 1 and block.actions_from == FAKE + 0x500000
+    tables = block.tables
+    assert [link.offset for link in block.links[:4]] == [
+        tables["actions"],
+        tables["hurtboxes"],
+        tables["hitzones"],
+        word(laid(block), tables["attacks"]) - AT,
+    ], "each word to its own table, the attacks' to the records and not the block's handle"
+    port_manifest.hitboxes = [Hitbox(2, 1.0, 5)]
+    block = hit_tables.plan(port_manifest, LINKED)
+    words = {link.address: link for link in block.links}
+    assert words[FAKE + 0x200000 + 4 * 5].holds == struct.pack("<I", LINKED_SETS[5])
+    data = laid(block)
+    named = records(block, 6)
+    assert named == list(RECORDS[:6]), "the set keeps the host's number"
+    offset = words[FAKE + 0x200000 + 4 * 5].offset
+    assert data[offset : offset + REC] == hit_tables.attack_volume(port_manifest.hitboxes[0])
+    text = hit_tables.lua(port_manifest, LINKED)
+    assert (
+        "links = {" in text
+        and f'holds = "{struct.pack("<I", LINKED_SETS[5]).hex().upper()}"' in text
+    )
+    assert "links" not in hit_tables.lua(make_tigrex(), None)
+    assert "links = {" in hit_tables.lua(manifest.loads(manifest_head(name="t", species=1)), None)
+
+
+def make_tigrex():
+    return manifest.loads(manifest_head(name="t", model=5248))
+
+
+def brain_container(content_id):
+    """A container's header with `content_id`."""
+    head = struct.pack("<4sHHI", brain_formats.MAGIC, brain_formats.VERSION, 75, content_id)
+    return head.ljust(brain_formats.HEAD, b"\0")
+
+
+def test_a_rebuilt_brain_changes_the_module(make, tmp_path):
+    port_manifest = make()
+    port_manifest.brain = Brain(donor=1)
+    assert hit_tables.shipped(tmp_path / "mods", "t") is None
+    without = hit_tables.lua(port_manifest, HOST)
+    assert "brain_id" not in without
+    texts = []
+    for content_id in (0x11, 0x90000002):
+        path = tmp_path / "brain" / "t.mhai"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(brain_container(content_id))
+        held = hit_tables.shipped(tmp_path / "mods", "t")
+        texts.append(hit_tables.lua(port_manifest, HOST, container=held))
+        assert f"brain_id = 0x{content_id:08X}," in texts[-1]
+    assert len({without, *texts}) == 3
 
 
 def test_a_port_without_tables_still_has_a_module(make):
     text = hit_tables.lua(make(), None)
-    assert "writes = {\n  }," in text, "a module of an older build must not stay in force"
+    assert "return {" in text and "block" not in text.split("return {")[1]
 
 
 def test_refused(make):
     with pytest.raises(ManifestError, match="no hurtbox"):
         hit_tables.plan(make(), HOST)
     port_manifest = with_attacks(make())
-    with pytest.raises(ManifestError, match="attack table addresses are unknown"):
-        hit_tables.plan(port_manifest, hit_tables.Host(75))
+    with pytest.raises(ManifestError, match="attack table is unknown"):
+        hit_tables.plan(port_manifest, hit_tables.Host(75, HURT))
     port_manifest.hitboxes.append(Hitbox(1, 1.0, 56))
     with pytest.raises(ManifestError, match="0..55"):
         hit_tables.plan(port_manifest, HOST)
@@ -171,10 +336,95 @@ def test_refused(make):
     port_manifest.attacks.append(Attack(107, power=1))
     with pytest.raises(ManifestError, match="107 record"):
         hit_tables.plan(port_manifest, HOST)
-    with pytest.raises(ManifestError, match="hurtboxes but the set host em75 walks"):
+    with pytest.raises(ManifestError, match="the set host em75 walks is unknown"):
         hit_tables.plan(with_hurtboxes(make()), hit_tables.Host(75))
     with pytest.raises(ManifestError, match="intel"):
         hit_tables.plan(with_hurtboxes(make()), None)
+    with pytest.raises(ManifestError, match="an attack id is a byte"):
+        hit_tables.plan(make(), HOST, brought=hit_tables.Brought((b"r" * RECORD,) * 150))
+
+
+def test_a_set_holds_what_the_engine_walks(make):
+    port_manifest = make()
+    port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * MAX_SET
+    hit_tables.plan(port_manifest, HOST)
+    port_manifest.hitboxes.append(Hitbox(9, 1.0, 19))
+    with pytest.raises(ManifestError, match=f"set 19: {MAX_SET + 1} volumes"):
+        hit_tables.plan(port_manifest, HOST)
+
+
+def test_a_sets_number_is_a_byte(make):
+    free = 256 - hit_tables.SETS
+    block = hit_tables.plan(make(), HOST, brought=hit_tables.Brought(sets=((),) * free))
+    assert "attacks" in block.tables
+    with pytest.raises(ManifestError, match="257 volume sets, a set's number is a byte"):
+        hit_tables.plan(make(), HOST, brought=hit_tables.Brought(sets=((),) * (free + 1)))
+
+
+def test_donor_sets_need_the_hosts_56(make):
+    sets = frozenset(range(8))
+    assert HOST.attacks is not None
+    fewer = replace(HOST, attacks=replace(HOST.attacks, sets=sets))
+    brought = hit_tables.Brought(sets=((b"v" * REC,),))
+    with pytest.raises(ManifestError, match="has 8 volume sets, the framework copies 56"):
+        hit_tables.plan(make(), fewer, brought=brought)
+
+
+def test_a_block_fits_a_reserve(make):
+    sets = ((b"v" * REC,) * 60,) * 8
+    with pytest.raises(ManifestError, match="mhfu.reserve holds"):
+        hit_tables.plan(make(), HOST, brought=hit_tables.Brought(sets=sets))
+
+
+def test_the_word_behind_the_table_holds_its_own_bytes():
+    port_manifest = manifest.loads(manifest_head(name="t", species=1, model=5248))
+    assert LINKED.attacks is not None
+    first = bytes(range(len(RECORDS[0])))
+    host = replace(LINKED, attacks=replace(LINKED.attacks, records=(first, *RECORDS[1:])))
+    brought = hit_tables.Brought((RECORDS[0],), ((b"\2" * REC,),))
+    block = hit_tables.plan(port_manifest, host, brought=brought)
+    assert block.links[-1].holds == first[:4]
+
+
+def test_a_set_more_or_less_moves_no_records(make):
+    def records(sets: int) -> int:
+        block = hit_tables.plan(make(), HOST, brought=hit_tables.Brought(sets=((),) * sets))
+        return next(at for at, name in block.names.items() if name == "attack records")
+
+    assert records(0) == records(1) == records(hit_tables.SETS)
+    assert records(hit_tables.SETS + 1) == records(1) + 4
+
+
+def test_a_linked_port_without_attacks_leaves_the_hosts_records():
+    port_manifest = manifest.loads(manifest_head(name="t", species=1, model=5248))
+    port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)]
+    block = hit_tables.plan(port_manifest, LINKED)
+    assert "attacks" not in block.tables
+    assert [link.what for link in block.links] == ["hurtboxes"]
+
+
+def test_two_ports_laid_out_alike_have_their_own_keys():
+    def key(name: str) -> bytes:
+        port_manifest = manifest.loads(manifest_head(name=name, model=5248))
+        port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)]
+        return hit_tables.plan(port_manifest, HOST).key
+
+    keys = [key("one"), key("two")]
+    assert keys[0] != keys[1]
+
+
+def test_blocks_laid_out_differently_have_their_own_keys(make):
+    def planned(rows: int) -> hit_tables.Block:
+        host = replace(HOST, actions=(b"\1" * 8,) * rows)
+        return hit_tables.plan(
+            make(),
+            host,
+            brought=hit_tables.Brought(grids=(b"\3" * 70,), actions=(b"\3" * 8,) * rows),
+        )
+
+    one, two = planned(1), planned(2)
+    assert set(one.tables) == set(two.tables) and one.tables != two.tables
+    assert one.key != two.key
 
 
 def test_content_id(make):
@@ -193,53 +443,6 @@ def test_content_id(make):
     second_manifest = hit_tables.content_id(port_manifest)
     port_manifest.attacks[0] = Attack(6, power=41, active=9)
     assert len({ids[2], second_manifest, hit_tables.content_id(port_manifest)}) == 3
-
-
-def behind(sets: int = 1, records: int = 6) -> hit_tables.Host:
-    """`HOST` with its records right behind its table of sets, as em01's lie."""
-    held = RECORDS[:records]
-    return replace(
-        HOST, attacks=hit_tables.AttackTables(0x5000, 0x6000 + 4 * sets, held, 0x6000, {0: (7, 1)})
-    )
-
-
-def test_block():
-    volume, grid = b"v" * REC, bytes(range(70))
-    own = hit_tables.block(hit_tables.Brought((b"r" * 24,), ((volume,),), (grid, grid)), behind())
-    at = [(link.what, link.address, link.offset) for link in own.links]
-    assert at == [
-        ("attack records", 0x5000, 0),
-        ("attack set 1", 0x6004, 7 * 24),
-        ("grid states", HOST.row + addresses.SPECIES.HITZONE_STATES, 7 * 24 + 2 * REC + 144),
-    ]
-    assert own.data[: 7 * 24] == b"".join(RECORDS[:6]) + b"r" * 24
-    assert own.data[7 * 24 :][: 2 * REC] == volume + hitzone.SENTINEL
-    first, second = (int.from_bytes(own.data[offset:][:4], "little") for offset in own.base)
-    assert own.data[first : first + 70] == own.data[second : second + 70] == grid
-    held = {address for address, _ in own.guards}
-    assert held == {0x6004 + 5 * 24, 0x6000, HOST.grid_table}
-    assert all(address >= 0x6008 for address in held if address > 0x6000), "no link lands on one"
-
-
-def test_block_with_action_rows():
-    held = tuple(bytes([entry]) * 8 for entry in range(3))
-    host = replace(HOST, actions=(0x7000, held))
-    own = hit_tables.block(hit_tables.Brought(actions=(b"\3" * 8,)), host)
-    assert own.data == b"".join(held) + b"\3" * 8 and own.actions == (0x7000, 0)
-    assert own.links == (hit_tables.Link("action rows", addresses.ACTION_LISTS + 4 * 75, 0),)
-    assert own.guards == ((0x7010, held[-1]),)
-    with pytest.raises(ManifestError, match="action rows are unknown"):
-        hit_tables.block(hit_tables.Brought(actions=(b"\3" * 8,)), HOST)
-
-
-def test_block_needs_room():
-    sets = ((b"v" * REC,),) * 31
-    with pytest.raises(ManifestError, match="no room"):
-        hit_tables.block(hit_tables.Brought(sets=sets), behind())
-    with pytest.raises(ManifestError, match="no room"):
-        hit_tables.block(hit_tables.Brought(sets=sets[:1]), HOST)
-    with pytest.raises(ManifestError, match="an attack id is a byte"):
-        hit_tables.block(hit_tables.Brought((b"r" * 24,) * 251), behind())
 
 
 def test_block_or_tables(make):

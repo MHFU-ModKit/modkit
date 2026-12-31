@@ -13,7 +13,7 @@ mhfu = {}
 ---The API's version, raised whenever a declaration here changes; a mod that needs something added
 ---in version N checks `mhfu.api_version >= N`. A removal raises it too, so a mod tests the
 ---function itself (`if mhfu.x then`).
-mhfu.api_version = 23
+mhfu.api_version = 24
 
 -- log, memory and world state (bind_memory.cpp) ----------------------------------------------
 

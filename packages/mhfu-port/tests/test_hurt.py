@@ -7,6 +7,7 @@ import struct
 import numpy as np
 import pytest
 from mhfu import checkout, hitzone
+from mhfu.hitbox import MAX_SET
 from mhfu.testing import overlay_image
 from mhfu_port import hit_tables, manifest
 from mhfu_port.brain import hurt, own
@@ -133,7 +134,7 @@ def test_a_port_is_hit_on_its_own_rig(data, name, joints, parts):
     boxes = [box for box in port.hurtboxes if box.bone != JOINER]
     assert max(box.bone for box in boxes) < joints and {box.part for box in boxes} == parts
     host = hit_tables.host_in(data.mhfu, port_manifest.port.host_species)
-    assert host is not None and len(port.hurtboxes) <= host.capacity
+    assert host is not None and len(port.hurtboxes) <= MAX_SET
     assert not port_manifest.hurtboxes and not hit_tables.plan(port, host).notes
 
 

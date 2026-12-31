@@ -188,7 +188,7 @@ def plan(
             port=port,
         )
         for path, scenario in chosen
-        for port in (ports if scenario.port_label is not None and ports else (None,))
+        for port in (ports if scenario.takes_port and ports else (None,))
     ]
     return sorted(jobs, key=lambda job: (job.key, job.name))
 

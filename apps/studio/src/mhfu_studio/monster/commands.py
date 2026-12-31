@@ -6,7 +6,6 @@ render monster` and `studio render sheets`."""
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import sys
 import time
 from importlib import import_module
@@ -126,7 +125,6 @@ def register(groups: Groups) -> None:
     parser.add_argument(
         "--library", type=Path, help="the mhfu_port.lua to sync (default: checkout)"
     )
-    parser.add_argument("--capacity", type=int, help="host set record count (default: intel)")
     _intel_arguments(parser)
     data.add_arguments(parser)
     parser.set_defaults(run=run_hit)
@@ -562,10 +560,7 @@ def run_check(args: argparse.Namespace) -> int:
 def _host(args: argparse.Namespace, manifest: Manifest) -> Host | None:
     from mhfu_port import hit_tables
 
-    host = hit_tables.host(_intel(args, manifest.port.host_species))
-    if host is not None and getattr(args, "capacity", None) is not None:
-        host = dataclasses.replace(host, capacity=args.capacity)
-    return host
+    return hit_tables.host(_intel(args, manifest.port.host_species))
 
 
 def _expanded(args: argparse.Namespace, manifest: Manifest) -> tuple[Manifest, str]:
@@ -619,11 +614,10 @@ def run_push(args: argparse.Namespace) -> int:
     manifest, source = _expanded(args, _manifest(args.manifest))
     host = _host(args, manifest)
     if args.dry:
-        for write in hit_tables.plan(manifest, host, source).writes:
-            print(
-                f"0x{write.address:08X} {len(write.data):5d} B  {write.what}  ({len(write.guards)} "
-                "guard(s))"
-            )
+        block = hit_tables.plan(manifest, host, source)
+        for _, what, pieces in block.filled(0):
+            print(f"{sum(len(data) for data, _ in pieces):5d} B  {what}")
+        print(f"{block.size:5d} B  the block")
         return 0
     try:
         print(push.to_game(manifest, host, source).describe())

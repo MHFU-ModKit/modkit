@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
 
 OPEN_HINT = "Pick a port on the start page, or open a port manifest or a monster PAC."
-#: the source switch: the base monster's tables, or the ones your port writes over them
+#: the source switch: the base monster's tables, or your port's own
 SOURCES = ((HOST, "Base monster (read only)"), (PORT, "Yours"))
 SHAPES = (
     ("sphere", "Sphere", "A ball around one point"),
@@ -69,7 +69,7 @@ def source_switch(
         tip=f"Whose {what} to show",
         tips={
             HOST: f"The base monster's own {what}, as the game has them: read only",
-            PORT: f"The {what} your port writes over the base monster's: yours to change",
+            PORT: f"The {what} of your port: yours to change",
         },
         on=callback,
     )

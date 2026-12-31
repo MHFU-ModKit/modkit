@@ -145,6 +145,55 @@ def test_an_edited_file_with_an_error_is_not_pushed(emu, em75, game, tmp_path, c
     assert emu.get(PUSH_ADDRESS, 16) == bytes(16) and not emu.launched
 
 
+def test_push_onto_a_ports_number(emu, em75, game, capsys):
+    """The number's row holds the family's words; its monster runs them."""
+    play(emu, em75)
+    _, _, address, _ = em75
+    own_row = ROW_AT + (addresses.OWN_SPECIES - ROW) * addresses.SPECIES.stride
+    emu.put(own_row, words_text([address] * 17))
+    species = addresses.ENTITY.SPECIES
+    emu.put(ENTITY_BASE + species, bytes([addresses.OWN_SPECIES]))
+    ticking = emu.trip(addresses.SCRIPT_TICK)
+    argv = ["brain", "push", "75", "--port", "--data", str(game.root), "--lane", "1"]
+    assert main(argv) == 0
+    ticking.join()
+    out = capsys.readouterr().out
+    assert f"entity 0x{ENTITY_BASE:08X} rebased" in out and "read back matches" in out
+    assert emu.get(own_row, 68) != words_text([address] * 17)
+    assert emu.get(ROW_AT, 68) == words_text([address] * 17), "the Tigrex's row stays"
+
+
+@pytest.mark.parametrize("first", ["species", "port"])
+def test_the_container_is_not_taken_from_under_the_other_row(emu, em75, game, capsys, first):
+    """Both rows run the family's words; whichever was pushed keeps the container until its own
+    restore."""
+    play(emu, em75)
+    _, _, address, _ = em75
+    own_row = ROW_AT + (addresses.OWN_SPECIES - ROW) * addresses.SPECIES.stride
+    emu.put(own_row, words_text([address] * 17))
+    data = ["--data", str(game.root), "--lane", "1"]
+    flags = {"species": [], "port": ["--port"]}
+    held, other = flags.pop(first), *flags.values()
+    lane = ["--lane", "1", "--timeout", "0.2"]
+    assert main(["brain", "push", "75", *held, *data, "--timeout", "0.2"]) == 0
+    before = emu.get(ROW_AT, 68), emu.get(own_row, 68), emu.get(PUSH_ADDRESS, 64)
+    capsys.readouterr()
+    for argv in (["push", "75", *other, *data], ["restore", "75", *other, *lane]):
+        assert main(["brain", *argv]) == 1
+        flag = "".join(f" {one}" for one in held)
+        assert f"restore it first (mhfu brain restore {ROW}{flag})" in capsys.readouterr().err
+    assert (emu.get(ROW_AT, 68), emu.get(own_row, 68), emu.get(PUSH_ADDRESS, 64)) == before
+    assert main(["brain", "restore", "75", *held, *lane]) == 0
+    assert emu.get(ROW_AT, 68) == words_text([address] * 17) == emu.get(own_row, 68)
+    assert emu.get(PUSH_ADDRESS, 4) == bytes(4)
+
+
+def test_port_is_refused_for_a_row_without_a_number(emu, em75, game, capsys):
+    argv = ["brain", "restore", "1", "--port", "--lane", "1"]
+    assert main(argv) == 1
+    assert "only a port on row 75 has a number of its own" in capsys.readouterr().err
+
+
 def test_push_a_sibling_row(emu, em75, game, capsys):
     play(emu, em75, monster=False)
     argv = ["brain", "push", "75", "--row", "76", "--data", str(game.root), "--lane", "1"]

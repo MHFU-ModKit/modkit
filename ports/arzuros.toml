@@ -4,9 +4,6 @@ schema = 2
 name = "arzuros"
 host_species = 75
 pac = "arzuros.bin"
-replace = [
-    77,
-]
 
 [source]
 model = 5349

@@ -12,15 +12,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu import addresses
-from mhfu.files import Extracted
+from mhfu import addresses, inject
+from mhfu.files import Extracted, em_label
 from mhfu.findings import Finding
-from mhfu_ai_script import brainfile, source
+from mhfu_ai_script import brainfile, source, stick
+from mhfu_ai_script import build as script_build
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
 from mhfu_ai_script.build import Built, lift_row
 
-from .. import data, manifest, moves
+from .. import data, lua_modules, manifest, moves
 from ..brain import charge, fatigue, frontier, own, p3, splice
 
 if TYPE_CHECKING:
@@ -29,9 +30,12 @@ if TYPE_CHECKING:
 __all__ = [
     "SpliceReport",
     "brain_file",
+    "compile_brain",
     "frontier_report",
     "register",
     "routines",
+    "place_port",
+    "ship_brain",
     "splice_report",
     "summary",
 ]
@@ -94,6 +98,42 @@ def run(args: argparse.Namespace) -> int:
     if args.out:
         print(f"wrote {brainfile.save(brain_file(report, port_manifest), args.out)}")
     return 0 if ok else 1
+
+
+def compile_brain(report: SpliceReport, port_manifest: manifest.Manifest, mhfu: Extracted) -> Built:
+    """`brain_file`'s row as `mhfu brain deploy --doc` builds it, nothing written; ValueError
+    when there is no container."""
+    made = brain_file(report, port_manifest)
+    built = script_build.compile(made, mhfu, made.overlay)
+    if built.container is None:
+        raise ValueError(f"row {built.row} has errors, so there is no container to ship")
+    return built
+
+
+def ship_brain(built: Built, port_manifest: manifest.Manifest, folder: Path) -> Path:
+    """The port's container in the brain directory `folder`. Says a mod beside it that still
+    installs a script on the host's row, as a deploy of the port once did."""
+    species = port_manifest.port.host_species
+    stale = folder.resolve().parent / Path(inject.MODS_SUBDIR).name / inject.brain_module(species)
+    if stale.is_file():
+        print(f"{stale} still changes {em_label(species)}'s script: remove it unless it is yours")
+    return stick.ship_port(built, port_manifest.port.name, folder)
+
+
+def place_port(
+    brain: tuple[Built, Path] | None,
+    port_manifest: manifest.Manifest,
+    made: Mapping[str, str],
+    lib: Path,
+) -> list[Path]:
+    """The brain's container into its directory, then the modules `made` into `lib`, which name its
+    id: a game that reloads a module finds that brain. What was written."""
+    written = []
+    if brain is not None:
+        written.append(ship_brain(brain[0], port_manifest, brain[1]))
+    if made:
+        written += lua_modules.place(made, lib)
+    return written
 
 
 def brain_file(report: SpliceReport, port_manifest: manifest.Manifest) -> brainfile.BrainFile:

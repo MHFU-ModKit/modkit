@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
 from mhfu.em.intel import GridState, HitSphere
+from mhfu.hitbox import MAX_SET
 from mhfu_port import manifest
 from mhfu_port.manifest import Hurtbox, ManifestError
 from mhfu_studio.monster import parts
@@ -142,8 +143,10 @@ def test_adopt_volumes(doc):
 def test_volumes(doc):
     document = doc(VOLUMES)
     session = parts.PartSession(document, bone_count=10)
-    session.capacity = 1
-    assert session.over_capacity == 1 and not session.volume_changed(0)
+    assert not session.over_capacity and not session.volume_changed(0)
+    document.edit(lambda draft: draft.hurtboxes.extend([draft.hurtboxes[0]] * (MAX_SET - 1)))
+    assert session.over_capacity == 1
+    document.edit(lambda draft: draft.hurtboxes.__delitem__(slice(2, None)))
     session.scale_volume(0, 2.0)
     assert document.manifest.hurtboxes[0].radius == 180.0 and session.volume_changed(0)
     session.edit_volume(1, offset=(1, 2, 3), part=5)

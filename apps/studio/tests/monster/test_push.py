@@ -4,16 +4,13 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from pathlib import Path
-from types import SimpleNamespace
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
 from mhfu import addresses
 from mhfu.em.intel import SpeciesIntel
 from mhfu.memory import Memory
-from mhfu.writes import Plan
 from mhfu_port import hit_tables
 from mhfu_studio.monster import push
 from mhfu_studio.monster.core.scene import Scene
@@ -23,11 +20,6 @@ from mhfu_studio.monster.workspace import MonsterWorkspace
 from .conftest import await_errand
 
 REC = addresses.HIT_VOLUME.step
-
-
-@dataclass
-class Monster:
-    species: int
 
 
 class Sparse(Memory):
@@ -46,18 +38,18 @@ class Sparse(Memory):
 @dataclass
 class Game:
     mem: Sparse
-    species: list[int] = field(default_factory=lambda: [75])
-
-    def monsters(self) -> dict[int, Monster]:
-        return {index + 1: Monster(species) for index, species in enumerate(self.species)}
 
 
-def memory(plan: Plan) -> Sparse:
-    """The plan's guards in place, zeroes elsewhere."""
+AT = int(addresses.RAM.start) + 0x400000
+OWN_ROW = addresses.SPECIES_TABLE + addresses.OWN_SPECIES * addresses.SPECIES.stride
+
+
+def held(block: hit_tables.Block) -> Sparse:
+    """The block as the port's runtime left it, and the number's row leading to it."""
     mem = Sparse()
-    for write in plan.writes:
-        for address, byte in write.guards:
-            mem.write(address, byte)
+    for address, _, pieces in block.filled(AT):
+        mem.write(address, b"".join(piece for piece, _ in pieces))
+    mem.write_u32(OWN_ROW + addresses.SPECIES.HURTBOX_SET, AT + block.tables["hurtboxes"])
     return mem
 
 
@@ -71,11 +63,14 @@ def push_workspace(
     return workspace
 
 
+def planned(workspace: MonsterWorkspace) -> hit_tables.Block:
+    return hit_tables.plan(*workspace._module()()[:2])
+
+
 @pytest.fixture
 def game(push_workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> Game:
     """The fake game `push.attach` hands over, never a real PPSSPP."""
-    port_manifest, host, _ = push_workspace._module()()
-    fake_game = Game(memory(hit_tables.plan(port_manifest, host)))
+    fake_game = Game(held(planned(push_workspace)))
 
     @contextmanager
     def attach() -> Iterator[tuple[Any, str]]:
@@ -86,42 +81,35 @@ def game(push_workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> G
 
 
 def test_push(push_workspace: MonsterWorkspace, game: Game) -> None:
+    block = planned(push_workspace)
+    volumes = AT + block.tables["hurtboxes"]
+    game.mem.write(volumes, bytes(REC))
     assert push_workspace.push_blocker() is None
     push_workspace.push()
     await_errand(push_workspace)
-    assert push_workspace.message.startswith("pushed 3 write(s), 224 bytes, into lane 9's game in ")
+    assert push_workspace.message.startswith(f"pushed {len(block.segments)} write(s), ")
     assert push_workspace.message.endswith("read back matches")
-    assert (
-        game.mem.read(0x1000, 2 * REC)
-        == hit_tables.plan(*push_workspace._module()()[:2]).writes[0].data[: 2 * REC]
-    )
+    for address, what, pieces in block.filled(AT):
+        data = b"".join(piece for piece, _ in pieces)
+        assert game.mem.read(address, len(data)) == data, what
+    assert game.mem.read(volumes, REC) != bytes(REC)
 
 
-def test_push_refused(push_workspace: MonsterWorkspace, game: Game) -> None:
-    game.species = [77]
+@pytest.mark.parametrize("held_by", ["nothing", "another size", "another port"])
+def test_push_refused(push_workspace: MonsterWorkspace, game: Game, held_by: str) -> None:
+    planned(push_workspace)
+    if held_by == "nothing":
+        game.mem.bytes.clear()
+    else:
+        at = AT + (4 if held_by == "another size" else 8)
+        game.mem.write_u32(at, game.mem.u32(at) + 1)
+    before = dict(game.mem.bytes)
     push_workspace.push()
     await_errand(push_workspace)
-    assert push_workspace.message == (
-        "push failed: no Tigrex (em75) in lane 9's game: its tables are loaded only while one is"
-        " in the quest"
+    assert push_workspace.message.startswith(
+        "push failed: the game holds no block of this port's size and layout"
     )
-    game.species = [75]
-    game.mem.write(0x7000 + 2 * REC, b"\0\0")
-    push_workspace.push()
-    await_errand(push_workspace)
-    assert (
-        "push failed: the game does not hold the tables this plan was built against"
-        in (push_workspace.message)
-        and "attack set 2: 0x00007050 reads 0000, the plan expects FFFF" in push_workspace.message
-    )
-    assert game.mem.read(0x1000, REC) == bytes(REC), "nothing written"
-
-
-@pytest.mark.parametrize("species", [[75], [0x48], [77, 0x48]])
-def test_the_hosts_overlay_is_in_with_a_port_on_either_number(species: list[int]) -> None:
-    host = SimpleNamespace(species=75)
-    assert push.present(Game(Sparse(), species), host)  # type: ignore[arg-type]
-    assert not push.present(Game(Sparse(), [77]), host)  # type: ignore[arg-type]
+    assert game.mem.bytes == before, "nothing written"
 
 
 def test_no_game(push_workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,16 +133,3 @@ def test_blockers(push_workspace: MonsterWorkspace) -> None:
         "cannot push hitboxes or attacks. No attack data for Tigrex (em75): set MHFU_DATA."
     )
     assert (MonsterWorkspace().push_blocker() or "").startswith("no port open")
-
-
-def test_stick_differs(push_workspace: MonsterWorkspace, tmp_path: Path) -> None:
-    port_manifest = push_workspace._module()()[0]
-    assert push.stick_differs(port_manifest, tmp_path) == ""
-    module = tmp_path / "lib" / "t_hit.lua"
-    module.parent.mkdir()
-    module.write_text('    id = "0badf00d",\n')
-    assert "t_hit.lua (id 0badf00d) puts its own tables back" in push.stick_differs(
-        port_manifest, tmp_path
-    )
-    module.write_text(f'    id = "{hit_tables.content_id(port_manifest)}",\n')
-    assert push.stick_differs(port_manifest, tmp_path) == ""

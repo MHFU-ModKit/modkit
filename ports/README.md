@@ -17,8 +17,31 @@ uv run mhfu-port inject ports/brute_tigrex.toml   # built and placed on the memo
 `build` writes the model PAC that `[port] pac` names, from the extracted games in `MHFU_DATA`
 and `MHP3RD_DATA`, and `<name>_clips.lua`, `<name>_turns.lua`, `<name>_moves.lua` and
 `<name>_hit.lua` (the hurtboxes, the damage grid, the attacks and their volumes) beside it;
-`inject` puts those modules in the memory stick's `mods/lib/` (`--lib` elsewhere). The built
-files are game data: never commit them.
+`inject` puts those modules in the memory stick's `mods/lib/` (`--lib` elsewhere) and, for a port
+with a `[brain]`, its script as `brain/<name>.mhai`. The built files are game data: never commit
+them. A port on any host but the Tigrex has no species number of its own: a real monster of the
+host species becomes the port.
+
+## Who a port replaces
+
+The port file does not say it: it is chosen at the install.
+
+```bash
+uv run mhfu-port inject ports/zinogre.toml --replace Giadrome --replace Tigrex
+uv run mhfu-port inject ports/zinogre.toml                    # keeps the choice
+uv run mhfu-port inject ports/zinogre.toml --replace none     # clears it
+```
+
+`--replace` takes a species by name or number. `inject` writes `mods/zinogre.lua`, which holds the
+choice; with none a port on the Tigrex replaces nothing. A port on another host takes the place of
+every monster of its host, and the choice comes on top. There is one species number per game start:
+of two ports on one host only one works.
+
+Each install writes that mod anew and brings `mhfu_port.lua` into `mods/lib/`. A mod of your own
+goes under another name and is installed with `--no-mod`, as the examples in
+`framework/lua/examples` are: a second mod that defines the port stops an install, and so does a
+`mods/<name>.lua` that `inject` did not write. `mhfu-port frontier --port` takes the same options
+and writes the mod and the library beside `-o`, for `mods/` and `mods/lib/`.
 
 ## Clips
 
@@ -460,8 +483,9 @@ file, so it sits apart from the ports the scenario suite builds.
 
 ```bash
 uv run mhfu-port frontier em080.pac.unpacked --port ports/frontier/espinas.toml \
-    --enemies mhfemd.bin -o out/espinas.bin    # and out/espinas_{clips,moves,hit}.lua
-uv run mhfu-port splice ports/frontier/espinas.toml -o em01.toml    # then mhfu brain deploy --doc
+    --enemies mhfemd.bin -o out/espinas.bin
+    # and out/espinas.lua (the stick's mods/), out/espinas_{clips,moves,hit}.lua and
+    # out/mhfu_port.lua (mods/lib/), out/espinas.mhai (brain/)
 ```
 
 ## Example

@@ -65,7 +65,7 @@ PSP/PLUGINS/mhfu_framework/
     plugin.ini          PPSSPP only
     mods/*.lua          Lua mods, loaded at boot and reloaded when they change
     mods/lib/*.lua      Lua libraries, run by require and reloaded when they change
-    brain/*.mhai        AI script containers, installed by a mod (`mhfu brain deploy`)
+    brain/*.mhai        AI script containers, installed by a mod (`mhfu brain deploy`) or a port
     framework.log       written at run time
 ```
 
@@ -120,6 +120,10 @@ so. A larger file counts from a quest built after its registration, and a change
 next quest. When the first registration of a session comes from a mod added in the village, and no
 mod listens for quest targets yet, that can take until a title or menu screen has passed. `mhfu inject` places
 a file and prints the call.
+
+A port's quest swaps come from its mod (`mhfu-port inject --replace`, [`ports/`](../ports)). Only
+one port gets the one species number, and a wave loads one AI overlay: a port cannot join or
+replace a monster in a wave that also holds a species of another AI overlay.
 
 ## Moves of a port's own
 
@@ -325,7 +329,8 @@ with `[brain] charge` (docs/formats/p3rd_ai_script.md).
 
 `mhfu brain deploy EM [FILE]` writes a species' AI script as an `MHAI` stick container,
 `brain/brain_row_NN.mhai`, and a mod beside the others, `mods/brain_row_NN.lua`, that calls
-`mhfu.brain_install(path)` (`mhfu brain build` writes the container alone). The framework checks
+`mhfu.brain_install(path)` (`mhfu brain build` writes the container alone). A port with a
+`[brain]` needs no mod: `mhfu_port.lua` installs its `brain/<name>.mhai`. The framework checks
 the container, stages it and points the species row's header words at it now and after every quest
 load re-reads the overlay (`include/mhfu/brain.h`): a monster that starts its script later runs it,
 one already running keeps the game's. `brain_install` returns the row, or nil and why; installing a

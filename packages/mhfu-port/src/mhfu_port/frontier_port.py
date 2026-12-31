@@ -33,10 +33,15 @@ def layout_of(converted: Converted, species: int) -> layout.Layout:
 
 
 def texts(
-    port_manifest: Manifest, converted: Converted, game: Extracted, client: Path, enemies: Path
+    port_manifest: Manifest,
+    converted: Converted,
+    game: Extracted,
+    client: Path,
+    enemies: Path,
+    container: bytes | None = None,
 ) -> dict[str, str]:
     """The port's clips, moves and hit table modules by file name, the hits as `frontier_hits.carry`
-    reads them from the library `client` and the file `enemies`."""
+    reads them from the library `client` and the file `enemies`; `container` is the brain's."""
     species = port_manifest.port.host_species
     host = hit_tables.host_in(game, species)
     if host is None:
@@ -48,8 +53,8 @@ def texts(
         port_manifest, library, enemies.read_bytes(), host, heads
     )
     places = layout_of(converted, species)
-    if host.actions is not None:
-        lacking = range(len(host.actions[1]), places.capacity)
+    if host.actions:
+        lacking = range(len(host.actions), places.capacity)
         rows = frontier_hits.action_rows(library, port_manifest.source.model, lacking)
         brought = replace(brought, actions=rows)
     first = 0 if host.attacks is None else host.attacks.record_count
@@ -73,6 +78,6 @@ def texts(
             own_projectiles=projectiles.module(port_manifest, converted.effect_slots, game),
         ),
         hit_tables.module_name(port_manifest): hit_tables.lua(
-            port_manifest, host, layout.source_of(port_manifest), brought
+            port_manifest, host, layout.source_of(port_manifest), brought, container
         ),
     }

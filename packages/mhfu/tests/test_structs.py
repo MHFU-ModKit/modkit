@@ -17,6 +17,8 @@ from mhfu.structs import (
     Game,
     MoveState,
     port_monsters,
+    species_id,
+    species_label,
 )
 
 MONSTER = addresses.RAM.start + 0x90_0000  # a heap address inside the `ram` fixture
@@ -289,3 +291,14 @@ def test_a_monsters_pac_is_found_by_its_species(ram):
 def test_every_species_field_lies_in_the_species_own_row() -> None:
     row = addresses.SPECIES
     assert all(0 <= int(field) < row.stride for field in row.fields.values())
+
+
+def test_species_by_name_or_number():
+    assert species_id("Giadrome") == species_id("77") == species_id("0x4D") == 77
+    assert species_id("yian kut-ku") == 6 and species_id("Popo") == 0x46
+    with pytest.raises(ValueError, match="Giadrome"):
+        species_id("Giadrom")
+    for word in ("0", "256"):
+        with pytest.raises(ValueError, match="1..255"):
+            species_id(word)
+    assert species_label(77) == "Giadrome" and species_label(200) == "200"

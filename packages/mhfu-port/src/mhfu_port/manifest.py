@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import shlex
 import tomllib
 import typing
 from collections import Counter
@@ -25,6 +26,7 @@ from typing import Any, Generic, Literal, NamedTuple, TypeVar
 import tomli_w
 from mhfu import addresses, files, hitzone, steering
 from mhfu.codec import Codec, key_of, keyed
+from mhfu.structs import species_label
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour
@@ -153,17 +155,20 @@ JOINER, NODE_CAPSULE, NODE_SPHERE = hitzone.MARKER_BONES
 """Volume bones that are coordinate spaces, not joints; see `mhfu.hitbox`."""
 
 
+NAME_MOST = (addresses.HIT_BLOCK.NAME.count or 0) - 1
+"""The longest port name: HIT_BLOCK.NAME holds it, and `mhfu.reserve` takes `hit_` and it."""
+
+
 @dataclass
 class Port:
     """The port and the MHFU monster it rides."""
 
     name: str
     host_species: int
-    """The species whose overlay runs the port and whose model PAC it replaces."""
+    """The species whose code runs the port and whose model PAC frames the build. On a Tigrex the
+    port has a species number of its own, else it stands in for this one."""
     pac: str
     """File name of the built model PAC."""
-    replace: list[int] = field(default_factory=list)
-    """Quest monster ids swapped for `host_species` when a quest builds its targets."""
 
     @property
     def host_frame(self) -> int:
@@ -1480,6 +1485,11 @@ def _effect_meshes(port_manifest: Manifest) -> None:
 
 def _validate(port_manifest: Manifest) -> None:
     """The rules the types cannot say: bounds and cross-references."""
+    _need(
+        len(port_manifest.port.name.encode()) <= NAME_MOST,
+        "port.name",
+        f"over {NAME_MOST} bytes: the port's memory is reserved under it",
+    )
     slots: dict[int, str] = {}
     sources: dict[int, str] = {}
     for name, clip in port_manifest.clips.items():
@@ -1692,6 +1702,21 @@ def _validate(port_manifest: Manifest) -> None:
     validate(port_manifest)
 
 
+def _chosen_at_install(raw: dict[str, Any]) -> None:
+    """Refuses the old `[port] replace` with the command that says the same."""
+    port = raw.get("port")
+    if not isinstance(port, dict) or "replace" not in port:
+        return
+    old = port["replace"] if isinstance(port["replace"], list) else [port["replace"]]
+    flags = "".join(
+        f" --replace {shlex.quote(species_label(number))}"
+        for number in old
+        if isinstance(number, int)
+    )
+    how = f": pass{flags} when you install it" if flags else ""
+    raise ManifestError(f"port.replace is chosen at the install now{how}; delete the key")
+
+
 def loads(text: str, path: str | Path | None = None) -> Manifest:
     """Parse and validate a manifest; `path` only labels errors and `Manifest.path`."""
     try:
@@ -1701,6 +1726,7 @@ def loads(text: str, path: str | Path | None = None) -> Manifest:
         _need(old or schema == SCHEMA, "schema", f"{schema!r} is not {LEGACY_SCHEMA} or {SCHEMA}")
         legacy = raw.pop("rule", []) if old else []
         _need(not old or "behaviour" not in raw, "behaviour", f"is for schema {SCHEMA}")
+        _chosen_at_install(raw)
         problems: list[str] = []
         port_manifest = _CODEC.decode(Manifest, raw, "", problems)
         rules = _CODEC.decode(list[Rule], legacy, "rule", problems) if old else []

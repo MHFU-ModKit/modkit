@@ -2,7 +2,7 @@ schema = 1
 name = "example_ported_brute"
 doc = "framework/lua/examples/ported_brute.lua loads next to its port: the tick runs at 2 Hz and its brain reports the Brute."
 monster = [
-    { label = "brute", species = "Tigrex", summon = { distance = 600.0 } },
+    { label = "brute", species = "Tigrex", summon = { distance = 600.0 }, port = true },
 ]
 metric = [
     { name = "ticks", value = "framework.ticks" },

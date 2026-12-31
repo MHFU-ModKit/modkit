@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu import inject
-from mhfu_port import build, layout, lua_modules, moves
+from mhfu_port import build, hit_tables, layout, lua_modules, moves
 from mhfu_port.brain import own
 from mhfu_port.build import Built
 from mhfu_port.data import Data
@@ -34,8 +34,10 @@ def deploy(full: Manifest, built: Built, games: Data, mods: Path) -> tuple[list[
     """What `make` made, its modules written into `mods/lib` where they changed, and
     `mhfu_port.lua` kept in step: what was written, and the build of the moves module now on the
     stick, the one the port must run. The game re-runs a changed module."""
-    out = lua_modules.write(full, built, mods / layout.LIB, games)
+    container = hit_tables.shipped(mods, full.port.name)  # as `inject` left it
+    out = lua_modules.write(full, built, mods / layout.LIB, games, container=container)
     lib = runtime.sync_library(mods, runtime.library())
+    runtime.refresh_mod(full, mods)
     text = (mods / layout.LIB / moves.module_name(full)).read_text(encoding="utf-8")
     return (out if lib is None else [*out, lib]), moves.build_of(text)
 
