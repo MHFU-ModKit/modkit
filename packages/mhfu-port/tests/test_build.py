@@ -387,6 +387,5 @@ def test_the_mod_is_written_before_the_report(data, tmp_path):
     mods = tmp_path / "mods"
     args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
     report = tmp_path / "none" / "port.json"
-    with pytest.raises(FileNotFoundError):
-        assert main(["inject", str(PORTS / "brute_tigrex.toml"), *args, "--report", str(report)])
+    assert main(["inject", str(PORTS / "brute_tigrex.toml"), *args, "--report", str(report)]) == 1
     assert (mods / "brute_tigrex.lua").is_file()
