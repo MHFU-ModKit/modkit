@@ -647,6 +647,19 @@ def test_an_edited_build_is_marked_by_node(rig: Rig) -> None:
     )
 
 
+def test_a_run_resumed_at_the_pad_of_an_opener_marks_it() -> None:
+    brain_program = program()
+    edits = EditSet.from_lift(brain_program)
+    node = edit.insn("enter", 1, 2, 0)
+    for _ in range(3):
+        node = edit.if_("if_latch", then=[node])
+    edits.inserts["u1"] = Insert(Anchor("before", "n0"), [node])
+    deep = make_rig(es=edits)
+    ((block, pad),) = deep.image.pads.items()
+    follower = edited(deep, state(deep.box.load + pad, header=deep.header))
+    assert follower.next_node == block
+
+
 def test_a_node_of_the_game_in_an_edited_build_is_marked(rig: Rig) -> None:
     follower = edited(
         rig, state(rig.address_of("n2"), parked={INT20: rig.address_of("n4")}, header=rig.header)
