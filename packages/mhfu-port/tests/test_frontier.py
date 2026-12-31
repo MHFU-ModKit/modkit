@@ -226,7 +226,9 @@ def options(given):
     return [text for env, path in given.items() for text in (named[env], str(path))]
 
 
-def test_meshes_of_a_monster_without_a_port(given, capsys):
+def test_meshes_of_a_monster_without_a_port_or_mhfu(given, monkeypatch, capsys):
+    monkeypatch.delenv("MHFU_DATA", raising=False)
+    del given["MHFU_DATA"]
     arguments = ["meshes", "900", "--game", "frontier"]
     assert main([*arguments, *options(given)]) == 0
     assert "mesh 1: 2 triangles, textures [1]" in capsys.readouterr().out

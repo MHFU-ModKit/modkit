@@ -366,11 +366,7 @@ def _placed(args: argparse.Namespace, manifest: Manifest) -> Layout:
     """The manifest's layout; its pins alone without the games."""
     from mhfu_studio.monster.inputs import placed
 
-    try:
-        games = _games(args)
-    except FileNotFoundError:
-        games = None
-    return placed(manifest, games)
+    return placed(manifest, _games(args))
 
 
 def _built(args: argparse.Namespace, manifest: Manifest) -> Built:

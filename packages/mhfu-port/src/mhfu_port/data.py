@@ -19,52 +19,59 @@ from .p3files import MHP3RD
 __all__ = ["Data", "add_arguments", "from_arguments", "given"]
 
 
-def _told(given: Mapping[str, Path], known: Mapping[str, Path]) -> Callable[[Folder], Path]:
-    """A folder by its variable from `known`, which is taken as it is, else from `given`, else from
-    the environment."""
-
-    def find(folder: Folder) -> Path:
-        if folder.env in known:
-            return known[folder.env]
-        path = given.get(folder.env) or os.environ.get(folder.env)
-        if not path:
-            raise FileNotFoundError(
-                f"no {folder.name}: pass its folder with {folder.option} or set {folder.env}"
-            )
-        return folder.usable(Path(path).expanduser())
-
-    return find
+def _environment(folder: Folder) -> Path:
+    path = os.environ.get(folder.env)
+    if not path:
+        raise FileNotFoundError(
+            f"no {folder.name}: pass its folder with {folder.option} or set {folder.env}"
+        )
+    return folder.usable(Path(path).expanduser())
 
 
 class Data:
-    """MHFU, and the folders of the donors' games by `folder`, found when they are asked for: a port
-    needs its own donor's only."""
+    """The games' folders, each found when it is asked for: a port needs MHFU's and its own donor's
+    only, a donor alone not even MHFU's."""
 
     def __init__(
         self,
-        mhfu: Extracted,
+        mhfu: Extracted | None = None,
         p3rd: Extracted | None = None,
-        folder: Callable[[Folder], Path] | None = None,
+        find: Callable[[Folder], Path] = _environment,
     ) -> None:
-        self.mhfu = mhfu
-        self.folder = folder or _told({}, {} if p3rd is None else {MHP3RD.env: p3rd.root})
+        self._known = {MHFU.env: mhfu, MHP3RD.env: p3rd}
+        self._find = find
+
+    def folder(self, folder: Folder) -> Path:
         """The path to read; FileNotFoundError says what to set."""
-        if p3rd is not None:
-            self.p3rd = p3rd
+        known = self._known.get(folder.env)
+        return self._find(folder) if known is None else known.root
+
+    @cached_property
+    def mhfu(self) -> Extracted:
+        return Extracted(self.folder(MHFU))
 
     @cached_property
     def p3rd(self) -> Extracted:
         return Extracted(self.folder(MHP3RD))
 
     @classmethod
-    def find(cls, given: Mapping[str, Path] | None = None) -> Data:
-        """From the folders `given` by variable, else from the environment."""
-        given = given or {}
-        return cls(Extracted.find(given.get(MHFU.env)), folder=_told(given, {}))
+    def find(
+        cls,
+        given: Mapping[str, Path] | None = None,
+        otherwise: Callable[[Folder], Path] = _environment,
+    ) -> Data:
+        """From the folders `given` by variable, any other from `otherwise`."""
+        chosen = given or {}
+
+        def find(folder: Folder) -> Path:
+            path = chosen.get(folder.env)
+            return otherwise(folder) if path is None else folder.usable(path.expanduser())
+
+        return cls(find=find)
 
     def ready(self, game: str) -> None:
-        """Raises for a folder a donor from `game` needs and that is not there."""
-        for folder in donors.game(game).folders:
+        """Raises for a folder a port with a donor from `game` needs and that is not there."""
+        for folder in (MHFU, *donors.game(game).folders):
             self.folder(folder)
 
 

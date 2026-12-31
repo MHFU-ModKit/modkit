@@ -100,6 +100,7 @@ def _place(folder: folders.Folder) -> Place:
 MHFU = _place(folders.MHFU)
 DONORS = {folder.env: _place(folder) for folder in donors.folders()}
 """What the ports' donors are read from, by variable."""
+GAMES = {MHFU.env: MHFU, **DONORS}
 MHP3RD = DONORS[p3files.MHP3RD.env]
 MEMSTICK = Place(
     "memstick",
@@ -136,7 +137,7 @@ DOCUMENTS = Place(
     _folder,
     _documents,
 )
-PLACES = (MHFU, *DONORS.values(), MEMSTICK)
+PLACES = (*GAMES.values(), MEMSTICK)
 SAVES = (BRAINS, DOCUMENTS)
 """Where a save lands by default: an agent session and the tests point them into their folder."""
 
@@ -240,15 +241,8 @@ def extracted(place: Place = MHFU, given: str | Path | None = None) -> Extracted
 
 
 def games(given: Mapping[str, Path] | None = None) -> Data:
-    """What a port reads, the folders `given` by variable over the places; a donor's is looked for
-    when it is asked for."""
-    told = given or {}
-
-    def usable(folder: folders.Folder) -> Path:
-        chosen = told.get(folder.env)
-        return path(DONORS[folder.env]) if chosen is None else folder.usable(chosen)
-
-    return Data(extracted(MHFU, told.get(MHFU.env)), folder=usable)
+    """What a port reads: the folders `given` by variable, any other from its place."""
+    return Data.find(given, lambda folder: path(GAMES[folder.env]))
 
 
 def of_port(game: str) -> tuple[Place, ...]:

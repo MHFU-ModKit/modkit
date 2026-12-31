@@ -3582,7 +3582,7 @@ class MonsterWorkspace(Workspace):
 
 def _roots() -> tuple[Path | None, ...]:
     """Where the games are now."""
-    return tuple(places.find(place).path for place in (places.MHFU, *places.DONORS.values()))
+    return tuple(places.find(place).path for place in places.GAMES.values())
 
 
 def _home(path: Path) -> str:
