@@ -76,9 +76,9 @@ LEVERS = {
 +0x01, which counts the frames the node is active (measured)."""
 WORD = 4
 SETS = addresses.EM75_VOLUME_SETS.count
+"""The sets of the host's table, which the framework copies in front of a port's own."""
 SET_ROOM = 16
 """The port's own set words come in this many."""
-"""The sets of the host's table, which the framework copies in front of a port's own."""
 MAGIC = b"MPB1"
 """Opens the header in front of a block's hurtboxes: then the block's size and its key."""
 HEADER = 3 * WORD
