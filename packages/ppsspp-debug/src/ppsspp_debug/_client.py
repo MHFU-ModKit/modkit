@@ -561,18 +561,25 @@ class AsyncClient:
         and this command swallows the stop. So the command is sent again, after a look at the
         status, every PAUSE_SLICE seconds until the client's timeout.
         """
+        return (await self._stop())[0]
+
+    async def _stop(self) -> tuple[_types.Stepping, bool]:
+        """`pause`, and whether this client asked for the stop: a stop it only found is another's
+        to end."""
+        asked = False
         async with self._subscribed({"cpu.stepping"}) as sub:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + self.timeout
             while True:
                 status = await self.status()
                 if status.stepping:
-                    return _types.Stepping(status.pc, status.ticks, None, None, requested=True)
+                    found = _types.Stepping(status.pc, status.ticks, None, None, requested=True)
+                    return found, asked
                 wait = min(PAUSE_SLICE, max(deadline - loop.time(), 0.0))
+                asked = True
                 try:
-                    return _types.stepping(
-                        await self._command("cpu.stepping", "cpu.stepping", sub, wait=wait)
-                    )
+                    reply = await self._command("cpu.stepping", "cpu.stepping", sub, wait=wait)
+                    return _types.stepping(reply), asked
                 except TimeoutError:
                     if loop.time() >= deadline:
                         raise TimeoutError(
@@ -581,17 +588,16 @@ class AsyncClient:
 
     @asynccontextmanager
     async def paused(self) -> AsyncIterator[_types.Stepping]:
-        """Stop the CPU for the block, and let it run after unless it was stopped before.
+        """Stop the CPU for the block, and let it run after unless it was stopped already.
 
         While the game runs, PPSSPP stops and restarts the CPU for every memory request; in a
         paused block each request is an order of magnitude faster, and all see the same frame.
         """
-        was_stepping = (await self.status()).stepping
-        stop = await self.pause()
+        stop, asked = await self._stop()
         try:
             yield stop
         finally:
-            if not was_stepping:
+            if asked:
                 with suppress(Disconnected):
                     await self.resume()
 

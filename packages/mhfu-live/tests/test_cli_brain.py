@@ -188,6 +188,12 @@ def test_the_container_is_not_taken_from_under_the_other_row(emu, em75, game, ca
     assert emu.get(PUSH_ADDRESS, 4) == bytes(4)
 
 
+def test_port_is_refused_for_a_row_without_a_number(emu, em75, game, capsys):
+    argv = ["brain", "restore", "1", "--port", "--lane", "1"]
+    assert main(argv) == 1
+    assert "only a port on row 75 has a number of its own" in capsys.readouterr().err
+
+
 def test_push_a_sibling_row(emu, em75, game, capsys):
     play(emu, em75, monster=False)
     argv = ["brain", "push", "75", "--row", "76", "--data", str(game.root), "--lane", "1"]

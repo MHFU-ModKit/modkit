@@ -121,6 +121,10 @@ next quest. When the first registration of a session comes from a mod added in t
 mod listens for quest targets yet, that can take until a title or menu screen has passed. `mhfu inject` places
 a file and prints the call.
 
+A port's quest swaps come from its mod (`mhfu-port inject --replace`, [`ports/`](../ports)). Only
+one port gets the one species number, and a wave loads one AI overlay: a port cannot join or
+replace a monster in a wave that also holds a species of another AI overlay.
+
 ## Moves of a port's own
 
 `mhfu.move_play(ent, { entry = 46, attacks = { { 56, 6 } } })` plays executor entry 46 as a

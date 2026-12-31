@@ -104,3 +104,94 @@ def test_debugger_port_is_explicit_then_the_lanes_then_none(tmp_path, monkeypatc
     assert inject.debugger_port() == 45999  # the port it listens on, not the machine-wide search
     assert inject.debugger_port(1234) == 1234
     assert inject.debugger_port(env={}) is None
+
+
+def mod(mods, name="zin", host=75, replaces=(77,)):
+    return inject.write_port_mod(mods, name, f"{name}.bin", host, replaces)
+
+
+def test_the_port_mod_keeps_its_choice(tmp_path):
+    path = mod(tmp_path, replaces=(77, 75))
+    assert path == tmp_path / "zin.lua"
+    text = path.read_text()
+    assert text == inject.port_mod("zin", "zin.bin", 75, [77, 75])
+    assert "replaces em 77, 75" in text and "replace = { 77, 75 }" in text
+    assert inject.read_port_mod(path) == (75, [77, 75])
+    assert inject.read_port_mod(mod(tmp_path, replaces=())) == (75, [])
+    assert inject.read_port_mod(tmp_path / "none.lua") is None
+    assert "moves = {}" in inject.port_mod("zin", "zin.bin", 75, [], brain=False)
+
+
+def test_a_hand_written_mod_is_left_alone(tmp_path):
+    path = tmp_path / "zin.lua"
+    path.write_text("port.define{ species = 75, replace = { 77 } }\n")
+    with pytest.raises(ValueError, match="not a generated mod"):
+        inject.read_port_mod(path)
+    assert inject.refresh_port_mod(tmp_path, "zin", "zin.bin", 75) is None
+    assert path.read_text().startswith("port.define")
+
+
+@pytest.mark.parametrize(
+    ("asked", "after"),
+    [(None, [77]), ([75, 1, 75], [75, 1]), ([None], [])],
+    ids=["kept", "changed", "cleared"],
+)
+def test_the_choice_after_an_install(asked, after):
+    assert inject.chosen_replaces(asked, [77]) == after
+
+
+def test_none_goes_alone():
+    with pytest.raises(ValueError, match="alone"):
+        inject.chosen_replaces([None, 77], [])
+
+
+def test_refresh_only_rewrites_a_changed_mod(tmp_path):
+    assert inject.refresh_port_mod(tmp_path, "zin", "zin.bin", 75) is None
+    assert not list(tmp_path.iterdir())
+    mod(tmp_path)
+    assert inject.refresh_port_mod(tmp_path, "zin", "zin.bin", 75) is None
+    path = inject.refresh_port_mod(tmp_path, "zin", "new.bin", 75)
+    assert path is not None and 'pac = "new.bin"' in path.read_text()
+    assert inject.read_port_mod(path) == (75, [77])
+
+
+def test_other_ports_on_the_number(tmp_path):
+    mod(tmp_path)
+    mod(tmp_path, "arz")
+    mod(tmp_path, "esp", host=1)
+    (tmp_path / "own.lua").write_text("-- somebody's\n")
+    assert [path.name for path in inject.other_port_mods(tmp_path, "zin", 75)] == ["arz.lua"]
+    assert inject.other_port_mods(tmp_path, "zin", 1) == [tmp_path / "esp.lua"]
+
+
+def test_every_mod_that_defines_a_port_is_seen(tmp_path):
+    (tmp_path / "a.lua").write_text(
+        'require("mhfu_port").mod("a", function(port)\n'
+        "  local m = port.define{\n"
+        '    moves = { { x = 1 } },\n    name = "zin",\n  }\nend)\n'
+    )
+    (tmp_path / "b.lua").write_text('-- port.define{ name = "arz" }\nlocal x = 1\n')
+    (tmp_path / "c_rig.lua").write_text("port.define({ species = 75, name = 'brute' })\n")
+    mod(tmp_path)
+    found = {path.name: names for path, _, names in inject.defining_mods(tmp_path)}
+    assert found == {"a.lua": {"zin"}, "c_rig.lua": {"brute"}, "zin.lua": {"zin"}}
+
+
+def test_an_edited_choice_is_read_or_refused(tmp_path):
+    path = mod(tmp_path)
+    text = path.read_text()
+    path.write_text(text.replace("{ 77 }", "{ 77,75, }"))
+    assert inject.read_port_mod(path) == (75, [77, 75])
+    path.write_text(text.replace("{ 77 }", "{ 77 75 }"))
+    with pytest.raises(ValueError, match="is not a generated mod"):
+        inject.read_port_mod(path)
+
+
+def test_the_library_is_copied_when_it_differs(tmp_path):
+    source, lib = tmp_path / "mhfu_port.lua", tmp_path / "lib"
+    source.write_text("-- now\n")
+    assert inject.sync_library(lib, source) == lib / "mhfu_port.lua"
+    assert inject.sync_library(lib, source) is None
+    (lib / "mhfu_port.lua").write_text("-- old\n")
+    assert inject.sync_library(lib, source) is not None
+    assert (lib / "mhfu_port.lua").read_text() == "-- now\n"

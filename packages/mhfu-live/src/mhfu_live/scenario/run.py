@@ -51,6 +51,7 @@ from mhfu.scenario.result import (
     StartRef,
     dumps_result,
 )
+from mhfu.species import species_id
 from mhfu.stage import map_manager
 from mhfu.structs import (
     SPECIES_IDS,
@@ -179,13 +180,14 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
 
 
 def _unmarked_ports(scenario: model.Scenario, root: Path) -> list[str]:
-    """A monster of the Tigrex's species beside a build's port on it, with no `port = true`: the
-    port's monster goes by another number."""
+    """A monster of the Tigrex's species beside a port of `build.ports` on it, with no
+    `port = true`: the port's monster goes by another number. With `port_assets` a mod says who
+    comes."""
     if scenario.port_label is not None:
         return []
     family = addresses.OWN_SPECIES_FAMILY
     hosted = []
-    for name in (*scenario.build.ports, *scenario.build.port_assets):
+    for name in scenario.build.ports:
         path = resolve(name, root)
         if path.is_file():
             port = tomllib.loads(path.read_text(encoding="utf-8")).get("port", {})
@@ -226,6 +228,7 @@ def _run_inject(manifest: Path, built: Path) -> None:
         str(built / stick_module.MODS_DIR / inject.LIB),
         "--report",
         str(built / PORT_REPORT),
+        "--no-mod",
     ]
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode:
@@ -286,7 +289,9 @@ def port_facts(manifest: Path) -> inject.PortFacts:
     return facts
 
 
-def _stage_port(manifest: Path, top: Path, *, rider: bool) -> dict[str, bytes]:
+def _stage_port(
+    manifest: Path, top: Path, *, rider: bool, replaces: Sequence[str] = ()
+) -> dict[str, bytes]:
     """Put a built port into the staged `top`; the bridge, runtime and rider that ride it, or
     without `rider` the runtime alone."""
     built = built_port(manifest)
@@ -298,7 +303,8 @@ def _stage_port(manifest: Path, top: Path, *, rider: bool) -> dict[str, bytes]:
     if not rider:
         return clips.runtime_file()
     facts = port_facts(manifest)
-    return clips.port_files(facts.name, facts.pac, facts.host_species, facts.replace, facts.moves)
+    victims = [species_id(word) for word in replaces]
+    return clips.port_files(facts.name, facts.pac, facts.host_species, victims, facts.moves)
 
 
 def _ship_brain(path: Path, stick_root: Path) -> int:
@@ -364,12 +370,12 @@ def stage(
             tree |= clips.bridge_file()
         riders = [resolve(name, root) for name in spec.ports]
         for manifest in riders:
-            tree.update(_stage_port(manifest, top, rider=True))
+            tree.update(_stage_port(manifest, top, rider=True, replaces=spec.replaces))
         for manifest in map(lambda name: resolve(name, root), spec.port_assets):
             tree.update(_stage_port(manifest, top, rider=False))
         if port is not None:
             riders.append(resolve(str(port), root))
-            tree.update(_stage_port(riders[-1], top, rider=True))
+            tree.update(_stage_port(riders[-1], top, rider=True, replaces=spec.replaces))
         else:
             for name in spec.native_mods:
                 tree[str(mods / Path(name).name)] = resolve(name, root).read_bytes()

@@ -118,7 +118,7 @@ def ports(root, tmp_path, monkeypatch):
         calls=[],
         raw="",
         manifest=manifest,
-        facts=inject.PortFacts("zin", "zin.bin", 75, [77], moves=True),
+        facts=inject.PortFacts("zin", "zin.bin", 75, moves=True),
         brain=False,
     )
 
@@ -136,15 +136,17 @@ def ports(root, tmp_path, monkeypatch):
     return state
 
 
-PORT_BUILD = SCENARIO.replace("[build]", '[build]\nports = ["ports/zin.toml"]')
+PORT_BUILD = SCENARIO.replace(
+    "[build]", '[build]\nports = ["ports/zin.toml"]\nreplaces = ["Giadrome", "75"]'
+)
 
 
 def test_a_port_rides_on_the_facts_the_builder_reports(root, tmp_path, ports):
     tree = run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
     assert ports.calls == ["zin.toml"]
     assert tree["inject/zin.bin"] == b"pac" and tree["mods/lib/zin_moves.lua"] == b"return {}"
-    rider = tree["mods/zin_rig.lua"].decode()
-    assert "species = 75" in rider and "replace = { 77 }" in rider and "moves = {}" not in rider
+    rider = tree["mods/zin.lua"].decode()
+    assert rider == inject.port_mod("zin", "zin.bin", 75, [77, 75])
     assert {"mods/cli_bridge.lua", "mods/lib/mhfu_port.lua"} <= set(tree)
 
 
@@ -152,7 +154,7 @@ def test_port_assets_come_without_a_rider_or_bridge(root, tmp_path, ports):
     text = SCENARIO.replace("[build]", '[build]\nport_assets = ["ports/zin.toml"]')
     tree = run.stage(model.loads(text), root, tmp_path / "work")
     assert tree["inject/zin.bin"] == b"pac" and "mods/lib/mhfu_port.lua" in tree
-    assert not {"mods/zin_rig.lua", "mods/cli_bridge.lua"} & set(tree)
+    assert not {"mods/zin.lua", "mods/cli_bridge.lua"} & set(tree)
 
 
 @pytest.fixture
@@ -183,7 +185,7 @@ def test_a_port_brings_its_own_brain_container(root, tmp_path, ports, shipped):
 def test_a_port_without_moves_rides_brainless(root, tmp_path, ports):
     ports.facts = dataclasses.replace(ports.facts, moves=False)
     tree = run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
-    assert "moves = {}" in tree["mods/zin_rig.lua"].decode()
+    assert "moves = {}" in tree["mods/zin.lua"].decode()
 
 
 def test_a_built_port_is_cached_by_its_manifest(root, tmp_path, ports):
@@ -336,10 +338,10 @@ def test_a_port_monster_rides_the_given_port_or_stands_in_natively(root, tmp_pat
     scenario = model.loads(PORT_MONSTER)
     native = run.stage(scenario, root, tmp_path / "work")
     assert native["mods/native.lua"] == b"native" and not ports.calls
-    assert not {"mods/zin_rig.lua", "mods/cli_bridge.lua"} & set(native)
+    assert not {"mods/zin.lua", "mods/cli_bridge.lua"} & set(native)
     ridden = run.stage(scenario, root, tmp_path / "work", ports.manifest)
     assert ports.calls == ["zin.toml"] and "mods/native.lua" not in ridden
-    assert ridden["inject/zin.bin"] == b"pac" and "mods/zin_rig.lua" in ridden
+    assert ridden["inject/zin.bin"] == b"pac" and "mods/zin.lua" in ridden
 
 
 def test_the_port_is_part_of_the_cache_key(root, tmp_path, ports, monkeypatch):
@@ -384,8 +386,12 @@ def test_a_builds_port_on_the_tigrex_is_bound_by_its_number(root, monkeypatch, l
     assert world.monsters["port"].species == 0x48
     assert not [problem for problem in run.check(scenario, root) if "port" in problem]
     unmarked = model.loads(text.replace("port = true\n", ""))
-    (problem,) = [problem for problem in run.check(unmarked, root) if "port = true" in problem]
-    assert "'port'" in problem and "ports/own.toml" in problem
+    problems = [problem for problem in run.check(unmarked, root) if "port = true" in problem]
+    if listed == "port_assets":  # a mod may leave the port out, or bring a Tigrex beside it
+        assert not problems
+    else:
+        (problem,) = problems
+        assert "'port'" in problem and "ports/own.toml" in problem
 
 
 def test_native_mods_must_exist(root):
@@ -408,3 +414,9 @@ def test_a_build_is_staged_per_port_and_lane(tmp_path, monkeypatch):
 
 def test_port_facts_read_the_builders_report(root, ports):
     assert run.port_facts(ports.manifest) == ports.facts
+
+
+def test_the_given_port_rides_on_the_scenarios_choice(root, tmp_path, ports):
+    text = PORT_MONSTER.replace("[build]", '[build]\nreplaces = ["Giadrome"]')
+    tree = run.stage(model.loads(text), root, tmp_path / "work", ports.manifest)
+    assert tree["mods/zin.lua"].decode() == inject.port_mod("zin", "zin.bin", 75, [77])

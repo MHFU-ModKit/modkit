@@ -97,11 +97,11 @@ def test_push(push_workspace: MonsterWorkspace, game: Game) -> None:
 
 @pytest.mark.parametrize("held_by", ["nothing", "another size", "another port"])
 def test_push_refused(push_workspace: MonsterWorkspace, game: Game, held_by: str) -> None:
-    block = planned(push_workspace)
+    planned(push_workspace)
     if held_by == "nothing":
         game.mem.bytes.clear()
     else:
-        at = AT + block.header + (4 if held_by == "another size" else 8)
+        at = AT + (4 if held_by == "another size" else 8)
         game.mem.write_u32(at, game.mem.u32(at) + 1)
     before = dict(game.mem.bytes)
     push_workspace.push()

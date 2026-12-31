@@ -56,3 +56,19 @@ def test_a_row_that_leads_past_the_block_has_none(ram):
 def test_no_monster_of_the_disc_is_called_after_the_claimed_number():
     assert OWN not in species.SPECIES_IDS
     assert [number for number, name in species.SPECIES_IDS.items() if name == "Popo"] == [0x46]
+
+
+def test_species_by_name_or_number():
+    assert (
+        species.species_id("Giadrome")
+        == species.species_id("77")
+        == species.species_id("0x4D")
+        == 77
+    )
+    assert species.species_id("yian kut-ku") == 6 and species.species_id("Popo") == 0x46
+    with pytest.raises(ValueError, match="Giadrome"):
+        species.species_id("Giadrom")
+    for word in ("0", "256"):
+        with pytest.raises(ValueError, match="1..255"):
+            species.species_id(word)
+    assert species.species_label(77) == "Giadrome" and species.species_label(200) == "200"

@@ -8,8 +8,19 @@ from types import SimpleNamespace
 import pytest
 from mhfu import checkout, codec, inject
 from mhfu_ai_script.container import Head
-from mhfu_port import build, constraints, hit_tables, layout, manifest, mesh, moves, verify
-from mhfu_port.cli import main
+from mhfu_port import (
+    build,
+    constraints,
+    hit_tables,
+    install,
+    layout,
+    lua_modules,
+    manifest,
+    mesh,
+    moves,
+    verify,
+)
+from mhfu_port.cli import main, splice
 from mhfu_port.manifest import Build
 from mhfu_port.mesh import Part
 from mhfu_port.model import SKELETON, TEXTURES
@@ -178,7 +189,7 @@ def test_cli(data, tmp_path):
     port = port_manifest.port
     assert (tmp_path / "inject" / port.pac).read_bytes() == out.read_bytes()
     held = Head.parse((tmp_path / "brain" / f"{port.name}.mhai").read_bytes())
-    named = f"  brain_id = 0x{held.id:08X},\n"  # written into an empty directory, so before it
+    named = f"  brain_id = 0x{held.id:08X},\n"  # the id of the container beside them
     assert named in (lib / hit_tables.module_name(port_manifest)).read_text()
     for module in (
         layout.module_name(port_manifest),
@@ -258,6 +269,125 @@ def test_inject_reports_the_manifests_facts(data, tmp_path):
     facts = codec.decode(inject.PortFacts, json.loads(report.read_text()), "report", problems)
     port = manifest.load(toml).port
     assert not problems
-    assert facts == inject.PortFacts(
-        port.name, port.pac, port.host_species, list(port.replace), moves=True
+    assert facts == inject.PortFacts(port.name, port.pac, port.host_species, moves=True)
+
+
+def test_the_install_chooses_who_the_port_replaces(data, tmp_path, capsys):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    mods = tmp_path / "mods"
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
+    toml = PORTS / "brute_tigrex.toml"
+
+    def install(*choice):
+        assert main(["inject", str(toml), *args, *choice]) == 0
+        return capsys.readouterr().out, inject.read_port_mod(mods / "brute_tigrex.lua")[1]
+
+    said, chosen = install()
+    assert chosen == [] and f"replaces nothing: mhfu-port inject {toml} --replace NAME" in said
+    said, chosen = install("--replace", "Giadrome", "--replace", "75")
+    assert chosen == [77, 75] and "brute_tigrex replaces Giadrome, Tigrex" in said
+    said, chosen = install()
+    assert chosen == [77, 75] and "brute_tigrex still replaces Giadrome, Tigrex" in said
+    said, chosen = install("--replace", "none")
+    assert chosen == [] and "replaces nothing" in said
+    inject.write_port_mod(mods, "arzuros", "arzuros.bin", 75, [77])
+    assert f"{mods / 'arzuros.lua'} is a port on the Tigrex too" in install()[0]
+    assert (mods / "lib" / "mhfu_port.lua").read_bytes() == checkout.port_runtime().read_bytes()
+
+
+@pytest.mark.parametrize("choice", [(), ("--replace", "Giadrome")])
+def test_a_hand_written_mod_stops_the_install(data, tmp_path, capsys, choice):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    mine = mods / "brute_tigrex.lua"
+    mine.write_text("-- mine\n")
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
+    toml = str(PORTS / "brute_tigrex.toml")
+    assert main(["inject", toml, *args, *choice]) == 1
+    assert "is not a generated mod, so it is not written over: move it away, or pass --no-mod" in (
+        capsys.readouterr().err
     )
+    assert mine.read_text() == "-- mine\n" and list(tmp_path.rglob("*")) == [mods, mine]
+    if not choice:
+        assert main(["inject", toml, *args, "--no-mod"]) == 0
+        assert mine.read_text() == "-- mine\n"
+
+
+def test_an_unknown_monster_name_lists_the_close_ones(capsys):
+    with pytest.raises(SystemExit):
+        main(["inject", "x.toml", "--replace", "Giadrom"])
+    assert "unknown monster 'Giadrom': Giadrome" in capsys.readouterr().err
+
+
+def test_the_container_is_written_before_the_modules(monkeypatch, tmp_path):
+    order = []
+    monkeypatch.setattr(splice, "ship_brain", lambda *args: order.append("container") or tmp_path)
+    monkeypatch.setattr(lua_modules, "place", lambda *args: order.append("modules") or [])
+    splice.place_port((object(), tmp_path), object(), {"t_hit.lua": ""}, tmp_path)
+    assert order == ["container", "modules"]
+
+
+def chosen(tmp_path, host, replaces=(), small=()):
+    port = SimpleNamespace(name="zin", pac="zin.bin", host_species=host)
+    return install.Choice(port, tmp_path, list(replaces), False, "choose so", list(small))
+
+
+def test_a_port_on_another_host_takes_every_one_of_it(tmp_path, capsys):
+    inject.write_port_mod(tmp_path, "arz", "arz.bin", 75, [77])
+    install.place(chosen(tmp_path, 1), tmp_path / "lib")
+    said = capsys.readouterr().out
+    assert "every Rathian becomes zin" in said
+    assert "replaces nothing" not in said and "arz.lua" not in said
+    inject.write_port_mod(tmp_path, "esp", "esp.bin", 1, [])
+    install.place(chosen(tmp_path, 1, [77], [77]), tmp_path / "lib")
+    said = capsys.readouterr().out
+    assert "zin replaces Giadrome" in said and "esp.lua is a port on the Rathian too" in said
+    assert "Giadrome is never a quest's big monster: zin will not come up in its place" in said
+
+
+def test_an_install_outside_a_checkout_names_the_library(tmp_path, capsys, monkeypatch):
+    def none():
+        raise FileNotFoundError("no checkout")
+
+    monkeypatch.setattr(checkout, "port_runtime", none)
+    install.place(None, tmp_path)
+    assert f"{tmp_path / 'mhfu_port.lua'} may be missing or older" in capsys.readouterr().out
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_species_no_quest_has_as_big_monster_is_named(data):
+    assert install._never_big(data.mhfu, 70) and not install._never_big(data.mhfu, 75)
+    assert install._never_big(data.mhfu, 200)
+
+
+def test_the_ports_own_number_is_not_replaced(capsys):
+    with pytest.raises(SystemExit):
+        main(["inject", "x.toml", "--replace", "72"])
+    assert "the number a port gets" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mine", ["ported_brute.lua", "older_rig.lua"])
+def test_another_mod_that_defines_the_port_stops_the_install(data, tmp_path, capsys, mine):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    examples = checkout.port_runtime().parents[3] / "lua" / "examples"
+    text = (examples / "ported_brute.lua").read_text()
+    (mods / mine).write_text(text)
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
+    toml = str(PORTS / "brute_tigrex.toml")
+    assert main(["inject", toml, *args]) == 1
+    assert f"{mods / mine} defines brute_tigrex too" in capsys.readouterr().err
+    assert list(tmp_path.rglob("*")) == [mods, mods / mine]
+    assert main(["inject", toml, *args, "--no-mod"]) == 0
+    assert (mods / "lib" / "mhfu_port.lua").is_file()
+
+
+def test_the_mod_is_written_before_the_report(data, tmp_path):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    mods = tmp_path / "mods"
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
+    report = tmp_path / "none" / "port.json"
+    assert main(["inject", str(PORTS / "brute_tigrex.toml"), *args, "--report", str(report)]) == 1
+    assert (mods / "brute_tigrex.lua").is_file()

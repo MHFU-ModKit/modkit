@@ -1491,7 +1491,8 @@ def test_a_missing_brain_is_recovered_by_the_next_module(world: World, tmp_path:
     numbers(world)
     there: list[bool] = []
     world.stub("brain_install", lambda _path, number: number if there else (None, "no file"))
-    world.stub("brain_status", lambda _row: world.lua.table_from({"id": -0x6FFFFFFE}))
+    status = {"id": -0x6FFFFFFE}
+    world.stub("brain_status", lambda _row: world.lua.table_from(status) if there else None)
     world.stub("entities_of_type", lambda _species: [ENT])
     lib = mods_lib(world, tmp_path)
     (lib / "zin_hit.lua").write_text(module())
@@ -1598,7 +1599,7 @@ def test_a_rebuilt_layout_keeps_what_the_game_holds(world: World, tmp_path: Path
     old_sets = [world.memory.u32(first["sets"] + 4 * hit_tables.SETS), first["hurtboxes"]]
     world.memory.write_u32(action_list, first["actions"])
     reserved = list(world._host.reserved.values())
-    assert reserved == [1024], "whole KiB"
+    assert reserved == [2048], "whole KiB"
 
     for volumes, hurtboxes in ((3, 2), (3, 4), (2, 1)):
         reload(world, donor(volumes, hurtboxes))
@@ -1630,7 +1631,7 @@ def each_write(world: World, start: int, size: int, check: Callable[[], None]) -
 def held_sets(world: World, tables: dict[str, int]) -> list[int]:
     """The addresses the set words of the port and the hurtbox pointer hold now."""
     at = tables["sets"] + 4 * hit_tables.SETS
-    found = [world.memory.u32(at + 4 * number) for number in range(hit_tables.SET_ROOM)]
+    found = [world.memory.u32(at + 4 * number) for number in range(hit_tables.SETS)]
     return [address for address in found if address] + [tables["hurtboxes"]]
 
 
@@ -1664,7 +1665,8 @@ def test_the_block_reads_whole_after_every_write(
     reload(world, donor(*after))
     assert not [line for line in world.log if "FAILED" in line]
     assert written == sorted(written, reverse=True), "from the highest address down"
-    assert written and len(held_sets(world, tables)) == after[2] + 1
+    words = held_sets(world, tables)[:-1]  # the unused all lead to one end
+    assert written and len(set(words)) == after[2] + 1
     written.clear()
     reload(world, donor(*after))
     assert not written, "the same module again writes nothing"
@@ -1704,9 +1706,14 @@ def test_a_living_monster_gets_the_hosts_actions_back(world: World, tmp_path: Pa
     (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(rows)
     world.memory.write_u32(action_list, host.actions_va)
     world.screen = 17
-    world.lua.execute(DEFINE)
+    world.lua.execute(DEFINE + "ticks(1)")
     moved = world.memory.u32(action_list)
     assert moved != host.actions_va
+    world.lua.execute(DEFINE)  # a redefine: the port still knows the host's list
+    for text, leads in ((none, host.actions_va), (rows, moved)):
+        world.lua.execute(f"package.loaded.zin_hit = (function() {text} end)()")
+        world.lua.execute(DEFINE)
+        assert world.memory.u32(action_list) == leads, "led in the defining call"
     reload(world, none)
     assert world.memory.u32(action_list) == host.actions_va
     world.memory.write_u32(action_list, 0x1234)
@@ -1775,7 +1782,7 @@ def test_a_port_on_another_host_leads_the_hosts_words_to_its_block(
     assert [call[0] for call in done] == ["brain"] and done[0][2] == OTHER, "no number claimed"
     assert swapped == [(ENT, 2, OTHER)] and world.lua.eval("zin.number") == OTHER
     assert world.memory.u32(action_list) == base + block.tables["actions"]
-    assert any("in place of species 1: a real one becomes the port" in line for line in world.log)
+    assert any("every em 1 becomes zin" in line for line in world.log)
     allowed = {*words, action_list, addresses.MAP_PAINT}
     assert not [
         hex(at) for at, _ in written if at not in allowed and not base <= at < base + block.size
@@ -1949,7 +1956,7 @@ def test_words_that_lead_there_already_do_not_hold_up_the_rest(
     first = block.links[0]
     world.memory.write_u32(first.address, base + first.offset)
     world.screen = 17
-    world.lua.execute(LINKED_DEFINE)
+    world.lua.execute(LINKED_DEFINE + "ticks(1)")
     for link in block.links:
         assert world.memory.u32(link.address) == base + link.offset, link.what
     assert not [line for line in world.log if "not linked" in line]
@@ -2025,3 +2032,232 @@ def test_the_rage_grid_waits_for_the_links(world: World, tmp_path: Path) -> None
     world.lua.execute("ticks(1)")
     assert world.memory.u8(state) == 1
     assert world.memory.u32(link.address) == base + link.offset
+
+
+MOD = (
+    'port = require("mhfu_port")\n'
+    'port.mod("m", function(port)\n'
+    '  zin = port.define{ name = "zin", species = 1, pac = "zin.bin", inject_dir = "d" }\n'
+    "  finished = (finished or 0) + 1\n"
+    "end)\n"
+)
+
+
+def led(world: World, block: hit_tables.Block, base: int) -> list[str]:
+    return [
+        link.what for link in block.links if world.memory.u32(link.address) == base + link.offset
+    ]
+
+
+def another_overlay(world: World, block: hit_tables.Block) -> None:
+    """A quest without the host: what lies where its words were is code."""
+    world.stub("entities_of_type", lambda _number: [])
+    world.stub("entity_alive", lambda _ent: False)
+    for link in block.links:
+        world.memory.write_u32(link.address, 0x27BDFFE0)
+
+
+def test_no_word_is_led_for_a_refused_model(world: World, tmp_path: Path) -> None:
+    block, base, _ = stand_in(world, tmp_path)
+    world.stub("inject_served", lambda _file, _path: False)
+    world.screen = 17
+    world.lua.execute(LINKED_DEFINE + "ticks(2)")
+    world.lua.execute(LINKED_DEFINE + "ticks(2)")  # a redefine leads none either
+    assert world.lua.eval("zin.ent") == 0 and not led(world, block, base)
+
+
+def test_a_library_reload_in_a_quest_of_another_host_sets_up_the_mod(
+    world: World, tmp_path: Path
+) -> None:
+    block, _, _ = stand_in(world, tmp_path)
+    world.screen = 17
+    world.lua.execute(MOD + "ticks(1)")
+    another_overlay(world, block)
+    assert world.reload(LIBRARY)
+    world.lua.execute("ticks(1)")
+    assert world.lua.eval("finished") == 2
+    assert not [line for line in world.log if "FAILED" in line]
+
+
+def test_a_module_re_run_in_a_quest_of_another_host_says_nothing(
+    world: World, tmp_path: Path
+) -> None:
+    block, _, _ = stand_in(world, tmp_path)
+    world.screen = 17
+    world.lua.execute(MOD + "ticks(1)")
+    another_overlay(world, block)
+    world.lua.execute("ticks(1)")
+    reload(world, linked()[0])
+    assert not [line for line in world.log if "not linked" in line]
+
+
+def test_a_block_that_grew_past_its_room_leaves_the_last_one_led(
+    world: World, tmp_path: Path
+) -> None:
+    block, base, _ = stand_in(world, tmp_path)
+    world.screen = 17
+    world.lua.execute(MOD + "ticks(1)")
+    world.stub("reserve", lambda _name, _size: None)
+    reload(world, linked(replace(BROUGHT, records=BROUGHT.records * 2))[0])
+    assert [line for line in world.log if "the old ones stay" in line]
+    for link in block.links:  # the next quest loads the host's words afresh
+        world.memory.write(link.address, link.holds)
+    world.lua.execute("ticks(1)")
+    assert len(led(world, block, base)) == len(block.links)
+
+
+def test_a_block_that_shrank_still_knows_its_own_words(world: World, tmp_path: Path) -> None:
+    """The room is the largest reserved: a word into the longer block is not another's."""
+    stand_in(world, tmp_path)
+    long, block = linked(replace(BROUGHT, records=BROUGHT.records * 40))
+    short, smaller = linked()
+    assert block.size > 1024 >= smaller.size or block.size // 1024 > smaller.size // 1024
+    for link in block.links:
+        world.memory.write(link.address, link.holds)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(long)
+    world.screen = 17
+    world.lua.execute(LINKED_DEFINE + "ticks(1)")
+    base = HEAP + 0x20000
+    assert len(led(world, block, base)) == len(block.links)
+    assert world.reload(LIBRARY)
+    world.lua.execute(LINKED_DEFINE)
+    reload(world, short)
+    assert len(led(world, smaller, base)) == len(smaller.links)
+    assert not [line for line in world.log if "not linked" in line]
+
+
+def test_a_module_without_tables_says_the_old_ones_stay(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    numbers(world)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(donor(2))
+    world.screen = 17
+    world.lua.execute(DEFINE)
+    bare = manifest.loads(manifest_head(name="zin", species=TIGREX))
+    reload(world, hit_tables.lua(bare, None))
+    assert [line for line in world.log if "brings no hit tables" in line]
+
+
+def test_a_brain_that_cannot_be_staged_leaves_the_old_one_and_the_port(
+    world: World, tmp_path: Path
+) -> None:
+    prepare(world)
+    numbers(world)
+    staged = [True]
+    world.stub(
+        "brain_install", lambda _path, number: number if staged[0] else (None, "no room left")
+    )
+    world.stub("brain_status", lambda _row: world.lua.table_from({"id": 0x11}))
+    world.stub("entities_of_type", lambda _species: [ENT])
+    named = module().replace("return {", "return {\n  brain_id = 0x11,")
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(named)
+    world.screen = 17
+    world.lua.execute(DEFINE + "ticks(2)")
+    staged[0] = False
+    reload(world, named.replace("0x11,", "0x12,"))
+    assert world.lua.eval("zin.ent") == ENT
+    assert [line for line in world.log if "the old one stays: no room left" in line]
+    assert not [line for line in world.log if "is installed" in line or "no brain" in line]
+
+
+def attack_record(number: int, power: int) -> bytes:
+    raw = bytearray(RECORD)
+    raw[0] = 1
+    raw[addresses.ATTACK_RECORD.POWER] = power
+    raw[addresses.ATTACK_RECORD.VOLUME_SET] = number
+    return bytes(raw)
+
+
+def authored(sets: int, grid: bool = False, attacks: int = 0) -> manifest.Manifest:
+    """`zin` with `sets` sets of its own, the last `attacks` each walked by an attack."""
+    port_manifest = manifest.loads(manifest_head(name="zin", species=TIGREX))
+    port_manifest.hurtboxes = [manifest.Hurtbox(2, 1.0, 1, 3)] * 3
+    if grid:
+        port_manifest.hitzones = [manifest.HitzoneState("normal", [[35] * 10] * 7)]
+    port_manifest.hitboxes = [manifest.Hitbox(9, 130.0, index) for index in range(sets)]
+    port_manifest.attacks = [
+        manifest.Attack(index, volume=sets - 1 - index) for index in range(attacks)
+    ]
+    return port_manifest
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (authored(2), authored(2, grid=True)),
+        (authored(2, grid=True), authored(2)),
+        (authored(18), authored(16)),
+        (authored(10), authored(17)),
+        (authored(2, attacks=1), authored(3, attacks=2)),
+    ],
+    ids=["a first grid", "the grid gone", "18 -> 16 sets", "10 -> 17 sets", "a set and attack"],
+)
+def test_every_attack_reads_whole_after_every_write(
+    world: World, tmp_path: Path, before: manifest.Manifest, after: manifest.Manifest
+) -> None:
+    """Each of the game's attacks: its record as it was or as it will be, its set at an end."""
+    records = tuple(attack_record(number % hit_tables.SETS, 40 + number) for number in range(107))
+    host = replace(
+        HOST, attacks=hit_tables.AttackTables(records, frozenset(range(hit_tables.SETS)))
+    )
+    prepare(world)
+    done = numbers(world)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(hit_tables.lua(before, host))
+    world.screen = 17
+    world.lua.execute(DEFINE)
+    tables = dict(done[-1][2])
+    base = tables["attacks"] - hit_tables.HEADER
+    (size,) = world._host.reserved.values()
+    games = HEAP + 0x40000
+    for number in range(hit_tables.SETS):  # the framework's copy of the game's set words
+        world.memory.write(games + REC * number, hitzone.SENTINEL)
+        world.memory.write_u32(tables["sets"] + 4 * number, games + REC * number)
+
+    def read() -> list[bytes]:
+        at = world.memory.u32(tables["attacks"])
+        return [world.memory.read(at + RECORD * number, RECORD) for number in range(107)]
+
+    held = [read()]
+
+    def check() -> None:
+        for number, record in enumerate(read()):
+            assert record in [layout[number] for layout in held], f"attack {number}"
+            volume_set = record[addresses.ATTACK_RECORD.VOLUME_SET]
+            address = world.memory.u32(tables["sets"] + 4 * volume_set)
+            if address < games or address >= games + REC * hit_tables.SETS:
+                assert base <= address < base + size, f"attack {number}: set {volume_set}"
+                walk(world, address)
+
+    start = world.memory.read(base, size)
+    reload(world, hit_tables.lua(after, host))
+    held.append(read())
+    world.memory.write(base, start)
+    written = each_write(world, base, size, check)
+    reload(world, hit_tables.lua(after, host))
+    assert written and not [line for line in world.log if "FAILED" in line]
+
+
+def test_a_redefine_outside_an_area_leads_no_word(world: World, tmp_path: Path) -> None:
+    block, base, _ = stand_in(world, tmp_path)
+    world.screen = 17
+    world.lua.execute(LINKED_DEFINE + "ticks(1)")
+    for link in block.links:
+        world.memory.write(link.address, link.holds)
+    world.screen = Screen.VILLAGE
+    world.lua.execute(LINKED_DEFINE)
+    assert world.lua.eval("zin.ent") != 0 and not led(world, block, base)
+
+
+@pytest.mark.parametrize(
+    ("replaces", "said"),
+    [([], "nothing: install it with --replace NAME"), ([77, 75], "em 77, 75")],
+)
+def test_the_generated_mod_defines_the_port_and_says_who_gives_way(
+    world: World, replaces: list[int], said: str
+) -> None:
+    prepare(world)
+    numbers(world)
+    world.lua.execute(inject.port_mod("zin", "zin.bin", 75, replaces))
+    world.lua.execute(inject.port_mod("zin", "zin.bin", 75, replaces))
+    world.lua.execute("mhfu_tick()")
+    assert list(world.lua.eval('require("mhfu_port").ports.zin.replace').values()) == replaces
+    assert [line for line in world.log if "replaces" in line] == [f"[port:zin] replaces {said}"]

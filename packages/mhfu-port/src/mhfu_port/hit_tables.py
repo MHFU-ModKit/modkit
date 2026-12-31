@@ -7,11 +7,13 @@ the game's is written over.
 
 The block is the only layout, and a rebuilt one is written over the last in a running game. So its
 front never moves: a header the push finds the block by, the word with the attack records' address
-and the set table, all of which the game keeps reading where it saw them at the code's load. Then
+and the set table, all of which the game keeps reading where it saw them at the code's load. The
+set table has a word for every set a port may author, an unused one leading to an end. Then
 the action rows the host has none for, the damage grids and the attack records, and last every
 record of a volume (the hurtboxes, then the sets) on one raster of its size: an attack alive over a
 rewrite has its old set's address, lands on a record and walks to an end. A part the port neither
-authors nor brings is left out, but a port with a number always has the records and the sets.
+authors nor brings is left out, but a port with a number always has the records, the sets and the
+damage grids.
 
 What leads to it goes by the host. On `OWN_SPECIES_FAMILY` the port has a number of its own: the
 framework points that number's rows at the tables, and writes the game's `SETS` volume sets'
@@ -31,7 +33,6 @@ import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import ClassVar
 
 from mhfu import addresses, hitzone, inject
 from mhfu.em import intel
@@ -77,8 +78,6 @@ LEVERS = {
 WORD = 4
 SETS = addresses.EM75_VOLUME_SETS.count
 """The sets of the host's table, which the framework copies in front of a port's own."""
-SET_ROOM = 16
-"""The port's own set words come in this many."""
 MAGIC = int(addresses.BLOCK_CANARY).to_bytes(WORD, "little")
 HEADER = addresses.HIT_BLOCK.size
 """A block opens with a HIT_BLOCK."""
@@ -209,8 +208,6 @@ class Block:
     actions_from: int = 0
     """With longer action rows: the list a monster made before them has."""
 
-    header: ClassVar[int] = 0
-
     def filled(self, address: int) -> list[tuple[int, str, Pieces]]:
         """(where, what, pieces) of every segment for a block at `address`."""
         out = []
@@ -234,7 +231,7 @@ class Block:
 def push_plan(block: Block, address: int) -> Plan:
     """The writes that put `block` at `address`, refused unless a block of its size and key lies
     there."""
-    held = (address + block.header, MAGIC + _u32(block.size) + block.key)
+    held = (address, MAGIC + _u32(block.size) + block.key)
     writes = (Write(what, at, pieces, (held,)) for at, what, pieces in block.filled(address))
     return Plan(tuple(writes), block.notes)
 
@@ -522,27 +519,24 @@ def plan(
         records, added = _attacks(port_manifest, host, brought, own_sets, notes)
 
     # what never moves: the game keeps these addresses over a rewrite
-    out.put(bytes(HEADER), name="header")
+    out.put(bytes(HEADER), "header", name="header")
     word = out.put(bytes(WORD), "the records' address", "attacks", [0]) if attacked else 0
     pointers = 0
     if attacked and not linked:
         out.tables["sets"] = out.size = HEADER + addresses.HIT_FRONT.SET_TABLE
         out.size += WORD * SETS  # the framework's
-        # room for the port's set words in whole SET_ROOMs: a set more or less moves nothing
-        room = SET_ROOM * max(1, -(-len(added) // SET_ROOM))
-        if added:
-            words = range(0, WORD * len(added), WORD)
-            pointers = out.put(
-                bytes(WORD * len(added)), "the port's sets", "", words, "attack sets"
-            )
-        out.size += WORD * (room - len(added))
+        # a word for every set a port may author, the unused on an end: a set more moves nothing
+        room = max(SETS, len(added))
+        words = range(0, WORD * room, WORD)
+        pointers = out.put(bytes(WORD * room), "the port's sets", "", words, "attack sets")
     actions = 0
     if brought.actions:
         if not host.actions:
             raise ManifestError(f"{host.label}: its action rows are unknown")
         actions = out.put(b"".join((*host.actions, *brought.actions)), table="actions")
 
-    grids = list(brought.grids)
+    # a port with a number always has them too: a first grid of its own moves no records
+    grids = list(brought.grids or (() if linked else host.grids))
     if port_manifest.hitzones:
         count = min(len(port_manifest.hitzones), len(host.grids))
         if len(port_manifest.hitzones) != len(host.grids):
@@ -593,7 +587,9 @@ def plan(
             out.put(data, label, name="" if index or len(starts) > 1 else "attack volumes")
         out.put(hitzone.SENTINEL, f"end of set {number}")
     if pointers:
-        out.fill(pointers, b"".join(map(_u32, starts.values())))
+        end = out.size - addresses.HIT_VOLUME.step
+        unused = [end] * (room - len(starts))
+        out.fill(pointers, b"".join(map(_u32, [*starts.values(), *unused])))
 
     if linked:  # the host's own words, each with what it holds as loaded
         if brought.actions:
@@ -608,6 +604,8 @@ def plan(
             _link_sets(out, host, at_records, starts, bool(brought.sets))
     shape = ",".join(f"{name}={offset}" for name, offset in out.tables.items())
     key = hashlib.sha1(f"{port_manifest.port.name}:{shape}".encode()).digest()[:WORD]
+    header = _header(out.size, key, port_manifest.port.name, len(records), len(added))
+    out.fill(0, header)
     block = Block(
         out.size,
         out.tables,
@@ -625,35 +623,21 @@ def plan(
             f"{source}: a block of {block.size} bytes, mhfu.reserve holds "
             f"{int(addresses.RESERVED_BYTES)}"
         )
-    return _with_header(block, port_manifest.port.name, len(records), len(added))
+    return block
 
 
-def _header(block: Block, name: str, records: int, sets: int) -> bytes:
+def _header(size: int, key: bytes, name: str, records: int, sets: int) -> bytes:
     header, data = addresses.HIT_BLOCK, bytearray(HEADER)
     for offset, held in (
         (header.CANARY, MAGIC),
-        (header.BYTES, _u32(block.size)),
-        (header.KEY, block.key),
+        (header.BYTES, _u32(size)),
+        (header.KEY, key),
         (header.NAME, name.encode()),
         (header.ATTACKS, struct.pack("<H", records)),
         (header.SETS, struct.pack("<H", sets)),
     ):
         data[offset : offset + len(held)] = held
     return bytes(data)
-
-
-def _with_header(block: Block, name: str, records: int, sets: int) -> Block:
-    data = _header(block, name, records, sets)
-    segments = []
-    for start, pieces in block.segments:
-        offset, placed = start, []
-        for piece, label in pieces:
-            if offset == Block.header:
-                piece, label = data, "header"
-            placed.append((piece, label))
-            offset += len(piece)
-        segments.append((start, tuple(placed)))
-    return replace(block, segments=tuple(segments))
 
 
 def _numbers(authored: Sequence[int], first_free: int | None) -> dict[int, int]:

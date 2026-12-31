@@ -18,7 +18,6 @@ BODY = """
 name = "x"
 host_species = 75
 pac = "x.bin"
-replace = [77]
 
 [source]
 model = 100
@@ -1425,3 +1424,18 @@ def test_a_host_pair_move_has_no_pick():
 )
 def test_bounds_pass(extra):
     manifest.loads(_with(extra))
+
+
+@pytest.mark.parametrize(
+    ("old", "how"),
+    [
+        ("[77, 75]", ": pass --replace Giadrome --replace Tigrex when you install it"),
+        ("[6]", ": pass --replace 'Yian Kut-Ku' when you install it"),
+        ("[]", ""),
+    ],
+)
+def test_the_old_replace_key_is_refused_with_the_flag(old, how):
+    text = manifest_head(name="x", model=100).replace("[port]\n", f"[port]\nreplace = {old}\n")
+    with pytest.raises(ManifestError) as caught:
+        manifest.loads(text)
+    assert str(caught.value) == f"port.replace is chosen at the install now{how}; delete the key"

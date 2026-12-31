@@ -5,7 +5,7 @@
 --
 -- Needs, once: the port built and placed for injection, from modkit with $MHFU_DATA and
 -- $MHP3RD_DATA naming the extracted games,
---     uv run mhfu-port inject ports/zinogre.toml
+--     uv run mhfu-port inject ports/zinogre.toml --no-mod
 -- (zinogre.bin in PLUGINS/mhfu_framework/inject/, zinogre.mhai in brain/, zinogre_clips.lua,
 -- zinogre_moves.lua and zinogre_hit.lua in mods/lib/); mhfu_port.lua in mods/lib/;
 -- `memory = 64` in plugin.ini.

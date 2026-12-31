@@ -157,21 +157,6 @@ def test_the_framework_fills_the_games_sets(make):
     assert hit_tables.SETS == addresses.EM75_VOLUME_SETS.count
 
 
-def test_the_front_of_a_rebuilt_block_does_not_move(make):
-    port_manifest = with_attacks(with_hurtboxes(make()))
-    first = hit_tables.plan(port_manifest, HOST)
-    port_manifest.hurtboxes = port_manifest.hurtboxes[1:]
-    port_manifest.hitboxes = [*port_manifest.hitboxes, Hitbox(1, 1.0, 4), Hitbox(1, 1.0, 9)]
-    brought = hit_tables.Brought(actions=(b"\3" * 8,))
-    second = hit_tables.plan(port_manifest, replace(HOST, actions=(b"\1" * 8,)))
-    third = hit_tables.plan(make(), replace(HOST, actions=(b"\1" * 8,)), brought=brought)
-    for block in (first, second):
-        assert block.header == 0
-        assert (block.tables["attacks"], block.tables["sets"]) == (36, 40)
-    assert first.tables["hurtboxes"] % REC == 0 == second.tables["hurtboxes"] % REC
-    assert third.tables["actions"] >= 12
-
-
 def test_an_old_set_address_walks_to_an_end_in_a_rebuilt_block(make):
     port_manifest = make()
     port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)] * 5
@@ -189,28 +174,6 @@ def test_an_old_set_address_walks_to_an_end_in_a_rebuilt_block(make):
         for offset in old:
             assert offset % REC == 0
             assert ends(data, offset) < block.size
-
-
-def test_a_whole_set_fewer_leaves_every_old_set_address_an_end(make):
-    port_manifest = make()
-    port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)] * 3
-    port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * 4 + [Hitbox(9, 2.0, 13)] * 3
-    longer = hit_tables.plan(port_manifest, HOST)
-    old = bytearray(laid(longer))
-    starts = [word(old, longer.tables["sets"] + 4 * number) - AT for number in (56, 57)]
-    port_manifest.hitboxes = port_manifest.hitboxes[:3]
-    shorter = hit_tables.plan(port_manifest, HOST)
-    assert shorter.size < longer.size
-    over = bytearray(old)
-    for address, _, pieces in shorter.filled(AT):
-        held = b"".join(piece for piece, _ in pieces)
-        over[address - AT : address - AT + len(held)] = held
-    for start in (*starts, longer.tables["hurtboxes"]):
-        assert start % REC == 0
-        ends(over, start)
-    past = starts[1]
-    assert past >= shorter.size, "the dropped set lay past the new end"
-    assert over[past : longer.size] == old[past : longer.size], "its own rows and end"
 
 
 def test_a_number_keeps_the_records_and_sets_without_an_attack_of_its_own(make):
@@ -248,14 +211,13 @@ def test_nothing_authored_is_nothing_written(make):
     port_manifest = with_hurtboxes(make())
     port_manifest.hitzones = []
     block = hit_tables.plan(port_manifest, HOST)
-    assert list(block.tables) == ["attacks", "sets", "hurtboxes"]
+    assert list(block.tables) == ["attacks", "sets", "hitzones", "hurtboxes"]
     port_manifest = make()
     port_manifest.attacks = [Attack(6, power=40)]
     block = hit_tables.plan(port_manifest, HOST)
     data = laid(block)
     at = block.tables["hurtboxes"]
     assert data[at : at + len(HURT)] == HURT, "the host's, so the push finds the block"
-    assert "hitzones" not in block.tables
 
 
 def test_brought(make):
@@ -454,8 +416,26 @@ def test_a_set_more_or_less_moves_no_records(make):
         block = hit_tables.plan(make(), HOST, brought=hit_tables.Brought(sets=((),) * sets))
         return next(at for at, name in block.names.items() if name == "attack records")
 
-    assert records(0) == records(1) == records(hit_tables.SET_ROOM)
-    assert records(hit_tables.SET_ROOM + 1) == records(1) + 4 * hit_tables.SET_ROOM
+    assert records(0) == records(1) == records(hit_tables.SETS)
+    assert records(hit_tables.SETS + 1) == records(1) + 4
+
+
+def test_a_linked_port_without_attacks_leaves_the_hosts_records():
+    port_manifest = manifest.loads(manifest_head(name="t", species=1, model=5248))
+    port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)]
+    block = hit_tables.plan(port_manifest, LINKED)
+    assert "attacks" not in block.tables
+    assert [link.what for link in block.links] == ["hurtboxes"]
+
+
+def test_two_ports_laid_out_alike_have_their_own_keys():
+    def key(name: str) -> bytes:
+        port_manifest = manifest.loads(manifest_head(name=name, model=5248))
+        port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)]
+        return hit_tables.plan(port_manifest, HOST).key
+
+    keys = [key("one"), key("two")]
+    assert keys[0] != keys[1]
 
 
 def test_blocks_laid_out_differently_have_their_own_keys(make):

@@ -8,12 +8,23 @@ A port's hit block, led to by its row, names the port: `read_block`.
 
 from __future__ import annotations
 
+import difflib
+
 from . import addresses
 from .files import em_label
 from .memory import Memory, Unmapped
 from .views import View, u16, u32
 
-__all__ = ["SPECIES_IDS", "SPECIES_NAMES", "HitBlock", "family", "name", "read_block"]
+__all__ = [
+    "SPECIES_IDS",
+    "SPECIES_NAMES",
+    "HitBlock",
+    "family",
+    "name",
+    "read_block",
+    "species_id",
+    "species_label",
+]
 
 
 def _named(suffix: str) -> dict[int, str]:
@@ -126,3 +137,29 @@ def name(number: int, vtable: int = 0, mem: Memory | None = None) -> str:
     if number == addresses.OWN_SPECIES:
         return f"port ({SPECIES_IDS[family(number)]})"
     return SPECIES_NAMES.get(vtable) or SPECIES_IDS.get(number) or em_label(number)
+
+
+def species_label(number: int) -> str:
+    """`SPECIES_IDS`'s name, else the number."""
+    return SPECIES_IDS.get(number, str(number))
+
+
+def _folded(name: str) -> str:
+    return "".join(filter(str.isalnum, name.lower()))
+
+
+def species_id(word: str) -> int:
+    """A species by number or by its `SPECIES_IDS` name (the lowest of a shared one), spaces and
+    dashes left out; ValueError lists the close names."""
+    try:
+        number = int(word, 0)
+    except ValueError:
+        ids = {_folded(name): number for number, name in reversed(SPECIES_IDS.items())}
+        if _folded(word) in ids:
+            return ids[_folded(word)]
+        close = difflib.get_close_matches(_folded(word), ids, n=5, cutoff=0.5)
+        near = ", ".join(SPECIES_IDS[ids[name]] for name in close) or "no name is close"
+        raise ValueError(f"unknown monster {word!r}: {near} (or give its number)") from None
+    if not 0 < number <= 0xFF:
+        raise ValueError(f"unknown monster {word!r}: a number is 1..255")
+    return number

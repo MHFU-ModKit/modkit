@@ -438,7 +438,6 @@ def manifests(draw: st.DrawFn) -> Manifest:
             draw(_NAME),
             draw(_BYTE),
             draw(_TEXT),
-            draw(st.lists(_BYTE, max_size=3)),
         ),
         Source(
             draw(_ID),

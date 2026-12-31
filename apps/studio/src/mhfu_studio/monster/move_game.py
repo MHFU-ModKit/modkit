@@ -37,6 +37,7 @@ def deploy(full: Manifest, built: Built, games: Data, mods: Path) -> tuple[list[
     container = hit_tables.shipped(mods, full.port.name)  # as `inject` left it
     out = lua_modules.write(full, built, mods / layout.LIB, games, container=container)
     lib = runtime.sync_library(mods, runtime.library())
+    runtime.refresh_mod(full, mods)
     text = (mods / layout.LIB / moves.module_name(full)).read_text(encoding="utf-8")
     return (out if lib is None else [*out, lib]), moves.build_of(text)
 

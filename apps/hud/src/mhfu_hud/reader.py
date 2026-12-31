@@ -59,9 +59,9 @@ SNAP_DIST = 1500.0
 SETTLE_SECONDS = 0.6
 """After a gate load, wait this long before trusting the player to stand on an entry point."""
 STATUS_EVERY = 20
+"""Polls between game.status checks; it is slow and rarely changes."""
 PORT_RETRY = 15
 """Polls before a species row without a port is asked again."""
-"""Polls between game.status checks; it is slow and rarely changes."""
 
 HP_MAX_FALLBACK = 150
 STAMINA_MAX_FALLBACK = 320

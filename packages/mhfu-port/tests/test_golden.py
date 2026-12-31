@@ -180,7 +180,7 @@ def commands(
     if port.source.game != manifest.FRONTIER:
         games = [*host, "--p3rd-data", str(request.getfixturevalue("mhp3rd_data"))]
         places = ["--dir", str(out / "inject"), "--lib", str(out), "--brain", str(out / BRAIN)]
-        return [["inject", str(path), *places, *games]]
+        return [["inject", str(path), *places, "--no-mod", *games]]
     client = str(request.getfixturevalue("mhfz_data"))
     unpacked = request.getfixturevalue("mhfz_unpacked")
     folder = unpacked / f"em{port.source.model:03d}.pac.decd.unpacked"
@@ -188,6 +188,7 @@ def commands(
     return [
         [
             "frontier",
+            "--no-mod",
             str(folder),
             "--port",
             str(path),
@@ -204,7 +205,11 @@ def commands(
 def test_port(request, mhfu_data, tmp_path, name):  # named here: game data has the longer timeout
     for command in commands(request, mhfu_data, MANIFESTS[name], tmp_path):
         assert main(command) == 0
-    files = {file.name: file for file in tmp_path.rglob("*") if file.is_file()}
+    files = {  # the library is the checkout's, not the port's
+        file.name: file
+        for file in tmp_path.rglob("*")
+        if file.is_file() and file.name != "mhfu_port.lua"
+    }
     hashes = {name: hashlib.sha256(file.read_bytes()).hexdigest() for name, file in files.items()}
     port = manifest.load(MANIFESTS[name])
     game = Extracted(mhfu_data.parent)

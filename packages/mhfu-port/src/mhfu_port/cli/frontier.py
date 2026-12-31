@@ -9,12 +9,13 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mhfu import inject
 from mhfu.files import Extracted, monster_pac
 from mhp_formats.pac import Pac
 
-from .. import frontier, frontier_port, lua_modules, manifest, projectiles
+from .. import frontier, frontier_port, install, manifest, projectiles
 from ..brain.frontier import find
-from .splice import compile_brain, frontier_report, ship_brain
+from .splice import compile_brain, frontier_report, place_port
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -48,12 +49,15 @@ def register(sub: Subparsers) -> None:
         "--enemies", type=Path, help="its mhfemd.bin, unpacked by ReFrontier, for --port"
     )
     parser.add_argument("--data", type=Path, help="extracted MHFU (default: $MHFU_DATA)")
+    install.add_arguments(parser)
     parser.set_defaults(run=run)
 
 
 def run(args: argparse.Namespace) -> int:
     monster = frontier.read(args.folder)
     if args.out is None:
+        if args.replace or args.no_mod:
+            raise ValueError("--replace and --no-mod go with --out")
         materials, images = monster.model.materials(), monster.model.textures()
         for index, mesh in enumerate(monster.model.meshes()):
             slots = {materials[material] for material in mesh.triangles}
@@ -67,7 +71,13 @@ def run(args: argparse.Namespace) -> int:
     host = args.host if port is None else port.port.host_species
     if host is None:
         raise ValueError("--out needs --port or --host")
+    if port is None and (args.replace or args.no_mod):
+        raise ValueError("--replace and --no-mod go with --port")
+    again = "run this mhfu-port frontier command with --replace NAME"
     game = Extracted.find(args.data)
+    choice = None
+    if port is not None:
+        choice = install.choice(args, port.port, args.out.parent, again, game)
     frame = Pac.from_bytes(game.read(monster_pac(host)))
     glow = args.glow if port is None else port.build.glow or []
     effect_meshes = {} if port is None else port.effect_meshes
@@ -85,11 +95,11 @@ def run(args: argparse.Namespace) -> int:
             brain = compile_brain(frontier_report(port, game, client), port, game)
         container = None if brain is None else brain.container
         made = frontier_port.texts(port, converted, game, client, args.enemies, container)
-    # everything is made: the container first, whose id the modules name, the model last
-    if port is not None and brain is not None:
-        print(f"wrote {ship_brain(brain, port, args.out.parent)}")
-    for path in lua_modules.place(made, args.out.parent) if made else []:
-        print(f"wrote {path}")
+    # everything is made: the model last
+    if port is not None:
+        shipped = None if brain is None else (brain, args.out.parent)
+        for path in place_port(shipped, port, made, args.out.parent):
+            print(f"wrote {path}")
     args.out.write_bytes(pac)
     for clip in converted.left_out:
         print(f"left out: {clip}")
@@ -99,4 +109,11 @@ def run(args: argparse.Namespace) -> int:
         print("another rig than the host's: its empty slots stay empty, and a move of the host")
         print("that plays one never ends")
     print(f"wrote {args.out}: {len(pac)} bytes, {converted.clips} clips")
+    if port is not None:
+        install.place(choice, args.out.parent)
+        mod = "" if choice is None else f"{inject.port_mod_name(port.port.name)} in mods/, "
+        print(
+            f"on the stick: {mod}the other .lua files in mods/lib/, the .mhai in brain/ and the "
+            f"PAC in inject/ as {port.port.pac}"
+        )
     return 0
