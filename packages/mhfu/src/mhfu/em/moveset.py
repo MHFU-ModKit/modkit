@@ -277,6 +277,12 @@ Cell = tuple[int, int]
 Known = int | frozenset[int]
 """What a path knows of a cell: its value, or values it is not."""
 Facts = Mapping[Cell, Known]
+
+
+class _Learned(int):
+    """A cell's value a branch showed, after the loads that did not know it."""
+
+
 _FRAMED = frozenset([addresses.CLIP_CURSOR_CROSSES, addresses.CLIP_CURSOR_REACHED])
 _WIDTH: dict[rabbitizer.Enum, int] = {
     InstrId.cpu_lb: 1,
@@ -392,7 +398,7 @@ class _Path:
 
     def learn(self, cell: Cell, value: int, equal: bool) -> None:
         if equal:
-            self.facts[cell] = value
+            self.facts[cell] = _Learned(value)
         else:
             old = self.facts.get(cell)
             self.facts[cell] = (old if isinstance(old, frozenset) else frozenset()) | {value}
@@ -1151,6 +1157,8 @@ def _cell(value: Value | None) -> Cell | None:
 def _put(facts: dict[Cell, Known], offset: int, width: int, value: Value | None) -> int | None:
     """Store `value` in a cell of `facts`, dropping the cells it covers in part: what it holds."""
     end = offset + width
+    if (source := _cell(value)) and isinstance(learned := facts.get(source), _Learned):
+        value = learned
     for cell in [fact for fact in facts if fact[0] < end and offset < fact[0] + fact[1]]:
         del facts[cell]
     if not isinstance(value, int):

@@ -856,3 +856,26 @@ def test_unknown_sign_fork(name):
     assert sorted((site.args[0], site.guards) for site in quiet) == [(1, ()), (2, ())]
     unnamed = sign_program(name, [asm.lw("v0", 0x10, "a1")])
     assert sorted(site.guards for site in Walker(unnamed, {EXEC: "anim"}).run(BASE)) == [(), ()]
+
+
+@pytest.mark.parametrize(
+    ("between", "stored"),
+    [
+        ((asm.li("v1", 3), asm.bne("v0", "v1", word_address(8), word_address(2)), asm.NOP), 3),
+        ((asm.li("v1", 9), asm.sb("v1", 0x10, "a0"), asm.NOP), None),
+    ],
+    ids=["a branch showed it", "another store took the cell"],
+)
+def test_a_stored_load_is_what_a_branch_showed(between, stored):
+    program = code(
+        asm.lbu("v0", 0x10, "a0"),
+        *between,
+        asm.sb("v0", 0x11, "a0"),
+        asm.lbu("a1", 0x11, "a0"),
+        asm.jal(addresses.ACTION_EXECUTOR),
+        asm.NOP,
+        asm.RET,  # 8
+        asm.NOP,
+    )
+    sites = Walker(program, {addresses.ACTION_EXECUTOR: "anim"}).run(BASE)
+    assert [site.args[0] for site in sites] == [stored]
