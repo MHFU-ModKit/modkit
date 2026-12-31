@@ -24,6 +24,7 @@ import tomli_w
 
 from mhfu import addresses, codec
 from mhfu.scenario import expr, names
+from mhfu.structs import species_id
 
 __all__ = [
     "SAMPLE",
@@ -72,6 +73,8 @@ class Build:
     ports: list[str] = field(default_factory=list)
     """Port manifests, each built and placed with the port runtime, the bridge and a rider mod
     that defines the port."""
+    replaces: list[str] = field(default_factory=list)
+    """Who those ports, and a `--port`, take the place of: species names or numbers."""
     brains: list[str] = field(default_factory=list)
     bridge: bool = False
     port_assets: list[str] = field(default_factory=list)
@@ -433,6 +436,13 @@ def _setup(scenario: Scenario, found: list[str]) -> None:
         found.append("rng.seed is not negative")
     if sum(monster.port for monster in scenario.monster) > 1:
         found.append("monster: at most one port = true")
+    if scenario.build.replaces and not (scenario.build.ports or scenario.takes_port):
+        found.append("build.replaces goes with a port the run defines: build.ports or --port")
+    for word in scenario.build.replaces:
+        try:
+            species_id(word)
+        except ValueError as error:
+            found.append(f"build.replaces: {error}")
     ridden = len(scenario.build.ports) + len(scenario.build.port_assets)
     if scenario.port_label is not None and ridden > 1:
         found.append(f"monster port = true is one port: the build has {ridden}")

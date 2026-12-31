@@ -4,7 +4,6 @@ schema = 2
 name = "espinas"
 host_species = 1
 pac = "espinas.bin"
-replace = [6]
 
 [source]
 model = 80

@@ -1965,3 +1965,19 @@ def test_the_rage_grid_waits_for_the_links(world: World, tmp_path: Path) -> None
     world.lua.execute("ticks(1)")
     assert world.memory.u8(state) == 1
     assert world.memory.u32(link.address) == base + link.offset
+
+
+@pytest.mark.parametrize(
+    ("replaces", "said"),
+    [([], "nothing: mhfu-port inject FILE --replace NAME"), ([77, 75], "em 77, 75")],
+)
+def test_the_generated_mod_defines_the_port_and_says_who_gives_way(
+    world: World, replaces: list[int], said: str
+) -> None:
+    prepare(world)
+    numbers(world)
+    world.lua.execute(inject.port_mod("zin", "zin.bin", 75, replaces))
+    world.lua.execute(inject.port_mod("zin", "zin.bin", 75, replaces))
+    world.lua.execute("mhfu_tick()")
+    assert list(world.lua.eval('require("mhfu_port").ports.zin.replace').values()) == replaces
+    assert [line for line in world.log if "replaces" in line] == [f"[port:zin] replaces {said}"]

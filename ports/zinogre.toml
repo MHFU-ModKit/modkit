@@ -8,9 +8,6 @@ attack = [
 name = "zinogre"
 host_species = 75
 pac = "zinogre.bin"
-replace = [
-    77,
-]
 
 [source]
 model = 5339

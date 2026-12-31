@@ -258,6 +258,49 @@ def test_inject_reports_the_manifests_facts(data, tmp_path):
     facts = codec.decode(inject.PortFacts, json.loads(report.read_text()), "report", problems)
     port = manifest.load(toml).port
     assert not problems
-    assert facts == inject.PortFacts(
-        port.name, port.pac, port.host_species, list(port.replace), moves=True
-    )
+    assert facts == inject.PortFacts(port.name, port.pac, port.host_species, moves=True)
+
+
+def test_the_install_chooses_who_the_port_replaces(data, tmp_path, capsys):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    mods = tmp_path / "mods"
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
+    toml = PORTS / "brute_tigrex.toml"
+
+    def install(*choice):
+        assert main(["inject", str(toml), *args, *choice]) == 0
+        return capsys.readouterr().out, inject.read_port_mod(mods / "brute_tigrex.lua")[1]
+
+    said, chosen = install()
+    assert chosen == [] and f"replaces nothing: mhfu-port inject {toml} --replace NAME" in said
+    said, chosen = install("--replace", "Giadrome", "--replace", "75")
+    assert chosen == [77, 75] and "brute_tigrex replaces Giadrome, Tigrex" in said
+    said, chosen = install()
+    assert chosen == [77, 75] and "brute_tigrex still replaces Giadrome, Tigrex" in said
+    said, chosen = install("--replace", "none")
+    assert chosen == [] and "replaces nothing" in said
+    inject.write_port_mod(mods, "arzuros", "arzuros.bin", 75, [77])
+    assert f"{mods / 'arzuros.lua'} is a port too" in install()[0]
+
+
+@pytest.mark.parametrize("choice", [(), ("--replace", "Giadrome")])
+def test_a_hand_written_mod_stops_the_install(data, tmp_path, capsys, choice):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    mine = mods / "brute_tigrex.lua"
+    mine.write_text("-- mine\n")
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
+    toml = str(PORTS / "brute_tigrex.toml")
+    assert main(["inject", toml, *args, *choice]) == 1
+    assert "is not a generated mod" in capsys.readouterr().err
+    assert mine.read_text() == "-- mine\n" and list(tmp_path.rglob("*")) == [mods, mine]
+    if not choice:
+        assert main(["inject", toml, *args, "--no-mod"]) == 0
+        assert mine.read_text() == "-- mine\n"
+
+
+def test_an_unknown_monster_name_lists_the_close_ones(capsys):
+    with pytest.raises(SystemExit):
+        main(["inject", "x.toml", "--replace", "Giadrom"])
+    assert "unknown monster 'Giadrom': Giadrome" in capsys.readouterr().err

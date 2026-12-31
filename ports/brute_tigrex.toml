@@ -4,9 +4,6 @@ schema = 2
 name = "brute_tigrex"
 host_species = 75
 pac = "brute_tigrex.bin"
-replace = [
-    77,
-]
 
 [source]
 model = 5248

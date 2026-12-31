@@ -22,6 +22,9 @@ expect = [
 ports = [
     "ports/brute_tigrex.toml",
 ]
+replaces = [
+    "Giadrome",
+]
 
 [start]
 rank = 1

@@ -9,10 +9,11 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mhfu import inject
 from mhfu.files import Extracted, monster_pac
 from mhp_formats.pac import Pac
 
-from .. import frontier, frontier_port, lua_modules, manifest, projectiles
+from .. import frontier, frontier_port, install, lua_modules, manifest, projectiles
 from ..brain.frontier import find
 from .splice import compile_brain, frontier_report, ship_brain
 
@@ -48,6 +49,7 @@ def register(sub: Subparsers) -> None:
         "--enemies", type=Path, help="its mhfemd.bin, unpacked by ReFrontier, for --port"
     )
     parser.add_argument("--data", type=Path, help="extracted MHFU (default: $MHFU_DATA)")
+    install.add_arguments(parser)
     parser.set_defaults(run=run)
 
 
@@ -67,6 +69,12 @@ def run(args: argparse.Namespace) -> int:
     host = args.host if port is None else port.port.host_species
     if host is None:
         raise ValueError("--out needs --port or --host")
+    if port is None and (args.replace or args.no_mod):
+        raise ValueError("--replace and --no-mod go with --port")
+    again = "run this mhfu-port frontier command with --replace NAME"
+    choice = None
+    if port is not None:
+        choice = install.choice(args, port.port, args.out.parent, again)
     game = Extracted.find(args.data)
     frame = Pac.from_bytes(game.read(monster_pac(host)))
     glow = args.glow if port is None else port.build.glow or []
@@ -99,4 +107,11 @@ def run(args: argparse.Namespace) -> int:
         print("another rig than the host's: its empty slots stay empty, and a move of the host")
         print("that plays one never ends")
     print(f"wrote {args.out}: {len(pac)} bytes, {converted.clips} clips")
+    install.place(choice)
+    if port is not None:
+        mod = "" if choice is None else f"{inject.port_mod_name(port.port.name)} in mods/, "
+        print(
+            f"on the stick: {mod}the other .lua files in mods/lib/, the .mhai in brain/ and the "
+            f"PAC in inject/ as {port.port.pac}"
+        )
     return 0

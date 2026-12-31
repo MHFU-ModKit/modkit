@@ -389,6 +389,12 @@ function port.define(spec)
   end
   for _, rule_spec in ipairs(spec.rules or made.rules or {}) do self:rule(rule_spec) end
 
+  local victims = #self.replace == 0
+    and "nothing: mhfu-port inject FILE --replace NAME" or "em " .. table.concat(self.replace, ", ")
+  if number and port._once["replaces:" .. spec.name] ~= victims then
+    port._once["replaces:" .. spec.name] = victims
+    log("[port:%s] replaces %s", spec.name, victims)
+  end
   port.ports[spec.name] = self
   install(self)
   return self

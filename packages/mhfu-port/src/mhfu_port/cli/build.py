@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from mhfu import codec, inject
 from mhfu_ai_script import brainfile
 
-from .. import data, layout, lua_modules, manifest
+from .. import data, install, layout, lua_modules, manifest
 from ..brain import own
 from ..build import build
 from .own import say
@@ -53,6 +53,7 @@ def register(sub: Subparsers) -> None:
         "has one; it holds code translated from the game: keep it out of a repo",
     )
     data.add_arguments(parser)
+    install.add_arguments(parser)
     parser.set_defaults(run=run_inject)
 
 
@@ -72,8 +73,10 @@ def run_build(args: argparse.Namespace) -> int:
 def run_inject(args: argparse.Namespace) -> int:
     games = data.from_arguments(args)
     port_manifest = own.expanded(manifest.load(args.manifest), games, say)
-    built = build(port_manifest, games)
     lib = args.lib or inject.memstick() / inject.MODS_SUBDIR / layout.LIB
+    again = f"mhfu-port inject {args.manifest} --replace NAME"
+    choice = install.choice(args, port_manifest.port, lib.parent, again)  # before any write
+    built = build(port_manifest, games)
     report, brain = None, None
     if port_manifest.brain is not None:
         report = splice_report(port_manifest, games)
@@ -95,13 +98,13 @@ def run_inject(args: argparse.Namespace) -> int:
             port.name,
             port.pac,
             port.host_species,
-            list(port.replace),
             (lib / inject.port_module(port.name, "moves")).is_file(),
         )
         args.report.write_text(codec.to_json(facts), encoding="utf-8")
     if report is not None and args.brain is not None:
         written.append(brainfile.save(brain_file(report, port_manifest), args.brain))
     print(f"wrote {path}, {_listed(written)}\n{built.summary.text()}")
+    install.place(choice)
     return 0
 
 

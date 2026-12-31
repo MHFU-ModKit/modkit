@@ -18,7 +18,6 @@ BODY = """
 name = "x"
 host_species = 75
 pac = "x.bin"
-replace = [77]
 
 [source]
 model = 100
@@ -1425,3 +1424,21 @@ def test_a_host_pair_move_has_no_pick():
 )
 def test_bounds_pass(extra):
     manifest.loads(_with(extra))
+
+
+@pytest.mark.parametrize(
+    ("old", "game", "command"),
+    [
+        ("[77, 75]", "", "mhfu-port inject FILE --replace Giadrome --replace Tigrex"),
+        ("[6]", 'game = "frontier"\n', "mhfu-port frontier FILE --replace 'Yian Kut-Ku'"),
+        ("[]", "", "mhfu-port inject FILE"),
+    ],
+)
+def test_the_old_replace_key_is_refused_with_the_command(old, game, command):
+    text = manifest_head(name="x", model=100).replace("[source]\n", f"[source]\n{game}")
+    text = text.replace("[port]\n", f"[port]\nreplace = {old}\n")
+    with pytest.raises(ManifestError) as caught:
+        manifest.loads(text)
+    assert (
+        str(caught.value) == f"port.replace is chosen at the install now: {command}; delete the key"
+    )
