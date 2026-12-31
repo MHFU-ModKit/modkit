@@ -414,3 +414,9 @@ def test_a_build_is_staged_per_port_and_lane(tmp_path, monkeypatch):
 
 def test_port_facts_read_the_builders_report(root, ports):
     assert run.port_facts(ports.manifest) == ports.facts
+
+
+def test_the_given_port_rides_on_the_scenarios_choice(root, tmp_path, ports):
+    text = PORT_MONSTER.replace("[build]", '[build]\nreplaces = ["Giadrome"]')
+    tree = run.stage(model.loads(text), root, tmp_path / "work", ports.manifest)
+    assert tree["mods/zin.lua"].decode() == inject.port_mod("zin", "zin.bin", 75, [77])

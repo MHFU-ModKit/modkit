@@ -30,7 +30,7 @@ from pathlib import Path, PurePosixPath
 from mhfu import addresses, checkout, inject
 from mhfu.entries import ACTION_INPUT_STEP, ENTRY_BANK, entry_clip, input_action
 from mhfu.memory import Memory
-from mhfu.structs import BigMonster, ClipBlock
+from mhfu.structs import BigMonster, ClipBlock, species_label
 from ppsspp_debug import Lane
 
 from mhfu_live import stick as stick_module
@@ -368,17 +368,6 @@ def sweep(
 # --- a port in the lane's game ---
 
 
-def rider(
-    name: str,
-    pac: str,
-    host: int = TIGREX,
-    replace: Iterable[int] = (GIADROME,),
-    brain: bool = False,
-) -> str:
-    """The port's mod (`inject.port_mod`) for a ride: the host's AI alone unless `brain`."""
-    return inject.port_mod(name, pac, host, replace, brain)
-
-
 def bridge_file() -> dict[str, bytes]:
     """The debug bridge as a stick tree (`mhfu_live.stick`): `mods/cli_bridge.lua`."""
     bridge = checkout.cli_bridge()
@@ -395,12 +384,13 @@ def port_files(
     name: str, pac: str, host: int, replace: Iterable[int], brain: bool
 ) -> dict[str, bytes]:
     """What riding port `name` puts on the stick besides the port itself: the bridge, the port
-    runtime and the port's mod (see `rider`), as a stick tree."""
+    runtime and the port's mod (`inject.port_mod`; without `brain` the host's AI alone), as a
+    stick tree."""
     rider_path = f"{stick_module.MODS_DIR}/{inject.port_mod_name(name)}"
     return (
         bridge_file()
         | runtime_file()
-        | {rider_path: rider(name, pac, host, replace, brain).encode()}
+        | {rider_path: inject.port_mod(name, pac, host, replace, brain).encode()}
     )
 
 
@@ -412,11 +402,13 @@ def deploy(
     stick: Path | None = None,
     prx: Path | None = None,
     brain: bool = False,
+    log: Log = print,
 ) -> list[Path]:
     """Put the bridge, the port runtime and the mod of port `name` into the stick's mods (the
     lane's with MHFU_LANE), retiring the mods of other ports on the same number, and `prx` as the
     framework; the port itself is `mhfu-port inject`'s. A hand-written `<name>.lua` is a
-    ValueError. Returns what it wrote."""
+    ValueError. `log` hears of a choice it writes over and of what it moves to `mods.off/`.
+    Returns what it wrote."""
     pac = pac or f"{name}.bin"
     root = inject.memstick(stick)
     mods = root / inject.MODS_SUBDIR
@@ -430,19 +422,19 @@ def deploy(
     mods_dir = PurePosixPath(stick_module.MODS_DIR)
     if prx is not None:
         files[checkout.PRX_NAME] = prx.read_bytes()
-    inject.read_port_mod(mods / inject.port_mod_name(name))  # a hand-written one stays
-    old_riders = [
-        f"{mods_dir}/{old.name}"
-        for old in [
-            *inject.other_port_mods(mods, name),
-            *(
-                rig
-                for rig in mods.glob("*_rig.lua")
-                if _OLD_RIDER in rig.read_text(encoding="utf-8", errors="replace")
-            ),
-        ]
-    ]
-    stick_module.retire(root, old_riders)  # one port rides at a time
+    earlier = inject.read_port_mod(mods / inject.port_mod_name(name))  # a hand-written one stays
+    replaced = list(replace)
+    if earlier is not None and earlier[1] != replaced:
+        old, new = (
+            ", ".join(map(species_label, numbers)) or "nothing"
+            for numbers in (earlier[1], replaced)
+        )
+        log(f"{name}: the ride replaces {new}, over the installed choice {old}")
+    riders = [path for path, text, _ in inject.defining_mods(mods) if _OLD_RIDER in text]
+    others = [*inject.other_port_mods(mods, name, host), *riders]
+    moved = stick_module.retire(root, [f"{mods_dir}/{old.name}" for old in others])
+    for target in moved:  # one port rides at a time
+        log(f"moved {target.name} to {target.parent}")
     stick_module.install(root, files, exclusive=False)
     return [stick_module.framework_dir(root) / relative for relative in files]
 
@@ -465,7 +457,7 @@ def ride(
     closes."""
     launcher = launcher or Launcher.from_env()
     stick = Lane(launcher.lane).stick if launcher.lane is not None else None
-    deploy(name, pac, host, replace, stick, prx, brain=brain)
+    deploy(name, pac, host, replace, stick, prx, brain=brain, log=log or print)
     rig = Rig.open(launcher, quest=quest, rank=rank, log=log)
     try:
         session = rig.session

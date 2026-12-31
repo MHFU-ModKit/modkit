@@ -19,6 +19,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mhfu.structs import species_id
 from ppsspp_debug import DebuggerError
 
 from mhfu_live import clips
@@ -60,7 +61,7 @@ def register(sub: Subparsers) -> None:
     command_parser.add_argument("--pac", help="its file in the inject directory (default NAME.bin)")
     command_parser.add_argument("--host", type=int, default=clips.TIGREX, help="species it rides")
     command_parser.add_argument(
-        "--replace", type=int, default=clips.GIADROME, help="species it replaces"
+        "--replace", type=species_id, default=clips.GIADROME, help="species it replaces"
     )
     command_parser.add_argument("--quest", default="Giadrome", help="substring of the quest's name")
     command_parser.add_argument("--rank", type=int, default=1, help="0 = 1 star ...")
