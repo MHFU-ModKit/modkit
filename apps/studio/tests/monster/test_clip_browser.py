@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import dataclasses
 import random
 from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 import pytest
-from mhfu_port import layout
+from mhfu_port import hosts, layout
 from mhfu_port.data import Data
 from mhfu_port.manifest import Clip as Named
 from mhfu_port.manifest import ManifestError
@@ -143,7 +144,7 @@ def test_place_refusals(zinogre):
 def test_unplaced(games, ports, tmp_path, monkeypatch, zinogre_toml):
     """A host with 100 anims leaves 4 Zinogre clips out: listed, played from a preview, named
     without an anim; a placement over a pinned clip has nowhere to send it."""
-    monkeypatch.setitem(layout.ENTRIES, 75, 100)
+    monkeypatch.setitem(hosts.HOSTS, 75, dataclasses.replace(hosts.HOSTS[75], entries=100))
     path = zinogre_toml
     workspace = open_port(games, path)
     out = [row.id for row in workspace.source_rows() if row.entry is None]

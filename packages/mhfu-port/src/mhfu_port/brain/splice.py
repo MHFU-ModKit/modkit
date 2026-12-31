@@ -53,7 +53,7 @@ from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
 from mhfu_ai_script.opcodes import Shape
 
-from .. import manifest
+from .. import hosts, manifest
 from ..manifest import Move
 from ..p3species import GLOBAL_540
 from . import p3, p3ops
@@ -1189,7 +1189,10 @@ def graft(
     edits = EditSet.from_lift(host)
     targets = _targets(host, spec.splice)
     if not targets:
-        return _failed(edits, spec, f"the host has no routine {spec.splice or 'known for combat'}")
+        text = f"the host has no routine {spec.splice or 'known for combat'}"
+        if not spec.splice and host.row not in hosts.HOSTS:
+            text = f"{text}: {hosts.missing(host.row)}"
+        return _failed(edits, spec, text)
     origin = translator.origin(spec.entry)
     if origin is None:
         return _failed(edits, spec, f"the donor has no routine {spec.entry or 'known for combat'}")

@@ -50,7 +50,7 @@ from mhfu.em import attacks
 from mhfu.files import Extracted
 from mhfu.mips import Code
 
-from . import behaviour, projectiles
+from . import behaviour, hosts, projectiles
 from .behaviour import Rule
 from .layout import Layout, action
 from .manifest import (
@@ -90,7 +90,6 @@ __all__ = [
     "curve",
     "entry",
     "follows",
-    "hub",
     "keys_of",
     "lua",
     "lua_key",
@@ -111,9 +110,6 @@ Pair = tuple[int, int]
 T = TypeVar("T")
 FLOAT_MAX = 3.4e38
 
-HUBS: dict[int, Pair] = {1: (0, 17), 75: (0, 2)}
-"""Host species -> the pair an own move rides when it names no carrier: the alert hub, which takes
-one clip and hands back to the brain once it ends (em01's and em75's are the same code)."""
 PROJECTILE_MESHES = {
     **dict.fromkeys((0, 11, 12, 15, 30, 34), 3),
     **dict.fromkeys((2, 3, 13, 25, 26, 27), 7),
@@ -145,8 +141,9 @@ EXTRA_POOL: int = addresses.EM_MOVES.EXTRAS.count or 0
 """Turns beside each move's first the framework holds for all of a port's own moves."""
 NEVER = -1
 """The cut gate's value that refuses every cut (`mhfu.em_sever_gate`)."""
-COMBO_HUB: Pair = HUBS[75]
-"""The carrier a combo's first move rides: the enter stub enters it, em75's alert hub."""
+COMBO_HUB: Pair = (0, 2)
+"""The carrier a combo's first move rides. The framework's limit, not the host's: its move player
+enters this pair and chains combos on it (em75's alert hub)."""
 
 
 def _place(pool: list[T], run: Sequence[T]) -> int:
@@ -267,11 +264,6 @@ def combo_id(port_manifest: Manifest, first: str, then: str) -> int | None:
     return combo_ids(port_manifest).get((first, then))
 
 
-def hub(species: int) -> Pair | None:
-    """The carrier an own move on `species` rides by default; None where none is known."""
-    return HUBS.get(species)
-
-
 def module_name(port_manifest: Manifest) -> str:
     """The Lua module `P.define` requires for the port's moves and rules."""
     return inject.port_module(port_manifest.port.name, "moves")
@@ -303,12 +295,13 @@ def sever_below(port_manifest: Manifest, tip: Tip | None) -> int | None:
 
 def carrier(port_manifest: Manifest, name: str) -> Pair:
     move = port_manifest.moves[name]
-    pair = move.carrier if move.carrier is not None else hub(port_manifest.port.host_species)
-    if pair is None:
-        species = port_manifest.port.host_species
-        text = f"no carrier, and none is known for host species {species}: give one"
-        raise Refused(Problem("CARRIER_UNKNOWN", ("moves", name), text))
-    return pair
+    if move.carrier is not None:
+        return move.carrier
+    try:
+        return hosts.row(port_manifest.port.host_species).hub
+    except ManifestError as err:
+        text = f"no carrier, and {err}: give one"
+        raise Refused(Problem("CARRIER_UNKNOWN", ("moves", name), text)) from err
 
 
 def entry(port_manifest: Manifest, name: str, layout: Layout) -> int:

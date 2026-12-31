@@ -773,9 +773,11 @@ def test_slots_stop_at_the_registry():
 
 
 def test_hub():
-    assert (moves.hub(75), moves.hub(1), moves.hub(2)) == ((0, 2), (0, 17), None)
+    for species, pair in ((75, (0, 2)), (1, (0, 17))):
+        port_manifest = manifest.loads(HEAD.replace("= 75", f"= {species}") + OWN)
+        assert moves.carrier(port_manifest, "stamp") == pair
     port_manifest = manifest.loads(HEAD.replace("host_species = 75", "host_species = 2") + OWN)
-    with pytest.raises(ManifestError, match="moves.stamp: no carrier, and none is known"):
+    with pytest.raises(ManifestError, match="moves.stamp: no carrier, and species 2 has no row"):
         moves.check(port_manifest, LAYOUT)
     assert moves.carrier(port_manifest, "spin") == (0, 1)
 

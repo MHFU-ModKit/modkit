@@ -18,15 +18,14 @@ from mhfu.files import Extracted
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.build import lift_row
 
+from .. import hosts
 from ..data import Data
 from ..manifest import OWN, Manifest, Pair, Plays, Posture
 from ..p3moveset import Moveset
 from . import p3, splice
 
-__all__ = ["COMBAT", "combat_routine", "filled"]
+__all__ = ["combat_routine", "filled"]
 
-COMBAT: Mapping[int, str] = {75: "base_3"}
-"""Host species -> its script's routine for combat, which the donor's takes the place of."""
 NO_MOVE: Mapping[Pair, Plays] = {(0, 0xFF): (0, 1)}
 """The donor's pair without a handler, for no move at all -> the host's hub that picks again."""
 QUERIES = 8
@@ -47,7 +46,8 @@ def filled(port_manifest: Manifest, moveset: Moveset, data: Data) -> Manifest:
         if (answer := moveset.usual(arg)) is not None:
             brain.queries.setdefault(str(arg), answer)
     donor = p3.lift(data.p3rd, brain.donor, brain.slot)
-    brain.splice = brain.splice or COMBAT.get(species, "")
+    known = hosts.HOSTS.get(species)
+    brain.splice = brain.splice or (known and known.combat) or ""
     brain.entry = brain.entry or combat_routine(donor) or ""
     for main, sub in sorted(splice.played(donor, brain, _survey(data.mhfu, species))):
         brain.pairs.setdefault(f"{main},{sub}", NO_MOVE.get((main, sub), OWN))

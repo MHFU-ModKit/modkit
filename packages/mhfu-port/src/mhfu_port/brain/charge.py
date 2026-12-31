@@ -176,9 +176,7 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Charge | None, list[Find
     hosts = fatigue.host_reactions(data.mhfu, species)
     found: list[Finding] = []
     if not hosts:
-        text = (
-            f"no reaction table is known for host species {species}: a knockout does not discharge"
-        )
+        text = f"{fatigue.no_reactions(species)}: a knockout does not discharge"
         found.append(finding_at("warning", "P3_CHARGE_REACTIONS", text, None, "charge"))
     charging, more = derive(
         donor, hosts, brain_spec, {name: move.played for name, move in port_manifest.moves.items()}

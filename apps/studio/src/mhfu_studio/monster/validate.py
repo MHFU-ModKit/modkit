@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 
 from mhfu.em.intel import MIN_DWELL_TICKS, Handoff, SpeciesIntel
 from mhfu.findings import Finding, Level
-from mhfu_port import behaviour, donors, hit_tables, layout, moves, p3files
+from mhfu_port import behaviour, donors, hit_tables, hosts, layout, moves, p3files
 from mhfu_port import model as port_model
 from mhfu_port.behaviour import KINDS, Behaviour, Rule
 from mhfu_port.layout import Layout
@@ -513,7 +513,8 @@ def _hub(
     """The hub plays its own anim once an own move is over: a move's clip there, unless pinned,
     was put there by the layout and shows as that move, without its attacks."""
     host = manifest.port.host_species
-    pair = moves.hub(host)
+    row = hosts.HOSTS.get(host)
+    pair = None if row is None else row.hub
     known = None
     if intel is not None and intel.host_species == host and pair is not None:
         known = intel.pair(*pair)

@@ -38,7 +38,7 @@ from mhfu.mips import Code, Gpr
 from mhfu_ai_script.check import finding_at
 from rabbitizer import InstrId
 
-from .. import moves
+from .. import hosts, moves
 from ..data import Data
 from ..manifest import Brain, Manifest, own_pair
 from ..p3species import GAME_TASK, Species
@@ -58,6 +58,7 @@ __all__ = [
     "entered",
     "expanded",
     "host_reactions",
+    "no_reactions",
     "reaction_costs",
     "read",
     "stamina_max",
@@ -100,8 +101,6 @@ TRAPS = (15, 16)
 """REACTION_CHECK's codes for a trap."""
 FALL_CLIPS = 3
 """Clips a pair plays to be a fall or trip."""
-HOSTS = (75,)
-"""The species whose reaction table is read (`EM75_REACTIONS`)."""
 VT_ENTER = 0x88
 """The species vtable slot that enters a pair: `f(entity, main, sub, mode)`."""
 POOL = addresses.FATIGUE_CFG.PAIRS.count or 0
@@ -273,11 +272,13 @@ def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> 
 
 def entered(game: Extracted, species: int) -> dict[int, frozenset[Pair]]:
     """REACTION_CHECK's code -> the reaction pairs its case of the species' AI step enters
-    (`EM75_REACTIONS`): every `vt+0x88` call a path from the case reaches whose main is
+    (`hosts`' `reactions`): every `vt+0x88` call a path from the case reaches whose main is
     `REACT_MAIN` and sub known."""
+    table = hosts.row(species).reactions
+    if table is None:
+        raise ValueError(f"no reaction table is known for host species {species}")
     ovl = game.species_overlay(species)
     code = Code(ovl, ovl.text)
-    table = addresses.EM75_REACTIONS
     cases = [ovl.u32(table + 4 * index) for index in range(table.count or 0)]
     enters = {call.site for call in code.calls if call.slot == VT_ENTER}
     walker = Walker(code, {}, args=(Gpr.a1, Gpr.a2), depth=0, follow=(), guards=False)
@@ -313,8 +314,9 @@ def classify(codes: Entered, clips: Mapping[Pair, int]) -> dict[Pair, str]:
 @lru_cache(maxsize=1)
 def host_reactions(game: Extracted, species: int) -> Mapping[Pair, str]:
     """The reaction pairs of host `species` by class; none for a species whose reaction table is
-    not known (`HOSTS`)."""
-    if species not in HOSTS:
+    not known (`hosts`)."""
+    known = hosts.HOSTS.get(species)
+    if known is None or known.reactions is None:
         return {}
     codes = entered(game, species)
     moveset = Moveset(game.species_overlay(species))
@@ -324,6 +326,13 @@ def host_reactions(game: Extracted, species: int) -> Mapping[Pair, str]:
         if pair in moveset.pairs
     }
     return classify(codes, clips)
+
+
+def no_reactions(species: int) -> str:
+    """Why `host_reactions` is empty for `species`."""
+    if species in hosts.HOSTS:
+        return f"no reaction table is known for host species {species}"
+    return f"no reaction table is known: {hosts.missing(species)}"
 
 
 # --- the table ---
@@ -459,7 +468,7 @@ def carriers(port_manifest: Manifest) -> set[Pair]:
         for move in port_manifest.moves.values()
         if move.played and (pair := move.carrier) is not None
     }
-    hub = moves.hub(species)
+    known = hosts.HOSTS.get(species)
     uses = any(move.played and move.carrier is None for move in port_manifest.moves.values()) or (
         port_manifest.brain is not None
         and any(
@@ -468,8 +477,8 @@ def carriers(port_manifest: Manifest) -> set[Pair]:
             for target in port_manifest.brain.targets(_pair(key))
         )
     )
-    if uses and hub is not None:
-        out.add(hub)
+    if uses and known is not None:
+        out.add(known.hub)
     return out
 
 
@@ -491,7 +500,7 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Fatigue | None, list[Fin
     hosts = host_reactions(data.mhfu, species)
     found: list[Finding] = []
     if not hosts:
-        text = f"no reaction table is known for host species {species}: hits cost nothing"
+        text = f"{no_reactions(species)}: hits cost nothing"
         found.append(finding_at("warning", "P3_FATIGUE_REACTIONS", text, None, "fatigue"))
     charged = charges(port_manifest)
     fat, more = derive(

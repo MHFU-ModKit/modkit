@@ -3,8 +3,8 @@
 """What each executor entry of a built port plays, and which (main, sub) pairs reach it.
 
 The action id `a1` a behaviour handler passes the executor plays the entry of that number, but for
-the few `layout.ACTIONS` names (`fk.entry_slot` names an entry's slot in each stream); so an entry
-is "the clip the engine plays when the brain enters these pairs".
+those its host row's `plays` names (`fk.entry_slot` names an entry's slot in each stream); so an
+entry is "the clip the engine plays when the brain enters these pairs".
 """
 
 from __future__ import annotations
