@@ -4,9 +4,8 @@
 
 `random` reads the draw (the entity's counter, low five bits) and does not advance it, so a
 `random` that is the first node of a branch of a `random` reads the draw its parent read, and only
-the values its parent's branch took can reach it. `nested` is the one place that says which
-randoms those are and what they can see. All that is computed on the chance of a draw is here
-(`Spread`).
+the values its parent's branch took can reach it: `nested` says which randoms those are and what
+they can see. All that is computed on the chance of a draw is here (`Spread`).
 """
 
 from __future__ import annotations
@@ -25,9 +24,9 @@ __all__ = [
     "Exits",
     "Spread",
     "basis",
+    "clashes",
+    "doubted",
     "join",
-    "mass",
-    "mix",
     "nested",
     "normal",
     "reaches",
@@ -44,6 +43,12 @@ __all__ = [
 
 DRAW = 32
 """Values of a pick's draw; a branch's weight is a share of it."""
+_WIDTH = DRAW.bit_length() - 1
+# a mask's low bits are the shifts of the picks that narrowed the draw
+_DOUBT = 1 << 16
+"""The chances of the values are not certain."""
+_ODDS = 1 << 17
+"""The chance of getting here is not certain, which matters where other draws mix in."""
 
 
 def weights(block: Block) -> list[int] | None:
@@ -71,29 +76,31 @@ def take(weights: Sequence[int], roll: int) -> int:
 
 class Spread:
     """The chance of each value of the draw, `parts[roll] / scale`. A sum below 1 is the chance
-    of getting here at all. There is one object per value (`make`), so comparing and hashing
-    them, which the reader does all the time, costs nothing."""
+    of getting here at all. `mask` holds what is known to make it doubtful. There is one object
+    per value (`make`), so comparing and hashing them, which the reader does all the time, costs
+    nothing."""
 
-    __slots__ = ("parts", "scale")
-    _made: ClassVar[dict[tuple[tuple[int, ...], int], Spread]] = {}
+    __slots__ = ("mask", "parts", "scale")
+    _made: ClassVar[dict[tuple[tuple[int, ...], int, int], Spread]] = {}
     parts: tuple[int, ...]
     scale: int
+    mask: int
 
     @classmethod
-    def make(cls, parts: Sequence[int], scale: int) -> Spread:
+    def make(cls, parts: Sequence[int], scale: int, mask: int = 0) -> Spread:
         common = math.gcd(scale, *parts)
-        key = tuple(part // common for part in parts), scale // common
+        key = tuple(part // common for part in parts), scale // common, mask
         found = cls._made.get(key)
         if found is None:
             found = cls._made[key] = cls()
-            found.parts, found.scale = key
+            found.parts, found.scale, found.mask = key
         return found
 
     def __lt__(self, other: Spread) -> bool:
-        return (self.parts, self.scale) < (other.parts, other.scale)
+        return (self.parts, self.scale, self.mask) < (other.parts, other.scale, other.mask)
 
     def __repr__(self) -> str:
-        return f"Spread({self.parts}, {self.scale})"
+        return f"Spread({self.parts}, {self.scale}, {self.mask:#x})"
 
 
 FRESH = Spread.make((1,) * DRAW, DRAW)
@@ -104,26 +111,53 @@ leaves so. Which test goes which way is one `Exits`; another answer is another."
 
 
 @functools.cache
-def split(weights: tuple[int, ...], spread: Spread) -> tuple[Spread, ...]:
-    """What of the draw each branch takes."""
-    parts = [[0] * DRAW for _ in weights]
-    for roll, part in enumerate(spread.parts):
-        parts[take(weights, roll)][roll] = part
-    return tuple(Spread.make(found, spread.scale) for found in parts)
+def split(weights: tuple[int, ...], spread: Spread, shift: int = 0) -> tuple[Spread, ...]:
+    """What of the draw each branch takes. A `shift` pick reads higher bits of the counter,
+    taken as unknown: every value takes a branch alike."""
+    taken = [[0] * DRAW for _ in weights]
+    for roll in range(DRAW):
+        taken[take(weights, roll)][roll] = 1
+    out = []
+    for rolls in taken:
+        if shift:
+            parts = [part * sum(rolls) for part in spread.parts]
+            scale = spread.scale * DRAW
+        else:
+            parts = [part * one for part, one in zip(spread.parts, rolls, strict=True)]
+            scale = spread.scale
+        narrowed = 0 < sum(parts) * spread.scale < sum(spread.parts) * scale
+        out.append(Spread.make(parts, scale, spread.mask | (narrowed << shift)))
+    return tuple(out)
+
+
+def clashes(spread: Spread, shift: int) -> bool:
+    """Whether a pick of this `shift` cannot be given the chances of `spread`: they are not
+    certain, or a pick that read some of the same bits narrowed them."""
+    held = (other for other in range(_DOUBT.bit_length() - 1) if spread.mask >> other & 1)
+    return bool(spread.mask & _DOUBT) or any(
+        (other or shift) and abs(other - shift) < _WIDTH for other in held
+    )
+
+
+def doubted(spread: Spread) -> Spread:
+    """The draw where it is not known whether the run goes on."""
+    uneven = len(set(spread.parts)) > 1
+    return Spread.make(spread.parts, spread.scale, spread.mask | (_DOUBT if uneven else _ODDS))
 
 
 @functools.cache
 def step(spread: Spread) -> Spread:
     """The draw after a step of the counter."""
-    return Spread.make(spread.parts[-1:] + spread.parts[:-1], spread.scale)
+    return Spread.make(spread.parts[-1:] + spread.parts[:-1], spread.scale, spread.mask)
 
 
 def renew(spread: Spread) -> Spread:
     """A new draw, as likely to get here."""
-    return Spread.make((sum(spread.parts),) * DRAW, spread.scale * DRAW)
+    odds = _ODDS if spread.mask & (_DOUBT | _ODDS) else 0
+    return Spread.make((sum(spread.parts),) * DRAW, spread.scale * DRAW, odds)
 
 
-def mass(spread: Spread) -> Fraction:
+def _mass(spread: Spread) -> Fraction:
     return Fraction(sum(spread.parts), spread.scale)
 
 
@@ -141,22 +175,31 @@ def whole(spread: Spread) -> bool:
 def scaled(spread: Spread, reaching: Spread) -> Spread:
     """`spread`, as likely again as to get to `reaching`."""
     likely = sum(reaching.parts)
-    return Spread.make([part * likely for part in spread.parts], spread.scale * reaching.scale)
+    parts = [part * likely for part in spread.parts]
+    return Spread.make(parts, spread.scale * reaching.scale, spread.mask)
 
 
 @functools.cache
 def normal(spread: Spread) -> Spread:
     """The draw of those that get here."""
-    return Spread.make(spread.parts, sum(spread.parts))
+    return Spread.make(spread.parts, sum(spread.parts), spread.mask)
 
 
 @functools.cache
-def mix(first: Spread, second: Spread) -> Spread:
+def _mix(first: Spread, second: Spread) -> Spread:
     """The draw where two ways that exclude each other meet."""
     scale = math.lcm(first.scale, second.scale)
     ours, theirs = scale // first.scale, scale // second.scale
     pairs = zip(first.parts, second.parts, strict=True)
-    return Spread.make([one * ours + other * theirs for one, other in pairs], scale)
+    mask = first.mask | second.mask
+    if (
+        mask & _ODDS
+        and reaches(first)
+        and reaches(second)
+        and normal(first).parts != normal(second).parts
+    ):
+        mask |= _DOUBT
+    return Spread.make([one * ours + other * theirs for one, other in pairs], scale, mask)
 
 
 def join(*exits: Exits) -> Exits:
@@ -164,7 +207,7 @@ def join(*exits: Exits) -> Exits:
     found: dict[str, Spread] = {}
     for one in exits:
         for kind, spread in one:
-            found[kind] = mix(found[kind], spread) if kind in found else spread
+            found[kind] = _mix(found[kind], spread) if kind in found else spread
     return tuple(sorted(found.items()))
 
 
@@ -174,12 +217,12 @@ def basis(alternatives: Iterable[Exits]) -> frozenset[Exits]:
     found = set(alternatives)
     if len(found) < 2:
         return frozenset(found)
-    rows: dict[tuple[str, ...], list[tuple[int, list[int]]]] = {}
+    rows: dict[tuple[tuple[str, int], ...], list[tuple[int, list[int]]]] = {}
     kept = []
     for exits in sorted(found):
         scale = math.lcm(*(spread.scale for _, spread in exits))
         row = [part * (scale // spread.scale) for _, spread in exits for part in spread.parts]
-        pivots = rows.setdefault(tuple(kind for kind, _ in exits), [])
+        pivots = rows.setdefault(tuple((kind, spread.mask) for kind, spread in exits), [])
         for at, pivot in pivots:
             if row[at]:
                 row = [
@@ -196,7 +239,12 @@ def basis(alternatives: Iterable[Exits]) -> frozenset[Exits]:
 def share(parts: Sequence[Spread], wholes: Sequence[Spread]) -> tuple[Fraction, bool]:
     """The chance of `parts`, each out of its whole, and whether all of them agree on it; else
     it is that of all of them taken as equally likely."""
-    pairs = [(mass(part), mass(whole)) for part, whole in zip(parts, wholes, strict=True)]
+    # draws that differ only in their marks are one
+    alike = {
+        (whole.parts, whole.scale): (_mass(part), _mass(whole))
+        for part, whole in zip(parts, wholes, strict=True)
+    }
+    pairs = list(alike.values())
     found = {part / whole for part, whole in pairs if whole}
     if len(found) == 1:
         return found.pop(), True

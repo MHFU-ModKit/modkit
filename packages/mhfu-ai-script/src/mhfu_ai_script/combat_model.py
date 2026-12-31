@@ -71,7 +71,7 @@ class Weight:
     weight: int
     share: Fraction
     certain: bool = True
-    """False where the game's skip gets lost: a `random_shifted` inside the pick."""
+    """False where the share may be another in the game."""
     node: str = field(default="", compare=False, kw_only=True)
     within: tuple[str, ...] = field(default=(), compare=False, kw_only=True)
     """The outer arms of a pick that was split into this one's arms."""
@@ -160,7 +160,9 @@ def _key(steps: Steps) -> tuple[object, ...]:
         match step:
             case Move(main, sub):
                 out.append(("move", main, sub))
-            case Call(steps=inner, returns=returns):
+            case Call(steps=inner, certain=certain, returns=returns):
+                if not certain:
+                    out.append(("doubtful call",))
                 got = _key(inner)
                 out.extend(got[:-1] if got[-1:] == (("end", returns),) else got)
             case Pick(arms):

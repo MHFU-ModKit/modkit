@@ -40,7 +40,9 @@ _RETURNS = {"return": 0, "return2": 1, "return_ret": 2}
 _ROUNDS = 32
 """Times `travel` goes on from one place."""
 Counter = dict[int, Fraction]
-"""The chance of each value of the draw counter; their sum is the chance of being here."""
+"""The chance of each value of the draw counter; their sum is the chance of being here. In
+`run` a value is the counter; in the others it is its known low bits below one bit that says how
+many they are, the rest alike likely."""
 
 
 @dataclass
@@ -116,7 +118,13 @@ def _taken(weights: list[int], roll: int) -> int:
 
 def uniform(mass: Fraction = Fraction(1)) -> Counter:
     """A draw nothing is known of."""
-    return dict.fromkeys(range(32), mass / 32)
+    return dict.fromkeys(range(32, 64), mass / 32)
+
+
+def _stepped(value: int) -> int:
+    """A value of `uniform` after a step of the counter."""
+    known = 1 << (value.bit_length() - 1)
+    return known | (value + 1) & (known - 1)
 
 
 class _State(NamedTuple):
@@ -142,7 +150,7 @@ class _Machine:
     renew: Callable[[Counter], Counter]
     """The counter after a yield."""
     independent: bool
-    """Whether the bits a shifted pick reads are unknown, as in a distribution."""
+    """Whether the counter is a distribution (`Counter`) and not one value."""
     stop: int
     scans: Scans
     stalls: Run = field(default_factory=Run)
@@ -162,7 +170,8 @@ class _Machine:
             event: tuple[object, ...] = ("move", insn.args["main"], insn.args["sub"])
             return [_Next(ahead, self.renew(counter), event)]
         if name in ("rng_step", "rng_step2"):
-            return [_Next(ahead, {value + 1: chance for value, chance in counter.items()})]
+            step = _stepped if self.independent else lambda value: value + 1
+            return [_Next(ahead, {step(value): chance for value, chance in counter.items()})]
         if insn.opcode.flow is Flow.END:
             return self._end(state, counter, END_KINDS[insn.args["kind"]])
         if insn.opcode.flow is Flow.GOTO:
@@ -243,17 +252,15 @@ class _Machine:
         inside: Callable[[int], _State],
     ) -> list[_Next]:
         parts: dict[int, Counter] = {}
-        if shift and self.independent:
-            mass = sum(counter.values(), Fraction(0))
-            for roll in range(32):
-                way = _taken(weights, roll)
-                share = parts.setdefault(way, dict.fromkeys(counter, Fraction(0)))
-                for value, chance in counter.items():
-                    share[value] += chance / 32 if mass else Fraction(0)
-        else:
-            for value, chance in counter.items():
-                way = _taken(weights, (value >> shift) % 32)
-                parts.setdefault(way, {})[value] = chance
+        read = shift + 5
+        for value, chance in counter.items():
+            known = value.bit_length() - 1
+            more = max(read - known, 0) if shift and self.independent else 0
+            for high in range(1 << more):
+                # the bits read and not yet known go in below the one that says how many are
+                found = (1 << read | high << known | value - (1 << known)) if more else value
+                part = parts.setdefault(_taken(weights, (found >> shift) % 32), {})
+                part[found] = part.get(found, Fraction(0)) + chance / (1 << more)
         return [_Next(inside(way), part, ("pick", pc, way)) for way, part in sorted(parts.items())]
 
 
@@ -401,4 +408,4 @@ def _place(state: _State) -> tuple[int, ...]:
 def add(into: Counter, more: Counter) -> None:
     """Count the draws of `more` to `into`."""
     for value, chance in more.items():
-        into[value % 32] = into.get(value % 32, Fraction(0)) + chance
+        into[value] = into.get(value, Fraction(0)) + chance

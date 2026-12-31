@@ -458,6 +458,7 @@ class Bodies(ABC):
         self.visited.add(called)
         saves, frame = context.frame.call(name)
         lost = context.frame.lost(name)
+        blind = not (saves or lost)
         inner = self.steps(
             self.routines[called].body, (*stack, called), context._replace(frame=frame), draws
         )
@@ -468,6 +469,8 @@ class Bodies(ABC):
             other = tuple((found, spread) for found, spread in exits if found not in ("", kind))
             if lost:
                 back = tuple((kind, spread) for _, spread in back)
+            elif blind:
+                back = tuple((found, draw.doubted(spread)) for found, spread in back)
             return draw.join(other, *[(one,) for one in back])
 
         then = {
@@ -537,11 +540,7 @@ class Bodies(ABC):
         weights = tuple(self.weights(pick))
         shifted = pick.opcode.name == "random_shifted"
         shift = int(pick.args["shift"]) if shifted else 0  # type: ignore[arg-type]
-        if shift:
-            fresh = draw.split(weights, draw.FRESH)
-            split = [[draw.scaled(found, part) for part in fresh] for found in draws]
-        else:
-            split = [list(draw.split(weights, found)) for found in draws]
+        split = [draw.split(weights, found, shift) for found in draws]
         bodies, known = self.arm_bodies(pick)
         parts = [
             Part(arm, weight, body, tuple(found[index] for found in split))
@@ -550,7 +549,8 @@ class Bodies(ABC):
             )
         ]
         # under the fifth bit a shifted draw still reads part of the plain one
-        return parts, known and not 0 < shift < 5
+        clash = any(draw.clashes(found, shift) for found in draws)
+        return parts, known and not clash and not 0 < shift < 5
 
     def _picked(
         self,

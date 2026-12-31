@@ -259,6 +259,73 @@ def test_a_way_that_is_once_doubtful_stays_so():
     assert [way.certain for way in ways.ways] == [False]
 
 
+def gate(first, second):
+    """A pick that lets `first` of the draws run on, then `second`, then a pick to look at."""
+
+    def pick(weights, bodies, shift):
+        return edit.random([*zip(weights, bodies, strict=True)], shift=shift or None)
+
+    ran_on = pick((first[0], 32 - first[0]), ([], [end()]), first[1])
+    looked = pick((second[0], 32 - second[0]), ([enter(1, 1)], [enter(2, 1)]), second[1])
+    return {"base_0": [ran_on, looked, end()]}
+
+
+def marks(model, sheet=0):
+    return {one.certain for row in model.sheets[sheet].rows for one in row.cells[0].weights}
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [((8, 5), (8, 5)), ((16, 5), (16, 6)), ((16, 1), (16, 0)), ((16, 0), (16, 1))],
+)
+def test_two_picks_on_the_same_bits_of_the_draw_are_marked(first, second):
+    _, model = read(gate(first, second))
+    assert False in marks(model)
+
+
+@pytest.mark.parametrize("first, second", [((8, 0), (8, 5)), ((8, 11), (8, 5)), ((8, 5), (8, 0))])
+def test_two_picks_on_other_bits_of_the_draw_are_not(first, second):
+    _, model = read(gate(first, second))
+    assert marks(model, sheet=0) | marks(model, sheet=1) == {True}
+
+
+def test_a_shift_under_the_fifth_bit_is_marked():
+    body = [edit.random([(8, [enter(1, 1)]), (24, [enter(2, 2)])], shift=2), end()]
+    _, model = read({"base_0": body})
+    assert marks(model) == {False}
+
+
+@pytest.mark.parametrize("inside", [[end(2)], [enter(5, 5), end(2)]], ids=["kept", "renewed"])
+def test_a_pick_behind_a_call_that_saves_no_return_is_marked(inside):
+    gone = edit.random([(8, []), (24, [edit.insn("call_deep", 0, 0)])])
+    looked = edit.random([(8, [enter(1, 1)]), (24, [enter(2, 1)])])
+    lists = {"base": ["base_0"], "deep0": ["deep_0"]}
+    program = program_of({"base_0": [gone, looked, end()], "deep_0": inside}, {"h0": lists}, row=1)
+    model = combat.read(program)
+    assert marks(model) == {False}
+
+
+def test_a_row_keeps_its_mark_beside_an_arm_that_plays_the_same():
+    routines = {
+        "base_0": [
+            edit.random([(16, [enter(1, 1)]), (16, [edit.insn("call_deep", 0, 0), enter(1, 1)])]),
+            end(),
+        ],
+        "deep_0": [end(2)],
+    }
+    program = program_of(routines, {"h0": {"base": ["base_0"], "deep0": ["deep_0"]}})
+    (sheet,) = combat.read(program).sheets
+    assert sorted(len(row.cells[0].weights) for row in sheet.rows) == [1, 1]
+
+
+def test_two_ways_that_ask_other_tests_stay_two():
+    ways = combat._Ways()
+    for node in ("n1", "n2"):
+        answer = combat_model.Answer("if_latch", -1, node=node)
+        ways.add(combat_model.Way("base_0", (answer,)), [draw.FRESH])
+    assert len(ways.ways) == 2
+
+
 def test_only_this_species_way_is_in_the_sheet():
     pick = edit.random([(32, [enter(1, 1)])])
     body = [edit.switch("switch_species", cases=[(1, [pick])], default=[enter(2, 2)]), end()]
@@ -395,7 +462,7 @@ def test_a_test_asked_again_has_one_answer():
     assert not model.sheets and model.passed["impossible"]
     body = [edit.if_("if_enraged", then=[enter(5, 5), again]), end()]
     _, model = read({"base_0": body})
-    assert len(model.sheets) == 0 or model.sheets
+    assert len(model.sheets) == 1
 
 
 def test_a_repeat_is_part_of_the_way():
