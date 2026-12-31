@@ -13,10 +13,8 @@
 -- clips, hit tables and brain; the Tigrex stays as it is. The brain here only reports: framework.log shows
 -- "[ported_brute] in your section, D units away" when he comes to you.
 --
--- A brain can also script moves: brute:play(name) enters a host (main, sub) pair declared in
--- port.define's `moves` and shows the port's clip with it. The engine bounces or parks a pair it
--- does not enter on its own, so pick pairs that hold when forced (`mhfu census`); mhfu_port logs
--- which happened. No move is verified for this port yet.
+-- A port.define `moves` entry with a host (main, sub) pair and a clip shows the port's clip while
+-- the engine runs that pair; a port's own moves play with brute:move(name). This port has neither.
 --
 -- The port.define values mirror ports/brute_tigrex.toml. A brain runs at 2 Hz, and mhfu_port owns
 -- the one mhfu_tick: a mod never defines it.
