@@ -79,9 +79,9 @@ SETS = addresses.EM75_VOLUME_SETS.count
 """The sets of the host's table, which the framework copies in front of a port's own."""
 SET_ROOM = 16
 """The port's own set words come in this many."""
-MAGIC = b"MPB1"
-"""Opens a block's header: then the block's size and its key."""
-HEADER = 3 * WORD
+MAGIC = int(addresses.BLOCK_CANARY).to_bytes(WORD, "little")
+HEADER = addresses.HIT_BLOCK.size
+"""A block opens with a HIT_BLOCK."""
 
 
 def _pack(volume: Hurtbox | Hitbox, row: int, part: int) -> bytes:
@@ -625,17 +625,31 @@ def plan(
             f"{source}: a block of {block.size} bytes, mhfu.reserve holds "
             f"{int(addresses.RESERVED_BYTES)}"
         )
-    return _with_header(block)
+    return _with_header(block, port_manifest.port.name, len(records), len(added))
 
 
-def _with_header(block: Block) -> Block:
-    data = MAGIC + _u32(block.size) + block.key
+def _header(block: Block, name: str, records: int, sets: int) -> bytes:
+    header, data = addresses.HIT_BLOCK, bytearray(HEADER)
+    for offset, held in (
+        (header.CANARY, MAGIC),
+        (header.BYTES, _u32(block.size)),
+        (header.KEY, block.key),
+        (header.NAME, name.encode()),
+        (header.ATTACKS, struct.pack("<H", records)),
+        (header.SETS, struct.pack("<H", sets)),
+    ):
+        data[offset : offset + len(held)] = held
+    return bytes(data)
+
+
+def _with_header(block: Block, name: str, records: int, sets: int) -> Block:
+    data = _header(block, name, records, sets)
     segments = []
     for start, pieces in block.segments:
         offset, placed = start, []
         for piece, label in pieces:
             if offset == Block.header:
-                piece, label = data, "header: size and key"
+                piece, label = data, "header"
             placed.append((piece, label))
             offset += len(piece)
         segments.append((start, tuple(placed)))

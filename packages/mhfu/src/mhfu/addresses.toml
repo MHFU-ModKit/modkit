@@ -788,6 +788,18 @@ AWARE_TIME = { offset = 0x146, type = "s16", doc = "AI frames a monster stays aw
 SEVER = { offset = 0x14A, type = "u8[2]", doc = "the part whose cut damage counts toward the tail cut, and the hit flags that count as cut (em75 3, 0x02)" }
 FLINCH_LIMITS = { offset = 0x1B4, type = "ptr", doc = "s16[9] per part: the FLINCH_PART.COUNTER refill before rank scaling (em75 180, 160, 150, 160, 180, 140, 180, 140, sever 340)" }
 
+[struct.HIT_BLOCK]
+tools = true
+doc = "the header of a port's hit block (mhfu_port.hit_tables), at its start; the hurtbox pointer of the species row that leads to the block points further into it"
+size = "auto"
+[struct.HIT_BLOCK.fields]
+CANARY = { offset = 0x0, type = "u32", doc = "BLOCK_CANARY" }
+BYTES = { offset = "next", type = "u32", doc = "bytes of the block" }
+KEY = { offset = "next", type = "u32", doc = "over the port and the offsets: two blocks with one size and key lie alike" }
+NAME = { offset = "next", type = "u8[20]", doc = "the port's name, NUL-padded" }
+ATTACKS = { offset = "next", type = "u16", doc = "attack records in the block" }
+SETS = { offset = "next", type = "u16", doc = "volume sets in the block, the port's and the donor's" }
+
 [struct.HIT_VOLUME]
 doc = "one collision sphere or capsule record; a set ends at BONE == 0xFFFF"
 size = 0x28
@@ -1597,6 +1609,7 @@ MOVE_HOLDS = { value = 64, doc = "clip frames the cursor runs on past the end of
 STEER_SLIDES = { value = 2, doc = "slides one move holds (STEER_SPEC.SLIDES)" }
 STEER_TRAVEL_SCALE = { value = 4, doc = "a travel sample's units to a world unit: its x and z are 16-bit multiples of 1/STEER_TRAVEL_SCALE" }
 FW_CANARY = { value = 0x46575354, doc = "FW_STATUS.CANARY: 'FWST'" }
+BLOCK_CANARY = { value = 0x3142504D, doc = "HIT_BLOCK.CANARY: 'MPB1'" }
 MOVE_STATE_CANARY = { value = 0x4D4F5650, doc = "MOVE_STATE.MAGIC: 'MOVP'" }
 EM_MOVES_CANARY = { value = 0x564F4D45, doc = "EM_MOVES.MAGIC: 'EMOV'" }
 PROJECTILE_ENDS = { value = 0x28, doc = "PROJECTILE_NODE.STATE that frees it; without it a node that is not ALIVE stays for 1000 frames" }

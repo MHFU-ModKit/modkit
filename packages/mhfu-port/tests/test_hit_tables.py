@@ -107,8 +107,13 @@ def test_block(make):
     own = [hit_tables.volume(box) for box in port_manifest.hurtboxes]
     at = block.tables["hurtboxes"]
     assert data[at : at + (len(own) + 1) * REC] == b"".join(own) + hitzone.SENTINEL
+    header = addresses.HIT_BLOCK
     head = hit_tables.MAGIC + block.size.to_bytes(4, "little") + block.key
-    assert data[: hit_tables.HEADER] == head
+    assert data[: header.NAME] == head
+    name = data[header.NAME : header.ATTACKS]
+    assert name == port_manifest.port.name.encode().ljust(20, b"\0")
+    counts = data[header.ATTACKS : hit_tables.HEADER]
+    assert struct.unpack("<HH", counts) == (107, 1)
     grids = [word(data, block.tables["hitzones"] + 4 * state) - AT for state in (0, 1)]
     assert data[grids[0] :][:72] == bytes(HITZONE_ROW) + bytes(60) + GRIDS[0][70:]
     assert data[grids[1] :][:72] == GRIDS[1]
@@ -137,7 +142,7 @@ def test_the_front_of_a_rebuilt_block_does_not_move(make):
     third = hit_tables.plan(make(), replace(HOST, actions=(b"\1" * 8,)), brought=brought)
     for block in (first, second):
         assert block.header == 0
-        assert (block.tables["attacks"], block.tables["sets"]) == (12, 16)
+        assert (block.tables["attacks"], block.tables["sets"]) == (36, 40)
     assert first.tables["hurtboxes"] % REC == 0 == second.tables["hurtboxes"] % REC
     assert third.tables["actions"] >= 12
 
@@ -146,9 +151,10 @@ def test_an_old_set_address_walks_to_an_end_in_a_rebuilt_block(make):
     port_manifest = make()
     port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)] * 5
     port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * 4 + [Hitbox(9, 2.0, 13)] * 3
-    first = laid(hit_tables.plan(port_manifest, HOST))
-    old = [word(first, 16 + 4 * number) - AT for number in (56, 57)]
-    old.append(hit_tables.plan(port_manifest, HOST).tables["hurtboxes"])
+    block = hit_tables.plan(port_manifest, HOST)
+    first = laid(block)
+    old = [word(first, block.tables["sets"] + 4 * number) - AT for number in (56, 57)]
+    old.append(block.tables["hurtboxes"])
     for hurtboxes, hitboxes in ((4, 7), (5, 6), (6, 7)):
         second_manifest = make()
         second_manifest.hurtboxes = port_manifest.hurtboxes[:1] * hurtboxes
@@ -166,7 +172,7 @@ def test_a_whole_set_fewer_leaves_every_old_set_address_an_end(make):
     port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * 4 + [Hitbox(9, 2.0, 13)] * 3
     longer = hit_tables.plan(port_manifest, HOST)
     old = bytearray(laid(longer))
-    starts = [word(old, 16 + 4 * number) - AT for number in (56, 57)]
+    starts = [word(old, longer.tables["sets"] + 4 * number) - AT for number in (56, 57)]
     port_manifest.hitboxes = port_manifest.hitboxes[:3]
     shorter = hit_tables.plan(port_manifest, HOST)
     assert shorter.size < longer.size

@@ -153,8 +153,8 @@ JOINER, NODE_CAPSULE, NODE_SPHERE = hitzone.MARKER_BONES
 """Volume bones that are coordinate spaces, not joints; see `mhfu.hitbox`."""
 
 
-NAME_MOST = 19
-"""The longest port name: `mhfu.reserve` takes 23 bytes, `hit_` and the name."""
+NAME_MOST = (addresses.HIT_BLOCK.NAME.count or 0) - 1
+"""The longest port name: HIT_BLOCK.NAME holds it, and `mhfu.reserve` takes `hit_` and it."""
 
 
 @dataclass
