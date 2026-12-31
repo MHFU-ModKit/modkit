@@ -180,13 +180,14 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
 
 
 def _unmarked_ports(scenario: model.Scenario, root: Path) -> list[str]:
-    """A monster of the Tigrex's species beside a build's port on it, with no `port = true`: the
-    port's monster goes by another number."""
+    """A monster of the Tigrex's species beside a port of `build.ports` on it, with no
+    `port = true`: the port's monster goes by another number. With `port_assets` a mod says who
+    comes."""
     if scenario.port_label is not None:
         return []
     family = addresses.OWN_SPECIES_FAMILY
     hosted = []
-    for name in (*scenario.build.ports, *scenario.build.port_assets):
+    for name in scenario.build.ports:
         path = resolve(name, root)
         if path.is_file():
             port = tomllib.loads(path.read_text(encoding="utf-8")).get("port", {})

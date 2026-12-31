@@ -386,8 +386,12 @@ def test_a_builds_port_on_the_tigrex_is_bound_by_its_number(root, monkeypatch, l
     assert world.monsters["port"].species == 0x48
     assert not [problem for problem in run.check(scenario, root) if "port" in problem]
     unmarked = model.loads(text.replace("port = true\n", ""))
-    (problem,) = [problem for problem in run.check(unmarked, root) if "port = true" in problem]
-    assert "'port'" in problem and "ports/own.toml" in problem
+    problems = [problem for problem in run.check(unmarked, root) if "port = true" in problem]
+    if listed == "port_assets":  # a mod may leave the port out, or bring a Tigrex beside it
+        assert not problems
+    else:
+        (problem,) = problems
+        assert "'port'" in problem and "ports/own.toml" in problem
 
 
 def test_native_mods_must_exist(root):
