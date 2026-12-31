@@ -10,23 +10,6 @@
 #include "addresses.gen.h"
 #include "lua_host.h"
 
-static int opt_field(lua_State *L, int table, const char *key, int fallback)
-{
-    lua_getfield(L, table, key);
-    int value = lua_isnil(L, -1) ? fallback : (int)luaL_checkinteger(L, -1);
-    lua_pop(L, 1);
-    return value;
-}
-
-/* table[position] of an integer list, fallback where missing */
-static int list_at(lua_State *L, int table, int position, int fallback)
-{
-    lua_rawgeti(L, table, position);
-    int value = lua_isnil(L, -1) ? fallback : (int)luaL_checkinteger(L, -1);
-    lua_pop(L, 1);
-    return value;
-}
-
 /* the nearest unit */
 static int in_turn(int degrees, int turn) { return (degrees * turn + (degrees < 0 ? -180 : 180)) / 360; }
 
@@ -40,19 +23,19 @@ static void launches(lua_State *L, int table, const char *key, mhfu_move_t *move
             if (lua_rawgeti(L, list, position) == LUA_TTABLE) {
                 const int one = lua_gettop(L);
                 mhfu_move_attack_t *attack = &move->attacks[move->attack_count++];
-                attack->frame = (uint16_t)list_at(L, one, 1, 0);
-                attack->id = (uint16_t)list_at(L, one, 2, 0);
+                attack->frame = (uint16_t)mhfu_lua_int_at(L, one, 1, 0);
+                attack->id = (uint16_t)mhfu_lua_int_at(L, one, 2, 0);
                 if (*key == 'a') {
-                    attack->end = (uint16_t)list_at(L, one, 3, 0);
+                    attack->end = (uint16_t)mhfu_lua_int_at(L, one, 3, 0);
                 } else {
-                    const int bone = list_at(L, one, 3, 0);
+                    const int bone = mhfu_lua_int_at(L, one, 3, 0);
                     luaL_argcheck(L, bone > 0 && bone <= 0xFF && attack->id <= 0xFF, table,
                                   "a projectile and a flame have a kind 0..255 and a bone 1..255");
                     attack->bone = (uint8_t)bone;
-                    const int variant = *key == 'f' ? MHFU_MOVE_FLAME : list_at(L, one, 4, 0);
+                    const int variant = *key == 'f' ? MHFU_MOVE_FLAME : mhfu_lua_int_at(L, one, 4, 0);
                     attack->id |= (uint16_t)(variant << 8);
-                    attack->end = (uint16_t)in_turn(list_at(L, one, 5, 0), 0x10000);
-                    attack->yaw = (int8_t)in_turn(list_at(L, one, 6, 0), 0x100);
+                    attack->end = (uint16_t)in_turn(mhfu_lua_int_at(L, one, 5, 0), 0x10000);
+                    attack->yaw = (int8_t)in_turn(mhfu_lua_int_at(L, one, 6, 0), 0x100);
                 }
             }
             lua_pop(L, 1);
@@ -90,14 +73,14 @@ static mhfu_travel_sample_t sample_at(lua_State *L, const char *digits)
 /* the move spec (meta/monster-ai.d.lua mhfu.Move), the one parser of it */
 static void spec_of(lua_State *L, int table, mhfu_move_t *move)
 {
-    mhfu_move_init_spec(move, (uint16_t)opt_field(L, table, "entry", 0));
-    move->length = (uint16_t)opt_field(L, table, "length", 0);
-    int start = opt_field(L, table, "start", 0), stop = opt_field(L, table, "stop", 0);
+    mhfu_move_init_spec(move, (uint16_t)mhfu_lua_int(L, table, "entry", 0));
+    move->length = (uint16_t)mhfu_lua_int(L, table, "length", 0);
+    int start = mhfu_lua_int(L, table, "start", 0), stop = mhfu_lua_int(L, table, "stop", 0);
     luaL_argcheck(L, start >= 0 && start <= 0xFFFF && stop >= 0 && stop <= 0xFFFF, table,
                   "start and stop are clip frames, 0..65535");
     move->start = (uint16_t)start;
     move->stop = (uint16_t)stop;
-    const int none = MHFU_BLEND_MOST + 1, blend = opt_field(L, table, "blend", none);
+    const int none = MHFU_BLEND_MOST + 1, blend = mhfu_lua_int(L, table, "blend", none);
     luaL_argcheck(L, blend >= -MHFU_BLEND_MOST && blend <= none, table, "blend is AI frames, -63..63");
     move->blend = blend == none ? 0 : MHFU_BLEND_FRAMES(blend);
     size_t digits = 0;
@@ -109,11 +92,11 @@ static void spec_of(lua_State *L, int table, mhfu_move_t *move)
     }
     lua_pop(L, 1);
     if (lua_getfield(L, table, "near") == LUA_TTABLE) {
-        const int near = lua_gettop(L), distance = opt_field(L, near, "distance", 0);
-        const int pass = opt_field(L, near, "lets_pass", 0);
+        const int near = lua_gettop(L), distance = mhfu_lua_int(L, near, "distance", 0);
+        const int pass = mhfu_lua_int(L, near, "lets_pass", 0);
         if (lua_getfield(L, near, "frames") == LUA_TTABLE)
             for (int index = 0; index < MHFU_MOVE_MAX_NEAR; index++)
-                move->near_frames[index] = (uint16_t)list_at(L, near + 1, index + 1, 0);
+                move->near_frames[index] = (uint16_t)mhfu_lua_int_at(L, near + 1, index + 1, 0);
         lua_pop(L, 1);
         move->near = (uint16_t)distance;
         move->near_how = (uint8_t)(pass << MHFU_MOVE_NEAR_PASS);
@@ -121,9 +104,7 @@ static void spec_of(lua_State *L, int table, mhfu_move_t *move)
             {"ends", MHFU_MOVE_NEAR_OVER}, {"once", MHFU_MOVE_NEAR_ONCE}, {"past", MHFU_MOVE_NEAR_PAST},
             {"covers", MHFU_MOVE_NEAR_COVERS}, {"keeps", 1 << MHFU_MOVE_NEAR_PASS}};
         for (const auto &how : HOW) {
-            lua_getfield(L, near, how.name);
-            if (lua_toboolean(L, -1)) move->near_how |= how.bit;
-            lua_pop(L, 1);
+            if (mhfu_lua_flag(L, near, how.name)) move->near_how |= how.bit;
         }
         const int covers = move->near_how & MHFU_MOVE_NEAR_COVERS;
         luaL_argcheck(L, distance > (covers ? -0x8001 : 0) && distance <= (covers ? 0x7FFF : 0xFFFF)
@@ -131,25 +112,21 @@ static void spec_of(lua_State *L, int table, mhfu_move_t *move)
                       table, "near is frames, distance, lets_pass 0..15");
     }
     lua_pop(L, 1);
-    move->part = (uint8_t)opt_field(L, table, "part", 0);
-    move->spawner = (uint32_t)opt_field(L, table, "spawner", 0);
-    lua_getfield(L, table, "skip");
-    move->skip = (uint8_t)lua_toboolean(L, -1);
-    lua_pop(L, 1);
-    lua_getfield(L, table, "host_attacks");
-    move->host_attacks = (uint8_t)lua_toboolean(L, -1);
-    lua_pop(L, 1);
+    move->part = (uint8_t)mhfu_lua_int(L, table, "part", 0);
+    move->spawner = (uint32_t)mhfu_lua_int(L, table, "spawner", 0);
+    move->skip = (uint8_t)mhfu_lua_flag(L, table, "skip");
+    move->host_attacks = (uint8_t)mhfu_lua_flag(L, table, "host_attacks");
     if (lua_getfield(L, table, "carrier") == LUA_TTABLE) {
         int carrier = lua_gettop(L);
-        move->carrier_main = (uint8_t)list_at(L, carrier, 1, MHFU_MOVE_HUB_MAIN);
-        move->carrier_sub = (uint8_t)list_at(L, carrier, 2, MHFU_MOVE_HUB_SUB);
+        move->carrier_main = (uint8_t)mhfu_lua_int_at(L, carrier, 1, MHFU_MOVE_HUB_MAIN);
+        move->carrier_sub = (uint8_t)mhfu_lua_int_at(L, carrier, 2, MHFU_MOVE_HUB_SUB);
     }
     lua_pop(L, 1);
     if (lua_getfield(L, table, "back") == LUA_TTABLE) {
         int back = lua_gettop(L);
-        move->back_main = (uint8_t)list_at(L, back, 1, 0);
-        move->back_sub = (uint8_t)list_at(L, back, 2, 0);
-        move->back_mode = (uint8_t)list_at(L, back, 3, 0);
+        move->back_main = (uint8_t)mhfu_lua_int_at(L, back, 1, 0);
+        move->back_sub = (uint8_t)mhfu_lua_int_at(L, back, 2, 0);
+        move->back_mode = (uint8_t)mhfu_lua_int_at(L, back, 3, 0);
     }
     lua_pop(L, 1);
     launches(L, table, "attacks", move);
@@ -168,21 +145,15 @@ static const char *const SIGHTS[] = {"start", "kept", "now", "ahead", NULL};
  * aim's most, 180 by default) over frames */
 static void turn_of(lua_State *L, int table, mhfu_steer_t *steer)
 {
-    lua_getfield(L, table, "turn");
-    if (!lua_isnil(L, -1)) steer->turn = (uint8_t)luaL_checkoption(L, -1, NULL, TURNS);
-    lua_pop(L, 1);
-    lua_getfield(L, table, "hold");
-    if (!lua_isnil(L, -1)) steer->hold = (uint8_t)luaL_checkoption(L, -1, NULL, HOLDS);
-    lua_pop(L, 1);
-    steer->rate = (uint16_t)opt_field(L, table, "rate", 64);
-    steer->frames = (uint16_t)opt_field(L, table, "frames", 1);
-    lua_getfield(L, table, "total");
+    steer->turn = (uint8_t)mhfu_lua_option(L, table, "turn", TURNS, steer->turn);
+    steer->hold = (uint8_t)mhfu_lua_option(L, table, "hold", HOLDS, steer->hold);
+    steer->rate = (uint16_t)mhfu_lua_int(L, table, "rate", 64);
+    steer->frames = (uint16_t)mhfu_lua_int(L, table, "frames", 1);
     const lua_Number most = steer->turn == MHFU_STEER_AIM ? 180 : 0;
-    steer->total = (int32_t)(luaL_optnumber(L, -1, most) * MHFU_STEER_TURN / 360);
-    lua_pop(L, 1);
+    steer->total = (int32_t)(mhfu_lua_number(L, table, "total", most) * MHFU_STEER_TURN / 360);
     if (lua_getfield(L, table, "window") == LUA_TTABLE) {
         int window_index = lua_gettop(L);
-        int from_frame = list_at(L, window_index, 1, 0), to_frame = list_at(L, window_index, 2, 0);
+        int from_frame = mhfu_lua_int_at(L, window_index, 1, 0), to_frame = mhfu_lua_int_at(L, window_index, 2, 0);
         luaL_argcheck(L, from_frame >= 0 && from_frame < to_frame && to_frame <= 0xFFFF, 2,
                       "steer.window is { from, to } with 0 <= from < to");
         steer->win_from = (uint16_t)from_frame;
@@ -219,7 +190,7 @@ static void speeds_of(lua_State *L, int steer_index, mhfu_steer_spec_t *spec)
             luaL_argcheck(L, lua_rawgeti(L, list, position) == LUA_TTABLE, 2,
                           "steer.speeds is a list of { frame, percent }");
             int key = lua_gettop(L);
-            int frame = list_at(L, key, 1, -1), percent = list_at(L, key, 2, 0);
+            int frame = mhfu_lua_int_at(L, key, 1, -1), percent = mhfu_lua_int_at(L, key, 2, 0);
             luaL_argcheck(L, frame >= 0 && frame <= 0xFFFF && percent > 0 && percent <= 0xFFFF, 2,
                           "steer.speeds is a list of { frame, percent }, percent above 0");
             spec->speeds[spec->speed_count].frame = (uint16_t)frame;
@@ -239,9 +210,9 @@ static void slides_of(lua_State *L, int steer_index, mhfu_steer_spec_t *spec)
             luaL_argcheck(L, lua_rawgeti(L, list, position + 1) == LUA_TTABLE, 2,
                           "steer.slides is a list of { from, x, z }");
             const int slide = lua_gettop(L);
-            spec->slides[position].from = (uint16_t)list_at(L, slide, 1, 0);
-            spec->slides[position].step.x = (int16_t)list_at(L, slide, 2, 0);
-            spec->slides[position].step.z = (int16_t)list_at(L, slide, 3, 0);
+            spec->slides[position].from = (uint16_t)mhfu_lua_int_at(L, slide, 1, 0);
+            spec->slides[position].step.x = (int16_t)mhfu_lua_int_at(L, slide, 2, 0);
+            spec->slides[position].step.z = (int16_t)mhfu_lua_int_at(L, slide, 3, 0);
             lua_pop(L, 1);
         }
     }
@@ -270,23 +241,15 @@ static void steer_of(lua_State *L, int table, mhfu_steer_spec_t *spec)
     extras_of(L, steer_index, spec);
     speeds_of(L, steer_index, spec);
     slides_of(L, steer_index, spec);
-    lua_getfield(L, steer_index, "walls");
-    spec->steer.walls = (uint8_t)lua_toboolean(L, -1);
-    lua_pop(L, 1);
-    lua_getfield(L, steer_index, "along");
-    if (!lua_isnil(L, -1)) spec->along = (uint8_t)luaL_checkoption(L, -1, NULL, ALONGS);
-    lua_pop(L, 1);
-    lua_getfield(L, steer_index, "settles");
-    spec->settles = (uint8_t)luaL_optinteger(L, -1, 0);
-    lua_pop(L, 1);
-    lua_getfield(L, steer_index, "dir");
-    spec->steer.dir = (uint16_t)(int32_t)(luaL_optnumber(L, -1, 0) * MHFU_STEER_TURN / 360);
-    lua_pop(L, 1);
+    spec->steer.walls = (uint8_t)mhfu_lua_flag(L, steer_index, "walls");
+    spec->along = (uint8_t)mhfu_lua_option(L, steer_index, "along", ALONGS, spec->along);
+    spec->settles = (uint8_t)mhfu_lua_int(L, steer_index, "settles", 0);
+    spec->steer.dir = (uint16_t)(int32_t)(mhfu_lua_number(L, steer_index, "dir", 0) * MHFU_STEER_TURN / 360);
     if (lua_getfield(L, steer_index, "stuck") == LUA_TTABLE) {
         int stuck_index = lua_gettop(L);
-        spec->stuck_main = (uint8_t)list_at(L, stuck_index, 1, spec->stuck_main);
-        spec->stuck_sub = (uint8_t)list_at(L, stuck_index, 2, spec->stuck_sub);
-        spec->stuck_mode = (uint8_t)list_at(L, stuck_index, 3, spec->stuck_mode);
+        spec->stuck_main = (uint8_t)mhfu_lua_int_at(L, stuck_index, 1, spec->stuck_main);
+        spec->stuck_sub = (uint8_t)mhfu_lua_int_at(L, stuck_index, 2, spec->stuck_sub);
+        spec->stuck_mode = (uint8_t)mhfu_lua_int_at(L, stuck_index, 3, spec->stuck_mode);
     }
     lua_pop(L, 1);
     size_t length = 0;
@@ -315,24 +278,18 @@ static void steer_of(lua_State *L, int table, mhfu_steer_spec_t *spec)
         luaL_argcheck(L, lua_getfield(L, lunge_index, "window") == LUA_TTABLE, 2,
                       "steer.lunge needs a window = { lo, hi }");
         int window_index = lua_gettop(L);
-        int low = list_at(L, window_index, 1, 0), high = list_at(L, window_index, 2, 0);
+        int low = mhfu_lua_int_at(L, window_index, 1, 0), high = mhfu_lua_int_at(L, window_index, 2, 0);
         luaL_argcheck(L, low >= 0 && low < high && high <= 0xFFFF, 2,
                       "steer.lunge.window is { lo, hi } with 0 <= lo < hi");
         spec->lunge.lo = (uint16_t)low;
         spec->lunge.hi = (uint16_t)high;
         lua_pop(L, 1);
-        lua_getfield(L, lunge_index, "near");
-        spec->lunge.near = (float)luaL_optnumber(L, -1, 0);
-        lua_getfield(L, lunge_index, "span");
-        spec->lunge.span = (float)luaL_optnumber(L, -1, 0);
-        lua_getfield(L, lunge_index, "base");
-        spec->lunge.base = (float)luaL_optnumber(L, -1, 0);
-        lua_getfield(L, lunge_index, "range");
-        spec->lunge.range = (float)luaL_optnumber(L, -1, 0);
-        lua_getfield(L, lunge_index, "sight");
-        spec->lunge.sight = (uint16_t)luaL_checkoption(L, -1, SIGHTS[0], SIGHTS);
-        lua_pop(L, 5);
-        spec->lunge.at = (uint16_t)opt_field(L, lunge_index, "at", 0);
+        spec->lunge.near = (float)mhfu_lua_number(L, lunge_index, "near", 0);
+        spec->lunge.span = (float)mhfu_lua_number(L, lunge_index, "span", 0);
+        spec->lunge.base = (float)mhfu_lua_number(L, lunge_index, "base", 0);
+        spec->lunge.range = (float)mhfu_lua_number(L, lunge_index, "range", 0);
+        spec->lunge.sight = (uint16_t)mhfu_lua_option(L, lunge_index, "sight", SIGHTS, 0);
+        spec->lunge.at = (uint16_t)mhfu_lua_int(L, lunge_index, "at", 0);
     }
     lua_pop(L, 2);
 }
@@ -370,10 +327,10 @@ int lb_em_move(lua_State *L)
     mhfu_steer_spec_t spec;
     steer_of(L, 2, &spec);
     mhfu_em_next_t next = {};
-    next.after = {(uint8_t)opt_field(L, 2, "after", MHFU_EM_NO_MOVE),
-                  (uint8_t)opt_field(L, 2, "after_right", MHFU_EM_NO_MOVE),
-                  (uint8_t)opt_field(L, 2, "after_ahead", MHFU_EM_NO_MOVE),
-                  (uint8_t)opt_field(L, 2, "ahead", 0)};
+    next.after = {(uint8_t)mhfu_lua_int(L, 2, "after", MHFU_EM_NO_MOVE),
+                  (uint8_t)mhfu_lua_int(L, 2, "after_right", MHFU_EM_NO_MOVE),
+                  (uint8_t)mhfu_lua_int(L, 2, "after_ahead", MHFU_EM_NO_MOVE),
+                  (uint8_t)mhfu_lua_int(L, 2, "ahead", 0)};
     size_t length = 0;
     lua_getfield(L, 2, "hand");
     const char *hand = lua_isstring(L, -1) ? lua_tolstring(L, -1, &length) : NULL;
