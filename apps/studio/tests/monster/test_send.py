@@ -11,6 +11,7 @@ from mhfu import inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu_port.brain import own
 from mhfu_port.data import Data
+from mhfu_port.donors import Prepared
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -113,7 +114,7 @@ def test_send_failure_is_a_message(loaded_workspace: MonsterWorkspace, mods: Pat
     assert loaded_workspace.message.startswith("send failed: ")
 
 
-def test_send_derives_the_spare_records_of_a_brain_port(
+def test_send_derives_the_records_of_a_brain_port(
     mods: Path, games: Data, em75: SpeciesIntel, ports: Path, tmp_path: Path
 ) -> None:
     path = tmp_path / "brute_tigrex.toml"
@@ -130,7 +131,7 @@ def test_send_derives_the_spare_records_of_a_brain_port(
     await_errand(workspace)
     text = (mods / "lib" / "brute_tigrex_hit.lua").read_text()
     assert workspace.message.startswith("sent brute_tigrex_hit.lua and lib/mhfu_port.lua to ")
-    assert "ports/brute_tigrex.toml + the donor's spare attack records" in text
+    assert "ports/brute_tigrex.toml + the attack records of its donor" in text
     assert "sets = " in text and "-- donor 26" in text
     assert workspace._sent is workspace.manifest, (
         "the document, not the derived copy, counts as sent"
@@ -188,14 +189,14 @@ def test_a_brain_without_the_games_says_which_is_missing(
 def test_a_brain_that_derives_nothing_sends_no_table(
     bare_brain: MonsterWorkspace, mods: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(own, "expanded", lambda port_manifest, *_: port_manifest)
+    monkeypatch.setattr(own, "expanded", lambda port_manifest, *_: Prepared(port_manifest))
     monkeypatch.setattr(bare_brain, "games", lambda _: None)
     assert bare_brain.send_blocker() is None
     bare_brain.send()
     await_errand(bare_brain)
     assert bare_brain.message.startswith("sent t_hit.lua"), bare_brain.message
     text = (mods / "lib" / "t_hit.lua").read_text()
-    assert 'brain = "' in text and "block" not in text and "spare attack records" not in text
+    assert 'brain = "' in text and "block" not in text and "attack records of" not in text
     bare_brain.push()
     await_errand(bare_brain)
     assert bare_brain.message.startswith("push failed: "), bare_brain.message

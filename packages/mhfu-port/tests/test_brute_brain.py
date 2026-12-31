@@ -32,7 +32,8 @@ def test_moves_with_no_host_pair_are_derived():
 
 
 def spliced(data):
-    port_manifest, derived = own.expand(manifest.load(PORT), data)
+    prepared, derived = own.expand(manifest.load(PORT), data)
+    port_manifest = prepared.manifest
     assert port_manifest.brain is not None
     host = build.lift_row(
         data.mhfu, port_manifest.port.host_species, port_manifest.port.host_species

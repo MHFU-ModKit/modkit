@@ -13,7 +13,8 @@ from mhfu_port.data import Data
 
 @pytest.fixture(scope="module")
 def spliced(data: Data):
-    port_manifest, derived = own.expand(manifest.load(checkout.ports() / "lagombi.toml"), data)
+    prepared, derived = own.expand(manifest.load(checkout.ports() / "lagombi.toml"), data)
+    port_manifest = prepared.manifest
     program = splice_report(port_manifest, data, derived).built.program
     return program, combat.read(program)
 

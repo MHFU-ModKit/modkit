@@ -215,13 +215,13 @@ class OneWalk:
         self.walk = threading.Lock()
         self.second = threading.Event()
 
-    def __call__(self, manifest: Manifest, _: object) -> tuple[Manifest, list[Finding]]:
+    def __call__(self, manifest: Manifest, _: object) -> tuple[Prepared, list[Finding]]:
         if not self.walk.acquire(blocking=False):
             self.second.set()
             raise ValueError("two threads are at one walk")
         try:
             self.second.wait(0.3)
-            return manifest, []
+            return Prepared(manifest), []
         finally:
             self.walk.release()
 

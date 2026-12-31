@@ -4,8 +4,10 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from mhfu import checkout
+from mhfu.em import intel
 from mhfu.findings import Finding
-from mhfu_port import constraints, fidelity, verify
+from mhfu_port import build, constraints, donors, fidelity, manifest, verify
 from mhfu_port.brain import own
 from mhfu_port.rating.model import Metric
 from mhfu_port.rating.rubric import default_rubric
@@ -48,6 +50,16 @@ def test_a_synthetic_pac_has_no_findings_and_the_tip_is_checked_against_a_host()
     assert (facts.constraint_errors, facts.failed_checks, facts.fork_tear) == ([], [], 0.0)
     assert facts.tip is not None and facts.tip.ok
     assert static.pac_facts(pac).tip is None
+
+
+def test_a_port_that_brings_its_attack_records_is_synced(data):
+    port_manifest = manifest.load(checkout.ports() / "brute_tigrex.toml")
+    derived = donors.of_port(port_manifest).derived(port_manifest, data)
+    pac = build.build(derived[0].manifest, data).pac
+    host = intel.SpeciesIntel(intel.hits(intel.Game(data.mhfu), 75))
+    facts = static.gather(port_manifest, data, pac, host, derived)
+    assert not facts.unsynced and "OWN_MOVE_REFUSED" not in {one.code for one in facts.findings}
+    assert {round(share.overlap, 3) for share in facts.volumes} == {1.0}
 
 
 def test_every_audit_check_is_a_rule_the_tear_the_tip_or_left_to_verify():

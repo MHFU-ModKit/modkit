@@ -12,7 +12,7 @@ from lupa.lua54 import LuaRuntime
 from mhfu import addresses, checkout, hitzone
 from mhfu.em import intel
 from mhfu.files import GAME_TASK, Extracted
-from mhfu.hitbox import CODE_SETS, own_ids
+from mhfu.hitbox import own_ids
 from mhfu.memory import Image, Memory, Space
 from mhfu_ai_script import brainfile
 from mhfu_ai_script import build as script_build
@@ -85,7 +85,7 @@ def resolved(memory: Memory, disc: Disc, roots: dict[str, int]) -> str:
         parts.append(record)
         if index in played or index >= disc.record_count or record != disc.originals[index]:
             numbers.append(number)
-    for number in (*numbers, *sorted(CODE_SETS.get(disc.species, ()))):
+    for number in (*numbers, *sorted(hosts.HOSTS[disc.species].code_sets)):
         parts.append(walk(memory, memory.u32(roots["sets"] + 4 * number)))
     if disc.action_count:
         parts.append(memory.read(roots["actions"], 8 * roots["rows"]))
@@ -198,6 +198,8 @@ def test_port(request, mhfu_data, tmp_path, name):  # named here: game data has 
     game = Extracted(mhfu_data.parent)
     hit = files[f"{port.port.name}_hit.lua"].read_text(encoding="utf-8")
     hashes[VIEW] = view(game, port.port.host_species, hit)
+    block = LuaRuntime(encoding="latin-1").execute(hit)["block"]
+    assert counts(block).get("records", 0) <= 256 - 30, "an attack id is a byte, 30 stay free"
     if port.brain is not None:
         made = brainfile.load(tmp_path / BRAIN)
         container = script_build.compile(made, game, made.overlay).container

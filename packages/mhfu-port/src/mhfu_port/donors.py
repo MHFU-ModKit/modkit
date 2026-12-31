@@ -80,7 +80,7 @@ class Game:
     walks: bool = False
     """A `[brain]` has its own moves worked out from the donor's script: minutes the first time."""
     brings_records: bool = False
-    """The port brings attack records of the donor's, so only its build knows every attack id."""
+    """The port file's moves name the donor's own attacks, so only its build knows their ids."""
 
 
 class Moveset(NamedTuple):
@@ -157,8 +157,9 @@ class Donor(ABC):
         """Whether `prepared` can add to the port's hit tables: what, only the games' files say."""
 
     @abstractmethod
-    def derived(self, port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
-        """`port_manifest` with the own moves its `[brain]` derives: what the script needs."""
+    def derived(self, port_manifest: Manifest, data: Data) -> tuple[Prepared, list[Finding]]:
+        """`port_manifest` with the own moves its `[brain]` derives and the attack records they
+        bring: what the script needs."""
 
     @abstractmethod
     def prepared(

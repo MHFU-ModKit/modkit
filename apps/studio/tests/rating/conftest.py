@@ -20,6 +20,7 @@ from mhfu.scenario.result import (
 )
 from mhfu_live import hits
 from mhfu_live.scenario.run import CENSUS_FILE, SERIES_FILE
+from mhfu_port.fixtures import data as data
 from mhfu_studio.rating import live
 from mhfu_studio.rating.live import Run
 

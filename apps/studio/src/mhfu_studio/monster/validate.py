@@ -25,6 +25,7 @@ from mhfu.findings import Finding, Level
 from mhfu_port import behaviour, donors, hit_tables, hosts, layout, moves, p3files
 from mhfu_port import model as port_model
 from mhfu_port.behaviour import KINDS, Behaviour, Rule
+from mhfu_port.hit_tables import Brought
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import (
     UNLIMITED_DIST,
@@ -172,16 +173,17 @@ def validate(
     pac: bytes | None = None,
     intel: SpeciesIntel | None = None,
     placed: Layout | None = None,
+    brought: Brought | None = None,
 ) -> list[Finding]:
     """Every check; `pac` is the BUILT port, `placed` its layout (without it only pinned clips are
-    found), `intel` the host species'."""
+    found), `intel` the host species', `brought` what its donor adds."""
     sources = {} if placed is None else placed.entries
     return [
         *_settings(manifest),
         *_pac(manifest, pac, sources),
         *_moves(manifest, intel),
         *_behaviour(manifest),
-        *own_moves(manifest, pac, intel, placed),
+        *own_moves(manifest, pac, intel, placed, brought),
         *_hub(manifest, intel, sources),
         *_parts(manifest, intel),
         *_tables(manifest, intel),
@@ -536,10 +538,15 @@ def _hub(
 
 
 def own_moves(
-    manifest: Manifest, pac: bytes | None, intel: SpeciesIntel | None, placed: Layout | None
+    manifest: Manifest,
+    pac: bytes | None,
+    intel: SpeciesIntel | None,
+    placed: Layout | None,
+    brought: Brought | None = None,
 ) -> list[Finding]:
-    """What the moves module refuses (`mhfu_port.moves.problems` against the layout `placed`
-    and the PAC's clips and effect model), and a window that ends past its clip."""
+    """What the moves module refuses (`mhfu_port.moves.problems` against the layout `placed`,
+    the PAC's clips and effect model and the `brought` attack records), and a window that ends past
+    its clip."""
     mine = sorted(
         (move_name, move_def) for move_name, move_def in manifest.moves.items() if move_def.played
     )
@@ -568,6 +575,7 @@ def own_moves(
         None
         if attacks is None
         else {attack_id for attack_id in ids if attacks.records_for([attack_id], host)}
+        | {*hit_tables.brought_ids(hit_tables.host(intel), brought)}
     )
     unknown = (
         set()

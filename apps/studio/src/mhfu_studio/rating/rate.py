@@ -289,7 +289,8 @@ def rate(
         root, directory = port.root, port.directory
         previous = _previous(root, build_id, options.against)
         who = identity(manifest_path, manifest, games, built, pac, build_id)
-        full, derived = donors.of_port(manifest).derived(manifest, games)
+        prepared, derived = donors.of_port(manifest).derived(manifest, games)
+        full = prepared.manifest
         parts: dict[PartName, Part] = {name: incomplete_part(rubric, name) for name in PARTS}
         judge = JudgeRef()
         artifacts: list[str] = []
@@ -311,7 +312,7 @@ def rate(
             artifacts += earlier.artifacts
         if "static" in options.parts:
             intel = species.find(manifest.port.host_species, options.intel, None)
-            facts = static.gather(manifest, games, pac, intel, (full, derived))
+            facts = static.gather(manifest, games, pac, intel, (prepared, derived))
             parts["static"] = score_part(rubric, "static", static.metrics(rubric, facts))
         if "render" in options.parts:
             parts["render"], judge, drawn = _render(

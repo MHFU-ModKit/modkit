@@ -14,7 +14,7 @@ from mhfu import addresses, checkout, steering
 from mhfu_ai_script import brainfile, build, draw, edit, ir
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
-from mhfu_port import behaviour, donors, fk, manifest, moves, p3monster, sequence
+from mhfu_port import behaviour, donors, fk, hit_tables, manifest, moves, p3monster, sequence
 from mhfu_port import build as builds
 from mhfu_port.brain import charge, fatigue, look, own, p3, splice
 from mhfu_port.brain.report import routines
@@ -37,7 +37,8 @@ KEPT = {f"b{index}" for index in [*range(12, 22), 36]}
 @pytest.fixture(scope="module")
 def zinogre(data: Data) -> SimpleNamespace:
     """The donor, the host row, the manifest with its derived moves and the helpers' tables."""
-    port_manifest, derived = own.expand(manifest.load(PORT), data)
+    prepared, derived = own.expand(manifest.load(PORT), data)
+    port_manifest = prepared.manifest
     assert port_manifest.brain is not None
     charge_table, said = charge.table(port_manifest, data)
     return SimpleNamespace(
@@ -46,6 +47,7 @@ def zinogre(data: Data) -> SimpleNamespace:
         overlay=data.mhfu.species_overlay(75),
         survey=script_vars.survey(build.lift_row(data.mhfu, 75, 75), data.mhfu.species_overlay(75)),
         manifest=port_manifest,
+        brought=prepared.brought,
         derived=derived,
         slots=moves.slots(port_manifest),
         charge=charge_table,
@@ -615,7 +617,10 @@ def test_the_module_the_check_and_the_ids_agree_on_the_variants_and_combos(zinog
     """The slots and the pools the registry holds: sharing equal runs is what fits the port."""
     text, built = module_text
     port_manifest = zinogre.manifest
-    assert not moves.problems(port_manifest, built.layout, moves.records(Data.find().mhfu, 75))
+    game = Data.find().mhfu
+    brought = hit_tables.brought_ids(hit_tables.host_in(game, 75), zinogre.brought)
+    known = moves.records(game, 75) | {*brought}
+    assert brought and not moves.problems(port_manifest, built.layout, known)
     slotted = moves.slots(port_manifest)
     assert "p3_7_23" not in slotted and "p3_7_23_a0" in slotted
     assert "    p3_7_23 = " not in text and "    p3_7_23_a0 = " in text
@@ -654,7 +659,8 @@ def test_the_fatigue_table(zinogre, data):
 @pytest.fixture(scope="module")
 def module_text(zinogre, data, tmp_path_factory):
     where = tmp_path_factory.mktemp("zinogre")
-    prepared = donors.of_port(zinogre.manifest).prepared(zinogre.manifest, data)
+    port_manifest = manifest.load(PORT)
+    prepared = donors.of_port(port_manifest).prepared(port_manifest, data)
     built = build_port(prepared.manifest, data)
     write(prepared, built, where, data)
     return (where / moves.module_name(prepared.manifest)).read_text(), built

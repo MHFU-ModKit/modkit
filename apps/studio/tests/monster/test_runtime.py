@@ -12,7 +12,7 @@ from mhfu.structs import Screen
 from mhfu.writes import apply
 from mhfu_port import hit_tables, manifest
 from mhfu_port.data import Data
-from mhfu_port.manifest import Attack, HitzoneState
+from mhfu_port.manifest import HitzoneState
 from mhfu_port.testing import HITZONE_ROW, with_attacks, with_hurtboxes
 from mhfu_sim.world import World
 from mhfu_studio.monster import runtime
@@ -142,39 +142,31 @@ def test_both_routes_write_the_same_bytes(mhfu_world: World, make, em75):
     same_both_ways(mhfu_world, block, hit_tables.lua(port_manifest, host))
 
 
-# a port with a [brain]: the spare record its own moves play ships with the tables
+# a port with a [brain]: the records its own moves play ship with the tables
 
 
 @pytest.fixture(scope="module")
-def brute(games: Any, ports: Path) -> tuple[Any, str]:
+def brute(games: Any, ports: Path) -> HitModule:
     port_manifest = manifest.load(ports / "brute_tigrex.toml")
     assert not hit_tables.has_tables(port_manifest), (
         "every table of the plan comes from the derivation"
     )
-    module = runtime.expanded(port_manifest, None, games)
-    return module.manifest, module.source
+    return runtime.expanded(port_manifest, None, games)
 
 
-def feet(port_manifest: Any) -> Attack:
-    (spare,) = [attack for attack in port_manifest.attacks if attack.label == "donor 26"]
-    return spare
-
-
-def test_the_spare_record_lands_in_the_block(mhfu_world: World, brute, em75):
-    port_manifest, source = copy.deepcopy(brute[0]), brute[1]
+def test_a_record_of_the_ports_own_lands_in_the_block(mhfu_world: World, brute):
+    port_manifest = copy.deepcopy(brute.manifest)
     port_manifest.port.name = "t"  # the port `run` defines
-    host = hit_tables.host(em75)
-    block = hit_tables.plan(port_manifest, host, source)
+    module = brute._replace(manifest=port_manifest)
+    block = hit_tables.plan(*module)
     assert list(block.tables) == ["attacks", "sets", "hitzones", "hurtboxes"]
-    text = hit_tables.lua(port_manifest, host, source)
+    text = hit_tables.lua(*module)
     assert not block.notes and "donor 26" in text
     base = same_both_ways(mhfu_world, block, text)
-    spare, memory = feet(port_manifest), mhfu_world.memory
-    rec = addresses.ATTACK_RECORD
-    record = memory.u32(base + block.tables["attacks"]) + spare.id * rec.step
-    assert memory.read(record + rec.POWER, 1) == bytes([spare.power])
-    assert memory.read(record + rec.KIND, 1) == bytes([spare.kind])
-    assert memory.read(record + rec.UNKNOWN_01, 1) == bytes([spare.active])
+    nth, memory = brute.brought.labels.index("donor 26"), mhfu_world.memory
+    attack, rec = hit_tables.brought_ids(brute.host, brute.brought)[nth], addresses.ATTACK_RECORD
+    record = memory.u32(base + block.tables["attacks"]) + attack * rec.step
+    assert memory.read(record, rec.step) == brute.brought.records[nth]
     number = memory.u8(record + rec.VOLUME_SET)
     assert number >= hit_tables.SETS
     address = memory.u32(base + block.tables["sets"] + 4 * number)

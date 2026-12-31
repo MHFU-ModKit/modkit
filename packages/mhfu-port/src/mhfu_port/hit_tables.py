@@ -22,8 +22,8 @@ and every record that named it names that one. On any other host the port stands
 the block's `links` are the host's pointer words that lead there, each with what it holds as loaded,
 and a set keeps the number the host gives it.
 
-A port with a `[brain]` is planned as `brain.own.expanded` leaves it, with the spare attack records
-its own moves play.
+What the donor adds comes as a `Brought`: its attack records and volume sets lie behind the host's
+and the port's, and its moves play them by the ids that follow the host's last.
 """
 
 from __future__ import annotations
@@ -38,13 +38,13 @@ from mhfu import addresses, hitzone, inject
 from mhfu.em import intel
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import GAME_TASK, Extracted, em_label
-from mhfu.hitbox import CODE_SETS, MAX_SET
+from mhfu.hitbox import MAX_SET
 from mhfu.writes import Plan, Write
 from mhfu_ai_script.container import Head
 
 from . import hosts
 from .layout import source_of
-from .manifest import Hitbox, Hurtbox, Manifest, ManifestError
+from .manifest import Attack, Hitbox, Hurtbox, Manifest, ManifestError
 from .problem import Problem
 
 __all__ = [
@@ -54,11 +54,13 @@ __all__ = [
     "Host",
     "Link",
     "attack_volume",
+    "brought_ids",
     "check",
     "content_id",
     "has_tables",
     "host",
     "host_in",
+    "levered",
     "lua",
     "module_name",
     "plan",
@@ -173,6 +175,8 @@ class Brought:
     """A damage grid per hitzone state, in place of the host's."""
     actions: tuple[bytes, ...] = ()
     """Action rows, the first for the entry after the host's last."""
+    labels: tuple[str, ...] = field(default=(), repr=False)
+    """What to call each record, where that is known; no part of `content_id`."""
 
 
 Pieces = tuple[tuple[bytes, str], ...]
@@ -417,6 +421,21 @@ def problems(port_manifest: Manifest, host: Host | None) -> list[Problem]:
     return out
 
 
+def brought_ids(host: Host | None, brought: Brought | None) -> range:
+    """The attack ids of the `brought` records, behind the host's own."""
+    first = 0 if host is None or host.attacks is None else host.attacks.record_count
+    return range(first, first + (0 if brought is None else len(brought.records)))
+
+
+def levered(record: bytes, attack: Attack) -> bytes:
+    """The attack record with what `attack` sets."""
+    out = bytearray(record)
+    for lever, offset in LEVERS.items():
+        if (value := getattr(attack, lever)) is not None:
+            out[offset] = value
+    return bytes(out)
+
+
 def _hit_label(hitbox: Hitbox) -> str:
     return hitbox.label or (
         "node-space" if hitbox.is_node_space else "marker" if hitbox.is_marker else ""
@@ -434,12 +453,10 @@ def _records(
     """The host's attack records with the port's levers, then the brought ones; each set the port
     authors under its own number."""
     assert host.attacks is not None
-    records = [bytearray(record) for record in host.attacks.records]
+    own = list(host.attacks.records)
     for attack in port_manifest.attacks:
-        for lever, offset in LEVERS.items():
-            if (value := getattr(attack, lever)) is not None:
-                records[attack.id][offset] = value
-    records += [bytearray(record) for record in brought.records]
+        own[attack.id] = levered(own[attack.id], attack)
+    records = [bytearray(record) for record in (*own, *brought.records)]
     if len(records) > 1 << 8:
         raise ManifestError(f"{len(records)} attack records, an attack id is a byte")
     at = addresses.ATTACK_RECORD.VOLUME_SET
@@ -512,8 +529,8 @@ def plan(
     source = source or source_of(port_manifest)
     if brought is None:
         check(port_manifest, host, source)
-    elif port_manifest.hitzones or port_manifest.hitboxes or port_manifest.attacks:
-        raise ManifestError(f"{source}: the donor's attacks and damage grids replace its own")
+    elif brought.grids and port_manifest.hitzones:
+        raise ManifestError(f"{source}: the donor's damage grids replace its own")
     else:
         _fits(port_manifest, host, source)
     assert host is not None  # both refuse a port without its host
@@ -577,6 +594,7 @@ def plan(
     at_records = out.size
     if attacked:
         labels = {attack.id: attack.label for attack in port_manifest.attacks}
+        labels |= dict(zip(brought_ids(host, brought), brought.labels, strict=False))
         for index, record in enumerate(records):
             label = labels.get(index) or f"attack {index}"
             out.put(record, label, name="" if index else "attack records")
@@ -615,7 +633,7 @@ def plan(
             pointer = row + addresses.SPECIES.HITZONE_STATES
             out.link("grid states", pointer, table, host.grids_va)
         if attacked:
-            _link_sets(out, host, at_records, starts, bool(brought.sets))
+            _link_sets(out, host, at_records, starts, len(brought.sets))
     shape = ",".join(f"{name}={offset}" for name, offset in out.tables.items())
     key = hashlib.sha1(f"{port_manifest.port.name}:{shape}".encode()).digest()[:WORD]
     header = _header(out.size, key, port_manifest.port.name, len(records), len(added))
@@ -683,12 +701,15 @@ def _attacks(
     first_free = None if linked else SETS + len(brought.sets)
     numbers = _numbers(list(own_sets), first_free)
     for index in own_sets:
-        if not linked and index in CODE_SETS.get(host.species, ()):
+        if not linked and index in hosts.row(host.species).code_sets:
             notes.append(f"set {index}: the host's code names it too and walks the game's")
     records = _records(port_manifest, host, brought, numbers)
+    at, labels = addresses.ATTACK_RECORD.VOLUME_SET, dict[int, str]()
+    for record, label in zip(brought.records, brought.labels, strict=False):
+        labels.setdefault(record[at], label)
     added: dict[int, list[tuple[bytes, str]]] = {
-        (attacks.set_count if linked else SETS) + nth: [(data, "") for data in volumes]
-        for nth, volumes in enumerate(brought.sets)
+        number: [(data, labels.get(number, "")) for data in volumes]
+        for number, volumes in enumerate(brought.sets, attacks.set_count if linked else SETS)
     }
     for index, hitboxes in own_sets.items():
         added[numbers[index]] = [(attack_volume(box), _hit_label(box)) for box in hitboxes]
@@ -696,7 +717,7 @@ def _attacks(
 
 
 def _link_sets(
-    out: _Layout, host: Host, records: int, starts: Mapping[int, int], brought: bool
+    out: _Layout, host: Host, records: int, starts: Mapping[int, int], brought: int
 ) -> None:
     """The host's words to the records and to each set the block holds. A number past its last set
     takes the word behind its table, where its records lay."""
@@ -704,7 +725,7 @@ def _link_sets(
     assert attacks is not None  # _attacks refused a host without them
     held = b"".join(attacks.records)
     end = attacks.volumes_va + WORD * attacks.set_count
-    if brought and (end != attacks.records_va or WORD * len(starts) > len(held)):
+    if brought and (end != attacks.records_va or WORD * brought > len(held)):
         raise ManifestError(f"{host.label}: no room behind its table of volume sets")
     out.link("attack records", attacks.handle, records, attacks.records_va)
     for number, offset in starts.items():

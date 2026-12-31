@@ -216,7 +216,7 @@ clip that hands to the next by `after`:
   first derived; two named moves stay apart.
 - **Attacks.** A record's START and LEN against the cursor at the spawn give the frames; a node
   that outlives a clip change is split per clip. A record that hurts plays its own volumes, on a
-  spare host record (below). One that hurts nobody, or that finds no spare, plays as the host record
+  record of the port's own (below). One that hurts nobody, or that gets none, plays as the host record
   whose volumes overlap it most on the port's rig (the same kind first, then power); below 0.25
   there is no match. `[brain.attacks] "26" = 40` names the host record for donor record 26; the port
   may define it with `[[attack]]` and `[[hitbox]]`.
@@ -288,9 +288,9 @@ clip that hands to the next by `after`:
 | Finding | Level | What |
 |---|---|---|
 | `P3_OWN_NOCLIPS`, `P3_OWN_CARRIER`, `P3_OWN_SLOTS` | error | no clip for the pair; no carrier for the host; more own moves than the framework holds |
-| `P3_OWN_ATTACK` | warning | a donor record with no spare: on the closest host record, or left out where none matches; more attacks on a clip than the move player holds: left out |
+| `P3_OWN_ATTACK` | warning | a donor record that gets none of the port's own: on the closest host record, or left out where none matches; more attacks on a clip than the move player holds: left out |
 | `P3_OWN_LAUNCH` | warning | a projectile left out: not in `[brain.projectiles]`, from no known bone, a strike with no known place, or past what a move holds; info: what the donor launches at another distance |
-| `P3_OWN_SPARE` | info | the spare host record a donor record plays on, and the closest of the host's own: its id, set, volumes, power, kind, active frames |
+| `P3_OWN_RECORD` | info | the record of the port's own a donor record plays on, and the closest of the host's: its id, set, volumes, power, kind, active frames |
 | `P3_OWN_PARTIAL` | warning | the walk gave up, or a clip it could not resolve |
 | `P3_OWN_BRANCH`, `P3_OWN_MOTION` | info | a branch taken one way; code movement the walk could not follow, or a window cut or left out |
 | `P3_OWN_AIR` | info, error | a jump's lifted copy of its clip and its entry (an error where no entry is free), or its height left out |
@@ -298,30 +298,24 @@ clip that hands to the next by `after`:
 | `P3_OWN_LOOK` | info | a clip that looks at the target for a part of it: the port looks for all of it |
 | `P3_OWN_SPLIT`, `P3_OWN_GROUP`, `P3_OWN_ACTIVE` | info | a node split per clip; records that land one hit between them in the donor; a window longer than the host record's life |
 
-### Spare attack records
+### Attack records of the port's own
 
-A donor record that hurts gets a spare host record in `own.expand` (`mhfu_port.brain.spare`), so its
-attack lands where the donor's does: the closest Tigrex volumes share 0.39 (Zinogre) and 0.49 (Brute
-Tigrex) of the donor's. One that hurts nobody gets one where nothing matches it. em75's table holds
-two more species' records (`hitbox.ID_OFFSETS`: 34-69 and 71-106, on sets 18-55), which a species-75
-port never spawns. The build points one of them at one of those sets and adds both to the
-*expanded* manifest as `[[attack]]` and `[[hitbox]]`; the saved manifest never has them, and the
-own move's attack plays the spare's id.
+A donor record that hurts becomes one of the port's own (`mhfu_port.brain.records`), so its attack
+lands where the donor's does: the closest Tigrex volumes share 0.39 (Zinogre) and 0.49 (Brute
+Tigrex) of the donor's. One that hurts nobody becomes one where nothing matches it. The records and
+their volume sets go behind the host's own in the port's block (`hit_tables.Brought`, as a Frontier
+port's do), so their ids start at the host's record count (107 on em75) and any host takes them. The
+port file never has them.
 
-- **Record.** Of the free ids, the one whose own kind is the donor's family (hit 2, weak 1, a node
-  that hurts nobody 29: donor kind 0x34 or power 0), then the plainest (`+0x0C` and the angle
-  zero, the family byte the host's records of that kind carry), then the lowest. Not an id the node
-  code treats by id (5, 6, 21, 22, 24, 28, 31, 39, 40, 99 and 100, read from the overlay), not 70
-  (blank), not one the manifest defines (`[[attack]]`, `[brain.attacks]`). The levers set are
-  `power`, `kind`, `active` and `volume`; the other bytes (family, angle, tag, element) stay the
-  game's own record's.
+- **Record.** The donor's are the power, the kind (hit 2, weak 1, a node that hurts nobody 29: donor
+  kind 0x34 or power 0), the active frames and the volumes. Every other byte is a template's, one a
+  family (`records.templates`); a node that hurts nobody has the bytes of the host record it stands
+  for, a hit on em75 those of a plain record of the two species that share its table.
 - **Power** is the donor's times the median of host power over donor power across this port's
   matched records (0.78, em75 against em058, where none matched); 0 for a node that hurts nobody.
 - **Active frames** are the donor's LEN, grown to the longest window a move holds the node
   (a node the donor refreshes lives to the clip's end), at most 255.
-- **Set.** The free set (not one of the species' own, not in `[[hitbox]]`) with the fewest records
-  that holds the donor's volumes; records on one donor set share one host set. A set holds as many
-  volumes as the host's does: a donor set that no free set holds gets no spare.
+- **Set.** Records on one donor set share one set, of at most 64 volumes.
 - **Volumes** are the donor's on the port's joints (`binding.joint_of`, the match's rig); a capsule
   across two bones becomes two that meet at its middle in bind pose. One on the donor's bone 0, its
   place on the ground, is moved back by what the port's joint 0 is off that in the record's frames.
@@ -330,8 +324,8 @@ own move's attack plays the spare's id.
 
 The tables reach the game as one block of the port's own (`mhfu_port.hit_tables`), not the moves module:
 `mhfu-port build` and `inject` write it as `<name>_hit.lua` beside the moves, and `mhfu_port.lua`
-applies it with the port; the studio sends the same module or pushes the same block. A move that
-plays a spare record without its tables plays the species-76 or 88 record of that id.
+applies it with the port; the studio sends the same module or pushes the same block. Without the
+block the host's table has no record at such an id.
 
 ### Fatigue
 

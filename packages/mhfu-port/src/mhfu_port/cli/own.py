@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -42,7 +42,9 @@ def run(args: argparse.Namespace) -> int:
     if port_manifest.brain is None:
         raise ValueError(f"{args.manifest} has no [brain] table")
     donor = donors.of_port(port_manifest)
-    out, findings = donor.derived(port_manifest, data.from_arguments(args))
+    prepared, findings = donor.derived(port_manifest, data.from_arguments(args))
+    out, brought = prepared.manifest, prepared.brought
+    records = () if brought is None else brought.labels
     pairs = own.pairs(out.brain) if out.brain else []
     slots = moves.slots(out)
     total = sum(move.played for move in out.moves.values())
@@ -61,7 +63,7 @@ def run(args: argparse.Namespace) -> int:
             continue
         played = len(sequence.reach(out, head) & slots.keys())
         print(f"  {head}" + (f" + {played - 1} more" if played > 1 else ""))
-        for line in listing(out, slots, head, listed):
+        for line in listing(out, slots, head, listed, records):
             print(line)
     errors = [finding for finding in findings if finding.level == "error"]
     for finding in findings:
@@ -70,10 +72,14 @@ def run(args: argparse.Namespace) -> int:
 
 
 def listing(
-    out: manifest.Manifest, slots: Mapping[str, int], head: str, listed: dict[str, str]
+    out: manifest.Manifest,
+    slots: Mapping[str, int],
+    head: str,
+    listed: dict[str, str],
+    records: Collection[str] = (),
 ) -> Iterator[str]:
     """`head` and what can play after it, each described once: a move that `listed` holds is named
-    with the head that listed it, and nothing after it."""
+    with the head that listed it, and nothing after it. `records` as in `describe`."""
     todo = [head]
     while todo:
         name = todo.pop(0)
@@ -81,7 +87,7 @@ def listing(
             continue
         move, earlier = out.moves[name], listed.get(name)
         if move.pick is None:
-            yield describe(out, name, slots.get(name), earlier)
+            yield describe(out, name, slots.get(name), earlier, records)
         else:
             arcs = ", ".join(f"{low}-{high} {variant}" for low, high, variant in move.pick)
             then = "" if move.after is None else f", then {move.after}"
@@ -107,10 +113,15 @@ def turning(swing: manifest.Swing) -> str:
 
 
 def describe(
-    port_manifest: manifest.Manifest, name: str, slot: int | None, shared: str | None = None
+    port_manifest: manifest.Manifest,
+    name: str,
+    slot: int | None,
+    shared: str | None = None,
+    records: Collection[str] = (),
 ) -> str:
     """One derived move: its slot, clip, frames, length, steer and motion by code, the pair it comes
-    from, then its attacks. `shared` is the head of an earlier chain that already holds it."""
+    from, then its attacks. `shared` is the head of an earlier chain that already holds it,
+    `records` what the port's own attack records are called."""
     move = port_manifest.moves[name]
     clip = port_manifest.clips[move.clip] if move.clip is not None else None
     head = f"  {name} (slot {slot})  clip {clip.id if clip else move.anim} {move.clip}"
@@ -145,11 +156,8 @@ def describe(
     if shared is not None:
         head += f"  shared with {shared}"
     lines = [head]
-    spare = {attack.id for attack in port_manifest.attacks}
     for attack in move.attacks:
-        kind = " (spare)" if attack.id in spare else ""
-        lines.append(
-            f"      {attack.label} -> host record {attack.id}{kind}, frames "
-            f"{attack.frame}-{attack.end}"
-        )
+        whose = "own" if attack.label in records else "host"
+        frames = f"frames {attack.frame}-{attack.end}"
+        lines.append(f"      {attack.label} -> {whose} record {attack.id}, {frames}")
     return "\n".join(lines)

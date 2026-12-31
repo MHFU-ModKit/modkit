@@ -73,8 +73,7 @@ def expanded(
     full, brought = prepared.manifest, prepared.brought
     if brought is not None:  # its action rows go behind the host's, which only the game has
         host = hit_tables.host_in(games.mhfu, full.port.host_species)
-    if brought is not None or full.attacks != port_manifest.attacks:
-        source = (source or layout.source_of(port_manifest)) + " + the donor's spare attack records"
+        source = (source or layout.source_of(port_manifest)) + " + the attack records of its donor"
     return HitModule(full, host, source, brought)
 
 

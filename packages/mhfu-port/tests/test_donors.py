@@ -53,7 +53,7 @@ def test_a_game_answers_all_of_it(port, files, mhfu_data):  # named here: the lo
     prepared = donor.prepared(port, files, said.append)
     assert donor.derives(port) or (prepared.brought is None and prepared.manifest == port)
     assert len(said) >= len(findings)
-    assert prepared.manifest.moves.keys() == derived.moves.keys()
+    assert prepared.manifest.moves.keys() == derived.manifest.moves.keys()
 
     monster, host = donor.read(port.source, files), build.host(port, files)
     clips, rig, record_of = monster.moveset(port.build)
@@ -67,7 +67,7 @@ def test_a_game_answers_all_of_it(port, files, mhfu_data):  # named here: the lo
     assert len(shown.tracks) == len(made.rig.skeleton.bones)
 
     row = port.port.host_species
-    graft = donor.graft(derived, files, lift_row(files.mhfu, row, row))
+    graft = donor.graft(derived.manifest, files, lift_row(files.mhfu, row, row))
     assert isinstance(graft.spliced, Spliced) and graft.spliced.routines
     tables = donor.tables(prepared.manifest, files, made)
     assert (tables.fatigue is None) == (graft.stamina is None)
