@@ -28,6 +28,7 @@ def _word(text: str) -> int | None:
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Adds `--replace` and `--no-mod`."""
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--replace",
@@ -46,6 +47,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 @dataclass(frozen=True)
 class Choice:
+    """What an install does with the port's mod."""
+
     port: Port
     mods: Path
     replaces: list[int]
