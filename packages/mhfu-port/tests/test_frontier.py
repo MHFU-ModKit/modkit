@@ -75,11 +75,11 @@ def host_clip():
 
 
 def frame(parents=(-1, 0)):
-    """A host's PAC with a clip in slots 0, 1 and 5."""
+    """A host's PAC with a clip in slots 0, 1 and 5, and bytes after its last entry."""
     rig = Skeleton([Bone(parent=parent) for parent in parents], [0, 2])
     clip = host_clip()
     anim = fu.Anim([[clip, clip, None, None, None, clip]])
-    return Pac([rig.to_bytes(), b"old", b"old", anim.to_bytes(), b"kept"])
+    return Pac([rig.to_bytes(), b"old", b"old", anim.to_bytes(), b"kept"], tail=b"tail")
 
 
 @pytest.fixture
@@ -304,6 +304,20 @@ def test_a_missing_file_is_one_line_and_writes_nothing(
     assert main(["inject", str(port), *places, *options(given)]) == 1
     said = capsys.readouterr().err
     assert text in said and said.count("\n") == 1 and not stick.exists()
+
+
+def test_a_missing_folder_is_said_before_the_mod_in_the_way(
+    given, port, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.delenv("MHFZ_DATA", raising=False)
+    (tmp_path / LIBRARY).write_bytes(b"")
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    (mods / "nine.lua").write_text("-- written by hand\n")
+    args = ["inject", str(port), "--lib", str(mods / "lib"), *options(given)]
+    assert main(args) == 1 and "MHFZ_DATA" in capsys.readouterr().err
+    assert main([*args, "--frontier-data", str(tmp_path)]) == 1
+    assert "--no-mod" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

@@ -593,6 +593,11 @@ def test_bad_type(extra):
         manifest.loads(_with(MOVE + extra))
 
 
+def test_only_a_frontier_model_glows():
+    with pytest.raises(ManifestError, match=r"build\.glow: is for a Frontier model"):
+        manifest.loads(_with(MOVE + "[build]\nglow = [1]\n"))
+
+
 def test_bad_v1_type():
     with pytest.raises(ManifestError, match=r"rule\[0\].dist: expected 2 values"):
         manifest.loads(_schema_1_with("[[rule]]\nfrom_main = [1]\nplay = 'm'\ndist = [1]\n"))
