@@ -879,3 +879,22 @@ def test_a_stored_load_is_what_a_branch_showed(between, stored):
     )
     sites = Walker(program, {addresses.ACTION_EXECUTOR: "anim"}).run(BASE)
     assert [site.args[0] for site in sites] == [stored]
+
+
+def test_ends_give_what_each_path_leaves():
+    program = code(
+        asm.lbu("v0", 0x10, "a0"),
+        asm.li("v1", 3),
+        asm.bne("v0", "v1", word_address(7), word_address(2)),
+        asm.li("t0", 5),
+        asm.sb("t0", 0, "a1"),
+        asm.RET,
+        asm.NOP,
+        asm.j(word_address(9)),  # 7: a tail call away
+        asm.NOP,
+        *asm.LEAF,  # 9
+    )
+    walker = Walker(program, {}, depth=0, follow=())
+    ends = walker.ends(BASE, {Gpr.a1: 0x1000}, {(0x1000, 1): 1})
+    got = sorted((end.facts[0x1000, 1], end.result) for end in ends)
+    assert got == [(1, None), (5, 3)]
