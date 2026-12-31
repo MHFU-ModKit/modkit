@@ -31,7 +31,7 @@ from mhfu.structs import (
     Screen,
     Species,
 )
-from mhfu.views import Value, View, f32s, ptr, ptrs, u8, u16, u16s, u32, u32s, vec3
+from mhfu.views import Value, View, ptr, ptrs, u8, u16, u16s, u32, u32s, vec3
 from ppsspp_debug import Client, DebuggerError
 
 from .calibration import SectionMap
@@ -104,18 +104,7 @@ class HudEntity(Entity):
     herd_members = ptrs(addresses.ENTITY.HERD_MEMBERS)
 
 
-class HudSpecies(Species):
-    """Species plus every field the species panel lists."""
-
-    cooldowns = ptr(addresses.SPECIES.COOLDOWNS)
-    weights = ptr(addresses.SPECIES.WEIGHTS)
-    action_list = ptr(addresses.SPECIES.ACTION_LIST)
-    range_params = f32s(addresses.SPECIES.RANGE_PARAMS)
-    scalars = f32s(addresses.SPECIES.SCALARS)
-    attack_patterns = ptr(addresses.SPECIES.ATTACK_PATTERNS)
-
-
-E, S, G = HudEntity, HudSpecies, HudGame
+E, S, G = HudEntity, Species, HudGame
 AI_CELLS: tuple[Value[Any], ...] = (
     E.main_state,
     E.sub_state,
@@ -156,15 +145,10 @@ BIG_CELLS = tuple(
     value_spec for value_spec in AI_CELLS if not value_spec.where.doc.startswith(SMALL_ONLY)
 )
 SPECIES_CELLS: tuple[Value[Any], ...] = (
-    S.cooldowns,
-    S.weights,
-    S.action_list,
-    S.attack_patterns,
     S.sight_radius,
+    S.sight_radius_1,
     S.hurtbox_set,
     S.hitzone_states,
-    S.range_params,
-    S.scalars,
 )
 
 
@@ -233,7 +217,7 @@ CARVE = region([(0, G.carve_count)])
 REGISTRY = region([(0, G.registry)])
 ENTITY = region((0, value_spec) for value_spec in _fields(HudEntity))
 """Every HudEntity field, through the herd table at the far end."""
-SPECIES_ROW = region((0, value_spec) for value_spec in _fields(HudSpecies))
+SPECIES_ROW = region((0, value_spec) for value_spec in _fields(Species))
 
 
 def classify(screen: int, scene: int, player_vtable: int) -> Context:
@@ -608,7 +592,7 @@ class MemoryReader:
             img = self._read(base + SPECIES_ROW[0], SPECIES_ROW[1])
         except DEBUGGER_ERRORS:
             return
-        row = HudSpecies(img, base)
+        row = Species(img, base)
         self._species[species] = SpeciesRow(species, base, cells(row, SPECIES_CELLS))
 
     def _update_sections(

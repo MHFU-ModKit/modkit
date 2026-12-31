@@ -13,7 +13,7 @@ mhfu = {}
 ---The API's version, raised whenever a declaration here changes; a mod that needs something added
 ---in version N checks `mhfu.api_version >= N`. A removal raises it too, so a mod tests the
 ---function itself (`if mhfu.x then`).
-mhfu.api_version = 21
+mhfu.api_version = 22
 
 -- log, memory and world state (bind_memory.cpp) ----------------------------------------------
 
@@ -335,6 +335,31 @@ function mhfu.quest_monster_count(quest) end
 ---@param quest integer
 ---@return integer
 function mhfu.quest_first_monster(quest) end
+
+---A second species number that runs family's code, its model the PAC at path on the memory
+---stick. One number per game start; only the Tigrex can be the family. nil once the game
+---refused it. quest_add_monster and quest_replace_monster answer false for the number while
+---it is not ready: claim at boot, a claim in the village waits for the quest code's next read.
+---```lua
+---local number = mhfu.own_species_claim(mhfu.MON_TIGREX, "ms0:/mhfu_data/port.pac")
+---mhfu.on_quest_targets_building(function(quest)
+---  if number then mhfu.quest_add_monster(quest, number) end
+---end)
+---```
+---@param family integer
+---@param path string
+---@return integer? number
+function mhfu.own_species_claim(family, path) end
+
+---The species whose code number runs: the family of the claimed number, else number.
+---```lua
+---mhfu.on_bigmonster_spawn(function(ent, species)
+---  if mhfu.own_species_family(species) == mhfu.MON_TIGREX then mhfu.log("Tigrex code") end
+---end)
+---```
+---@param number integer
+---@return integer
+function mhfu.own_species_family(number) end
 
 -- relocated overlays and served files (bind_inject.cpp) -----------------------------------
 -- file_id is the engine's file id: the extracted file number + 1.

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from mhfu import addresses
-from mhfu.structs import Player, Screen
+from mhfu.structs import NO_SIGHT, Player, Screen
 from ppsspp_debug import Unsupported
 
 from mhfu_live.shell_base import SCENES, CommandError, Monster, Poller, integer, table, vec
@@ -242,13 +242,13 @@ def aggro(shell: Shell, args: argparse.Namespace) -> str:
     species = shell.game.species(monster.species)
     sight = shell.sight_radii
     if args.on == "off":
-        # ENGAGE alone is rewritten every frame; a zero sight radius stops the next notice
-        sight.setdefault(monster.species, species.sight_radius)
-        species.sight_radius = 0.0
+        # ENGAGE alone is rewritten every frame; no sight only delays the next notice
+        sight.setdefault(monster.species, species.sight_radii)
+        species.sight_radii = NO_SIGHT
         monster.engage = 0.0
-        return f"mon {args.slot} calm: sight radius 0 for every {monster.name}"
+        return f"mon {args.slot} calm: no sight for every {monster.name}"
     if monster.species in sight:
-        species.sight_radius = sight.pop(monster.species)
+        species.sight_radii = sight.pop(monster.species)
     monster.engage = 1.0
     return f"mon {args.slot} engaged, {monster.name} sight radius {species.sight_radius:g}"
 

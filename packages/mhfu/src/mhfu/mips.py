@@ -35,6 +35,7 @@ __all__ = [
     "Call",
     "Code",
     "EQUALITY_BRANCHES",
+    "EXTEND_WIDTHS",
     "Fpr",
     "Gpr",
     "IMMEDIATE_OPS",
@@ -51,6 +52,7 @@ __all__ = [
     "instructions",
     "is_prologue",
     "move_source",
+    "sign_extend",
     "signed",
     "word_of",
     "writes",
@@ -153,6 +155,20 @@ SHIFT_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.cpu_sra: lambda x, amount: signed(x) >> amount,
 }
 """What a shift computes from rt and its amount; the caller masks the result."""
+EXTEND_WIDTHS: dict[rabbitizer.Enum, int] = {
+    InstrId.r4000allegrex_seb: 1,
+    InstrId.r4000allegrex_seh: 2,
+}
+"""The bytes of rt that seb and seh sign-extend."""
+
+
+def sign_extend(x: int, width: int) -> int:
+    """The low `width` bytes of x as a signed number."""
+    bits = 8 * width
+    x &= (1 << bits) - 1
+    return x - (1 << bits) if x >> (bits - 1) else x
+
+
 EQUALITY_BRANCHES: dict[rabbitizer.Enum, bool] = {
     InstrId.cpu_beq: True,
     InstrId.cpu_beql: True,

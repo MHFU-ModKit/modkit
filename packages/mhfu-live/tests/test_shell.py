@@ -151,7 +151,7 @@ def test_aggro(live_shell, fake):
     )
     fake.poke("f", sight, 1500.0)
     run(live_shell, "mon aggro 1 off")
-    assert fake.peek("f", sight) == fake.peek("f", MON + E.ENGAGE) == (0.0,)
+    assert fake.peek("f", sight) == (1.0,) and fake.peek("f", MON + E.ENGAGE) == (0.0,)
     run(live_shell, "mon aggro 1 off")  # a second calm keeps the first radius
     run(live_shell, "mon aggro 1 on")
     assert fake.peek("f", sight) == (1500.0,) and fake.peek("f", MON + E.ENGAGE) == (1.0,)

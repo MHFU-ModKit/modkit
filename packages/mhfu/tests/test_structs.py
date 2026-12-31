@@ -249,3 +249,8 @@ def test_a_monsters_pac_is_found_by_its_species(ram):
     ram.write(table + 9 * addresses.RESOURCE_SLOT.step, loaded)
     ram.write(buffer, struct.pack("<7I", 3, 0x20, 0x100, 0, 0, 0x120, 0x30))
     assert entity.pac == (buffer, buffer + 0x150)
+
+
+def test_every_species_field_lies_in_the_species_own_row() -> None:
+    row = addresses.SPECIES
+    assert all(0 <= int(field) < row.stride for field in row.fields.values())

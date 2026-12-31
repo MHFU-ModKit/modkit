@@ -1,0 +1,333 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: 2026 sp00ktober */
+/*
+ * The second species number (mhfu/own_species.h). The number is written to ENTITY.SPECIES as any
+ * other; ENTITY.FAMILY holds whose code it runs, and the loads that must test that read it
+ * (own_species_sites.inc, made by `mhfu own-species`).
+ *
+ * Everything is written from the overlay loader's postfix, chunk by chunk, while the code is cold:
+ * the loads of the module the chunk belongs to, then the rows of its tables once both are there.
+ */
+#include <string.h>
+
+#include "mhfu/call.h"
+#include "mhfu/hooks.h"
+#include "mhfu/inject.h"
+#include "mhfu/log.h"
+#include "mhfu/memory.h"
+#include "mhfu/mips.h"
+#include "mhfu/own_species.h"
+#include "internal.h"
+#include "addresses.gen.h"
+#include "hooks.gen.h"
+#include "own_species_stubs.h"
+
+typedef struct {
+    uint32_t address;          /* the row of species 0 */
+    uint32_t stride;
+} own_table_t;
+
+#include "own_species_sites.inc"
+
+#define OWNER "mhfu_own"
+#define HEADER_BYTES 0x40u
+/* lbu rt, ENTITY.SPECIES(rs), and the bits that are neither register */
+#define LOAD_MASK 0xFC00FFFFu
+#define LOAD_WORD (0x90000000u | MHFU_ENTITY_SPECIES)
+#define FAMILY_LOAD_WORD (0x90000000u | MHFU_ENTITY_FAMILY)
+#define PATH_BYTES 160
+
+enum { GAME_TASK, GAME_SUB, FAMILY_EM, MODULES };
+
+typedef struct {
+    const char     *name;
+    const uint32_t *loads;
+    int             count;
+} module_t;
+
+#define LOADS(list) list, (int)(sizeof(list) / sizeof(list[0]))
+static const module_t k_modules[MODULES] = {
+    {"game_task.ovl", LOADS(k_game_task_loads)},
+    {"game_sub.ovl", LOADS(k_game_sub_loads)},
+    {OWN_FAMILY_OVERLAY, LOADS(k_em_loads)},
+};
+
+/* Where a module lies, from its header chunk; end 0 while it is not there. */
+typedef struct {
+    uint32_t start, end;
+    uint8_t  patching;
+} region_t;
+
+static region_t  g_region[MODULES];
+static uint8_t   g_family[256];      /* number -> the species whose code it runs, for the stubs */
+static uint8_t   g_group[] = {MHFU_OWN_SPECIES_FAMILY, MHFU_OWN_SPECIES, 0xFF};
+static char      g_path[PATH_BYTES];
+static const own_map_t k_choose_map = {g_family, MIPS_REG_A0, MHFU_SPECIES_OVERLAY_FILE};
+static const own_map_t k_size_map = {g_family, MIPS_REG_A1, 0};
+static const mhfu_hook_id_t k_size_rows[] = {MHFU_HOOK_OWN_SIZE_ROLL, MHFU_HOOK_OWN_SIZE_SLAIN,
+                                             MHFU_HOOK_OWN_SIZE_KILL,
+                                             MHFU_HOOK_OWN_SIZE_CAPTURE};
+#define SIZE_ROWS ((int)(sizeof k_size_rows / sizeof k_size_rows[0]))
+static uint32_t *g_choose, *g_build[2], *g_size[SIZE_ROWS];
+static uint8_t   g_claimed;
+static uint8_t   g_refused;
+static uint8_t   g_boot_rows;
+
+extern "C" int mhfu_own_species_family(int number)
+{
+    return g_claimed && number == MHFU_OWN_SPECIES ? MHFU_OWN_SPECIES_FAMILY : number;
+}
+
+static int install_stub(mhfu_hook_id_t id, uint32_t *at, const void *inputs)
+{
+    const mhfu_hook_target_t target = {.owner = OWNER, .at = at, .cap = OWN_STUB_WORDS,
+                                       .inputs = inputs};
+    return mhfu_hook_install(id, &target) == MHFU_HOOK_OK;
+}
+
+/* The EBOOT rows, all written: the overlay choice, the save adder and the size lists. */
+static int eboot_landed(void)
+{
+    static const mhfu_hook_id_t k_rows[] = {MHFU_HOOK_OWN_CHOOSE_CALL,
+                                            MHFU_HOOK_OWN_CHOOSE_JUMP, MHFU_HOOK_OWN_SAVE};
+    for (const mhfu_hook_id_t id : k_rows)
+        if (mhfu_hook_pristine(id, 0)) return 0;
+    for (const mhfu_hook_id_t id : k_size_rows)
+        if (mhfu_hook_pristine(id, 0)) return 0;
+    return 1;
+}
+
+/* What QUEST_SAVE_ADD adds by species: all 0 for a claimed number while it runs, back after, so
+ * the save, the milestones and the size records never see it, and the rewards after it do. */
+static const uint16_t k_save_columns[] = {MHFU_QUEST_SIZE_MAX, MHFU_QUEST_SIZE_MIN,
+                                          MHFU_QUEST_KILLS, MHFU_QUEST_CAPTURES};
+#define SAVE_COLUMNS (sizeof k_save_columns / sizeof k_save_columns[0])
+static uint16_t g_kept[SAVE_COLUMNS];
+
+static uint32_t save_cell(uint32_t column)
+{
+    return mhfu_mem_read_u32(MHFU_QUEST_PTR) + k_save_columns[column] + 2 * MHFU_OWN_SPECIES;
+}
+
+static void save_pre(mhfu_regs_t *)
+{
+    for (uint32_t column = 0; column < SAVE_COLUMNS; column++) {
+        g_kept[column] = mhfu_mem_read_u16(save_cell(column));
+        mhfu_mem_write_u16(save_cell(column), 0);
+    }
+}
+
+static void save_post(mhfu_regs_t *)
+{
+    for (uint32_t column = 0; column < SAVE_COLUMNS; column++)
+        mhfu_mem_write_u16(save_cell(column), g_kept[column]);
+}
+
+/* The effect took the family's model slot (or none); one of a claimed number's takes its own. */
+static void effect_post(mhfu_regs_t *regs)
+{
+    const uint32_t effect = regs->v0;
+    if (!effect || mhfu_mem_read_u8(regs->s1 + MHFU_ENTITY_SPECIES) != MHFU_OWN_SPECIES) return;
+    const uint32_t table = mhfu_mem_read_u32(MHFU_RESOURCE_TABLE);
+    const int own = (int8_t)mhfu_call(MHFU_MODEL_FILE_SLOT, table, MHFU_OWN_SPECIES);
+    if (own < 0) return;
+    const int moved = own
+                      - (uint8_t)mhfu_call(MHFU_MODEL_FILE_SLOT, table, MHFU_OWN_SPECIES_FAMILY);
+    /* offset in the effect, bytes a model slot */
+    static const uint16_t k_blocks[][2] = {{MHFU_MODEL_EFFECT_SLOT_BLOCK_A, 0x20},
+                                           {MHFU_MODEL_EFFECT_SLOT_BLOCK_B, 0x140},
+                                           {MHFU_MODEL_EFFECT_SLOT_BLOCK_C, 0x10}};
+    for (const auto &block : k_blocks)
+        mhfu_mem_write_u32(effect + block[0],
+                           mhfu_mem_read_u32(effect + block[0]) + moved * block[1]);
+}
+
+static int install_save(void)
+{
+    const mhfu_hook_target_t target = {.owner = OWNER, .pre = save_pre, .post = save_post};
+    return mhfu_hook_install(MHFU_HOOK_OWN_SAVE, &target) == MHFU_HOOK_OK;
+}
+
+static void refuse(uint32_t address, uint32_t word)
+{
+    if (!g_refused)
+        mhfu_log("[own] 0x%02X refused: 0x%08lx holds 0x%08lx", MHFU_OWN_SPECIES,
+                 (unsigned long)address, (unsigned long)word);
+    g_refused = 1;
+}
+
+static int within(uint32_t address, uint32_t start, uint32_t bytes)
+{
+    return address - start < bytes;
+}
+
+/* The loads of module inside the chunk, all checked before one is written. */
+static int patch_loads(const module_t *module, uint32_t chunk, uint32_t bytes)
+{
+    for (int index = 0; index < module->count; index++) {
+        const uint32_t address = module->loads[index];
+        if (!within(address, chunk, bytes)) continue;
+        const uint32_t word = mhfu_mem_read_u32(address);
+        if ((word & LOAD_MASK) != LOAD_WORD && (word & LOAD_MASK) != FAMILY_LOAD_WORD) {
+            refuse(address, word);
+            return 0;
+        }
+    }
+    int patched = 0;
+    for (int index = 0; index < module->count; index++) {
+        const uint32_t address = module->loads[index];
+        if (!within(address, chunk, bytes)) continue;
+        const uint32_t word = mhfu_mem_read_u32(address);
+        mhfu_smc_patch_word(address, (word & 0xFFFF0000u) | MHFU_ENTITY_FAMILY);
+        patched++;
+    }
+    if (patched)
+        mhfu_log("[own] 0x%02X: %d loads in %s", MHFU_OWN_SPECIES, patched, module->name);
+    return 1;
+}
+
+static const mhfu_hook_id_t k_overlay_rows[] = {MHFU_HOOK_OWN_FAMILY_BUILD,
+                                                MHFU_HOOK_OWN_FAMILY_WAVE,
+                                                MHFU_HOOK_OWN_EFFECT};
+
+/* The stubs a chunk of an overlay gets, before a load that reads what they write: 0 when one is
+ * refused. */
+static int install_overlay_stubs(uint32_t chunk, uint32_t bytes)
+{
+    for (const mhfu_hook_id_t id : k_overlay_rows) {
+        const uint32_t site = mhfu_hook_address(id, 0);
+        if (!within(site, chunk, bytes)) continue;
+        const mhfu_hook_target_t effect = {.owner = OWNER, .post = effect_post};
+        if (id == MHFU_HOOK_OWN_EFFECT
+                ? mhfu_hook_install(id, &effect) == MHFU_HOOK_OK
+                : install_stub(id, g_build[id == MHFU_HOOK_OWN_FAMILY_WAVE], g_family))
+            continue;
+        refuse(site, mhfu_mem_read_u32(site));
+        return 0;
+    }
+    return 1;
+}
+
+/* The family's row becomes the own number's. In the species groups both name one list instead:
+ * the quest's kill sum takes the group of the quest's first species. */
+static void copy_row(const own_table_t *table)
+{
+    const uint32_t own_row = table->address + MHFU_OWN_SPECIES * table->stride;
+    const uint32_t family_row = table->address + MHFU_OWN_SPECIES_FAMILY * table->stride;
+    if (table->address == MHFU_SPECIES_GROUPS) {
+        mhfu_mem_write_u32(own_row, (uint32_t)(uintptr_t)g_group);
+        mhfu_mem_write_u32(family_row, (uint32_t)(uintptr_t)g_group);
+        return;
+    }
+    for (uint32_t offset = 0; offset < table->stride; offset++)
+        mhfu_mem_write_u8(own_row + offset, mhfu_mem_read_u8(family_row + offset));
+}
+
+/* The module's tables whose family row the chunk completes. */
+static void copy_rows(const region_t *region, uint32_t chunk, uint32_t bytes)
+{
+    for (const own_table_t &table : k_tables) {
+        const uint32_t last = table.address
+                              + (MHFU_OWN_SPECIES_FAMILY + 1u) * table.stride - 1u;
+        if (within(table.address, region->start, region->end - region->start)
+            && within(last, chunk, bytes))
+            copy_row(&table);
+    }
+}
+
+/* BOOT.BIN lies below the overlays and stays: once a game start. */
+static void copy_boot_rows(uint32_t overlays)
+{
+    if (g_boot_rows) return;
+    g_boot_rows = 1;
+    for (const own_table_t &table : k_tables)
+        if (table.address < overlays) copy_row(&table);
+}
+
+/* A header chunk: its module lies there now, whatever it overlaps does not. */
+static void note_header(uint32_t chunk)
+{
+    const uint32_t end = chunk + HEADER_BYTES + mhfu_mem_read_u32(chunk + 12)
+                         + mhfu_mem_read_u32(chunk + 16);
+    char name[32];
+    for (int index = 0; index < 31; index++)
+        name[index] = (char)mhfu_mem_read_u8(chunk + 32 + index);
+    name[31] = 0;
+    for (int module = 0; module < MODULES; module++) {
+        region_t *region = &g_region[module];
+        if (region->end && chunk < region->end && region->start < end) region->end = 0;
+        if (strcmp(name, k_modules[module].name) != 0) continue;
+        region->start = chunk;
+        region->end = end;
+        /* a game_task loaded before the claim makes monsters with no family byte */
+        const region_t *task = &g_region[GAME_TASK];
+        region->patching = g_claimed && !g_refused && eboot_landed()
+                           && (module == GAME_TASK || !task->end || task->patching);
+    }
+}
+
+extern "C" void mhfu_own_species_chunk(uint32_t chunk, uint32_t bytes)
+{
+    if (bytes >= HEADER_BYTES && mhfu_mem_read_u32(chunk) == MHFU_OVERLAY_MAGIC)
+        note_header(chunk);
+    for (int module = 0; module < MODULES; module++) {
+        const region_t *region = &g_region[module];
+        if (g_refused || !region->patching || !region->end || chunk >= region->end
+            || chunk + bytes <= region->start)
+            continue;
+        if (!install_overlay_stubs(chunk, bytes)) continue;
+        if (!patch_loads(&k_modules[module], chunk, bytes)) continue;
+        copy_rows(region, chunk, bytes);
+        if (module == GAME_TASK) copy_boot_rows(region->start);
+    }
+}
+
+extern "C" int mhfu_own_species_ready(void)
+{
+    const region_t *task = &g_region[GAME_TASK];
+    return g_claimed && !g_refused && task->end && task->patching;
+}
+
+static int install_size_stubs(void)
+{
+    for (int index = 0; index < SIZE_ROWS; index++) {
+        if (!g_size[index]) g_size[index] = mhfu_cave_alloc(OWN_STUB_WORDS);
+        if (!g_size[index] || !install_stub(k_size_rows[index], g_size[index], &k_size_map))
+            return 0;
+    }
+    return 1;
+}
+
+/* The hooks and the model file a number needs; 0 when one is refused. */
+static int set_up(const char *path)
+{
+    for (int number = 0; number < 256; number++) g_family[number] = (uint8_t)number;
+    g_family[MHFU_OWN_SPECIES] = MHFU_OWN_SPECIES_FAMILY;
+    if (!g_choose) g_choose = mhfu_cave_alloc(OWN_STUB_WORDS);
+    for (int index = 0; index < 2; index++)
+        if (!g_build[index]) g_build[index] = mhfu_cave_alloc(OWN_STUB_WORDS);
+    const uint32_t file = MHFU_OWN_SPECIES + MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW;
+    if (!(g_choose && g_build[0] && g_build[1] && mhfu_ai_install_overlay_loaded() == 0
+          && install_stub(MHFU_HOOK_OWN_CHOOSE_CALL, g_choose, &k_choose_map)
+          && install_stub(MHFU_HOOK_OWN_CHOOSE_JUMP, g_choose, &k_choose_map)
+          && install_size_stubs() && install_save() && mhfu_inject_register(file, path) == 0))
+        return 0;
+    /* the number's own file on the disc is another species' rig */
+    mhfu_inject_stand_in(file, MHFU_OWN_SPECIES_FAMILY + MHFU_MONSTER_PAC + MHFU_ENGINE_SKEW);
+    return 1;
+}
+
+extern "C" int mhfu_own_species_claim(mhfu_monster_type_t family, const char *path)
+{
+    if (!path || !*path || strlen(path) >= PATH_BYTES || g_refused) return 0;
+    if ((int)family != MHFU_OWN_SPECIES_FAMILY) {
+        mhfu_log("[own] no load list for family 0x%02X", (unsigned)family);
+        return 0;
+    }
+    if (g_claimed) return strcmp(path, g_path) == 0 ? MHFU_OWN_SPECIES : 0;
+    if (!set_up(path)) return 0;
+    strcpy(g_path, path);
+    g_claimed = 1;
+    mhfu_log("[own] 0x%02X claimed: %s", MHFU_OWN_SPECIES, path);
+    return MHFU_OWN_SPECIES;
+}

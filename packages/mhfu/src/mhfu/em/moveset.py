@@ -29,6 +29,7 @@ from ..memory import Unmapped
 from ..mips import (
     CALL_CLOBBERS,
     EQUALITY_BRANCHES,
+    EXTEND_WIDTHS,
     IMMEDIATE_OPS,
     REGISTER_OPS,
     SHIFT_OPS,
@@ -43,6 +44,7 @@ from ..mips import (
     Register,
     Switch,
     float_of,
+    sign_extend,
     signed,
     word_of,
 )
@@ -1087,7 +1089,7 @@ class Walker:
                     return word
             fact = cell_value(walk_path.facts, at, width)
             if fact is not None:
-                return _extend(fact, width) & WORD_MASK if extends else fact
+                return sign_extend(fact, width) & WORD_MASK if extends else fact
             return cell if at == offset else Tag("cell", at, size=width)
 
         def of_address(walk_path: _Path, address: int) -> Value | None:
@@ -1175,12 +1177,6 @@ def cell_value(facts: Facts, offset: int, width: int) -> int | None:
 
 def _excluded(fact: Known | None) -> frozenset[int]:
     return fact if isinstance(fact, frozenset) else frozenset()
-
-
-def _extend(x: int, width: int) -> int:
-    bits = 8 * width
-    x &= (1 << bits) - 1
-    return x - (1 << bits) if x >> (bits - 1) else x
 
 
 def _unary(
@@ -1282,9 +1278,9 @@ def _computation(ins: Instruction) -> Callable[[_Path], Value | None]:
     if unique_id in SHIFT_OPS:
         amount, shift = ins.sa, SHIFT_OPS[unique_id]
         return _unary(ins.rt, lambda x: shift(x, amount) & WORD_MASK)
-    if unique_id in _EXTEND:
-        width = _EXTEND[unique_id]
-        return _unary(ins.rt, lambda x: _extend(x, width) & WORD_MASK, tagged=True)
+    if unique_id in EXTEND_WIDTHS:
+        width = EXTEND_WIDTHS[unique_id]
+        return _unary(ins.rt, lambda x: sign_extend(x, width) & WORD_MASK, tagged=True)
     if unique_id == InstrId.r4000allegrex_ext:
         size, position = ins.getRaw() >> 11 & 0x1F, ins.sa
         return _unary(ins.rs, lambda x: x >> position & (2 << size) - 1)
@@ -1384,7 +1380,6 @@ _WIDE: dict[rabbitizer.Enum, Callable[[int, int], tuple[int, int] | None]] = {
     InstrId.cpu_divu: lambda x, y: (x % y, x // y) if y else None,
 }
 """HI and LO, by the instruction that writes them."""
-_EXTEND: dict[rabbitizer.Enum, int] = {InstrId.r4000allegrex_seb: 1, InstrId.r4000allegrex_seh: 2}
 _FIELD_NAMES: dict[int, str] = {
     int(offset): name.lower() for name, offset in addresses.ENTITY.fields.items()
 }

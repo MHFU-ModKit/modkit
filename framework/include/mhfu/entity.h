@@ -20,7 +20,7 @@ int      mhfu_entity_is_alive(uint32_t ent);   /* still in the registry */
 /* Up to max live entities of one monster type into out; returns how many. */
 int mhfu_entity_list(mhfu_monster_type_t type, uint32_t *out, int max);
 
-/* 1 for the big-monster types (Tigrex, Giadrome). */
+/* 1 when the entity's species is a big monster by the engine's species row; in a quest only. */
 int mhfu_entity_is_bigmonster(uint32_t ent);
 
 /* Field access; 0 or a no-op for a pointer outside RAM. */

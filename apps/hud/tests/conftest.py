@@ -124,7 +124,7 @@ def snaps() -> dict[str, GameSnapshot]:
         addresses.SPECIES_TABLE + TIGREX * addresses.SPECIES.step,
         (
             Cell(addresses.SPECIES.SIGHT_RADIUS, 2700.0),
-            Cell(addresses.SPECIES.RANGE_PARAMS, (40.0,) * 12),
+            Cell(addresses.SPECIES.SIGHT_RADIUS_1, 1000.0),
         ),
     )
     quest = GameSnapshot(

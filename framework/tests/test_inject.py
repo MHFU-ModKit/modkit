@@ -807,3 +807,41 @@ def test_the_plans_constants_bound_the_discs_files(mhfu_data: Path) -> None:
     present = [number for number in stages if (mhfu_data / f"file_{number:05d}.bin").exists()]
     assert max(map(size, present)) <= LARGEST_STAGE
     assert size(int(addresses.MONSTER_PAC) + MELYNX) <= size(int(addresses.MONSTER_PAC) + FELYNE)
+
+
+# --- a stand-in for the game's own file ---
+
+STAND_IN = species_file(76)
+
+
+@pytest.mark.parametrize("data", [None, bytes(4)], ids=["missing", "refused"])
+def test_the_stand_in_is_read_where_ours_cannot_be(inject: Inject, data: bytes | None) -> None:
+    cancelled = ready(inject, data)
+    inject.size(STAND_IN, ROOM - 0x100)
+    inject.lib.mhfu_inject_stand_in(FILE, STAND_IN)
+    assert inject.lib.host_file_size(FILE) == ROOM - 0x100
+    inject.load(FILE, BUFFER, cancelled)
+    calls, arguments = inject.original()
+    assert (calls, arguments[1]) == (1, STAND_IN)
+
+
+def test_another_callers_load_gets_the_stand_in_its_size_names(inject: Inject) -> None:
+    ready(inject, bytes(0x1000))
+    inject.size(STAND_IN, ROOM)
+    inject.lib.mhfu_inject_stand_in(FILE, STAND_IN)
+    inject.load(FILE, BUFFER, STRAY)
+    assert inject.original()[1][1] == STAND_IN
+
+
+def test_a_file_the_plan_refuses_is_sized_as_the_stand_in(inject: Inject) -> None:
+    quest_for(inject, [[75]], 3_000_000, spare=-16)
+    inject.lib.mhfu_inject_stand_in(FILE, STAND_IN)
+    assert inject.lib.host_file_size(FILE) == SIZES[76]
+
+
+def test_ours_is_read_with_a_stand_in_named(inject: Inject) -> None:
+    cancelled = ready(inject, bytes(0x1000))
+    inject.size(STAND_IN, ROOM)
+    inject.lib.mhfu_inject_stand_in(FILE, STAND_IN)
+    assert inject.load(FILE, BUFFER, cancelled) == 1
+    assert inject.original()[0] == 0

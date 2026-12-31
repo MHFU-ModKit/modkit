@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 import pytest
-from mhfu import addresses
+from mhfu import addresses, own_species
 from mhfu.files import Extracted
 from mhfu.memory import Image
 from mhfu.mips import decode
@@ -148,6 +148,8 @@ def test_a_rows_site_holds_what_it_displaces(hook: tool.Hook, code: dict[str, Im
     ]
     if hook.code == "overlay" and not images:
         pytest.skip("mhfu does not load this overlay statically")
+    if len(images) > 1:  # the monsters' overlays share their addresses
+        images = [code[own_species.FAMILY_OVERLAY]]
     (image,) = images
     words = [image.u32(site + 4 * index) for index in range(hook.word_count)]
     found = [decode(word, site + 4 * index) for index, word in enumerate(words)]

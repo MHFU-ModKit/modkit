@@ -76,6 +76,16 @@ int  mhfu_ai_install_action(void);
 typedef void (*mhfu_chunk_fn)(uint32_t chunk_addr, uint32_t bytes);
 int  mhfu_ai_on_chunk(mhfu_chunk_fn handler);
 
+/* --- the second species number (own_species.cpp) --- */
+/* The overlay loader's postfix gives every chunk here first. */
+void mhfu_own_species_chunk(uint32_t chunk_addr, uint32_t bytes);
+/* 1 while a quest may take the claimed number: claimed, not refused, the quest's code patched. */
+int  mhfu_own_species_ready(void);
+
+/* --- files from the memory stick (inject.cpp) --- */
+/* The game file read where the registered file_id's own cannot be served, size answer included. */
+void mhfu_inject_stand_in(uint32_t file_id, uint32_t game_file);
+
 /* --- quest (quest.cpp) --- */
 /* The buildTargets wrapper, queued for the first QUEST_TARGETS_BUILDING subscriber. */
 int  mhfu_quest_install_targets(void);

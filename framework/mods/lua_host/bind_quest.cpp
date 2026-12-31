@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* mhfu.quest_* bindings; declared in lua/meta/mhfu.d.lua. */
+/* mhfu.quest_* and mhfu.own_species_* bindings; declared in lua/meta/mhfu.d.lua. */
 #include "mhfu/hooks.h"
 #include "mhfu/ids.h"
+#include "mhfu/own_species.h"
 #include "mhfu/quest.h"
 #include "mhfu/types.h"
 #include "lua_host.h"
@@ -40,5 +41,18 @@ int lb_quest_monster_count(lua_State *L)
 int lb_quest_first_monster(lua_State *L)
 {
     lua_pushinteger(L, mhfu_quest_first_monster((mhfu_quest_t)luaL_checkinteger(L,1)));
+    return 1;
+}
+int lb_own_species_claim(lua_State *L)
+{
+    const int number = mhfu_own_species_claim((mhfu_monster_type_t)luaL_checkinteger(L,1),
+                                              luaL_checkstring(L,2));
+    if (number) lua_pushinteger(L, number);
+    else lua_pushnil(L);
+    return 1;
+}
+int lb_own_species_family(lua_State *L)
+{
+    lua_pushinteger(L, mhfu_own_species_family((int)luaL_checkinteger(L,1)));
     return 1;
 }

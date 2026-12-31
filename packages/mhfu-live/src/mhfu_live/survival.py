@@ -5,9 +5,9 @@ small ones.
 
 These are debugger writes, not play: a guarded run shows that a route exists, not that a hunter
 survives it. Calming beats healing, because a big monster knocks the player down and drags him
-and a tumbled walk makes no progress at any HP. A zero species sight radius stops new aggro (it
-is read on every evaluation) and a zero ENGAGE drops the aggro already there. Small monsters
-shove a hunter standing still, so a test culls them.
+and a tumbled walk makes no progress at any HP. A species sight radius of 1 delays a new notice
+(another sense still raises AWARENESS) and a zero ENGAGE drops the aggro already there. Small
+monsters shove a hunter standing still, so a test culls them.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from collections.abc import Callable, Collection, Iterable
 from types import TracebackType
 
 from mhfu import addresses
-from mhfu.structs import Entity
+from mhfu.structs import NO_SIGHT, Entity
 from ppsspp_debug import DebuggerError, Disconnected
 
 from mhfu_live.session import Session
@@ -80,10 +80,10 @@ def top_up_hp(session: Session, health: int = 100) -> None:
 
 
 def calm(session: Session, monsters: Iterable[Entity]) -> None:
-    """Zero the sight radius of each monster's species and each monster's ENGAGE."""
+    """Blind each monster's species and zero each monster's ENGAGE."""
     monsters = list(monsters)
     for species in {monster.species for monster in monsters}:
-        session.game.species(species).sight_radius = 0.0
+        session.game.species(species).sight_radii = NO_SIGHT
     for monster in monsters:
         monster.engage = 0.0
 
