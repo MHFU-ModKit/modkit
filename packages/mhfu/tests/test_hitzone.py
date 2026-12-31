@@ -6,7 +6,7 @@ from mhfu import addresses, files, hitzone
 from mhfu.cli import main
 from mhfu.memory import Image, Space
 from mhfu.overlay import TEXT, Overlay
-from mhfu.testing import overlay_image
+from mhfu.testing import RAM_BASE, overlay_image
 
 LOAD = 0x0010_0000
 SPECIES = 75
@@ -102,6 +102,16 @@ def test_own_set_and_grids():
     zones = hitzone.species_hitzones(mem, SPECIES)
     assert zones is not None and len(zones.states) == 2
     assert zones.states[1].rows[2][:3] == (21, 22, 23)
+
+
+def test_a_port_blocks_grid_table_lies_before_its_grids(ram):
+    table, grid = RAM_BASE + 0x1000, addresses.HITZONE_GRID.step
+    first = table + 8
+    ram.write(table, struct.pack("<2I", first, first + grid))
+    row = addresses.SPECIES_TABLE + SPECIES * addresses.SPECIES.stride
+    ram.write_u32(row + addresses.SPECIES.HITZONE_STATES, table)
+    zones = hitzone.species_hitzones(ram, SPECIES)
+    assert zones is not None and [state.base for state in zones.states] == [first, first + grid]
 
 
 def test_pointer_outside_the_overlay():

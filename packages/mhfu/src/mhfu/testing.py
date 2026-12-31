@@ -32,6 +32,7 @@ __all__ = [
     "RAM_SIZE",
     "bare_overlay",
     "em_files",
+    "hit_block",
     "overlay_image",
     "run_command",
     "stage_exit",
@@ -269,3 +270,25 @@ def struct_type(name: str, anonymous: tuple[str, ...] = ()) -> type[ctypes.Struc
     if wrong or (struct_entry.size and ctypes.sizeof(layout) != struct_entry.size):
         raise ValueError(f"struct {name} does not lay out as ctypes does: {wrong or 'size'}")
     return layout
+
+
+def hit_block(
+    port: str,
+    base: int,
+    number: int = addresses.OWN_SPECIES,
+    body: bytes = b"",
+    attacks: int = 0,
+    sets: int = 0,
+    hurtboxes: int = 0,
+) -> list[tuple[int, bytes]]:
+    """(address, bytes) of `port`'s HIT_BLOCK at `base` with `body` behind it, and of the row of
+    `number` whose hurtbox pointer leads `hurtboxes` bytes into the body."""
+    header = addresses.HIT_BLOCK
+    head = bytearray(header.step)
+    size = header.step + len(body) + addresses.HIT_VOLUME.step
+    struct.pack_into("<II", head, header.CANARY, addresses.BLOCK_CANARY, size)
+    head[header.NAME : header.NAME + len(port)] = port.encode()
+    struct.pack_into("<HH", head, header.ATTACKS, attacks, sets)
+    row = addresses.SPECIES_TABLE + number * addresses.SPECIES.stride
+    pointer = struct.pack("<I", base + header.step + hurtboxes)
+    return [(base, bytes(head) + body), (row + addresses.SPECIES.HURTBOX_SET, pointer)]

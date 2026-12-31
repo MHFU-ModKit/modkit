@@ -800,6 +800,14 @@ NAME = { offset = "next", type = "u8[20]", doc = "the port's name, NUL-padded" }
 ATTACKS = { offset = "next", type = "u16", doc = "attack records in the block" }
 SETS = { offset = "next", type = "u16", doc = "volume sets in the block, the port's and the donor's" }
 
+[struct.HIT_FRONT]
+tools = true
+doc = "what follows the HIT_BLOCK in the block of a port on its own number"
+size = "auto"
+[struct.HIT_FRONT.fields]
+RECORDS = { offset = 0x0, type = "ptr", doc = "the word the number's attacks take as their handle: the address of its attack records" }
+SET_TABLE = { offset = "next", type = "ptr", doc = "the number's volume set pointers: the game's, then the block's" }
+
 [struct.HIT_VOLUME]
 doc = "one collision sphere or capsule record; a set ends at BONE == 0xFFFF"
 size = 0x28

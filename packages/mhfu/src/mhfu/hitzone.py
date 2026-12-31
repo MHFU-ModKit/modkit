@@ -332,8 +332,9 @@ class Hitzones:
 
 
 def species_hitzones(mem: Memory, species: int) -> Hitzones | None:
-    """Species `species`'s grids, or None without them. The state count is not stored: the pointer
-    table follows the last grid, so the grids are the contiguous run before it."""
+    """Species `species`'s grids, or None without them. The state count is not stored: the game's
+    pointer table follows the last grid, so its grids are the contiguous run before it; a port
+    block's table lies before them."""
     row = Species.for_species(mem, species)
     grid = addresses.HITZONE_GRID.step
     try:
@@ -342,14 +343,21 @@ def species_hitzones(mem: Memory, species: int) -> Hitzones | None:
         mem.read(table, 4)
     except Unmapped:
         return None
-    grids = []
-    for state in range(MAX_STATES):
+    grids: list[int] = []
+    states, follows = MAX_STATES, False
+    try:
+        behind = (mem.u32(table) - table) // 4
+    except Unmapped:
+        return None
+    if 0 < behind <= MAX_STATES:
+        states, follows = behind, True
+    for state in range(states):
         try:
             address = mem.u32(table + 4 * state)
             mem.read(address, grid)
         except Unmapped:
             break
-        if address % 4 or address >= table:
+        if address % 4 or (address >= table and not follows):
             break
         grids.append(address)
     if not grids or grids != [grids[0] + index * grid for index in range(len(grids))]:

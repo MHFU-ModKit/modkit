@@ -4,10 +4,10 @@ import struct
 from dataclasses import replace
 
 import pytest
-from mhfu import addresses, hitzone, inject
+from mhfu import addresses, hitzone, inject, species
 from mhfu.hitbox import MAX_SET
 from mhfu.hitzone import HitVolume
-from mhfu.memory import Image
+from mhfu.memory import Image, Space
 from mhfu_ai_script import container as brain_formats
 from mhfu_port import hit_tables, manifest
 from mhfu_port.manifest import Attack, Brain, Hitbox, Hurtbox, ManifestError
@@ -121,6 +121,31 @@ def test_block(make):
     assert held[6] == levered(6, POWER=40) and held[31] == levered(31, VOLUME_SET=5)
     assert held[0] == RECORDS[0] and held[106] == RECORDS[106]
     assert block.notes == ("grid: 1 state(s), host em75 has 2: 1 written",)
+
+
+def test_the_live_tools_read_the_block(make):
+    port_manifest = with_attacks(with_hurtboxes(make()))
+    block = hit_tables.plan(port_manifest, HOST)
+    row = addresses.SPECIES_TABLE + block.number * addresses.SPECIES.stride
+    pointer = struct.pack("<I", AT + block.tables["hurtboxes"])
+    room = addresses.RESERVED_BYTES
+    mem = Space(
+        [
+            Image(bytes(room) + bytes(laid(block)), AT - room),
+            Image(pointer, row + addresses.SPECIES.HURTBOX_SET),
+        ]
+    )
+    found = species.read_block(mem, block.number)
+    assert found is not None
+    assert (found.base, found.port, found.attacks, found.sets) == (
+        AT,
+        port_manifest.port.name,
+        107,
+        1,
+    )
+    front = found.base + addresses.HIT_BLOCK.step
+    assert front + addresses.HIT_FRONT.RECORDS == AT + block.tables["attacks"]
+    assert front + addresses.HIT_FRONT.SET_TABLE == AT + block.tables["sets"]
 
 
 def test_the_framework_fills_the_games_sets(make):
