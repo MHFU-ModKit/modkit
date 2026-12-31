@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import math
 import struct
+from types import SimpleNamespace
 
 import pytest
 from mhfu import addresses, files
@@ -15,6 +16,7 @@ from mhfu.structs import (
     FrameworkStatus,
     Game,
     MoveState,
+    port_monsters,
 )
 
 MONSTER = addresses.RAM.start + 0x90_0000  # a heap address inside the `ram` fixture
@@ -68,6 +70,22 @@ def test_a_copied_vtable_stands_for_its_source(ram):
     assert entity.vtable == copy
     entity.vtable = 4  # no word before it
     assert entity.vtable == 4
+
+
+@pytest.mark.parametrize(
+    "species, family, found",
+    [
+        ([0x4B, 0x48], 0x4B, [0x48]),
+        ([0x4B, 0x46], 0x4B, [0x4B]),
+        ([0x48, 0x48, 0x4B], 0x4B, [0x48, 0x48]),
+        ([0x48, 0x46], 0x46, [0x46]),
+        ([0x46], 0x4B, []),
+    ],
+    ids=["own_before_family", "family_alone", "both_own", "another_family", "none"],
+)
+def test_a_port_goes_by_its_own_number_else_its_familys(species, family, found):
+    monsters = [SimpleNamespace(species=number) for number in species]
+    assert [one.species for one in port_monsters(monsters, family)] == found
 
 
 def test_resize(ram):

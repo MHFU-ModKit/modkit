@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -114,6 +115,13 @@ def test_push_refused(push_workspace: MonsterWorkspace, game: Game) -> None:
         and "attack set 2: 0x00007050 reads 0000, the plan expects FFFF" in push_workspace.message
     )
     assert game.mem.read(0x1000, REC) == bytes(REC), "nothing written"
+
+
+@pytest.mark.parametrize("species", [[75], [0x48], [77, 0x48]])
+def test_the_hosts_overlay_is_in_with_a_port_on_either_number(species: list[int]) -> None:
+    host = SimpleNamespace(species=75)
+    assert push.present(Game(Sparse(), species), host)  # type: ignore[arg-type]
+    assert not push.present(Game(Sparse(), [77]), host)  # type: ignore[arg-type]
 
 
 def test_no_game(push_workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> None:

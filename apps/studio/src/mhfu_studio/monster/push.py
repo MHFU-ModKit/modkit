@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from mhfu.structs import Game
+from mhfu.structs import Game, port_monsters
 from mhfu.writes import Pushed, Refused, apply
 from mhfu_port import hit_tables
 from mhfu_port.hit_tables import Host
@@ -35,8 +35,9 @@ STALE = (
 
 
 def present(game: Game, host: Host) -> bool:
-    """A monster of the host species is in the registry, so its overlay is loaded."""
-    return any(monster.species == host.species for monster in game.monsters().values())
+    """A monster of the host species, or of the port's own number on it, is in the registry, so
+    its overlay is loaded."""
+    return bool(port_monsters(game.monsters().values(), host.species))
 
 
 @contextmanager

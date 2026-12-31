@@ -90,6 +90,8 @@ def test_target():
     fake.monster(4, 75)
     assert clip_game.target(fake, 75) == 4, "the host species first"
     assert clip_game.target(fake, 99) == 2, "else a known big-monster class"
+    fake.monster(5, 0x48)
+    assert clip_game.target(fake, 75) == 5, "the port's own number before its host's"
     with pytest.raises(LookupError, match="no big monster"):
         clip_game.target(Fake(), 75)
 

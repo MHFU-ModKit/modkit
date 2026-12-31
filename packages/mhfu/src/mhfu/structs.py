@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from enum import IntEnum
+from typing import TypeVar
 
 from . import addresses
 from .addresses import Struct
@@ -42,6 +43,7 @@ __all__ = [
     "Species",
     "TARGET_GROUPS",
     "pac_end",
+    "port_monsters",
     "vtable_class",
 ]
 
@@ -472,6 +474,18 @@ class EmMoves(View):
     tag_started = u32(addresses.EM_MOVES.TAG_STARTED)
     plays = u32(addresses.EM_MOVES.PLAYS)
     chained = u32(addresses.EM_MOVES.CHAINED)
+
+
+_Monster = TypeVar("_Monster", bound=Entity)
+
+
+def port_monsters(monsters: Iterable[_Monster], family: int) -> list[_Monster]:
+    """Those a port on `family` goes by: the claimed number's where one is in, else `family`'s."""
+    listed = list(monsters)
+    own = []
+    if family == addresses.OWN_SPECIES_FAMILY:
+        own = [one for one in listed if one.species == addresses.OWN_SPECIES]
+    return own or [one for one in listed if one.species == family]
 
 
 class Game(View):
