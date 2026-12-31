@@ -64,14 +64,13 @@ def register(sub: Subparsers) -> None:
         "push", help="a species' script, as lifted or edited, into the game"
     )
     source(command_parser)
-    command_parser.add_argument(
-        "--port", action="store_true", help="onto the port's own number, not the species'"
-    )
+    port_flag(command_parser, "onto the port's own number, not the species'")
     live_args(command_parser)
     command_parser.set_defaults(run=push)
 
     command_parser = modes.add_parser("restore", help="the game's own script back")
     target(command_parser)
+    port_flag(command_parser, "the port's own number, as pushed with --port")
     live_args(command_parser)
     command_parser.set_defaults(run=restore)
 
@@ -90,6 +89,10 @@ def register(sub: Subparsers) -> None:
     where.add_argument("--stick", type=Path, help="the memory stick's PSP folder (default: found)")
     where.add_argument("--lane", type=int, help="the memory stick of a hidden PPSSPP, numbered")
     command_parser.set_defaults(run=deploy)
+
+
+def port_flag(command_parser: argparse.ArgumentParser, what: str) -> None:
+    command_parser.add_argument("--port", action="store_true", help=what)
 
 
 def target(command_parser: argparse.ArgumentParser) -> None:
@@ -204,7 +207,8 @@ def push(args: argparse.Namespace) -> int:
 
 def restore(args: argparse.Namespace) -> int:
     def act(session: Session) -> int:
-        pushed = script_push.restore(session, row_of(args), timeout=args.timeout)
+        onto = addresses.OWN_SPECIES if args.port else None
+        pushed = script_push.restore(session, row_of(args), timeout=args.timeout, onto=onto)
         print(pushed.describe())
         return int(bool(pushed.mismatched))
 

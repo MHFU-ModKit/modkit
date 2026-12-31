@@ -163,6 +163,31 @@ def test_push_onto_a_ports_number(emu, em75, game, capsys):
     assert emu.get(ROW_AT, 68) == words_text([address] * 17), "the Tigrex's row stays"
 
 
+@pytest.mark.parametrize("first", ["species", "port"])
+def test_the_container_is_not_taken_from_under_the_other_row(emu, em75, game, capsys, first):
+    """Both rows run the family's words; whichever was pushed keeps the container until its own
+    restore."""
+    play(emu, em75)
+    _, _, address, _ = em75
+    own_row = ROW_AT + (addresses.OWN_SPECIES - ROW) * addresses.SPECIES.stride
+    emu.put(own_row, words_text([address] * 17))
+    data = ["--data", str(game.root), "--lane", "1"]
+    flags = {"species": [], "port": ["--port"]}
+    held, other = flags.pop(first), *flags.values()
+    lane = ["--lane", "1", "--timeout", "0.2"]
+    assert main(["brain", "push", "75", *held, *data, "--timeout", "0.2"]) == 0
+    before = emu.get(ROW_AT, 68), emu.get(own_row, 68), emu.get(PUSH_ADDRESS, 64)
+    capsys.readouterr()
+    for argv in (["push", "75", *other, *data], ["restore", "75", *other, *lane]):
+        assert main(["brain", *argv]) == 1
+        flag = "".join(f" {one}" for one in held)
+        assert f"restore it first (mhfu brain restore {ROW}{flag})" in capsys.readouterr().err
+    assert (emu.get(ROW_AT, 68), emu.get(own_row, 68), emu.get(PUSH_ADDRESS, 64)) == before
+    assert main(["brain", "restore", "75", *held, *lane]) == 0
+    assert emu.get(ROW_AT, 68) == words_text([address] * 17) == emu.get(own_row, 68)
+    assert emu.get(PUSH_ADDRESS, 4) == bytes(4)
+
+
 def test_push_a_sibling_row(emu, em75, game, capsys):
     play(emu, em75, monster=False)
     argv = ["brain", "push", "75", "--row", "76", "--data", str(game.root), "--lane", "1"]
