@@ -15,9 +15,8 @@ static int damaged_ref = LUA_NOREF;
 static int overlay_ref = LUA_NOREF;
 static int action_ref  = LUA_NOREF;
 
-/* Replace the stored ref with the function at stack index 1; this is what makes a
- * hot reload rebind the running hooks to the fresh closures. */
-static void store_ref(lua_State *L, int *slot)
+/* this is what makes a hot reload rebind the running hooks to the fresh closures */
+void mhfu_lua_store_ref(lua_State *L, int *slot)
 {
     luaL_checktype(L, 1, LUA_TFUNCTION);
     if (*slot != LUA_NOREF) luaL_unref(L, LUA_REGISTRYINDEX, *slot);
@@ -77,6 +76,60 @@ void mhfu_lua_set_int(lua_State *L, const char *name, lua_Integer value)
 {
     lua_pushinteger(L, value);
     lua_setfield(L, -2, name);
+}
+
+/* ---- a table's fields ---- */
+
+static lua_Integer pop_int(lua_State *L, lua_Integer fallback)
+{
+    const lua_Integer value = luaL_optinteger(L, -1, fallback);
+    lua_pop(L, 1);
+    return value;
+}
+
+lua_Integer mhfu_lua_int(lua_State *L, int table, const char *key, lua_Integer fallback)
+{
+    lua_getfield(L, table, key);
+    return pop_int(L, fallback);
+}
+
+lua_Integer mhfu_lua_int_at(lua_State *L, int table, int position, lua_Integer fallback)
+{
+    lua_rawgeti(L, table, position);
+    return pop_int(L, fallback);
+}
+
+lua_Integer mhfu_lua_need_int_at(lua_State *L, int table, int position)
+{
+    lua_rawgeti(L, table, position);
+    const lua_Integer value = luaL_checkinteger(L, -1);
+    lua_pop(L, 1);
+    return value;
+}
+
+lua_Number mhfu_lua_number(lua_State *L, int table, const char *key, lua_Number fallback)
+{
+    lua_getfield(L, table, key);
+    const lua_Number value = luaL_optnumber(L, -1, fallback);
+    lua_pop(L, 1);
+    return value;
+}
+
+int mhfu_lua_flag(lua_State *L, int table, const char *key)
+{
+    lua_getfield(L, table, key);
+    const int value = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return value;
+}
+
+int mhfu_lua_option(lua_State *L, int table, const char *key, const char *const *names,
+                    int fallback)
+{
+    lua_getfield(L, table, key);
+    const int value = lua_isnil(L, -1) ? fallback : luaL_checkoption(L, -1, NULL, names);
+    lua_pop(L, 1);
+    return value;
 }
 
 static int push_action(lua_State *L, const mhfu_lua_req_t *request)
@@ -171,40 +224,40 @@ static void check(const char *api, mhfu_hook_rc_t result)
 
 int lb_on_quest_targets_building(lua_State *L)
 {
-    store_ref(L, &quest_ref);
+    mhfu_lua_store_ref(L, &quest_ref);
     check("on_quest_targets_building",
           mhfu_on_quest_targets_building(tramp_quest, prio(L), MHFU_LUA_HOST_ID));
     return 0;
 }
 int lb_on_bigmonster_spawn(lua_State *L)
 {
-    store_ref(L, &spawn_ref);
+    mhfu_lua_store_ref(L, &spawn_ref);
     check("on_bigmonster_spawn", mhfu_on_bigmonster_spawn(tramp_spawn, prio(L), MHFU_LUA_HOST_ID));
     return 0;
 }
 int lb_on_bigmonster_death(lua_State *L)
 {
-    store_ref(L, &death_ref);
+    mhfu_lua_store_ref(L, &death_ref);
     check("on_bigmonster_death", mhfu_on_bigmonster_death(tramp_death, prio(L), MHFU_LUA_HOST_ID));
     return 0;
 }
 int lb_on_bigmonster_damaged(lua_State *L)
 {
-    store_ref(L, &damaged_ref);
+    mhfu_lua_store_ref(L, &damaged_ref);
     check("on_bigmonster_damaged",
           mhfu_on_bigmonster_damaged(tramp_damaged, prio(L), MHFU_LUA_HOST_ID));
     return 0;
 }
 int lb_on_ai_overlay_loaded(lua_State *L)
 {
-    store_ref(L, &overlay_ref);
+    mhfu_lua_store_ref(L, &overlay_ref);
     check("on_ai_overlay_loaded",
           mhfu_on_ai_overlay_loaded(tramp_overlay, prio(L), MHFU_LUA_HOST_ID));
     return 0;
 }
 int lb_on_bigmonster_action(lua_State *L)
 {
-    store_ref(L, &action_ref);
+    mhfu_lua_store_ref(L, &action_ref);
     check("on_bigmonster_action",
           mhfu_on_bigmonster_action(tramp_action, prio(L), MHFU_LUA_HOST_ID));
     return 0;

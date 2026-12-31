@@ -41,6 +41,18 @@ uint32_t mhfu_lua_fire(const char *event, const int *handler, mhfu_lua_push_fn p
                        const void *context, uint32_t input);
 /* Sets the integer field name of the table at the top of the stack. */
 void mhfu_lua_set_int(lua_State *L, const char *name, lua_Integer value);
+/* table[key] or table[position], fallback where nil; another type raises. */
+lua_Integer mhfu_lua_int(lua_State *L, int table, const char *key, lua_Integer fallback);
+lua_Integer mhfu_lua_int_at(lua_State *L, int table, int position, lua_Integer fallback);
+/* table[position], which has to be an integer. */
+lua_Integer mhfu_lua_need_int_at(lua_State *L, int table, int position);
+lua_Number mhfu_lua_number(lua_State *L, int table, const char *key, lua_Number fallback);
+int mhfu_lua_flag(lua_State *L, int table, const char *key);
+/* table[key]'s index in names, fallback where nil. */
+int mhfu_lua_option(lua_State *L, int table, const char *key, const char *const *names,
+                    int fallback);
+/* Replaces *slot with a registry ref to the function at stack index 1. */
+void mhfu_lua_store_ref(lua_State *L, int *slot);
 
 /* Sets mhfu.addr on the table at the top of the stack (addr.cpp). */
 void mhfu_lua_addr_install(lua_State *L);

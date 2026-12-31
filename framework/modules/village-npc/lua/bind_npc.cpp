@@ -4,14 +4,6 @@
 #include "mhfu/npc.h"
 #include "lua_host.h"
 
-static lua_Number opt_number(lua_State *L, int table, const char *key, lua_Number def)
-{
-    lua_getfield(L, table, key);
-    lua_Number value = luaL_optnumber(L, -1, def);
-    lua_pop(L, 1);
-    return value;
-}
-
 /* the path as inject_register takes it */
 int lb_npc_add(lua_State *L)
 {
@@ -22,10 +14,10 @@ int lb_npc_add(lua_State *L)
     spec.right = 300;
     spec.ahead = 0;
     if (lua_istable(L, 2)) {
-        spec.size = (float)opt_number(L, 2, "size", spec.size);
-        spec.character = (uint8_t)opt_number(L, 2, "char", spec.character);
-        spec.right = (float)opt_number(L, 2, "right", spec.right);
-        spec.ahead = (float)opt_number(L, 2, "ahead", spec.ahead);
+        spec.size = (float)mhfu_lua_number(L, 2, "size", spec.size);
+        spec.character = (uint8_t)mhfu_lua_number(L, 2, "char", spec.character);
+        spec.right = (float)mhfu_lua_number(L, 2, "right", spec.right);
+        spec.ahead = (float)mhfu_lua_number(L, 2, "ahead", spec.ahead);
     }
     int slot = mhfu_npc_add(&spec);
     if (slot < 0) {
