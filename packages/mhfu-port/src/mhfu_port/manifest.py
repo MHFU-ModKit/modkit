@@ -1695,18 +1695,14 @@ def _chosen_at_install(raw: dict[str, Any]) -> None:
     port = raw.get("port")
     if not isinstance(port, dict) or "replace" not in port:
         return
-    source = raw.get("source")
-    frontier = isinstance(source, dict) and source.get("game") == FRONTIER
     old = port["replace"] if isinstance(port["replace"], list) else [port["replace"]]
     flags = "".join(
         f" --replace {shlex.quote(species_label(number))}"
         for number in old
         if isinstance(number, int)
     )
-    raise ManifestError(
-        "port.replace is chosen at the install now: "
-        f"mhfu-port {'frontier' if frontier else 'inject'} FILE{flags}; delete the key"
-    )
+    how = f": pass{flags} when you install it" if flags else ""
+    raise ManifestError(f"port.replace is chosen at the install now{how}; delete the key")
 
 
 def _ends_by_itself(raw: dict[str, Any]) -> None:

@@ -331,8 +331,10 @@ function port.define(spec)
   for _, rule_spec in ipairs(spec.rules or made.rules or {}) do self:rule(rule_spec) end
 
   local victims = #self.replace == 0
-    and "nothing: mhfu-port inject FILE --replace NAME" or "em " .. table.concat(self.replace, ", ")
-  if number and port._once["replaces:" .. spec.name] ~= victims then
+    and "nothing: install it with --replace NAME" or "em " .. table.concat(self.replace, ", ")
+  -- a port that stands in for its host has said what becomes it
+  if number and (#self.replace > 0 or number ~= spec.species)
+      and port._once["replaces:" .. spec.name] ~= victims then
     port._once["replaces:" .. spec.name] = victims
     log("[port:%s] replaces %s", spec.name, victims)
   end
@@ -348,7 +350,7 @@ function port._stand_in(name, species, path)
     local file = mhfu.addr.MONSTER_PAC + mhfu.addr.ENGINE_SKEW + species
     registered = { path = path, ok = mhfu.inject_register(file, path) }
     port._once["inject:" .. name] = registered
-    log("[port:%s] in place of species %d: a real one becomes the port", name, species)
+    log("[port:%s] every em %d becomes %s", name, species, name)
     if not registered.ok then log("[port:%s] inject_register FAILED '%s'", name, path) end
   end
   return registered.ok
@@ -998,7 +1000,7 @@ install = function(handle)
   if block.data then
     local tables, base, room = write_block(handle.name, block)
     plan._tables, plan._base = tables, base
-    if tables then led.room = math.max(room, led.room) end
+    if room then led.room = math.max(room, led.room) end
     if plan._tables == nil then
       log("[port:%s] hit tables FAILED, the old ones stay: no memory for %d bytes (a block that "
           .. "grew needs a new game start)", handle.name, block.size)

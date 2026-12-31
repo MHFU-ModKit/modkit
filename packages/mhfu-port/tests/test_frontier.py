@@ -5,7 +5,7 @@ import struct
 
 import numpy as np
 import pytest
-from mhfu import hitzone
+from mhfu import hitzone, inject
 from mhfu.files import monster_pac
 from mhfu_port import frontier, frontier_port, hit_tables, verify
 from mhfu_port.cli import main
@@ -227,6 +227,8 @@ def test_command_with_a_port(folder, tmp_path, monkeypatch):
     arguments += ["--client", str(tmp_path / "client.dll"), "--enemies", str(enemies)]
     assert main([*arguments, "--glow", "1"]) == 1
     assert main(arguments) == 0
+    assert inject.read_port_mod(out / "nine.lua") == (HOST, [])
+    assert (out / "mhfu_port.lua").is_file()
     assert (
         len(Pmo.from_bytes(Pac.from_bytes((out / "nine.bin").read_bytes()).entries[1]).meshes) == 2
     )
