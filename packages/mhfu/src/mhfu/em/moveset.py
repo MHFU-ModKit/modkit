@@ -55,6 +55,7 @@ from .replay import Replay
 __all__ = [
     "Cell",
     "Decide",
+    "End",
     "Facts",
     "Main",
     "Moveset",
@@ -63,6 +64,7 @@ __all__ = [
     "Pointed",
     "Site",
     "Walker",
+    "action_switch",
     "cell_value",
     "known",
     "loads",
@@ -72,6 +74,8 @@ __all__ = [
 
 CASE_SETUP = 4
 """Instructions from a case label to the call it makes."""
+TICK_SETUP = 8
+"""The same for a case of the action tick, in either game."""
 ARGS = ("a1", "a2", "a3", "t0")
 """The registers a dispatcher case passes literals in; main 3 of em75 takes a variant in t0."""
 
@@ -146,26 +150,8 @@ class Moveset:
 
     @cached_property
     def tick(self) -> Switch | None:
-        """The switch on MAIN_STATE whose cases reach the most switches on SUB_STATE.
-
-        Its operand can be unknown (a branch-likely reloads MAIN_STATE on one path), so a
-        function that loads MAIN_STATE anywhere qualifies."""
-        best, most = None, -1
-        for switch in sorted(self.code.switches.values(), key=_jr):
-            if not loads(switch.operand, addresses.ENTITY.MAIN_STATE) and not (
-                switch.operand is None
-                and any(
-                    loads(instruction, addresses.ENTITY.MAIN_STATE)
-                    for instruction in self.code.span(self.code.function(switch.jump_address))
-                )
-            ):
-                continue
-            fanout = sum(
-                1 for main_state in self._mains(switch).values() if main_state.switch is not None
-            )
-            if fanout > most:
-                best, most = switch, fanout
-        return best
+        """The action tick's switch on MAIN_STATE."""
+        return action_switch(self.code, addresses.ENTITY.MAIN_STATE, addresses.ENTITY.SUB_STATE)
 
     @property
     def tick_entry(self) -> int | None:
@@ -227,6 +213,37 @@ class Moveset:
 
 def _jr(switch: Switch) -> int:
     return switch.jump_address
+
+
+def action_switch(code: Code, main: int, sub: int) -> Switch | None:
+    """The switch on the entity byte `main` whose cases call the most switches on `sub`.
+
+    Its operand can be unknown (a branch-likely reloads the byte on one path), so then a
+    function that loads `main` anywhere qualifies."""
+    callees = {call.site: call.target for call in code.calls if call.target is not None}
+
+    def on_main(switch: Switch) -> bool:
+        if switch.operand is not None:
+            return loads(switch.operand, main)
+        where = code.function(switch.jump_address)
+        return any(loads(instruction, main) for instruction in code.span(where))
+
+    def on_sub(label: int) -> bool:
+        sites = (label + 4 * word_index for word_index in range(TICK_SETUP))
+        target = next((callees[site] for site in sites if site in callees), None)
+        if target is None or target not in code.text:
+            return False
+        where = code.function(target)
+        return any(
+            switch.jump_address in where and loads(switch.operand, sub)
+            for switch in code.switches.values()
+        )
+
+    return max(
+        filter(on_main, sorted(code.switches.values(), key=_jr)),
+        key=lambda switch: sum(map(on_sub, switch.targets)),
+        default=None,
+    )
 
 
 def seed_of(args: Mapping[str, int]) -> dict[Register, Value]:
@@ -358,6 +375,15 @@ class Pointed(NamedTuple):
 
     register: Register
     offset: int
+
+
+@dataclass(frozen=True)
+class End:
+    """What one path of a walk leaves where it returns or tail-calls away."""
+
+    facts: Mapping[Cell, Known]
+    result: int | None
+    """$v0 where known; None at a tail call, whose callee decides it."""
 
 
 @dataclass(frozen=True)
@@ -511,6 +537,8 @@ class Walker:
         """None, as `_keep`: a walk without `cells`."""
         self._keep: _Keep | None = None
         self._hold: _Hold | None = None
+        self._ended: list[End] | None = None
+        """Where `ends` collects."""
         self._back: _Path | None = None
         """Where the function walked last returned, when it does on one path."""
         self._operands = {
@@ -581,6 +609,32 @@ class Walker:
             not held,
         )
         return list(self._replay.run(key, walk, decide, *access, *held))
+
+    def ends(
+        self,
+        function_start: int,
+        seed: Mapping[Register, Value] | None = None,
+        facts: Facts | None = None,
+        decide: Decide | None = None,
+    ) -> list[End]:
+        """What each path from `function_start` leaves; stores through pointer arguments land in
+        its facts. `seed` and `decide` as for `run`, but nothing is held: `decide` is always
+        asked."""
+        env: _Env = {_SP: _STACK}
+        env.update({_KEYS[register]: value for register, value in (seed or {}).items()})
+        before = self._decide, self._hold, self._ended
+        self._decide, self._hold, self._ended = decide, lambda cell, value: None, []
+        try:
+            self._run(function_start, env, {**self.facts, **(facts or {})}, 0, ())
+            return self._ended
+        finally:
+            self._decide, self._hold, self._ended = before
+
+    def _end(self, walk_path: _Path, via: tuple[int, ...], returned: bool) -> None:
+        if self._ended is not None and not via:
+            value = _resolved(walk_path.facts, walk_path.env.get(_V0)) if returned else None
+            result = value if isinstance(value, int) else None
+            self._ended.append(End(walk_path.facts, result))
 
     def forget(self) -> None:
         """Drop the runs with `decide` it holds."""
@@ -653,6 +707,7 @@ class Walker:
                     continue
                 if ins.isReturn():
                     self._exec(slot, walk_path)
+                    self._end(walk_path, via, returned=True)
                     back.append(walk_path)
                     ends += 1
                     break
@@ -676,6 +731,7 @@ class Walker:
                 for site in self._call(target, walk_path, depth, via, ins.doesLink()):
                     out.setdefault(site)
                 if not ins.doesLink():
+                    self._end(walk_path, via, returned=False)
                     back.append(self._back)
                     if self._load is not None:  # a tail call is a call: `decide` hears of it
                         self._tell(target, walk_path)
@@ -1154,11 +1210,17 @@ def _cell(value: Value | None) -> Cell | None:
     return None
 
 
+def _resolved(facts: Facts, value: Value | None) -> Value | None:
+    """`value`, or what a branch showed its cell to be since it was loaded."""
+    if (source := _cell(value)) and isinstance(learned := facts.get(source), _Learned):
+        return learned
+    return value
+
+
 def _put(facts: dict[Cell, Known], offset: int, width: int, value: Value | None) -> int | None:
     """Store `value` in a cell of `facts`, dropping the cells it covers in part: what it holds."""
     end = offset + width
-    if (source := _cell(value)) and isinstance(learned := facts.get(source), _Learned):
-        value = learned
+    value = _resolved(facts, value)
     for cell in [fact for fact in facts if fact[0] < end and offset < fact[0] + fact[1]]:
         del facts[cell]
     if not isinstance(value, int):
