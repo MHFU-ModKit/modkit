@@ -119,7 +119,7 @@ def same_both_ways(world: World, block: hit_tables.Block, text: str) -> int:
     """The stick's module and the debugger push leave the block alike."""
     base = run(world, text) - block.tables["hurtboxes"]
     pushed = Image(bytearray(block.size), base)
-    pushed.write(base + block.header, world.memory.read(base + block.header, 12))
+    pushed.write(base, world.memory.read(base, hit_tables.HEADER))
     done = apply(pushed, hit_tables.push_plan(block, base))
     assert not done.mismatched
     for address, what, pieces in block.filled(base):
