@@ -734,8 +734,8 @@ def test_follow_reads_through_seen_and_marks_the_edited_build(
     settle(brain_workspace, clock)
     asked: list[Any] = []
 
-    def read(attach: Any, row: int, known: Any, seen: Any) -> brain_game.Read:
-        asked.append((row, known, seen))
+    def read(attach: Any, row: int, known: Any, seen: Any, port: bool) -> brain_game.Read:
+        asked.append((row, known, seen, port))
         return brain_game.Read(row, {}, None)
 
     brain_workspace.workers.pools[READS] = Inline()
@@ -758,7 +758,7 @@ def test_follow_reads_through_seen_and_marks_the_edited_build(
     view = brain_workspace.brain_view(75)
     brain_workspace.poll_follow(view)
     assert (
-        asked == [(75, None, brain_workspace.follow.seen)]
+        asked == [(75, None, brain_workspace.follow.seen, False)]  # no port is open
         and asked[0][2] is brain_workspace.follow.seen
     )
     assert seen_by[-1] == ("poll", None)  # nothing edited: the game's own script
@@ -777,6 +777,34 @@ def test_follow_reads_through_seen_and_marks_the_edited_build(
     assert seen_by[-1] == ("place", None)
     brain_workspace.place_follow(None)
     assert seen_by[-1] == ("place", None)
+
+
+def test_follow_asks_for_the_port_on_its_hosts_tab_only(
+    brain_workspace: MonsterWorkspace, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settle(brain_workspace, clock)
+    asked: list[tuple[int, bool]] = []
+
+    def read(attach: Any, row: int, known: Any, seen: Any, port: bool) -> brain_game.Read:
+        asked.append((row, port))
+        return brain_game.Read(row, {}, None)
+
+    brain_workspace.workers.pools[READS] = Inline()
+    brain_workspace.read_follow = read
+    brain_workspace.game_running = lambda: True
+    brain_workspace.follow.clock = clock
+    brain_workspace.follow.set(True)
+    views = []
+    for row in (75, 76):
+        settle(brain_workspace, clock, row)
+        views.append(brain_workspace.brain_view(row))
+    monkeypatch.setattr(MonsterWorkspace, "host_species", 75)
+    monkeypatch.setattr(MonsterWorkspace, "manifest", object())
+    for view in views:
+        clock.time += 5
+        brain_workspace.poll_follow(view)
+    assert asked[0] == (75, True)
+    assert all(port is (row == 75) for row, port in asked)
 
 
 def counted(workspace: MonsterWorkspace) -> list[Any]:
