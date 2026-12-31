@@ -27,7 +27,7 @@ enum {
     MHFU_BRAIN_E_MAGIC   = -4,   /* not an 'MHAI' container */
     MHFU_BRAIN_E_VERSION = -5,   /* a version this does not read */
     MHFU_BRAIN_E_LOAD    = -6,   /* not a stick container: its load address is not 0 */
-    MHFU_BRAIN_E_ROW     = -7,   /* its row is no species row */
+    MHFU_BRAIN_E_ROW     = -7,   /* its row, or the one asked for, is no species row */
     MHFU_BRAIN_E_SECTION = -8,   /* a section lies outside the file */
     MHFU_BRAIN_E_RELOC   = -9,   /* a relocation lies outside the image */
     MHFU_BRAIN_E_PATCH   = -10,  /* a header patch is missing, misplaced or has no address */
@@ -50,6 +50,11 @@ typedef struct {
  * stages nothing (the same id, size and counts in its head). The row (>= 0), or a
  * MHFU_BRAIN_E_* failure, logged. Reads the Memory Stick: call it while mods load. */
 int mhfu_brain_install(const char *path);
+
+/* mhfu_brain_install for another row, one whose words are the container's row's natives (a
+ * claimed number's copy of it, own_species.h): that row is pointed at the image, its model file
+ * asked about, and the install is that row's. */
+int mhfu_brain_install_row(const char *path, int row);
 
 /* The words of a MHFU_BRAIN_E_* code. */
 const char *mhfu_brain_error(int status);

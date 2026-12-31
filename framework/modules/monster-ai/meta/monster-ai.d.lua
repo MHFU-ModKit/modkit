@@ -671,6 +671,8 @@ function mhfu.em_sever_gate(percent) end
 ---container is staged in PPSSPP's 64 MB raw window, else (a real PSP, PPSSPP's 32 MB mode) in a
 ---user-partition block; the installs keep at most 256 KB of blocks for the session. Reads the
 ---Memory Stick: call it while mods load.
+---With `number`, that row is pointed at the script instead and its model file asked about: a
+---claimed number (`mhfu.own_species_claim`) of the container's species; the result is number.
 ---While the file `inject_register` serves as that species' model was not the one loaded (refused or
 ---unreadable), the row is native again.
 ---
@@ -679,9 +681,10 @@ function mhfu.em_sever_gate(percent) end
 ---if not row then mhfu.log("brain_install: " .. err) end
 ---```
 ---@param path string
+---@param number? integer
 ---@return integer? row
 ---@return string? err
-function mhfu.brain_install(path) end
+function mhfu.brain_install(path, number) end
 
 ---row's install as of now, or nil while the row has none.
 ---@param row integer
