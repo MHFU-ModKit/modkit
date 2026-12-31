@@ -10,6 +10,9 @@ metric = [
 ]
 
 [build]
+replaces = [
+    "Giadrome",
+]
 bridge = true
 native_mods = [
     "scenarios/mods/native_host.lua",

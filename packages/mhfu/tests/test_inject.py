@@ -104,3 +104,60 @@ def test_debugger_port_is_explicit_then_the_lanes_then_none(tmp_path, monkeypatc
     assert inject.debugger_port() == 45999  # the port it listens on, not the machine-wide search
     assert inject.debugger_port(1234) == 1234
     assert inject.debugger_port(env={}) is None
+
+
+def mod(mods, name="zin", host=75, replaces=(77,)):
+    return inject.write_port_mod(mods, name, f"{name}.bin", host, replaces)
+
+
+def test_the_port_mod_keeps_its_choice(tmp_path):
+    path = mod(tmp_path, replaces=(77, 75))
+    assert path == tmp_path / "zin.lua"
+    text = path.read_text()
+    assert text == inject.port_mod("zin", "zin.bin", 75, [77, 75])
+    assert "replaces em 77, 75" in text and "replace = { 77, 75 }" in text
+    assert inject.read_port_mod(path) == (75, [77, 75])
+    assert inject.read_port_mod(mod(tmp_path, replaces=())) == (75, [])
+    assert inject.read_port_mod(tmp_path / "none.lua") is None
+    assert "moves = {}" in inject.port_mod("zin", "zin.bin", 75, [], brain=False)
+
+
+def test_a_hand_written_mod_is_left_alone(tmp_path):
+    path = tmp_path / "zin.lua"
+    path.write_text("port.define{ species = 75, replace = { 77 } }\n")
+    with pytest.raises(ValueError, match="not a generated mod"):
+        inject.read_port_mod(path)
+    assert inject.refresh_port_mod(tmp_path, "zin", "zin.bin", 75) is None
+    assert path.read_text().startswith("port.define")
+
+
+@pytest.mark.parametrize(
+    ("asked", "after"),
+    [(None, [77]), ([75, 1, 75], [75, 1]), ([None], [])],
+    ids=["kept", "changed", "cleared"],
+)
+def test_the_choice_after_an_install(asked, after):
+    assert inject.chosen_replaces(asked, [77]) == after
+
+
+def test_none_goes_alone():
+    with pytest.raises(ValueError, match="alone"):
+        inject.chosen_replaces([None, 77], [])
+
+
+def test_refresh_only_rewrites_a_changed_mod(tmp_path):
+    assert inject.refresh_port_mod(tmp_path, "zin", "zin.bin", 75) is None
+    assert not list(tmp_path.iterdir())
+    mod(tmp_path)
+    assert inject.refresh_port_mod(tmp_path, "zin", "zin.bin", 75) is None
+    path = inject.refresh_port_mod(tmp_path, "zin", "new.bin", 75)
+    assert path is not None and 'pac = "new.bin"' in path.read_text()
+    assert inject.read_port_mod(path) == (75, [77])
+
+
+def test_other_ports_on_the_number(tmp_path):
+    mod(tmp_path)
+    mod(tmp_path, "arz")
+    mod(tmp_path, "esp", host=1)
+    (tmp_path / "own.lua").write_text("-- somebody's\n")
+    assert [path.name for path in inject.other_port_mods(tmp_path, "zin")] == ["arz.lua"]

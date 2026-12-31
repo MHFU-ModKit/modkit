@@ -264,7 +264,7 @@ end
 --           other host (its module has `links`) it stands in for the species: port.number is the
 --           host's. Without a number, and while the game has another model loaded (refused,
 --           unreadable), it attaches nothing. Without `pac` the port only steers the host species
---   replace list of quest monster ids to swap for the port
+--   replace list of quest monster ids to swap for the port; `mhfu-port inject --replace` writes it
 --   clips   name -> executor a1, the port's own animation vocabulary; by default every clip of
 --           its source, from the module `mhfu-port inject` writes (port.layout)
 --   moves   name -> { main, sub, clip }: which host behaviour runs and which of the port's
@@ -391,6 +391,12 @@ function port.define(spec)
   end
   for _, rule_spec in ipairs(spec.rules or made.rules or {}) do self:rule(rule_spec) end
 
+  local victims = #self.replace == 0
+    and "nothing: mhfu-port inject FILE --replace NAME" or "em " .. table.concat(self.replace, ", ")
+  if number and port._once["replaces:" .. spec.name] ~= victims then
+    port._once["replaces:" .. spec.name] = victims
+    log("[port:%s] replaces %s", spec.name, victims)
+  end
   port.ports[spec.name] = self
   install(self)
   return self

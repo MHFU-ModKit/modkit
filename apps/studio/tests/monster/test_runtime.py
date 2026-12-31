@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu import addresses, hitzone
+from mhfu import addresses, hitzone, inject
 from mhfu.hitzone import HitVolume
 from mhfu.memory import Image
 from mhfu.structs import Screen
@@ -177,3 +177,19 @@ def test_the_spare_record_lands_in_the_block(mhfu_world: World, brute, em75):
         (29, 0, 130.0),
     ]
     assert volumes[2].bone == hitzone.SENTINEL_BONE
+
+
+def test_ship_brings_the_ports_own_mod_up_to_date(make, tmp_path):
+    lib = tmp_path / "mhfu_port.lua"
+    lib.write_text("-- the library\n")
+    mods = tmp_path / "mods"
+    (mods / "lib").mkdir(parents=True)
+    port_manifest = with_hurtboxes(make())
+    name = port_manifest.port.name
+    runtime.ship(port_manifest, tmp_path / "out.lua", HOST, mods_dir=mods, library_path=lib)
+    assert not list(mods.glob("*.lua")), "none is made"
+    inject.write_port_mod(mods, name, "old.bin", 75, [77])
+    runtime.ship(port_manifest, tmp_path / "out.lua", HOST, mods_dir=mods, library_path=lib)
+    assert (mods / f"{name}.lua").read_text() == inject.port_mod(
+        name, port_manifest.port.pac, 75, [77]
+    )

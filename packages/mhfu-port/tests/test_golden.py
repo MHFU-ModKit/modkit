@@ -180,7 +180,7 @@ def commands(
     if port.source.game != manifest.FRONTIER:
         games = [*host, "--p3rd-data", str(request.getfixturevalue("mhp3rd_data"))]
         places = ["--dir", str(out / "inject"), "--lib", str(out), "--brain", str(out / BRAIN)]
-        return [["inject", str(path), *places, *games]]
+        return [["inject", str(path), *places, "--no-mod", *games]]
     client = str(request.getfixturevalue("mhfz_data"))
     unpacked = request.getfixturevalue("mhfz_unpacked")
     folder = unpacked / f"em{port.source.model:03d}.pac.decd.unpacked"
@@ -188,6 +188,7 @@ def commands(
     return [
         [
             "frontier",
+            "--no-mod",
             str(folder),
             "--port",
             str(path),

@@ -8,8 +8,20 @@ from types import SimpleNamespace
 import pytest
 from mhfu import checkout, codec, inject
 from mhfu_ai_script.container import Head
-from mhfu_port import build, constraints, hit_tables, layout, manifest, mesh, moves, verify
-from mhfu_port.cli import main
+from mhfu_port import (
+    build,
+    constraints,
+    hit_tables,
+    layout,
+    lua_modules,
+    manifest,
+    mesh,
+    moves,
+    verify,
+)
+from mhfu_port.cli import build as cli_build
+from mhfu_port.cli import frontier as cli_frontier
+from mhfu_port.cli import main, splice
 from mhfu_port.manifest import Build
 from mhfu_port.mesh import Part
 from mhfu_port.model import SKELETON, TEXTURES
@@ -178,7 +190,7 @@ def test_cli(data, tmp_path):
     port = port_manifest.port
     assert (tmp_path / "inject" / port.pac).read_bytes() == out.read_bytes()
     held = Head.parse((tmp_path / "brain" / f"{port.name}.mhai").read_bytes())
-    named = f"  brain_id = 0x{held.id:08X},\n"  # written into an empty directory, so before it
+    named = f"  brain_id = 0x{held.id:08X},\n"  # the id of the container beside them
     assert named in (lib / hit_tables.module_name(port_manifest)).read_text()
     for module in (
         layout.module_name(port_manifest),
@@ -258,6 +270,59 @@ def test_inject_reports_the_manifests_facts(data, tmp_path):
     facts = codec.decode(inject.PortFacts, json.loads(report.read_text()), "report", problems)
     port = manifest.load(toml).port
     assert not problems
-    assert facts == inject.PortFacts(
-        port.name, port.pac, port.host_species, list(port.replace), moves=True
-    )
+    assert facts == inject.PortFacts(port.name, port.pac, port.host_species, moves=True)
+
+
+def test_the_install_chooses_who_the_port_replaces(data, tmp_path, capsys):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    mods = tmp_path / "mods"
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
+    toml = PORTS / "brute_tigrex.toml"
+
+    def install(*choice):
+        assert main(["inject", str(toml), *args, *choice]) == 0
+        return capsys.readouterr().out, inject.read_port_mod(mods / "brute_tigrex.lua")[1]
+
+    said, chosen = install()
+    assert chosen == [] and f"replaces nothing: mhfu-port inject {toml} --replace NAME" in said
+    said, chosen = install("--replace", "Giadrome", "--replace", "75")
+    assert chosen == [77, 75] and "brute_tigrex replaces Giadrome, Tigrex" in said
+    said, chosen = install()
+    assert chosen == [77, 75] and "brute_tigrex still replaces Giadrome, Tigrex" in said
+    said, chosen = install("--replace", "none")
+    assert chosen == [] and "replaces nothing" in said
+    inject.write_port_mod(mods, "arzuros", "arzuros.bin", 75, [77])
+    assert f"{mods / 'arzuros.lua'} is a port too" in install()[0]
+
+
+@pytest.mark.parametrize("choice", [(), ("--replace", "Giadrome")])
+def test_a_hand_written_mod_stops_the_install(data, tmp_path, capsys, choice):
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    mine = mods / "brute_tigrex.lua"
+    mine.write_text("-- mine\n")
+    args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
+    toml = str(PORTS / "brute_tigrex.toml")
+    assert main(["inject", toml, *args, *choice]) == 1
+    assert "is not a generated mod" in capsys.readouterr().err
+    assert mine.read_text() == "-- mine\n" and list(tmp_path.rglob("*")) == [mods, mine]
+    if not choice:
+        assert main(["inject", toml, *args, "--no-mod"]) == 0
+        assert mine.read_text() == "-- mine\n"
+
+
+def test_an_unknown_monster_name_lists_the_close_ones(capsys):
+    with pytest.raises(SystemExit):
+        main(["inject", "x.toml", "--replace", "Giadrom"])
+    assert "unknown monster 'Giadrom': Giadrome" in capsys.readouterr().err
+
+
+def test_the_container_is_written_before_the_modules(monkeypatch, tmp_path):
+    """Both commands place a port through `place_port`."""
+    order = []
+    monkeypatch.setattr(splice, "ship_brain", lambda *args: order.append("container") or tmp_path)
+    monkeypatch.setattr(lua_modules, "place", lambda *args: order.append("modules") or [])
+    splice.place_port((object(), tmp_path), object(), {"t_hit.lua": ""}, tmp_path)
+    assert order == ["container", "modules"]
+    assert cli_build.place_port is cli_frontier.place_port is splice.place_port

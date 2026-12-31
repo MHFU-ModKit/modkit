@@ -2245,3 +2245,19 @@ def test_a_redefine_outside_an_area_leads_no_word(world: World, tmp_path: Path) 
     world.screen = Screen.VILLAGE
     world.lua.execute(LINKED_DEFINE)
     assert world.lua.eval("zin.ent") != 0 and not led(world, block, base)
+
+
+@pytest.mark.parametrize(
+    ("replaces", "said"),
+    [([], "nothing: mhfu-port inject FILE --replace NAME"), ([77, 75], "em 77, 75")],
+)
+def test_the_generated_mod_defines_the_port_and_says_who_gives_way(
+    world: World, replaces: list[int], said: str
+) -> None:
+    prepare(world)
+    numbers(world)
+    world.lua.execute(inject.port_mod("zin", "zin.bin", 75, replaces))
+    world.lua.execute(inject.port_mod("zin", "zin.bin", 75, replaces))
+    world.lua.execute("mhfu_tick()")
+    assert list(world.lua.eval('require("mhfu_port").ports.zin.replace').values()) == replaces
+    assert [line for line in world.log if "replaces" in line] == [f"[port:zin] replaces {said}"]

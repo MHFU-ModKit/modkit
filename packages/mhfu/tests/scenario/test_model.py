@@ -73,6 +73,8 @@ def test_load_names_the_file(tmp_path):
             "native_mods goes with",
         ),
         ({"build": {"native_mods": ["m.lua"]}}, "native_mods goes with"),
+        ({"build": {"replaces": ["Giadrome"]}}, "build.replaces goes with a port"),
+        ({"build": {"ports": ["p.toml"], "replaces": ["Nope"]}}, "build.replaces: unknown"),
         ({"record": {"census": "ghost"}}, "not a monster label"),
         ({"record": {"series": ["boss.health"]}}, "record.series: unknown name"),
         ({"run": {"seconds": 0.0}}, "run: seconds"),

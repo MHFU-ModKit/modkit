@@ -4,9 +4,6 @@ schema = 2
 name = "lagombi"
 host_species = 75
 pac = "lagombi.bin"
-replace = [
-    77,
-]
 
 [source]
 model = 5354

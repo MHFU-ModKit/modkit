@@ -61,6 +61,7 @@ from mhfu.structs import (
     Player,
     Screen,
     port_monsters,
+    species_id,
 )
 from mhfu_ai_script import brainfile, build
 from mhfu_ai_script import stick as brain_stick
@@ -226,6 +227,7 @@ def _run_inject(manifest: Path, built: Path) -> None:
         str(built / stick_module.MODS_DIR / inject.LIB),
         "--report",
         str(built / PORT_REPORT),
+        "--no-mod",
     ]
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode:
@@ -286,7 +288,9 @@ def port_facts(manifest: Path) -> inject.PortFacts:
     return facts
 
 
-def _stage_port(manifest: Path, top: Path, *, rider: bool) -> dict[str, bytes]:
+def _stage_port(
+    manifest: Path, top: Path, *, rider: bool, replaces: Sequence[str] = ()
+) -> dict[str, bytes]:
     """Put a built port into the staged `top`; the bridge, runtime and rider that ride it, or
     without `rider` the runtime alone."""
     built = built_port(manifest)
@@ -298,7 +302,8 @@ def _stage_port(manifest: Path, top: Path, *, rider: bool) -> dict[str, bytes]:
     if not rider:
         return clips.runtime_file()
     facts = port_facts(manifest)
-    return clips.port_files(facts.name, facts.pac, facts.host_species, facts.replace, facts.moves)
+    victims = [species_id(word) for word in replaces]
+    return clips.port_files(facts.name, facts.pac, facts.host_species, victims, facts.moves)
 
 
 def _ship_brain(path: Path, stick_root: Path) -> int:
@@ -364,12 +369,12 @@ def stage(
             tree |= clips.bridge_file()
         riders = [resolve(name, root) for name in spec.ports]
         for manifest in riders:
-            tree.update(_stage_port(manifest, top, rider=True))
+            tree.update(_stage_port(manifest, top, rider=True, replaces=spec.replaces))
         for manifest in map(lambda name: resolve(name, root), spec.port_assets):
             tree.update(_stage_port(manifest, top, rider=False))
         if port is not None:
             riders.append(resolve(str(port), root))
-            tree.update(_stage_port(riders[-1], top, rider=True))
+            tree.update(_stage_port(riders[-1], top, rider=True, replaces=spec.replaces))
         else:
             for name in spec.native_mods:
                 tree[str(mods / Path(name).name)] = resolve(name, root).read_bytes()
