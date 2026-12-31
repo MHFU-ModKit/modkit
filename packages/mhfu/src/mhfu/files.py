@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import addresses
-from .data_folders import VARIABLES
 from .eboot import Eboot
 from .overlay import Overlay
 
@@ -141,7 +140,7 @@ class Extracted:
     root: Path
 
     @classmethod
-    def find(cls, path: str | Path | None = None, env: str = VARIABLES["mhfu"]) -> Extracted:
+    def find(cls, path: str | Path | None = None, env: str = "MHFU_DATA") -> Extracted:
         """From that directory or its `data_files`; by default from the variable `env`, which
         can name another game's extraction for `path` and `read`."""
         if path is None:
