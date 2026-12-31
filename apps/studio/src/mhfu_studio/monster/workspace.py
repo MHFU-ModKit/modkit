@@ -1146,7 +1146,7 @@ class MonsterWorkspace(Workspace):
     # the runtime module: the manifest as it is now, saved or not (its header says which)
 
     def exportable(self) -> bool:
-        """The manifest has tables the runtime module carries, or its `[brain]` derives some."""
+        """The manifest has tables the runtime module carries, or its donor can give it some."""
         return self.manifest is not None and self._tables(self.manifest)
 
     @staticmethod
@@ -1195,7 +1195,12 @@ class MonsterWorkspace(Workspace):
             path = runtime.export(manifest, None, host, source, brought).resolve()
             return f"wrote {path} (id {hit_tables.content_id(manifest, brought)})"
 
-        self._start(Errand("writing the hitboxes to a file", "not written", self._module(), send))
+        try:
+            make = self._module()
+        except (OSError, ValueError) as error:
+            self.message = f"not written: {error}"
+            return
+        self._start(Errand("writing the hitboxes to a file", "not written", make, send))
 
     def deploy_hit(self) -> None:
         """Exported fresh into the studio's cache, then copied with a stale `mhfu_port.lua`
@@ -1238,6 +1243,8 @@ class MonsterWorkspace(Workspace):
                 "nothing to send yet: your port has no hitboxes, hurtboxes or damage grid. Copy"
                 " the base monster's in Hitboxes or Parts first."
             )
+        if gap := self._games_gap(manifest):
+            return f"cannot send: {gap}"
         try:
             if hit_tables.has_tables(manifest):  # a derived table is checked when it is made
                 hit_tables.check(manifest, hit_tables.host(self.host_intel()))
@@ -1262,6 +1269,18 @@ class MonsterWorkspace(Workspace):
         except (OSError, ValueError) as error:
             self.message = f"send failed: {error}"
 
+    def _games_gap(self, manifest: Manifest) -> str | None:
+        """What is missing of the games `_module` reads, None for a port it needs none for."""
+        if not runtime.derives(manifest):
+            return None
+        try:
+            self.games(manifest)
+        except places.Missing as error:
+            return error.words
+        except (OSError, ValueError) as error:
+            return str(error)
+        return None
+
     def _cannot(self, verb: str, manifest: Manifest, error: ManifestError) -> str:
         """Why the tables cannot go: the missing intel when that is it, else `error`."""
         attacks = bool(manifest.hitboxes or manifest.attacks)
@@ -1274,6 +1293,8 @@ class MonsterWorkspace(Workspace):
         manifest = self.manifest
         if self.errands.busy is not None or manifest is None or not self._tables(manifest):
             return self.send_blocker()
+        if gap := self._games_gap(manifest):
+            return f"cannot push: {gap}"
         try:
             if hit_tables.has_tables(manifest):
                 hit_tables.check(manifest, hit_tables.host(self.host_intel()))

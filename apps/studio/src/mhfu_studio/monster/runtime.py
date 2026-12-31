@@ -39,7 +39,8 @@ def library() -> Path:
 
 
 def derives(port_manifest: Manifest) -> bool:
-    """`expanded` adds what the donor hits with to `port_manifest`'s own tables."""
+    """`expanded` reads the games, for what the donor hits with beside `port_manifest`'s own
+    tables."""
     return donors.of_port(port_manifest).derives(port_manifest)
 
 
@@ -55,6 +56,8 @@ def expanded(
     if not derives(port_manifest):
         return Prepared(port_manifest), source
     out = donors.of_port(port_manifest).prepared(port_manifest, games(), report)
+    if out.brought is None and out.manifest.attacks == port_manifest.attacks:
+        return out, source
     return out, (source or layout.source_of(port_manifest)) + " + the donor's spare attack records"
 
 
@@ -74,8 +77,8 @@ def export(
     container: bytes | None = None,
 ) -> Path:
     """Write the module to `out`, by default `hit_tables.module_name` here; `ManifestError` for a
-    port without tables."""
-    if brought is None:
+    port with neither tables nor a `[brain]`."""
+    if brought is None and port_manifest.brain is None:
         hit_tables.check(port_manifest, host, source)
     path = out or Path(hit_tables.module_name(port_manifest))
     text = hit_tables.lua(port_manifest, host, source, brought, container)

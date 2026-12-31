@@ -46,8 +46,7 @@ def test_a_game_answers_all_of_it(port, files, mhfu_data):  # named here: the lo
     files.ready(port.source.game)
     derived, findings = donor.derived(port, files)
     prepared = donor.prepared(port, files, said.append)
-    if donor.derives(port):
-        assert prepared.brought is not None or derived.moves.keys() != port.moves.keys()
+    assert donor.derives(port) or (prepared.brought is None and prepared.manifest == port)
     assert len(said) >= len(findings)
     assert prepared.manifest.moves.keys() == derived.moves.keys()
 

@@ -9,12 +9,14 @@ from pathlib import Path
 import pytest
 from mhfu import inject
 from mhfu.em.intel import SpeciesIntel
+from mhfu_port.brain import own
 from mhfu_port.data import Data
+from mhfu_port.manifest import Brain, Manifest
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
 
-from .conftest import await_errand
+from .conftest import await_errand, built_hit, hit_lines
 
 
 @pytest.fixture
@@ -137,3 +139,79 @@ def test_send_derives_the_spare_records_of_a_brain_port(
     assert workspace.manifest is not None and not workspace.manifest.attacks, (
         "nothing derived is saved"
     )
+
+
+def test_a_bare_brain_sends_what_the_build_writes(
+    mods: Path, games: Data, em75: SpeciesIntel, ports: Path, tmp_path: Path
+) -> None:
+    """The Lagombi's port file names no pair of its own: the build derives every record."""
+    path = tmp_path / "lagombi.toml"
+    shutil.copyfile(ports / "lagombi.toml", path)
+    workspace = MonsterWorkspace(games)
+    workspace.intel_cache[75] = em75
+    workspace.doc = PortDocument.open(path)
+    assert workspace.exportable() and workspace.send_blocker() is None
+    workspace.send()
+    await_errand(workspace)
+    sent = (mods / "lib" / "lagombi_hit.lua").read_text()
+    assert "  block = {" in sent, workspace.message
+    assert hit_lines(sent) == hit_lines(built_hit(workspace.doc.manifest, games))
+
+
+@pytest.fixture
+def bare_brain(loaded_workspace: MonsterWorkspace) -> MonsterWorkspace:
+    """A port with a `[brain]` and no table of its own."""
+
+    def change(port_manifest: Manifest) -> None:
+        for field_name in ("hurtboxes", "hitzones", "hitboxes", "attacks", "effects"):
+            setattr(port_manifest, field_name, [])
+        port_manifest.brain = Brain(donor=23)
+
+    assert loaded_workspace.doc is not None
+    loaded_workspace.doc.edit(change)
+    return loaded_workspace
+
+
+@pytest.mark.parametrize(("absent", "name"), [("MHFU_DATA", "MHFU"), ("MHP3RD_DATA", "MHP3rd")])
+def test_a_brain_without_the_games_says_which_is_missing(
+    bare_brain: MonsterWorkspace,
+    mods: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    absent: str,
+    name: str,
+) -> None:
+    (tmp_path / "data_files").mkdir()
+    for variable in ("MHFU_DATA", "MHP3RD_DATA"):
+        monkeypatch.setenv(variable, str(tmp_path))
+    assert bare_brain.send_blocker() is None and bare_brain.push_blocker() is None
+    bare_brain._data = None
+    monkeypatch.delenv(absent)
+    why = f"no {name} extraction found (choose it under Setup on the start page)"
+    assert bare_brain.send_blocker() == f"cannot send: {why}"
+    assert bare_brain.push_blocker() == f"cannot push: {why}"
+    for act, failed in (
+        (bare_brain.send, "send failed"),
+        (bare_brain.push, "push failed"),
+        (bare_brain.export_hit, "not written"),
+    ):
+        act()
+        assert bare_brain.message.startswith(f"{failed}: no {name} extraction found: ")
+        assert absent in bare_brain.message
+
+
+def test_a_brain_that_derives_nothing_sends_no_table(
+    bare_brain: MonsterWorkspace, mods: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(own, "expanded", lambda port_manifest, *_: port_manifest)
+    monkeypatch.setattr(bare_brain, "games", lambda _: None)
+    assert bare_brain.send_blocker() is None
+    bare_brain.send()
+    await_errand(bare_brain)
+    assert bare_brain.message.startswith("sent t_hit.lua"), bare_brain.message
+    text = (mods / "lib" / "t_hit.lua").read_text()
+    assert 'brain = "' in text and "block" not in text and "spare attack records" not in text
+    bare_brain.push()
+    await_errand(bare_brain)
+    assert bare_brain.message.startswith("push failed: "), bare_brain.message
+    assert "authors no hurtbox, hitzone, hitbox or attack" in bare_brain.message

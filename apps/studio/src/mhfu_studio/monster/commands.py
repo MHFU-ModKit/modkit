@@ -601,8 +601,9 @@ def run_hit(args: argparse.Namespace) -> int:
         "record(s), "
         f"id {hit_tables.content_id(manifest, brought)})"
     )
-    for note in hit_tables.plan(manifest, host, source, brought).notes:
-        print(note)
+    if brought is not None or hit_tables.has_tables(manifest):
+        for note in hit_tables.plan(manifest, host, source, brought).notes:
+            print(note)
     if dep is not None:
         print(f"deployed {dep.describe()}")
     return 0

@@ -49,7 +49,7 @@ def boom() -> None:
     raise AssertionError("no game data is read")
 
 
-def test_only_a_port_with_own_moves_to_derive_is_expanded(make):
+def test_only_a_port_whose_donor_can_add_tables_is_expanded(make):
     port_manifest = with_attacks(make())
     assert not runtime.derives(port_manifest) and runtime.expanded(
         port_manifest, boom, "ports/t.toml"
@@ -58,12 +58,11 @@ def test_only_a_port_with_own_moves_to_derive_is_expanded(make):
         "ports/t.toml",
     )  # type: ignore[arg-type]
     brain = '[brain]\ndonor = 23\nsplice = "base_3"\nentry = "base_12"\n'
-    plain = make(brain)
-    assert not runtime.derives(plain) and runtime.expanded(plain, boom)[0].manifest is plain  # type: ignore[arg-type]
-    pairs = brain + '[brain.pairs]\n"7,13" = "own"\n'
-    assert runtime.derives(make(pairs))
-    own = make('[clips.c]\nsource = 61\n[moves.p3_7_13]\nclip = "c"\n' + pairs)
-    assert not runtime.derives(own) and runtime.expanded(own, boom)[0].manifest is own  # type: ignore[arg-type]
+    # the pairs a brain does not list are its donor's to name
+    for port in (make(brain), make(brain + '[brain.pairs]\n"7,13" = "own"\n')):
+        assert runtime.derives(port)
+        with pytest.raises(AssertionError, match="no game data"):
+            runtime.expanded(port, boom)  # type: ignore[arg-type]
 
 
 def test_library():

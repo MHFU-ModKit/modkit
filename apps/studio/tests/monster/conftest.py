@@ -19,7 +19,7 @@ from mhfu_ai_script import edit, ir
 from mhfu_ai_script.opcodes import BY_NAME
 from mhfu_ai_script.testing import shared_list_program
 from mhfu_live.brain import UNLIMITED, Slot
-from mhfu_port import behaviour, build, manifest
+from mhfu_port import behaviour, build, donors, hit_tables, lua_modules, manifest
 from mhfu_port import fixtures as port_fixtures
 from mhfu_port.data import Data
 from mhfu_port.manifest import Manifest
@@ -387,6 +387,18 @@ def warm_up(workspace: MonsterWorkspace, path: Path) -> None:
     warm = workspace.warmup(path)
     assert warm is not None and warm.done is not None
     warm.done(warm.run())
+
+
+def built_hit(port_manifest: manifest.Manifest, games: Data) -> str:
+    """The hit table module `mhfu-port build` writes."""
+    prepared = donors.of_port(port_manifest).prepared(port_manifest, games)
+    made = lua_modules.texts(prepared, build.build(prepared.manifest, games), games)
+    return made[hit_tables.module_name(port_manifest)]
+
+
+def hit_lines(module: str) -> list[str]:
+    """A hit table module without its header, which says who wrote it."""
+    return [line for line in module.splitlines() if not line.startswith("--")]
 
 
 def until_done(workspace: MonsterWorkspace) -> None:

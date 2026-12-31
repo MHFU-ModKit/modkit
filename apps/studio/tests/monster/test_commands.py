@@ -5,6 +5,7 @@ import shutil
 import pytest
 from mhfu import inject
 from mhfu_port import manifest
+from mhfu_port.brain import own
 from mhfu_studio.cli import main
 
 from .conftest import HEAD
@@ -102,6 +103,15 @@ def test_hit_of_a_port_with_a_brain(games, ports, capsys):
     assert main(["port", "push", path, "--dry", *data]) == 0
     whats = capsys.readouterr().out
     assert "  attacks\n" in whats and "  attack sets\n" in whats
+
+
+def test_hit_of_a_brain_that_derives_nothing(games, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(own, "expanded", lambda port_manifest, *_: port_manifest)
+    port, out = tmp_path / "t.toml", tmp_path / "t_hit.lua"
+    port.write_text(HEAD + "\n[brain]\ndonor = 23\n")
+    data = ["--data", str(games.mhfu.root), "--p3rd-data", str(games.p3rd.root)]
+    assert main(["port", "hit", str(port), "-o", str(out), *data]) == 0
+    assert "0 attack record(s)" in capsys.readouterr().out and "block" not in out.read_text()
 
 
 def test_clips(games, ports, tmp_path, capsys):

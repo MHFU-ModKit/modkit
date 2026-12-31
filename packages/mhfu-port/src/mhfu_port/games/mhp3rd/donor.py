@@ -14,7 +14,7 @@ from ...brain.own import Report
 from ...build import Built
 from ...data import Data
 from ...donors import Donor, Grafted, Prepared, Tables
-from ...manifest import Manifest, Source, own_name
+from ...manifest import Manifest, Source
 
 __all__ = ["DONOR"]
 
@@ -24,11 +24,8 @@ class _Mhp3rd(Donor):
         return p3monster.read(source, data)
 
     def derives(self, port_manifest: Manifest) -> bool:
-        """A `[brain]` with own moves the manifest does not define itself has spare records."""
-        brain = port_manifest.brain
-        return brain is not None and any(
-            own_name(pair) not in port_manifest.moves for pair in own.pairs(brain)
-        )
+        """The pairs a `[brain]` does not list are filled in from the donor's script."""
+        return port_manifest.brain is not None
 
     def derived(self, port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
         return own.expand(port_manifest, data)

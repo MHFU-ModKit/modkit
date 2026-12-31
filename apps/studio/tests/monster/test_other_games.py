@@ -5,11 +5,11 @@
 from pathlib import Path
 
 import pytest
-from mhfu_port import build, donors, hit_tables, layout, lua_modules
+from mhfu_port import hit_tables, layout
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 
-from .conftest import await_errand, warm_up
+from .conftest import await_errand, built_hit, hit_lines, warm_up
 
 ESPINAS = Path("frontier") / "espinas.toml"
 FOLDERS = {place.env for place in places.of_port("frontier")}
@@ -79,12 +79,5 @@ def test_it_sends_what_the_build_writes(
     assert port is not None
     espinas.export_hit()
     await_errand(espinas)
-    games, name = espinas.games(port), hit_tables.module_name(port)
-    prepared = donors.of_port(port).prepared(port, games)
-    texts = lua_modules.texts(prepared, build.build(prepared.manifest, games), games)
-    assert code(Path(name).read_text()) == code(texts[name]), espinas.message
-
-
-def code(module: str) -> list[str]:
-    """Without its header, which says who wrote it."""
-    return [line for line in module.splitlines() if not line.startswith("--")]
+    written = Path(hit_tables.module_name(port)).read_text()
+    assert hit_lines(written) == hit_lines(built_hit(port, espinas.games(port))), espinas.message

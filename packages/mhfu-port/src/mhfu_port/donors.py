@@ -149,7 +149,7 @@ class Donor(ABC):
 
     @abstractmethod
     def derives(self, port_manifest: Manifest) -> bool:
-        """Whether `prepared` adds to the port's hit tables."""
+        """Whether `prepared` can add to the port's hit tables: what, only the games' files say."""
 
     @abstractmethod
     def derived(self, port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
