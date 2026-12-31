@@ -130,6 +130,10 @@ def _base(places: dict[str, tuple[int, int, str]], start: str) -> bool:
 # headlines
 
 
+_DOUBTFUL = "\0"
+"""Stands by a percentage that may be another in the game, until the headline is put together."""
+
+
 class _Token(NamedTuple):
     """One thing a headline lists: a move, a call by name, a loop or a bracket."""
 
@@ -145,7 +149,9 @@ _Line = tuple[_Token, ...]
 def headline(combo: combat_model.Combo, words: cat.Words) -> str:
     """What the combo plays, `a > b > (25% c | 75% d)`; empty when it plays nothing."""
     text = _joined(_tokens(combo.steps, words))
-    return f"{text} {UNCERTAIN}" if text and _uncertain(combo.steps) else text
+    doubted = _DOUBTFUL in text or _uncertain(combo.steps)
+    text = text.replace(_DOUBTFUL, "")
+    return f"{text} {UNCERTAIN}" if text and doubted else text
 
 
 def _leaves(step: combat_model.Step) -> bool:
@@ -160,6 +166,26 @@ def _leaves(step: combat_model.Step) -> bool:
             return any(_leaves(one) for _, inner in arms for one in inner)
         case combat_model.Loop(steps=inner):
             return any(map(_leaves, inner))
+    return False
+
+
+def _stops(steps: Sequence[combat_model.Step], back: frozenset[str]) -> bool:
+    """Whether every way through the steps ends or jumps; an `end` of `back` only returns."""
+    for step in steps:
+        match step:
+            case combat_model.End(kind) if kind not in back:
+                return True
+            case combat_model.Jump():
+                return True
+            case combat_model.Call(steps=inner, returns=returns):
+                if _stops(inner, back | {returns}):
+                    return True
+            case combat_model.Loop(steps=inner):
+                if _stops(inner, back):
+                    return True
+            case combat_model.Pick(arms) | combat_model.Test(arms):
+                if arms and all(_stops(inner, back) for _, inner in arms):
+                    return True
     return False
 
 
@@ -205,10 +231,15 @@ def _tokens(
             case combat_model.Loop(count, inner):
                 if line := _tokens(inner, words, (), returns):
                     out.append(_Token(f"{count}x ({_joined(line)})", _moves(line)))
-                out += rest
+                if not _stops([step], frozenset()):
+                    out += rest
             case combat_model.Pick(arms):
                 played = [(weight, inner) for weight, inner in arms if weight.share] or list(arms)
-                shares = percents([weight.share for weight, _ in played])
+                said = percents([weight.share for weight, _ in played])
+                shares = [
+                    share if weight.certain else share + _DOUBTFUL
+                    for share, (weight, _) in zip(said, played, strict=True)
+                ]
                 lines = [_tokens(inner, words, rest, returns) for _, inner in played]
                 out += _branches(lines, shares)
             case combat_model.Test(arms):
@@ -241,6 +272,9 @@ def _branches(lines: list[_Line], shares: list[str] | None) -> _Line:
         # one bracket is enough for what only some play
         alone = len(played) == 1 and len(played[0]) == 1 and played[0][0].text.startswith("(")
         text = played[0][0].text if alone else f"({' | '.join(map(_joined, played))})"
+        if alone and "%" in text:
+            # the brackets of a test would be lost, and with them that it may play nothing
+            text = f"(nothing | {text})"
         said = _Token(text, moves, tuple(distinct))
     else:
         parts = [
@@ -265,6 +299,7 @@ def _common(lines: Sequence[_Line]) -> _Line:
 
 
 def _uncertain(steps: combat_model.Steps) -> bool:
+    """Whether some call in the steps may not come back."""
     for step in steps:
         match step:
             case combat_model.Call(steps=inner, certain=certain):
@@ -273,10 +308,7 @@ def _uncertain(steps: combat_model.Steps) -> bool:
             case combat_model.Loop(steps=inner):
                 if _uncertain(inner):
                     return True
-            case combat_model.Pick(arms):
-                if any(not weight.certain or _uncertain(inner) for weight, inner in arms):
-                    return True
-            case combat_model.Test(arms):
+            case combat_model.Pick(arms) | combat_model.Test(arms):
                 if any(_uncertain(inner) for _, inner in arms):
                     return True
     return False
@@ -432,12 +464,11 @@ def _table(
     heads = [", ".join(_said(column.where, words)) or "chance" for column in sheet.columns]
 
     def grid(rows: Sequence[combat_model.Row]) -> list[str]:
-        labels = _numbered([_label(row, goes_on, words) for row in rows])
         # what never happens by this way is left out
-        played = [any(cell.share for cell in row.cells.values()) for row in rows]
-        keep = [index for index, one in enumerate(played) if one or not any(played)]
-        cells = _columns(sheet, [rows[index] for index in keep])
-        return _grid(heads, [labels[index] for index in keep], cells)
+        played = [row for row in rows if any(cell.share for cell in row.cells.values())]
+        kept = played or list(rows)
+        labels = _numbered([_label(row, goes_on, words) for row in kept])
+        return _grid(heads, labels, _columns(sheet, kept))
 
     tables: dict[tuple[str, ...], list[str]] = {}
     for way in sheet.ways:

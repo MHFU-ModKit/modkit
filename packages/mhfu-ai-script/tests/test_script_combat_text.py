@@ -84,6 +84,53 @@ def test_a_headline_keeps_what_the_caller_still_plays():
     assert combat_text.headline(row.combo, cat.NO_WORDS) == "(move 1-1) > move 7-7"
 
 
+def said(*body, **routines):
+    """The headlines of the one sheet of `base_0`."""
+    routines = {"base_0": [*body, end()], **routines}
+    lists = {"base": ["base_0"]}
+    for name in routines.keys() - {"base_0"}:
+        lists[name[:-2]] = [name]
+    model = combat.read(program_of(routines, {"h0": lists}))
+    return [combat_text.headline(row.combo, cat.NO_WORDS) for row in model.sheets[0].rows]
+
+
+def test_what_an_end_in_a_repeat_stops_is_not_said_to_follow():
+    stop = edit.random([(16, [edit.repeat(2, [end()])]), (16, [])])
+    body = edit.random([(32, [enter(4, 1), stop, enter(5, 1)])])
+    assert said(body) == ["move 4-1 > (50% nothing | 50% move 5-1)"]
+
+
+def shifted(*bodies):
+    return edit.random([(16, body) for body in bodies], shift=2)
+
+
+def test_a_headline_is_marked_where_it_says_a_doubtful_chance():
+    body = edit.random([(32, [enter(1, 1), shifted([enter(2, 1)], [enter(3, 1)])])])
+    mark = combat_words.UNCERTAIN
+    assert said(body) == [f"move 1-1 > (50% move 2-1 | 50% move 3-1) {mark}"]
+
+
+def test_a_headline_without_a_doubtful_chance_is_not_marked():
+    silent = shifted([edit.insn("set_var", 1, 1)], [edit.insn("set_var", 1, 2)])
+    assert said(edit.random([(32, [silent, enter(1, 1)])])) == ["move 1-1"]
+    many = edit.random([(4, [enter(1, at)]) for at in range(8)], shift=2)
+    body = edit.random([(32, [enter(2, 1), many, enter(2, 2)])])
+    assert said(body) == ["move 2-1 > (one of 8 moves) > move 2-2"]
+
+
+def test_a_pick_that_only_a_test_reaches_may_play_nothing():
+    pick = edit.random([(16, [enter(3, 3)]), (16, [enter(3, 4)])])
+    body = edit.random([(32, [enter(1, 1), edit.if_("if_aware", then=[pick])])])
+    assert said(body) == ["move 1-1 > (nothing | (50% move 3-3 | 50% move 3-4))"]
+
+
+def test_rows_are_numbered_among_those_shown():
+    never = edit.random([(32, [enter(2, 1)]), (0, [edit.insn("set_var", 1, 2), enter(2, 1)])])
+    program = program_of({"base_0": [never, end()]}, {"h0": {"base": ["base_0"]}})
+    page = combat_text.render(combat.read(program), program, cat.NO_WORDS, everything=True)
+    assert "move 2-1" in page and "#" not in page
+
+
 def test_a_synthetic_fight_reads_like_this():
     program = synthetic()
     text = combat_text.render(combat.read(program), program, WORDS)
