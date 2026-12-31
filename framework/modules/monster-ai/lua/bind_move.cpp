@@ -370,40 +370,38 @@ int lb_move_status(lua_State *L)
     const volatile mhfu_move_state_t *state = mhfu_move_state();
     lua_newtable(L);
     if (!state) return 1;
-#define SF_INT(name, v) do { lua_pushinteger(L, (lua_Integer)(v)); lua_setfield(L, -2, name); } while (0)
-    SF_INT("started", state->started);
-    SF_INT("pending", state->pending);
-    SF_INT("state", state->state);
-    SF_INT("end_reason", state->end);
-    SF_INT("entity", state->entity);
-    SF_INT("entry", state->move.entry);
-    SF_INT("frames", state->frames);
-    SF_INT("skipped", state->skipped);
-    SF_INT("end_main", state->end_pair >> 8);
-    SF_INT("end_sub", state->end_pair & 0xFF);
-    SF_INT("end_frame", state->end_frame);
-    SF_INT("waited", state->waited);
-    SF_INT("reactions", state->reactions);
-    SF_INT("react_entity", state->react_entity);
-    SF_INT("react_parts", state->react_parts);
-    SF_INT("react_part", state->react_part);
-    SF_INT("react_main", (state->react_pair >> 8) & 0xFF);
-    SF_INT("react_sub", state->react_pair & 0xFF);
+    mhfu_lua_set_int(L, "started", state->started);
+    mhfu_lua_set_int(L, "pending", state->pending);
+    mhfu_lua_set_int(L, "state", state->state);
+    mhfu_lua_set_int(L, "end_reason", state->end);
+    mhfu_lua_set_int(L, "entity", state->entity);
+    mhfu_lua_set_int(L, "entry", state->move.entry);
+    mhfu_lua_set_int(L, "frames", state->frames);
+    mhfu_lua_set_int(L, "skipped", state->skipped);
+    mhfu_lua_set_int(L, "end_main", state->end_pair >> 8);
+    mhfu_lua_set_int(L, "end_sub", state->end_pair & 0xFF);
+    mhfu_lua_set_int(L, "end_frame", state->end_frame);
+    mhfu_lua_set_int(L, "waited", state->waited);
+    mhfu_lua_set_int(L, "reactions", state->reactions);
+    mhfu_lua_set_int(L, "react_entity", state->react_entity);
+    mhfu_lua_set_int(L, "react_parts", state->react_parts);
+    mhfu_lua_set_int(L, "react_part", state->react_part);
+    mhfu_lua_set_int(L, "react_main", (state->react_pair >> 8) & 0xFF);
+    mhfu_lua_set_int(L, "react_sub", state->react_pair & 0xFF);
     push_floats(L, state->peak, 3, "peak");
     push_floats(L, state->clip_end, 3, "clip_end");
     lua_createtable(L, state->move.attack_count, 0);
     for (int position = 0; position < state->move.attack_count && position < MHFU_MOVE_MAX_ATTACKS; position++) {
         lua_createtable(L, 0, 5);
-        SF_INT("frame", state->spawn_frame[position] == 0xFFFFFFFFu ? -1 : (lua_Integer)state->spawn_frame[position]);
+        mhfu_lua_set_int(L, "frame", state->spawn_frame[position] == 0xFFFFFFFFu ? -1 : (lua_Integer)state->spawn_frame[position]);
         lua_pushnumber(L, state->spawn_cursor[position]);
         lua_setfield(L, -2, "cursor");
-        SF_INT("node", state->spawn_node[position]);
-        SF_INT("ended", state->ended_frame[position] == 0xFFFFFFFFu ? -1 : (lua_Integer)state->ended_frame[position]);
-        SF_INT("ended_state", state->ended_state[position]);
+        mhfu_lua_set_int(L, "node", state->spawn_node[position]);
+        mhfu_lua_set_int(L, "ended", state->ended_frame[position] == 0xFFFFFFFFu ? -1 : (lua_Integer)state->ended_frame[position]);
+        mhfu_lua_set_int(L, "ended_state", state->ended_state[position]);
         lua_rawseti(L, -2, position + 1);
     }
     lua_setfield(L, -2, "spawns");
-#undef SF_INT
     return 1;
 }
 

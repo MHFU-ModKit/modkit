@@ -106,45 +106,44 @@ int lb_em_status(lua_State *L)
     mhfu_em_status_t status;
     mhfu_em_status(&status);
     lua_newtable(L);
-#define SF_INT(name, v) do { lua_pushinteger(L, (lua_Integer)(v)); lua_setfield(L, -2, name); } while (0)
     lua_pushboolean(L, (int)status.installed);   lua_setfield(L, -2, "installed");
-    SF_INT("ai_ticks",   status.ai_ticks);
-    SF_INT("act_enters", status.act_enters);
-    SF_INT("last_main",  (status.last_pair >> 8) & 0xFF);
-    SF_INT("last_sub",    status.last_pair & 0xFF);
-    SF_INT("frames",     status.frames);
+    mhfu_lua_set_int(L, "ai_ticks", status.ai_ticks);
+    mhfu_lua_set_int(L, "act_enters", status.act_enters);
+    mhfu_lua_set_int(L, "last_main", (status.last_pair >> 8) & 0xFF);
+    mhfu_lua_set_int(L, "last_sub", status.last_pair & 0xFF);
+    mhfu_lua_set_int(L, "frames", status.frames);
     lua_pushnumber(L, status.dist);              lua_setfield(L, -2, "dist");
-    SF_INT("sub_hits",   status.sub_hits);
-    SF_INT("sub_landed", status.sub_landed);
-    SF_INT("sub_last_main", (status.sub_last_in >> 8) & 0xFF);
-    SF_INT("sub_last_sub",   status.sub_last_in & 0xFF);
-    SF_INT("sub_last_mode", (status.sub_last_in >> 16) & 0xFF);
-    SF_INT("brain_fires", status.brain_fires);
-    SF_INT("events_muted", status.events_muted);
-    SF_INT("tip_pairs",  status.tip_pairs);
-    SF_INT("tip_copies", status.tip_copies);
-    SF_INT("look_joints", status.look_joints);
-    SF_INT("look_frames", status.look_frames);
-    SF_INT("cut_waits",  status.cut_waits);
-    SF_INT("broken",     status.broken);
-    SF_INT("sever_pct",  status.sever_pct);
-    SF_INT("gate_refused", status.gate_refused);
+    mhfu_lua_set_int(L, "sub_hits", status.sub_hits);
+    mhfu_lua_set_int(L, "sub_landed", status.sub_landed);
+    mhfu_lua_set_int(L, "sub_last_main", (status.sub_last_in >> 8) & 0xFF);
+    mhfu_lua_set_int(L, "sub_last_sub", status.sub_last_in & 0xFF);
+    mhfu_lua_set_int(L, "sub_last_mode", (status.sub_last_in >> 16) & 0xFF);
+    mhfu_lua_set_int(L, "brain_fires", status.brain_fires);
+    mhfu_lua_set_int(L, "events_muted", status.events_muted);
+    mhfu_lua_set_int(L, "tip_pairs", status.tip_pairs);
+    mhfu_lua_set_int(L, "tip_copies", status.tip_copies);
+    mhfu_lua_set_int(L, "look_joints", status.look_joints);
+    mhfu_lua_set_int(L, "look_frames", status.look_frames);
+    mhfu_lua_set_int(L, "cut_waits", status.cut_waits);
+    mhfu_lua_set_int(L, "broken", status.broken);
+    mhfu_lua_set_int(L, "sever_pct", status.sever_pct);
+    mhfu_lua_set_int(L, "gate_refused", status.gate_refused);
     lua_pushboolean(L, (int)status.natural_rage); lua_setfield(L, -2, "natural_rage");
-    SF_INT("req_pending", status.req_pending);
-    SF_INT("req_done",    status.req_done);
-    SF_INT("req_main",   (status.req_result >> 8) & 0xFF);
-    SF_INT("req_sub",     status.req_result & 0xFF);
-    SF_INT("own_enters",  status.own_enters);
-    if (status.own_last) SF_INT("own_last", status.own_last - 1);
+    mhfu_lua_set_int(L, "req_pending", status.req_pending);
+    mhfu_lua_set_int(L, "req_done", status.req_done);
+    mhfu_lua_set_int(L, "req_main", (status.req_result >> 8) & 0xFF);
+    mhfu_lua_set_int(L, "req_sub", status.req_result & 0xFF);
+    mhfu_lua_set_int(L, "own_enters", status.own_enters);
+    if (status.own_last) mhfu_lua_set_int(L, "own_last", status.own_last - 1);
     lua_newtable(L);
     for (int position = 0; position < MHFU_EM_RING; position++) {
         /* oldest first: the newest entry sits at ring_idx */
         uint32_t packed = status.ring[(status.ring_idx + 1 + position) % MHFU_EM_RING];
         lua_newtable(L);
-        SF_INT("main", (packed >> 8) & 0xFF);
-        SF_INT("sub",   packed & 0xFF);
-        SF_INT("mode", (packed >> 16) & 0xFF);
-        SF_INT("subst", (packed >> 24) & 0xFF);
+        mhfu_lua_set_int(L, "main", (packed >> 8) & 0xFF);
+        mhfu_lua_set_int(L, "sub", packed & 0xFF);
+        mhfu_lua_set_int(L, "mode", (packed >> 16) & 0xFF);
+        mhfu_lua_set_int(L, "subst", (packed >> 24) & 0xFF);
         lua_rawseti(L, -2, position + 1);
     }
     lua_setfield(L, -2, "ring");
@@ -160,7 +159,6 @@ int lb_em_status(lua_State *L)
     lua_newtable(L);
     for (int position = 0; position < MHFU_EM_VARS; position++) { lua_pushinteger(L, status.vars[position]); lua_rawseti(L, -2, position + 1); }
     lua_setfield(L, -2, "vars");
-#undef SF_INT
     return 1;
 }
 
@@ -296,19 +294,17 @@ int lb_em_moves_status(lua_State *L)
     const volatile mhfu_em_moves_t *moves = mhfu_em_moves();
     lua_newtable(L);
     if (!moves) return 1;
-#define SF_INT(name, v) do { lua_pushinteger(L, (lua_Integer)(v)); lua_setfield(L, -2, name); } while (0)
-    SF_INT("block", (uintptr_t)moves);
-    SF_INT("playing", mhfu_em_playing());
+    mhfu_lua_set_int(L, "block", (uintptr_t)moves);
+    mhfu_lua_set_int(L, "playing", mhfu_em_playing());
     const volatile mhfu_move_state_t *current_move = mhfu_move_state();
     int ours = current_move && moves->tag_slot != MHFU_EM_NO_MOVE && current_move->started == moves->tag_started;
-    SF_INT("last", ours ? (lua_Integer)moves->tag_slot : -1);
-    SF_INT("plays", moves->plays);
-    SF_INT("chained", moves->chained);
-    SF_INT("keys", moves->key_top);
-    SF_INT("samples", moves->sample_top);
-    SF_INT("turns", moves->turn_top);
-    SF_INT("lunges", moves->lunge_top);
-#undef SF_INT
+    mhfu_lua_set_int(L, "last", ours ? (lua_Integer)moves->tag_slot : -1);
+    mhfu_lua_set_int(L, "plays", moves->plays);
+    mhfu_lua_set_int(L, "chained", moves->chained);
+    mhfu_lua_set_int(L, "keys", moves->key_top);
+    mhfu_lua_set_int(L, "samples", moves->sample_top);
+    mhfu_lua_set_int(L, "turns", moves->turn_top);
+    mhfu_lua_set_int(L, "lunges", moves->lunge_top);
     return 1;
 }
 
@@ -392,15 +388,13 @@ int lb_em_fatigue_status(lua_State *L)
     mhfu_fatigue_status_t status;
     mhfu_em_fatigue_status(&status);
     lua_newtable(L);
-#define SF_INT(name, v) do { lua_pushinteger(L, (lua_Integer)(v)); lua_setfield(L, -2, name); } while (0)
     lua_pushboolean(L, (int)status.armed);  lua_setfield(L, -2, "armed");
     lua_pushboolean(L, (int)status.tired);  lua_setfield(L, -2, "tired");
-    SF_INT("stamina", status.stamina);
-    SF_INT("left",    status.left);
-    SF_INT("charges", status.charges);
-    SF_INT("spells",  status.spells);
-    SF_INT("gauge",   status.gauge);
-#undef SF_INT
+    mhfu_lua_set_int(L, "stamina", status.stamina);
+    mhfu_lua_set_int(L, "left", status.left);
+    mhfu_lua_set_int(L, "charges", status.charges);
+    mhfu_lua_set_int(L, "spells", status.spells);
+    mhfu_lua_set_int(L, "gauge", status.gauge);
     return 1;
 }
 
@@ -483,17 +477,15 @@ int lb_em_charge_status(lua_State *L)
     mhfu_charge_status_t status;
     mhfu_em_charge_status(&status);
     lua_newtable(L);
-#define SF_INT(name, v) do { lua_pushinteger(L, (lua_Integer)(v)); lua_setfield(L, -2, name); } while (0)
     lua_pushboolean(L, (int)status.armed);    lua_setfield(L, -2, "armed");
     lua_pushboolean(L, (int)status.charged);  lua_setfield(L, -2, "charged");
-    SF_INT("gauge",      status.gauge);
-    SF_INT("durability", status.durability);
-    SF_INT("cooldown",   status.cooldown);
-    SF_INT("ups",        status.up_starts);
-    SF_INT("transforms", status.transforms);
-    SF_INT("discharges", status.discharges);
-    SF_INT("hits",       status.hits);
-    SF_INT("asked",      status.asked);
-#undef SF_INT
+    mhfu_lua_set_int(L, "gauge", status.gauge);
+    mhfu_lua_set_int(L, "durability", status.durability);
+    mhfu_lua_set_int(L, "cooldown", status.cooldown);
+    mhfu_lua_set_int(L, "ups", status.up_starts);
+    mhfu_lua_set_int(L, "transforms", status.transforms);
+    mhfu_lua_set_int(L, "discharges", status.discharges);
+    mhfu_lua_set_int(L, "hits", status.hits);
+    mhfu_lua_set_int(L, "asked", status.asked);
     return 1;
 }
