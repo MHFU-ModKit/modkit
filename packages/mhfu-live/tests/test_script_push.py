@@ -661,6 +661,18 @@ def test_restore_refuses_the_other_rows_container():
         script_push.plan_restore(ROW + 1, snap.live, snap.row_words, snap.home, lambda _: None)
 
 
+def test_restore_refuses_a_container_only_a_monster_of_the_other_row_runs():
+    mem = pushed_world(state(0))
+    snap = script_push._snapshot(mem, ROW)
+    box = script_push._old(snap.home, ROW)
+    monster = state(1, header=next(iter(box.head.addresses)))
+    beside = [script_push.Beside(addresses.OWN_SPECIES, (), [monster])]
+    with pytest.raises(Refused, match=f"restore {ROW} --port"):
+        script_push.plan_restore(
+            ROW, snap.live, snap.row_words, snap.home, lambda _: None, beside=beside
+        )
+
+
 # ---- the fake PPSSPP
 
 

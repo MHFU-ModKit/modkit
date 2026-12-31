@@ -191,9 +191,22 @@ def live(args: argparse.Namespace, act: Callable[[Session], int]) -> int:
         return 1
 
 
+def numberless(args: argparse.Namespace, row: int) -> bool:
+    """`--port` for a row no port has a number beside; says so."""
+    family = int(addresses.OWN_SPECIES_FAMILY)
+    if not args.port or row == family:
+        return False
+    print(
+        f"mhfu brain: --port: only a port on row {family} has a number of its own, not on "
+        f"row {row}",
+        file=sys.stderr,
+    )
+    return True
+
+
 def push(args: argparse.Namespace) -> int:
     got = pick(args)
-    if got is None:
+    if got is None or numberless(args, got.program.row):
         return 1
 
     def act(session: Session) -> int:
@@ -206,6 +219,9 @@ def push(args: argparse.Namespace) -> int:
 
 
 def restore(args: argparse.Namespace) -> int:
+    if numberless(args, row_of(args)):
+        return 1
+
     def act(session: Session) -> int:
         onto = addresses.OWN_SPECIES if args.port else None
         pushed = script_push.restore(session, row_of(args), timeout=args.timeout, onto=onto)
