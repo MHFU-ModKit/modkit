@@ -66,7 +66,7 @@ class Summary:
     placed: int
     """The clips in an executor entry."""
     entries: int
-    """The host's executor entries."""
+    """The executor entries the port plays: its host's, and those it brings the action rows of."""
     size: int
     host_size: int
 
@@ -76,7 +76,7 @@ class Summary:
             (
                 f"streams {'+'.join(map(str, self.streams))}, lead pad {self.lead_pad}",
                 f"{self.groups} groups, {self.vertices} vertices, {self.clips} clips, "
-                f"{self.placed} in the host's {self.entries} executor entries",
+                f"{self.placed} in {self.entries} executor entries",
                 f"{self.size} bytes, host {self.host_size} ({self.size - self.host_size:+d})",
             )
         )

@@ -210,7 +210,13 @@ entry = "base_3"
     ("old", "new", "text"),
     [
         ('"1,1" = [1, 3]', '"1,1" = "own"', "is for an MHP3rd donor"),
-        ("donor = 2", "donor = 2\ncharge = true", "is for an MHP3rd donor"),
+        ("donor = 2", "donor = 2\ncharge = true", "brain.charge: is for an MHP3rd donor"),
+        ("[brain.pairs]", "[brain.queries]\n4 = 1\n[brain.pairs]", "brain.queries: is for"),
+        ("[brain]", "[build]\nground_lift = 2.0\n[brain]", "build.ground_lift: is for"),
+        ("[brain]", "[build]\nanimated = 4\n[brain]", "build.animated: is for"),
+        ("[brain]", "[build]\nbone_offset = 0\n[brain]", "build.bone_offset: is for"),
+        ("[brain]", "[build]\nskip_bones = [1]\n[brain]", "build.skip_bones: is for"),
+        ("[brain]", "[build]\ndrop_joints = [1]\n[brain]", "build.drop_joints: is for"),
         ('"frontier"', '"mhp4u"', "game"),
     ],
 )

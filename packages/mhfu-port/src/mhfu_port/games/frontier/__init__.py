@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from dataclasses import fields
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -65,11 +66,18 @@ def unpacked(folder: Path, name: str, suffix: str) -> Path:
     return found[-1]
 
 
+_BUILD = ("glow", "glow_enraged")
+"""The `[build]` keys its build reads: any other is refused."""
+
+
 def _check(port_manifest: Manifest) -> None:
     """What is derived from MHP3rd's files, and so is not to be had from Frontier's."""
-    source, brain = port_manifest.source, port_manifest.brain
+    source, brain, spec = port_manifest.source, port_manifest.brain, port_manifest.build
     for key, given in (("geo", source.geo_override), ("anim", source.anim_override)):
         need(given is None, f"source.{key}", "is for an MHP3rd donor")
+    for option in fields(spec):
+        used = option.name in _BUILD or getattr(spec, option.name) == option.default
+        need(used, f"build.{option.name}", "is for an MHP3rd donor")
     for name, clip in port_manifest.clips.items():
         whole = clip.slot in (None, clip.id) and clip.start is None and clip.turn is None
         need(whole, f"clips.{name}", "a Frontier clip plays whole, in the entry of its own number")
