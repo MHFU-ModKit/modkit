@@ -131,6 +131,7 @@ FIX = {
     "HURTBOX_SET_UNKNOWN": "Pick a base monster whose hurtboxes are known.",
     "HITZONE_GRID_UNKNOWN": MANIFEST + "delete the [[hitzone]] states.",
     "OWN_ATTACKS_UNCHECKED": "Open the studio with your base monster's data (--intel).",
+    "OWN_ATTACKS_BROUGHT": "Nothing to change: a wrong id fails the build.",
     "OWN_MOVE_REFUSED": "Change it in Moves: mhfu-port writes no moves module while it stands.",
     "HUB_PLAYS_A_MOVE": MANIFEST + "give a quiet [clips] entry that anim as its slot.",
 }
@@ -549,7 +550,12 @@ def own_moves(
     attacks = intel.attacks if intel is not None and intel.attacks.present else None
     host = manifest.port.host_species
     out = []
-    if attacks is None and any(move_def.attacks for _, move_def in mine):
+    attacking = any(move_def.attacks for _, move_def in mine)
+    if attacking and manifest.source.brings_records:
+        attacks = None
+        msg = "the port brings attack records of its own: only the build checks the moves' ids."
+        out.append(_finding("info", "OWN_ATTACKS_BROUGHT", "moves", msg))
+    elif attacking and attacks is None:
         msg = f"no attack data for {species.label(host)}: own moves' attack ids are not checked."
         out.append(_finding("warning", "OWN_ATTACKS_UNCHECKED", "moves", msg))
     lay = _layout(manifest, table, sources)

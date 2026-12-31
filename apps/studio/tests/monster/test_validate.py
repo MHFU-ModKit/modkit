@@ -333,6 +333,16 @@ def test_own_moves(make, species, synthetic_pac):
     assert finding.where == "moves.o.attack[1]" and "past the clip's 10" in finding.message
 
 
+def test_attack_ids_of_a_port_that_brings_records_are_the_builds(make, species, synthetic_pac):
+    port_manifest = make(OWN)
+    port_manifest.source.game = "frontier"
+    out = validate.validate(port_manifest, synthetic_pac, species([], attacks=ATTACKS))
+    assert found(out, "OWN_ATTACKS_BROUGHT").level == "info"
+    assert not [
+        finding for finding in out if "attack record" in finding.message and finding.level != "info"
+    ]
+
+
 GRID = [[1] * 10] * 7
 PARTS = {
     "present": True,
