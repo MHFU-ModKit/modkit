@@ -12,15 +12,35 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import combat_model, combat_words, ir
 from mhfu_ai_script.combat_words import UNCERTAIN, percents, phrase
 from mhfu_ai_script.opcodes import slot
 
-__all__ = ["Group", "detail", "groups", "headline", "render", "titles"]
+__all__ = [
+    "SPECIAL_CASES",
+    "Group",
+    "SheetCell",
+    "SheetPart",
+    "SheetRow",
+    "SheetTable",
+    "SpecialLine",
+    "detail",
+    "groups",
+    "heading",
+    "headline",
+    "render",
+    "sheet_names",
+    "sheet_table",
+    "special_line",
+    "titles",
+    "way_source",
+]
 
+SPECIAL_CASES = "Special cases"
+"""The head over a group's special cases."""
 _DISTANCES = frozenset({"switch_range", "switch_dist", "if_dist_flat", "if_dist_3d"})
 _SHOWN = 3
 """Branches a headline lists before it counts them."""
@@ -381,7 +401,7 @@ def _shared(ways: Sequence[combat_model.Way], words: cat.Words) -> list[str]:
 
 
 def _situation(
-    ways: Sequence[combat_model.Way], common: list[str], words: cat.Words
+    ways: Sequence[combat_model.Way], common: Sequence[str], words: cat.Words
 ) -> tuple[str, bool]:
     """What names the ways without what the group shares; whether it counts them itself."""
     if said := [text for text in _shared(ways, words) if text not in common]:
@@ -427,77 +447,114 @@ def _label(row: combat_model.Row, goes_on: bool, words: cat.Words) -> str:
     return text or "nothing"
 
 
-def _columns(sheet: combat_model.Sheet, rows: Sequence[combat_model.Row]) -> list[list[str]]:
+class SheetCell(NamedTuple):
+    """One cell of a sheet: what is printed, and what kind of chance it is."""
+
+    text: str
+    kind: Literal["none", "zero", "share", "below"]
+
+
+class SheetRow(NamedTuple):
+    """One row of a sheet: its headline with marks, a cell per column and the model's row."""
+
+    label: str
+    cells: tuple[SheetCell, ...]
+    row: combat_model.Row
+
+
+class SheetPart(NamedTuple):
+    """The rows one kind of way into a sheet brings; `coming_from` tells it apart, else empty."""
+
+    coming_from: str
+    rows: tuple[SheetRow, ...]
+
+
+class SheetTable(NamedTuple):
+    """A sheet as column heads, its parts (the sheet's own numbers first) and what follows."""
+
+    heads: tuple[str, ...]
+    parts: tuple[SheetPart, ...]
+    notes: tuple[str, ...]
+
+
+class SpecialLine(NamedTuple):
+    """A special case: when it runs, what it plays and its routine."""
+
+    situation: str
+    played: str
+    routine: str
+
+
+def _cells(sheet: combat_model.Sheet, rows: Sequence[combat_model.Row]) -> list[list[SheetCell]]:
     """The cells by row, each column's percentages adding up together."""
-    out = [["-"] * len(sheet.columns) for _ in rows]
+    out = [[SheetCell("-", "none")] * len(sheet.columns) for _ in rows]
     for number, column in enumerate(sheet.columns):
         if column.elsewhere:
             for line in out:
-                line[number] = "below"
+                line[number] = SheetCell("below", "below")
             continue
         held = [index for index, row in enumerate(rows) if number in row.cells]
         said = percents([rows[index].cells[number].share for index in held])
         for index, share in zip(held, said, strict=True):
-            out[index][number] = share
+            out[index][number] = SheetCell(share, "zero" if share == "0%" else "share")
     return out
 
 
-def _grid(heads: list[str], labels: list[str], cells: list[list[str]]) -> list[str]:
-    wide = max([len(label) for label in labels] or [0])
-    widths = [max(len(head), 5) for head in heads]
-    lines = [["", *heads], *[[label, *line] for label, line in zip(labels, cells, strict=True)]]
-    return [
-        "  "
-        + line[0].ljust(wide)
-        + "".join(f"  {cell:>{width}}" for cell, width in zip(line[1:], widths, strict=True))
-        for line in lines
-    ]
+def way_source(way: combat_model.Way, words: cat.Words, common: Sequence[str] = ()) -> str:
+    """When the game gets there this way, without `common`; else the routine it starts in."""
+    said = [text for text in _said(way.answers, words) if text not in common]
+    return ", ".join(said) or words.routine(way.start)
 
 
-def _table(
+def sheet_table(
     sheet: combat_model.Sheet,
-    common: list[str],
+    common: Sequence[str],
     names: Mapping[str, str],
     words: cat.Words,
-) -> list[str]:
+) -> SheetTable:
+    """A sheet as parts; `common` is from `titles`, `names` from `sheet_names`."""
     goes_on = any("" in way.after for way in sheet.ways)
-    heads = [", ".join(_said(column.where, words)) or "chance" for column in sheet.columns]
+    heads = tuple(", ".join(_said(column.where, words)) or "chance" for column in sheet.columns)
 
-    def grid(rows: Sequence[combat_model.Row]) -> list[str]:
+    def built(rows: Sequence[combat_model.Row]) -> tuple[SheetRow, ...]:
         # what never happens by this way is left out
         played = [row for row in rows if any(cell.share for cell in row.cells.values())]
         kept = played or list(rows)
         labels = _numbered([_label(row, goes_on, words) for row in kept])
-        return _grid(heads, labels, _columns(sheet, kept))
+        cells = _cells(sheet, kept)
+        return tuple(
+            SheetRow(label, tuple(line), row)
+            for label, line, row in zip(labels, cells, kept, strict=True)
+        )
 
-    tables: dict[tuple[str, ...], list[str]] = {}
+    def shown(rows: tuple[SheetRow, ...]) -> tuple[tuple[str, tuple[SheetCell, ...]], ...]:
+        return tuple((one.label, one.cells) for one in rows)
+
+    found: dict[object, tuple[tuple[SheetRow, ...], dict[str, None]]] = {}
     for way in sheet.ways:
-        said = [text for text in _said(way.answers, words) if text not in common]
-        source = ", ".join(said) or words.routine(way.start)
-        tables.setdefault(tuple(grid(way.rows or sheet.rows)), []).append(source)
-    out = []
-    # the sheet's own numbers first
-    for table, sources in sorted(
-        tables.items(), key=lambda item: list(item[0]) != grid(sheet.rows)
-    ):
-        if len(tables) > 1:
-            out.append(f"  coming from {' or '.join(dict.fromkeys(sources))}:")
-        out += table
-    below = [one for column in sheet.columns for one in column.below]
-    if below:
-        out.append(f"  below: {_listed(below, names)}")
+        rows = built(way.rows or sheet.rows)
+        _, sources = found.setdefault(shown(rows), (rows, {}))
+        sources[way_source(way, words, common)] = None
+    own = shown(built(sheet.rows))
+    parts = tuple(
+        SheetPart(f"coming from {' or '.join(sources)}" if len(found) > 1 else "", rows)
+        for key, (rows, sources) in sorted(found.items(), key=lambda item: item[0] != own)
+    )
+    notes = []
+    if below := [one for column in sheet.columns for one in column.below]:
+        notes.append(f"below: {_listed(below, names)}")
     after = [one for way in sheet.ways for one in way.after.get("", ())]
     if after and goes_on:
-        out.append(f"  goes on to: {_listed(after, names)}")
-    return out
+        notes.append(f"goes on to: {_listed(after, names)}")
+    return SheetTable(heads, parts, tuple(notes))
 
 
 def _listed(ids: Iterable[str], names: Mapping[str, str]) -> str:
     return "; ".join(dict.fromkeys(names[one] for one in ids if one in names))
 
 
-def _names(found: Sequence[Group], words: cat.Words) -> dict[str, str]:
-    """What each sheet and special case is called where another points at it."""
+def sheet_names(found: Sequence[Group], words: cat.Words) -> dict[str, str]:
+    """By id, what each sheet and special case of `groups` is called where another points at it."""
     out: dict[str, str] = {}
     for group in found:
         _, titled = titles(group, words)
@@ -508,7 +565,17 @@ def _names(found: Sequence[Group], words: cat.Words) -> dict[str, str]:
     return out
 
 
-def _special(case: combat_model.Special, common: list[str], words: cat.Words) -> str:
+def heading(group: Group, words: cat.Words) -> str:
+    """The line over a group: its number of sheets and what all of them share."""
+    common, _ = titles(group, words)
+    tail = f"; all of them: {', '.join(common)}" if common else ""
+    return f"{group.title}: {_count(len(group.sheets), 'sheet')}{tail}"
+
+
+def special_line(
+    case: combat_model.Special, common: Sequence[str], words: cat.Words
+) -> SpecialLine:
+    """A special case's parts; `common` is from `titles`."""
     said, _ = _situation(case.ways, common, words)
     goes_on = any("" in way.after for way in case.ways)
     text = headline(combat_model.Combo(case.steps), words)
@@ -516,11 +583,32 @@ def _special(case: combat_model.Special, common: list[str], words: cat.Words) ->
         text = f"{text} ->" if text else "(goes on)"
     if not all(way.certain for way in case.ways):
         said = f"{said} {UNCERTAIN}"
-    return f"  {case.why or said}: {text or 'nothing'} ({words.routine(case.routine)})"
+    return SpecialLine(case.why or said, text or "nothing", words.routine(case.routine))
 
 
 def _count(number: int, noun: str) -> str:
     return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _grid(heads: Sequence[str], rows: Sequence[SheetRow]) -> list[str]:
+    wide = max([len(row.label) for row in rows] or [0])
+    widths = [max(len(head), 5) for head in heads]
+    lines = [["", *heads], *[[row.label, *[cell.text for cell in row.cells]] for row in rows]]
+    return [
+        "  "
+        + line[0].ljust(wide)
+        + "".join(f"  {cell:>{width}}" for cell, width in zip(line[1:], widths, strict=True))
+        for line in lines
+    ]
+
+
+def _table(table: SheetTable) -> list[str]:
+    out = []
+    for part in table.parts:
+        if part.coming_from:
+            out.append(f"  {part.coming_from}:")
+        out += _grid(table.heads, part.rows)
+    return out + [f"  {note}" for note in table.notes]
 
 
 def render(
@@ -536,21 +624,22 @@ def render(
     out: list[str] = []
     counted: list[str] = []
     found = groups(model, program)
-    called = _names(found, words)
+    called = sheet_names(found, words)
     for group in found:
-        sheets = _count(len(group.sheets), "sheet")
         if not (everything or group.fight):
+            sheets = _count(len(group.sheets), "sheet")
             cases = _count(len(group.specials), "special case")
             counted.append(f"{group.title}: {sheets}, {cases}")
             continue
         common, names = titles(group, words)
-        tail = f"; all of them: {', '.join(common)}" if common else ""
-        out += [f"{group.title}: {sheets}{tail}", ""]
+        out += [heading(group, words), ""]
         for sheet, name in zip(group.sheets, names, strict=True):
-            out += [name, *_table(sheet, common, called, words), ""]
+            out += [name, *_table(sheet_table(sheet, common, called, words)), ""]
         if group.specials:
-            out.append("Special cases")
-            out += [_special(case, common, words) for case in group.specials]
+            out.append(SPECIAL_CASES)
+            for case in group.specials:
+                line = special_line(case, common, words)
+                out.append(f"  {line.situation}: {line.played} ({line.routine})")
             out.append("")
     if counted and not any(group.fight for group in found):
         counted.append("No fight by distance here; --table all shows every group.")
