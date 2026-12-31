@@ -236,6 +236,15 @@ def test_the_real_builder_packages_are_found_without_importing_them():
     assert len(run.builder_digest()) == 64
 
 
+@pytest.mark.parametrize("name", ["MHFU_DATA", "MHP3RD_DATA", "MHFZ_DATA", "MHFZ_UNPACKED"])
+def test_a_port_is_built_again_from_other_files(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(run, "BUILDER_PACKAGES", ())
+    monkeypatch.setenv(name, str(tmp_path / "one"))
+    first = run.builder_digest()
+    monkeypatch.setenv(name, str(tmp_path / "two"))
+    assert run.builder_digest() != first
+
+
 def test_a_malformed_report_is_a_run_error(root, tmp_path, ports):
     ports.raw = '{"name": 1, "extra": true}'
     with pytest.raises(run.RunError, match="port report"):

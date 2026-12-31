@@ -239,7 +239,7 @@ def _run_inject(manifest: Path, built: Path) -> None:
 
 BUILDER_PACKAGES = ("mhfu", "mhfu_port", "mhfu_ai_script", "mhp_formats")
 """The packages a built port depends on; their sources are part of its cache key."""
-DATA_ENV = ("MHFU_DATA", "MHP3RD_DATA")
+DATA_ENV = ("MHFU_DATA", "MHP3RD_DATA", "MHFZ_DATA", "MHFZ_UNPACKED")
 
 
 def builder_digest() -> str:
