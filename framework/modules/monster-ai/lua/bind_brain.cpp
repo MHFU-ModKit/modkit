@@ -10,7 +10,9 @@
 int lb_brain_install(lua_State *L)
 {
     const char *path = luaL_checkstring(L, 1);
-    const int row = mhfu_brain_install(path);
+    const int row = lua_isnoneornil(L, 2)
+                        ? mhfu_brain_install(path)
+                        : mhfu_brain_install_row(path, (int)luaL_checkinteger(L, 2));
     if (row < 0) {
         lua_pushnil(L);
         lua_pushfstring(L, "brain_install %s: %s", path, mhfu_brain_error(row));

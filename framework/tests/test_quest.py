@@ -354,6 +354,30 @@ def test_an_own_number_joins_a_quest_only_when_ready(
     assert ("not ready" in game.log) is (not ready)
 
 
+@pytest.mark.parametrize(
+    "rows, listed",
+    [
+        ([[record(int(addresses.OWN_SPECIES))]], 1),
+        ([[record(TIGREX)], [record(int(addresses.OWN_SPECIES))]], 1),  # a later wave
+        ([[record(TIGREX), record(GIADROME)]], 0),
+    ],
+)
+def test_behind_the_handlers_the_core_notes_a_listed_number(
+    game: Game, rows: list[list[bytes]], listed: int
+) -> None:
+    game.load(quest_file(*rows))
+    assert game.lib.host_targets(QUEST_AT) == listed
+
+
+def test_a_number_a_handler_adds_is_noted(game: Game) -> None:
+    own = int(addresses.OWN_SPECIES)
+    game.lib.host_own(own, TIGREX, 1)
+    game.load(quest_file([record(GIADROME)]))
+    handler = ctypes.CFUNCTYPE(ctypes.c_int)(lambda: game.add(own))
+    game.lib.host_handler(handler)
+    assert game.lib.host_targets(QUEST_AT) == 1
+
+
 def test_replace_both_of_a_pair_one_after_the_other(game: Game) -> None:
     game.load(quest_file([record(RATHIAN), record(RATHIAN)]))
     assert game.replace(RATHIAN, TIGREX) == OK and game.rows()[0][0][:2] == (TIGREX, TIGREX)

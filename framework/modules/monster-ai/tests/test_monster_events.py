@@ -166,6 +166,15 @@ def test_parts_sharing_a_break_id_each_break(game: Game) -> None:
     assert kinds == [(BROKEN, 4, 0b10), (BROKEN, 6, 0b10), (BROKEN, 0, 0b100)]
 
 
+def test_the_claimed_number_breaks_by_its_familys_rows(game: Game) -> None:
+    game.lib.host_break_row(0, 0x4B, 6, 1, 1)
+    game.poke(addresses.ENTITY.SPECIES, "B", int(addresses.OWN_SPECIES))
+    game.flinch_part(6, 1)
+    game.frame()
+    assert game.broke == 1 << 6
+    assert [row[:3] for row in game.raised() if row[0] == BROKEN] == [(BROKEN, 6, 0b10)]
+
+
 def test_a_part_breaks_once(game: Game) -> None:
     game.lib.host_break_row(0, 0x4B, 6, 1, 1)
     game.poke(addresses.ENTITY.SPECIES, "B", 0x4B)

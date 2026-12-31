@@ -13,7 +13,7 @@ mhfu = {}
 ---The API's version, raised whenever a declaration here changes; a mod that needs something added
 ---in version N checks `mhfu.api_version >= N`. A removal raises it too, so a mod tests the
 ---function itself (`if mhfu.x then`).
-mhfu.api_version = 22
+mhfu.api_version = 23
 
 -- log, memory and world state (bind_memory.cpp) ----------------------------------------------
 
@@ -336,6 +336,8 @@ function mhfu.quest_monster_count(quest) end
 ---@return integer
 function mhfu.quest_first_monster(quest) end
 
+-- a second species number (bind_own_species.cpp) ---------------------------------------------
+
 ---A second species number that runs family's code, its model the PAC at path on the memory
 ---stick. One number per game start; only the Tigrex can be the family. nil once the game
 ---refused it. quest_add_monster and quest_replace_monster answer false for the number while
@@ -350,6 +352,23 @@ function mhfu.quest_first_monster(quest) end
 ---@param path string
 ---@return integer? number
 function mhfu.own_species_claim(family, path) end
+
+---The claimed number's own hit tables, each an address of memory that stays (mhfu.reserve); one
+---left out is the family's. hurtboxes, hitzones and actions are what the number's species row and
+---action list word hold, attacks a word with its attack records' address, sets a table of hit volume
+---set pointers: the framework writes the game's 56 first, the number's own follow. New addresses of
+---attacks or sets wait for the Tigrex code's next load; call again after writing a block anew. False
+---when number is not the claimed one or an address is none. While its model is refused, it has the
+---family's.
+---```lua
+---local number = mhfu.own_species_claim(mhfu.MON_TIGREX, "ms0:/mhfu_data/port.pac")
+---local sets = mhfu.reserve("port_sets", 4 * 64)
+---if not mhfu.own_species_tables(number or 0, { sets = sets }) then mhfu.log("no number") end
+---```
+---@param number integer
+---@param tables { hurtboxes: integer?, hitzones: integer?, actions: integer?, attacks: integer?, sets: integer? }
+---@return boolean
+function mhfu.own_species_tables(number, tables) end
 
 ---The species whose code number runs: the family of the claimed number, else number.
 ---```lua

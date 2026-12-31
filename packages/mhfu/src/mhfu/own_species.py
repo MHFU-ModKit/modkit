@@ -51,6 +51,7 @@ __all__ = [
     "analyse",
     "classify",
     "render",
+    "set_words",
 ]
 
 OWN = int(addresses.OWN_SPECIES)
@@ -74,6 +75,7 @@ MAPPED_CALLS = frozenset(
 """Calls that take the number in a1 and are handed its family by a stub (rows of hooks.toml)."""
 OWNER_CALLS = frozenset({int(addresses.MODEL_EFFECT_SPAWN_CALL)})
 """Calls of a function that looks up the family's model: a stub answers by owner (hooks.toml)."""
+_SETS = int(addresses.EM75_VOLUME_SETS)
 _LOOKUP = int(addresses.MODEL_FILE_SLOT)
 _ARGUMENTS = (Gpr.a0, Gpr.a1, Gpr.a2, Gpr.a3, Gpr.t0, Gpr.t1, Gpr.t2, Gpr.t3)
 _CLOBBERED = (Gpr.at, Gpr.v0, Gpr.v1, Gpr.t4, Gpr.t5, Gpr.t6, Gpr.t7, Gpr.t8, Gpr.t9, Gpr.ra)
@@ -145,6 +147,8 @@ class Found:
     """Why the list cannot be used; empty on a good game."""
     undecided: list[Event] = field(default_factory=list)
     """Uses of the number whose outcome the binaries do not settle."""
+    sets: list[tuple[int, int]] = field(default_factory=list)
+    """The words that form the family's volume set table, see set_words."""
 
 
 class Analysis:
@@ -746,9 +750,21 @@ def analyse(game: Extracted) -> Found:
         direct += [one for one in events if one.kind == "table"]
     found.faults += _lookup_faults(analysis)
     species = _Species(analysis)
+    found.sets = set_words(analysis)
     found.tables = sorted({*filter(species.needs_row, _rows(direct)), _factory(analysis)})
     found.undecided = sorted(set(found.undecided))
     return found
+
+
+def set_words(analysis: Analysis) -> list[tuple[int, int]]:
+    """(address, word) of each lui and addiu that forms the family's volume set table."""
+    code = analysis.codes[FAMILY_OVERLAY]
+    words = []
+    for pair in code.pairs:
+        if pair.value == _SETS:
+            for at in (pair.lui_address, pair.low_address):
+                words.append((at, struct.unpack("<I", analysis.memory.read(at, 4))[0]))
+    return sorted(set(words))
 
 
 def render(found: Found) -> str:
@@ -774,6 +790,9 @@ def render(found: Found) -> str:
             lines.append("};")
     lines.append("static const own_table_t k_tables[] = {")
     lines += [f"    {{{one.address:#010x}u, {one.stride:#x}u}}," for one in found.tables]
+    lines.append("};")
+    lines.append("static const own_word_t k_set_words[] = {")
+    lines += [f"    {{{address:#010x}u, {word:#010x}u}}," for address, word in found.sets]
     lines.append("};")
     lines.append(f"/* {len(found.undecided)} uses of the number the binaries do not settle:")
     counts = Counter((one.module, one.kind) for one in found.undecided)

@@ -59,6 +59,7 @@ from mhfu.structs import (
     MoveState,
     Player,
     Screen,
+    port_monsters,
 )
 from mhfu_ai_script import brainfile, build
 from mhfu_ai_script import stick as brain_stick
@@ -645,7 +646,8 @@ class World:
     _plan: route.Map | None = None
     _points: dict[str, points.Point] | None = None
     port_species: int | None = None
-    """The host species of the port a run rides, which its `port = true` monster binds to."""
+    """The host species of the port a run rides: its `port = true` monster binds as
+    `port_monsters` says."""
 
     @property
     def session(self) -> Session:
@@ -672,19 +674,18 @@ def _bind(world: World) -> None:
     ids = {name: number for number, name in SPECIES_IDS.items()}
     for monster in world.scenario.monster:
         species = ids[monster.species]
+        ported = False
         if monster.port and world.port_species is not None:
-            species = world.port_species
+            species, ported = world.port_species, True
 
-        def found(species: int = species) -> BigMonster | None:
+        def found(species: int = species, ported: bool = ported) -> BigMonster | None:
             taken = {bound.base for bound in world.monsters.values()}
-            return next(
-                (
-                    candidate
-                    for candidate in big_monsters(world.session)
-                    if candidate.species == species and candidate.base not in taken
-                ),
-                None,
-            )
+            present = big_monsters(world.session)
+            if ported:
+                wanted = port_monsters(present, species)
+            else:
+                wanted = [candidate for candidate in present if candidate.species == species]
+            return next((one for one in wanted if one.base not in taken), None)
 
         try:
             bound = world.session.wait(

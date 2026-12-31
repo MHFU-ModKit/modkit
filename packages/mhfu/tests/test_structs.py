@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import math
 import struct
+from types import SimpleNamespace
 
 import pytest
 from mhfu import addresses, files
@@ -15,6 +16,7 @@ from mhfu.structs import (
     FrameworkStatus,
     Game,
     MoveState,
+    port_monsters,
 )
 
 MONSTER = addresses.RAM.start + 0x90_0000  # a heap address inside the `ram` fixture
@@ -51,6 +53,39 @@ def test_slot_actions(ram):
     assert entity.slot_actions is None  # not a known executor species
     entity.vtable = addresses.TIGREX_VTABLE
     assert (entity.name, entity.action, entity.slot_actions) == ("Tigrex", 0x2B, (0x2B, 0x2B, 0x2B))
+
+
+def test_a_copied_vtable_stands_for_its_source(ram):
+    """A claimed number's copy lies outside the band, its source in the word before."""
+    copy = MONSTER + 0x1000
+    entity = Entity(ram, MONSTER)
+    ram.write_u32(copy - 4, addresses.TIGREX_VTABLE)
+    entity.vtable = copy
+    assert (entity.vtable, entity.vtable_word, entity.name) == (
+        addresses.TIGREX_VTABLE,
+        copy,
+        "Tigrex",
+    )
+    ram.write_u32(copy - 4, 0x1234)
+    assert entity.vtable == copy
+    entity.vtable = 4  # no word before it
+    assert entity.vtable == 4
+
+
+@pytest.mark.parametrize(
+    "species, family, found",
+    [
+        ([0x4B, 0x48], 0x4B, [0x48]),
+        ([0x4B, 0x46], 0x4B, [0x4B]),
+        ([0x48, 0x48, 0x4B], 0x4B, [0x48, 0x48]),
+        ([0x48, 0x46], 0x46, [0x46]),
+        ([0x46], 0x4B, []),
+    ],
+    ids=["own_before_family", "family_alone", "both_own", "another_family", "none"],
+)
+def test_a_port_goes_by_its_own_number_else_its_familys(species, family, found):
+    monsters = [SimpleNamespace(species=number) for number in species]
+    assert [one.species for one in port_monsters(monsters, family)] == found
 
 
 def test_resize(ram):

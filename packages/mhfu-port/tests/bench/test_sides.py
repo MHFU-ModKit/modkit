@@ -97,6 +97,15 @@ def test_the_monster_is_found(donor, host, tmp_path):
     assert side.player == PLAYER
 
 
+def test_a_port_on_its_own_number_is_found_beside_its_host(host, tmp_path):
+    own = MONSTER + 0x2000
+    host.write_u32(int(A.ENTITY_REGISTRY) + 8, own)
+    host.write_u8(own + A.ENTITY.SPECIES, A.OWN_SPECIES)
+    host.write(own + A.ENTITY.POSITION, struct.pack("<3f", *PLACE))
+    host.write_u32(own + A.ENTITY.ACTION_TABLE, PACK)
+    assert port_side(host, tmp_path).entity == own
+
+
 def test_a_snapshot_without_them_is_refused(donor, host, tmp_path):
     donor.write_u8(MONSTER + SPECIES, 1)
     with pytest.raises(ValueError, match="no MHP3rd monster 23"):

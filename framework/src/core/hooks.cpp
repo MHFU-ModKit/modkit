@@ -475,14 +475,14 @@ static mhfu_hook_rc_t install_code(const hook_row_t *row, uint32_t addr,
     return write_at_once(row, addr, words, owner);
 }
 
-/* What a slot stands for: what it held when owner claimed it, else what it holds. */
-static uint32_t slot_original(uint32_t addr, const char *owner)
+/* What a word stands for: what it held when its owner claimed it, else what it holds. */
+extern "C" uint32_t mhfu_hook_original(uint32_t addr)
 {
     for (int hook_index = 0; hook_index < MAX_HOOKS; hook_index++) {
         const hook_record_t *record = &g_hooks[hook_index];
-        if (record->kind == HK_VTABLE && record->addr == addr
-            && strncmp(record->owner, owner, OWNER_LEN - 1) == 0)
-            return record->original[0];
+        const uint32_t offset = addr - record->addr;
+        if (record->kind != HK_FREE && offset < 4u * record->word_count)
+            return record->original[offset / 4];
     }
     return WORD(addr);
 }
@@ -503,7 +503,7 @@ static mhfu_hook_rc_t install_slot(const hook_row_t *row, uint32_t addr,
 {
     mhfu_hook_rc_t status = check_free(addr, 1, target->owner);
     if (status != MHFU_HOOK_OK) return status;
-    const uint32_t original = slot_original(addr, target->owner);
+    const uint32_t original = mhfu_hook_original(addr);
     if (row->original && original != row->original) return not_original(row, addr, original);
     uint32_t stub = row_stub(row, addr, original, target);
     if (!stub) return MHFU_HOOK_NOSPACE;

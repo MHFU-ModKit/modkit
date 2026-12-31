@@ -202,6 +202,18 @@ stub = "wrap.call_post"
 args = 1
 module = "framework"
 
+# an attack of the Tigrex's takes its records through a handle; a claimed number's takes its own
+[hook.own_attacks]
+site = "EM75_ATTACK_SET_CALL"
+callee = "ATTACK_TABLE_SETTER"
+kind = "call"
+when = "overlay_load"
+code = "overlay"
+thread = "game"
+stub = "own.attacks"
+args = 4
+module = "framework"
+
 # the save adder sees nothing of a claimed number
 [hook.own_save]
 site = "QUEST_SAVE_ADD_CALL"

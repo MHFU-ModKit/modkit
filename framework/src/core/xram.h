@@ -34,6 +34,9 @@ uint32_t mhfu_xram_stage_part(const char *path, uint32_t budget, uint32_t *size,
  * Stages nothing. */
 uint32_t mhfu_xram_peek(const char *path, void *dst, uint32_t length);
 
+/* length bytes of path from offset into dst; 0 unless all of them were read. */
+int mhfu_xram_read_at(const char *path, uint32_t offset, void *dst, uint32_t length);
+
 #ifdef __cplusplus
 }
 #endif

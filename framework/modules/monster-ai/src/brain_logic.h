@@ -232,7 +232,7 @@ static inline const char *brain_error_text(int status)
     case MHFU_BRAIN_E_MAGIC:   return "not an MHAI container";
     case MHFU_BRAIN_E_VERSION: return "a container version this does not read";
     case MHFU_BRAIN_E_LOAD:    return "not a stick container (its load address is not 0)";
-    case MHFU_BRAIN_E_ROW:     return "its row is no species row";
+    case MHFU_BRAIN_E_ROW:     return "no such species row";
     case MHFU_BRAIN_E_SECTION: return "a section lies outside the file";
     case MHFU_BRAIN_E_RELOC:   return "a relocation lies outside the image";
     case MHFU_BRAIN_E_PATCH:   return "a header patch is missing, misplaced or has no address";

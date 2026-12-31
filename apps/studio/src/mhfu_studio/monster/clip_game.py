@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from mhfu import inject
 from mhfu.memory import Memory
-from mhfu.structs import Game
+from mhfu.structs import Game, port_monsters
 from mhfu_live import clips
 from mhfu_live.clips import Played
 from mhfu_live.session import Session
@@ -47,14 +47,13 @@ def attached(timeout: float = 3.0) -> Iterator[Session]:
 
 
 def target(mem: Memory, species: int | None) -> int:
-    """The registry slot of the big monster to hold: the first of `species`, else the first of
-    a known big-monster class."""
+    """The registry slot of the big monster to hold: the first of the port on `species`
+    (`port_monsters`), else the first of a known big-monster class."""
     found = sorted(Game(mem).monsters().items())
-    for want in (
-        lambda entity: entity.species == species,
-        lambda entity: entity.vtable in BIG_MONSTER_VTABLES,
-    ):
-        slot = next((slot_index for slot_index, entry in found if want(entry)), None)
+    ports = [] if species is None else port_monsters((entity for _, entity in found), species)
+    big = [entity for _, entity in found if entity.vtable in BIG_MONSTER_VTABLES]
+    for wanted in (ports, big):
+        slot = next((slot_index for slot_index, entry in found if entry in wanted), None)
         if slot is not None:
             return slot
     raise LookupError("no big monster in the entity registry: is a quest with it running?")

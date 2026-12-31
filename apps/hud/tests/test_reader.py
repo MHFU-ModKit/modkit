@@ -58,3 +58,17 @@ def test_snapshot(fake, tmp_path):
 
 def test_an_unchecked_species_goes_by_its_overlay_stem():
     assert (species_name(7), identify(0, 7)) == ("em07", ("em07", None))
+
+
+def test_a_claimed_numbers_monster_is_shown(fake, tmp_path):
+    copy = fake.tigrex + 0x1000
+    fake.poke("I", copy - 4, addresses.TIGREX_VTABLE)
+    fake.poke("I", fake.tigrex + addresses.ENTITY.VTABLE, copy)
+    sections = Calibration(tmp_path / "cal.json").section_map(QUEST_MAP)
+    reader = MemoryReader(port=fake.port, sections=sections)
+    reader._client = Client.connect("127.0.0.1", fake.port, timeout=2.0)
+    try:
+        monsters = reader.poll().monsters
+    finally:
+        reader._client.close()
+    assert [(shown.slot, shown.vtable) for shown in monsters][0] == (1, addresses.TIGREX_VTABLE)

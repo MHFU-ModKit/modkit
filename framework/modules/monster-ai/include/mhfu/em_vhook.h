@@ -124,7 +124,8 @@ typedef struct {
     uint32_t own_last;           /* slot or combo id + 1 of the last filed, 0 none */
 } mhfu_em_status_t;
 
-/* 1 while a big monster's vtable is wrapped (from its spawn to the next quest_beginning). */
+/* 1 while a big monster's vtable is wrapped (from its spawn to the next quest_beginning). In a
+ * quest listing a claimed number (own_species.h) only its monsters are, and raise the events. */
 int  mhfu_em_installed(void);
 
 /* Entry slot (0..MHFU_EM_SUBS-1): an enter-action whose main is in from_mask and whose id is

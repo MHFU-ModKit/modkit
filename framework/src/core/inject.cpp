@@ -81,6 +81,7 @@ static entry_t *find(uint32_t file)
 static void settle(entry_t *entry, uint8_t outcome)
 {
     entry->outcome = outcome;
+    mhfu_own_species_loaded(entry->file);
     if (g_listener) g_listener(entry->file);
 }
 

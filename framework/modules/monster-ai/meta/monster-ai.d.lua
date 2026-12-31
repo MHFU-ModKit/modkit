@@ -7,7 +7,8 @@
 -- While a tail cut waits for its drop (em75's (4,4), on a model with the dropped tail's mesh 1),
 -- requests, plays, own moves and rules wait with it; events seen meanwhile reach rules after it.
 
----True while a big monster's vtable is wrapped: from its spawn to the next quest.
+---True while a big monster's vtable is wrapped: from its spawn to the next quest. In a quest
+---listing a claimed number (`mhfu.own_species_claim`) only that number's monsters are.
 ---@return boolean
 function mhfu.em_installed() end
 
@@ -489,6 +490,8 @@ function mhfu.em_charge_status() end
 ---Calls callback when a big monster notices the player (its ENTITY.AWARE bit for the player rises).
 ---Monster events come from em_vhook's brain on the wrapped species, one AI frame after the
 ---engine's change, and are raised on the 5 Hz registry poll. Register at load.
+---In a quest listing a claimed number, only its monsters raise the eight events from this one to
+---on_bigmonster_calmed.
 ---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
 function mhfu.on_bigmonster_noticed(callback, priority) end
@@ -668,6 +671,8 @@ function mhfu.em_sever_gate(percent) end
 ---container is staged in PPSSPP's 64 MB raw window, else (a real PSP, PPSSPP's 32 MB mode) in a
 ---user-partition block; the installs keep at most 256 KB of blocks for the session. Reads the
 ---Memory Stick: call it while mods load.
+---With `number`, that row is pointed at the script instead and its model file asked about: a
+---claimed number (`mhfu.own_species_claim`) of the container's species; the result is number.
 ---While the file `inject_register` serves as that species' model was not the one loaded (refused or
 ---unreadable), the row is native again.
 ---
@@ -676,9 +681,10 @@ function mhfu.em_sever_gate(percent) end
 ---if not row then mhfu.log("brain_install: " .. err) end
 ---```
 ---@param path string
+---@param number? integer
 ---@return integer? row
 ---@return string? err
-function mhfu.brain_install(path) end
+function mhfu.brain_install(path, number) end
 
 ---row's install as of now, or nil while the row has none.
 ---@param row integer

@@ -12,6 +12,7 @@ import struct
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import mhfu_ai_script as script
 import pytest
@@ -329,6 +330,52 @@ def test_the_row_follows_each_load_of_the_species_model(
     assert words() == built.native()
     wired.brain_wired_load(model, 0)
     assert words() == patched
+
+
+ID_AT = 0x08  # BRAIN_AT_ID
+
+
+def test_a_container_installs_for_another_row_beside_its_own(
+    host_lib: Callable[..., ctypes.CDLL], built: Built
+) -> None:
+    wired = host_lib("modules/monster-ai/tests/brain_wired.cpp", flags=(f"-I{MODULE / 'tests'}",))
+    wired.brain_wired_at.restype = ctypes.POINTER(ctypes.c_uint8)
+    own, family = int(addresses.OWN_SPECIES), built.prog.row
+    stride = addresses.SPECIES.stride
+
+    def row(number: int) -> Any:
+        return wired.brain_wired_at(
+            ctypes.c_uint32(built.header_address + (number - family) * stride)
+        )
+
+    def words(number: int) -> list[int]:
+        return list(struct.unpack(f"<{WORDS}I", ctypes.string_at(row(number), 4 * WORDS)))
+
+    native = words_text(built.native())
+    for number in (own, family):
+        ctypes.memmove(row(number), native, len(native))
+    staged = int(addresses.INJECT_XRAM)
+    install = wired.brain_wired_install_row
+    status = ctypes.create_string_buffer(64)
+    assert install(built.stick, len(built.stick), staged, own) == own
+    patched = words(own)
+    assert patched != built.native() and words(family) == built.native()
+    assert wired.mhfu_brain_status(own, status) and not wired.mhfu_brain_status(family, status)
+    # another build in its place: the row goes back to native first, so it takes the new image
+    other = poke(built.stick, ID_AT, 1)
+    assert install(other, len(other), staged + 0x20000, own) == own
+    assert words(own) not in (patched, built.native()) and words(family) == built.native()
+    assert install(built.stick, len(built.stick), staged, own) == own
+    assert words(own) == patched
+    assert wired.brain_wired_install(built.stick, len(built.stick), staged + 0x40000) == family
+    assert words(own) == patched and words(family) != built.native()
+    file = int(addresses.MONSTER_PAC) + int(addresses.ENGINE_SKEW)
+    wired.brain_wired_load(file + own, 1)
+    assert words(own) == built.native() and words(family) != built.native()
+    wired.brain_wired_load(file + own, 0)
+    assert words(own) == patched
+    for number in (0, files.SPECIES_ROWS):
+        assert install(built.stick, len(built.stick), staged, number) == -7  # MHFU_BRAIN_E_ROW
 
 
 # ---- refusing

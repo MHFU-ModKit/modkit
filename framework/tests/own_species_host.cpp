@@ -34,6 +34,9 @@ static std::set<int> g_landed;
 static mhfu_wrap_fn g_wrap_pre, g_wrap_post;
 static std::map<int, std::pair<uint32_t, uint32_t>> g_sites;
 #define HOST_PATCHED 0x0C000001u
+static std::map<uint32_t, uint32_t> g_originals;   /* words a hook has replaced */
+static std::string g_stick;          /* the model file; empty: none */
+static uint32_t g_refused_file;
 static std::string g_served;
 static uint32_t g_served_file;
 
@@ -89,6 +92,10 @@ uint32_t *mhfu_cave_alloc(int insn_count)
     return g_caves.back().data();
 }
 void mhfu_hook_flush_caches(void) {}
+uint32_t mhfu_hook_original(uint32_t address)
+{
+    return g_originals.count(address) ? g_originals[address] : mhfu_mem_read_u32(address);
+}
 int mhfu_ai_install_overlay_loaded(void) { g_overlay_hooks++; return 0; }
 void mhfu_inject_stand_in(uint32_t file, uint32_t game_file)
 {
@@ -102,7 +109,15 @@ int mhfu_inject_register(uint32_t file, const char *path)
     g_served = path;
     return 0;
 }
+int mhfu_mem_valid(uint32_t address) { return to_host(address, 4) != 0; }
 int mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t) { return !g_landed.count(id); }
+int mhfu_inject_refused(uint32_t file) { return file == g_refused_file; }
+int mhfu_xram_read_at(const char *, uint32_t offset, void *dst, uint32_t length)
+{
+    if (offset + (uint64_t)length > g_stick.size()) return 0;
+    memcpy(dst, g_stick.data() + offset, length);
+    return 1;
+}
 }
 
 /* a row the test gave a site behaves as hooks.cpp: written while the site holds its jal */
@@ -125,6 +140,12 @@ mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_target_t *ta
 extern "C" {
 uint8_t *host_ram(uint32_t address) { return to_host(address, 1); }
 const char *host_log(void) { return g_log.c_str(); }
+void host_hooked(uint32_t address, uint32_t original) { g_originals[address] = original; }
+void host_stick(const char *bytes, uint32_t size) { g_stick.assign(bytes, size); }
+void host_refuse_file(uint32_t file) { g_refused_file = file; }
+void host_loaded(uint32_t file) { mhfu_own_species_loaded(file); }
+uint32_t host_handle(void) { return g_handle; }
+const uint32_t *host_vtable(void) { return g_vtable; }
 /* the group list the test found in the table */
 const char *host_list(uint32_t) { return (const char *)g_group; }
 void host_land(int id, int landed) { if (landed) g_landed.insert(id); else g_landed.erase(id); }
@@ -159,6 +180,16 @@ void host_reset(void)
     g_served.clear();
     g_landed.clear();
     g_sites.clear();
+    g_originals.clear();
+    g_stick.clear();
+    g_refused_file = g_mesh = 0;
+    g_tables = {0, 0, 0, 0, 0};
+    g_has_tables = 0;
+    g_handle = 0;
+    g_attacks = 0;
+    g_listed = 0;
+    g_live_attacks = g_live_sets = 0;
+    memset(g_vtable, 0, sizeof(g_vtable));
     memset(g_region, 0, sizeof(g_region));
     g_choose = 0;
     memset(g_build, 0, sizeof(g_build));

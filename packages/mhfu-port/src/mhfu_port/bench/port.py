@@ -10,7 +10,7 @@ from collections.abc import Sequence
 import numpy as np
 from mhfu import addresses, blocks, hitzone
 from mhfu.entries import input_action
-from mhfu.structs import Game
+from mhfu.structs import Game, port_monsters
 from ppsspp_debug.snapshot import Commands, Snapshot
 
 from ..layout import Layout
@@ -96,7 +96,7 @@ class Port(Side):
 
     def _find(self) -> tuple[int, int]:
         monsters = Game(self.memory).monsters().values()
-        found = [one.base for one in monsters if one.species == self.host_species]
+        found = [one.base for one in port_monsters(monsters, self.host_species)]
         registry, player = blocks.own_registry(self.memory), blocks.move_player(self.memory)
         if not found:
             raise ValueError(f"{self.snapshot.folder}: no MHFU monster {self.host_species}")

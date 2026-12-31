@@ -372,6 +372,20 @@ def test_the_port_is_part_of_the_cache_key(root, tmp_path, ports, monkeypatch):
     assert ridden == run.cache_key(*args, launcher=launcher, root=root, port=ports.manifest)
 
 
+@pytest.mark.parametrize(
+    "present, bound", [([0x4B, 0x48], 0x48), ([0x4B], 0x4B)], ids=["own_number", "hosts"]
+)
+def test_the_port_monster_binds_its_own_number_else_the_hosts(monkeypatch, present, bound):
+    monsters = [SimpleNamespace(species=number, base=number) for number in present]
+    monkeypatch.setattr(run, "big_monsters", lambda session: monsters)
+    session = SimpleNamespace(wait=lambda found, timeout, what: found())
+    world = SimpleNamespace(
+        scenario=model.loads(PORT_MONSTER), session=session, monsters={}, port_species=0x4B
+    )
+    run._bind(world)
+    assert world.monsters["port"].species == bound
+
+
 def test_native_mods_must_exist(root):
     scenario = model.loads(PORT_MONSTER)
     assert any("native_mods" in problem for problem in run.check(scenario, root))

@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import math
 import struct
+from collections.abc import Callable, Iterable
 from enum import IntEnum
+from typing import TypeVar
 
 from . import addresses
 from .addresses import Struct
 from .entries import input_action
 from .files import em_label, monster_pac
-from .memory import Image, Memory
+from .memory import Image, Memory, Unmapped
 from .resources import resident_files
 from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u8s, u16, u16s, u32, u32s, vec3
 
@@ -41,6 +43,8 @@ __all__ = [
     "Species",
     "TARGET_GROUPS",
     "pac_end",
+    "port_monsters",
+    "vtable_class",
 ]
 
 assert addresses.QUEST.TARGETS.count  # an array
@@ -51,6 +55,19 @@ EM_ID_SPECIES = 0xFF
 EXECUTOR_VTABLES = frozenset({addresses.TIGREX_VTABLE})
 """Species known to animate through ACTION_EXECUTOR, so their ANIM_INPUT decodes to action ids;
 the small-monster-shaped AI keeps its own ids there."""
+
+
+def vtable_class(read_u32: Callable[[int], int], word: int) -> int:
+    """The vtable `word`, an ENTITY.VTABLE, stands for: a claimed number's monsters hold a copy
+    in the framework's memory, with the address it was made from in the word before. `read_u32`
+    is asked only for a word outside the band."""
+    if addresses.VTABLE_BAND <= word < addresses.VTABLE_BAND_END or not word:
+        return word
+    try:
+        source = read_u32(word - 4)
+    except Unmapped:
+        return word
+    return source if addresses.VTABLE_BAND <= source < addresses.VTABLE_BAND_END else word
 
 
 def _named(suffix: str) -> dict[int, str]:
@@ -167,7 +184,8 @@ class Entity(View):
 
     struct = addresses.ENTITY
 
-    vtable = ptr(addresses.ENTITY.VTABLE)
+    vtable_word = ptr(addresses.ENTITY.VTABLE)
+    """The word at ENTITY.VTABLE; `vtable` is what to compare."""
     rotation = f32s(addresses.ENTITY.ROTATION)
     size_scale = f32(addresses.ENTITY.SIZE_SCALE)
     translation = vec3(addresses.ENTITY.TRANSLATION)
@@ -194,6 +212,15 @@ class Entity(View):
     hitzone_state = s8(addresses.ENTITY.HITZONE_STATE)
     freeze_gate = u32(addresses.ENTITY.FREEZE_GATE)
     action_list = ptr(addresses.ENTITY.ACTION_LIST)
+
+    @property
+    def vtable(self) -> int:
+        """Its class's vtable (vtable_class)."""
+        return vtable_class(self.mem.u32, self.vtable_word)
+
+    @vtable.setter
+    def vtable(self, value: int) -> None:
+        self.vtable_word = value
 
     @property
     def ground_point(self) -> tuple[float, float]:
@@ -447,6 +474,18 @@ class EmMoves(View):
     tag_started = u32(addresses.EM_MOVES.TAG_STARTED)
     plays = u32(addresses.EM_MOVES.PLAYS)
     chained = u32(addresses.EM_MOVES.CHAINED)
+
+
+_Monster = TypeVar("_Monster", bound=Entity)
+
+
+def port_monsters(monsters: Iterable[_Monster], family: int) -> list[_Monster]:
+    """Those a port on `family` goes by: the claimed number's where one is in, else `family`'s."""
+    listed = list(monsters)
+    own = []
+    if family == addresses.OWN_SPECIES_FAMILY:
+        own = [one for one in listed if one.species == addresses.OWN_SPECIES]
+    return own or [one for one in listed if one.species == family]
 
 
 class Game(View):

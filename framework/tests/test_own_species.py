@@ -42,6 +42,21 @@ EFFECT = (
     int(addresses.MODEL_EFFECT_SPAWN),
 )
 PATCHED = 0x0C000001
+ATTACKS = (
+    ID["own_attacks"],
+    int(addresses.EM75_ATTACK_SET_CALL),
+    int(addresses.ATTACK_TABLE_SETTER),
+)
+SET_WORDS = [
+    (int(at, 16), int(word, 16))
+    for at, word in re.findall(
+        r"\{0x([0-9a-f]+)u, 0x([0-9a-f]+)u\}",
+        SITES.split("k_set_words[] = {")[1].split("};")[0],
+    )
+]
+SET_TABLE = int(addresses.EM75_VOLUME_SETS)
+SET_COUNT = 56
+HANDLE = int(addresses.EM75_ATTACK_HANDLE)
 PATH = b"ms0:/monster.pac"
 
 
@@ -54,7 +69,10 @@ def _listed(name: str) -> list[int]:
 LOADS = {name: _listed(name) for name in ("game_task", "game_sub", "em")}
 TABLES = [
     (int(at, 16), int(stride, 16))
-    for at, stride in re.findall(r"\{0x([0-9a-f]+)u, 0x([0-9a-f]+)u\}", SITES)
+    for at, stride in re.findall(
+        r"\{0x([0-9a-f]+)u, 0x([0-9a-f]+)u\}",
+        SITES.split("k_tables[] = {")[1].split("};")[0],
+    )
 ]
 # name, load address, text + data bytes: enough for every listed address
 MODULES = {
@@ -69,6 +87,10 @@ def pattern(address: int) -> int:
     return (address * 31 + 7) & 0xFF
 
 
+def host_set(index: int) -> int:
+    return 0x09D00000 + 16 * index  # noaddr
+
+
 class Game:
     def __init__(self, lib: ctypes.CDLL) -> None:
         self.lib = lib
@@ -78,7 +100,7 @@ class Game:
         lib.host_reset()
         for row in EBOOT_ROWS:
             lib.host_land(row, 1)
-        for row, site, callee in (*WRITERS, EFFECT):
+        for row, site, callee in (*WRITERS, EFFECT, ATTACKS):
             lib.host_site(row, site, callee)
 
     def stubbed(self) -> list[bool]:
@@ -115,7 +137,7 @@ class Game:
             start = at + number * stride
             self.write(start, bytes(pattern(start + index) for index in range(stride)))
 
-    def disc(self, name: str, damaged: int = 0) -> bytes:
+    def disc(self, name: str, damaged: int = 0, words: dict[int, int] | None = None) -> bytes:
         """The module as the disc holds it: its loads, and rows for both numbers."""
         title, load, size = MODULES[name]
         data = bytearray(0x40 + size)
@@ -135,14 +157,23 @@ class Game:
                     )
         if name == "em":
             struct.pack_into("<I", data, EFFECT[1] - load, asm.jal(EFFECT[2]))
+            struct.pack_into("<I", data, ATTACKS[1] - load, asm.jal(ATTACKS[2]))
+            for at, word in SET_WORDS:
+                struct.pack_into("<I", data, at - load, word)
+            for index in range(SET_COUNT):
+                struct.pack_into("<I", data, SET_TABLE + 4 * index - load, host_set(index))
+        for at, word in (words or {}).items():
+            struct.pack_into("<I", data, at - load, word)
         if damaged:
             struct.pack_into("<I", data, damaged - load, 0x24020000)
         return bytes(data)
 
-    def overlay(self, name: str, damaged: int = 0) -> Iterator[int]:
+    def overlay(
+        self, name: str, damaged: int = 0, words: dict[int, int] | None = None
+    ) -> Iterator[int]:
         """Reads the module chunk by chunk as the loader does, yielding after each."""
         load = MODULES[name][1]
-        data = self.disc(name, damaged)
+        data = self.disc(name, damaged, words)
         for offset in range(0, len(data), CHUNK):
             piece = data[offset : offset + CHUNK]
             self.write(load + offset, piece)
@@ -205,6 +236,102 @@ def test_a_refused_hook_or_file_claims_nothing(game: Game, hooks: int, inject: i
     game.lib.host_fail(hooks, inject)
     assert game.claim() == 0
     assert game.lib.mhfu_own_species_family(OWN) == OWN
+
+
+VTABLE = int(addresses.TIGREX_VTABLE)
+VTABLE_WORDS = addresses.MONSTER_VTABLE.size // 4
+
+
+def copied(game: Game) -> list[int]:
+    """The word before the copy, then the copy."""
+    game.lib.host_vtable.restype = ctypes.POINTER(ctypes.c_uint32)
+    return game.lib.host_vtable()[: VTABLE_WORDS + 1]
+
+
+def test_the_claim_copies_the_familys_vtable_as_loaded(game: Game) -> None:
+    words = [0x1000 + index for index in range(VTABLE_WORDS + 1)]  # the last is another's
+    game.write(VTABLE, struct.pack(f"<{len(words)}I", *words))
+    game.lib.host_hooked(VTABLE + 0x7C, 0xABCD)  # a swapped slot
+    game.claim()
+    want = words[:-1]
+    want[0x7C // 4] = 0xABCD
+    assert copied(game) == [VTABLE, *want]
+    game.lib.mhfu_own_species_class.restype = ctypes.c_uint32
+    ours = ctypes.addressof(game.lib.host_vtable().contents) + 4
+    assert game.lib.mhfu_own_species_class(ctypes.c_uint32(ours)) == VTABLE
+    assert game.lib.mhfu_own_species_class(VTABLE) == VTABLE
+    assert game.lib.mhfu_own_species_class(0x1234) == 0x1234
+
+
+def test_only_a_claimed_number_is_listed(game: Game) -> None:
+    game.lib.mhfu_own_species_note_quest(1)
+    assert not game.lib.mhfu_own_species_listed()
+    game.claim()
+    assert game.lib.mhfu_own_species_listed()
+    game.lib.mhfu_own_species_note_quest(0)
+    assert not game.lib.mhfu_own_species_listed()
+
+
+MESH = int(addresses.SPECIES_MESH_SIZES)
+MESH_FAMILY = 0x16920
+
+
+def model(mesh: int, meshes_in_pac: int = 2) -> bytes:
+    """A PAC whose second entry is a PMO header with that much geometry."""
+    pmo = bytearray(0x40)
+    struct.pack_into("<I", pmo, 0x08, 0x1000 + mesh)
+    struct.pack_into("<I", pmo, 0x34, 0x1000)
+    head = struct.pack("<IIIII", meshes_in_pac, 0x20, 0, 0x40, len(pmo))
+    return head.ljust(0x40, b"\0") + bytes(pmo)
+
+
+def sized(game: Game, path: bytes, refused: bool = False) -> int:
+    """The own number's word once game_task is in, the family's on the disc."""
+    game.lib.host_stick(path, len(path))
+    game.claim()
+    if refused:
+        skew = int(addresses.MONSTER_PAC) + int(addresses.ENGINE_SKEW)
+        game.lib.host_refuse_file(OWN + skew)
+    for _ in game.overlay(
+        "game_task", words={MESH + 4 * OWN: 0x2C280, MESH + 4 * TIGREX: MESH_FAMILY}
+    ):
+        pass
+    return game.u32(MESH + 4 * OWN)
+
+
+@pytest.mark.parametrize(
+    "stick, refused, word",
+    [
+        (model(0x31DB0), False, 0x31DB0),
+        (model(0x8000), False, MESH_FAMILY),
+        (model(0x31DB0), True, 0x31DB0),  # refused: the last quest's answer
+        (model(0x300000), False, MESH_FAMILY),  # more than the VRAM pool
+        (model(0x31DB0, meshes_in_pac=1), False, MESH_FAMILY),
+        (model(0x31DB0)[:0x50], False, MESH_FAMILY),
+        (b"", False, MESH_FAMILY),
+    ],
+    ids=["large", "small", "refused", "absurd", "no_model", "cut", "no_file"],
+)
+def test_the_numbers_vram_word_fits_its_file(
+    game: Game, stick: bytes, refused: bool, word: int
+) -> None:
+    assert sized(game, stick, refused) == word
+    assert game.u32(MESH + 4 * TIGREX) == MESH_FAMILY
+
+
+def test_a_repeated_claim_reads_the_models_size_again(game: Game) -> None:
+    for path in (model(0x18000), model(0x31DB0)):
+        game.lib.host_stick(path, len(path))
+        game.claim()
+    for _ in game.overlay("game_task", words={MESH + 4 * TIGREX: MESH_FAMILY}):
+        pass
+    assert game.u32(MESH + 4 * OWN) == 0x31DB0
+
+
+def test_without_a_claim_the_vram_word_stays(game: Game) -> None:
+    for _ in game.overlay("game_task", words={MESH + 4 * OWN: 0x2C280}):
+        pass
+    assert game.u32(MESH + 4 * OWN) == 0x2C280
 
 
 def test_every_chunk_is_patched_as_it_lands(game: Game) -> None:
@@ -439,6 +566,22 @@ def family_table() -> bytes:
     return bytes(TIGREX if number == OWN else number for number in range(256))
 
 
+class HostAttacks(ctypes.Structure):
+    """own_attacks_t as the host's compiler lays it out."""
+
+    _fields_ = [("handle", ctypes.c_void_p), ("number", ctypes.c_uint32)]
+
+
+class HostFamily(ctypes.Structure):
+    """own_family_t as the host's compiler lays it out."""
+
+    _fields_ = [
+        ("table", ctypes.c_void_p),
+        ("number", ctypes.c_uint32),
+        ("vtable", ctypes.c_uint32),
+    ]
+
+
 class HostMap(ctypes.Structure):
     """own_map_t as the host's compiler lays it out."""
 
@@ -448,20 +591,26 @@ class HostMap(ctypes.Structure):
 @pytest.fixture(scope="module")
 def stubs(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib = host_lib("src/core/own_species_stubs.cpp", "tests/own_stubs_host.cpp")
-    for name in ("mhfu_own_build_map", "mhfu_own_build_family"):
+    for name in ("mhfu_own_build_map", "mhfu_own_build_family", "mhfu_own_build_attacks"):
         getattr(lib, name).argtypes = [ctypes.c_uint32, ctypes.POINTER(Target)]
     return lib
 
 
-def built(lib: ctypes.CDLL, name: str, original: int, inputs: Any = TABLE_AT) -> list[int]:
-    words = (ctypes.c_uint32 * 6)()
-    target = Target(at=words, cap=6, inputs=inputs)
+def built(lib: ctypes.CDLL, name: str, original: int, inputs: Any, cap: int = 6) -> list[int]:
+    words = (ctypes.c_uint32 * cap)()
+    target = Target(at=words, cap=cap, inputs=inputs)
     assert getattr(lib, name)(original, ctypes.byref(target))
     return list(words)
 
 
 def run_stub(
-    mips: type, words: list[int], registers: dict[str, int], number: int, until: int = CALLEE
+    mips: type,
+    words: list[int],
+    registers: dict[str, int],
+    number: int,
+    until: int = CALLEE,
+    entity_vtable: int = 0,
+    data: dict[int, int] | None = None,
 ) -> Any:
     """`jal stub` at SITE, run until `until`; the entity at ENTITY holds `number`."""
     machine = mips(size=0)
@@ -470,6 +619,11 @@ def run_stub(
     machine.write(CODE, words)
     machine.write(SITE, [asm.jal(CODE), asm.NOP])
     machine.unicorn.mem_write(TABLE_AT, family_table())
+    machine.write(ENTITY, [entity_vtable])
+    for at, word in (data or {}).items():
+        if at - TABLE_AT >= 0x1000:
+            machine.map(at, 4)
+        machine.write(at, [word])
     machine.unicorn.mem_write(ENTITY + SPECIES, bytes([number]))
     for name, value in registers.items():
         machine.set_reg(name, value)
@@ -481,9 +635,15 @@ def run_stub(
 def test_the_byte_stub_writes_the_family_and_calls_on(
     stubs: ctypes.CDLL, mips: type, number: int
 ) -> None:
-    words = built(stubs, "mhfu_own_build_family", CALLEE)
-    machine = run_stub(mips, words, {"s0": ENTITY, "a0": 0x11, "a1": 0x22}, number)
+    before, ours = 0x089B0000, 0x09D89004  # noaddr
+    inputs = HostFamily(TABLE_AT, OWN, ours)
+    words = built(stubs, "mhfu_own_build_family", CALLEE, ctypes.addressof(inputs), 12)
+    assert not [word for word in words if word >> 26 in (1, 4, 5, 6, 7, 20, 21)]  # no branch
+    machine = run_stub(
+        mips, words, {"s0": ENTITY, "a0": 0x11, "a1": 0x22}, number, entity_vtable=before
+    )
     assert machine.unicorn.mem_read(ENTITY + FAMILY, 1)[0] == family_table()[number]
+    assert machine.read(ENTITY) == [ours if number == OWN else before]
     assert (machine.reg("a0"), machine.reg("a1"), machine.reg("ra")) == (0x11, 0x22, SITE + 8)
 
 
@@ -501,6 +661,259 @@ def test_the_map_stub_hands_the_family_on(
     machine = run_stub(mips, words, {register: number, kept: 0x77}, number, jump or CALLEE)
     assert machine.reg(register) == family_table()[number]
     assert (machine.reg(kept), machine.reg("ra")) == (0x77, SITE + 8)
+
+
+@pytest.mark.parametrize("number", [OWN, TIGREX, 0x4C, 0x58])
+def test_the_attack_stub_hands_only_the_own_number_its_records(
+    stubs: ctypes.CDLL, mips: type, number: int
+) -> None:
+    cell, ours = TABLE_AT + 0x6200, 0x09F01234  # its low half carries; noaddr
+    inputs = HostAttacks(cell, OWN)
+    words = built(stubs, "mhfu_own_build_attacks", CALLEE, ctypes.addressof(inputs))
+    assert not [word for word in words if word >> 26 in (1, 4, 5, 6, 7, 20, 21)]
+    registers = {"a0": 1, "a1": ENTITY, "a2": 3, "a3": HANDLE}
+    machine = run_stub(mips, words, registers, number, data={cell: ours})
+    want = {**registers, "a3": ours if number == OWN else HANDLE}
+    assert {name: machine.reg(name) for name in registers} == want
+    assert machine.reg("ra") == SITE + 8
+
+
+# the port's block
+PORT_AT = 0x09F00000  # noaddr
+HURT, ZONES, ACTIONS, ATTACKS_AT = (PORT_AT + 0x1000 * index for index in range(4))
+SETS = PORT_AT + 0xC000  # its low half carries into the lui
+ROW = int(addresses.SPECIES_TABLE)
+STRIDE = addresses.SPECIES.stride
+LISTS = int(addresses.ACTION_LISTS)
+TABLE_WORDS = [
+    ROW + OWN * STRIDE + addresses.SPECIES.HURTBOX_SET,
+    ROW + OWN * STRIDE + addresses.SPECIES.HITZONE_STATES,
+    LISTS + 4 * OWN,
+]
+
+
+class OwnTables(ctypes.Structure):
+    _fields_ = [
+        (name, ctypes.c_uint32) for name in ("hurtboxes", "hitzones", "actions", "attacks", "sets")
+    ]
+
+
+PORT = OwnTables(HURT, ZONES, ACTIONS, ATTACKS_AT, SETS)
+
+
+def tables(game: Game, value: OwnTables = PORT, number: int = OWN) -> int:
+    return int(game.lib.mhfu_own_species_tables(number, ctypes.byref(value)))
+
+
+def words(game: Game) -> list[int]:
+    return [game.u32(at) for at in TABLE_WORDS]
+
+
+def familys(game: Game) -> list[int]:
+    return [
+        game.u32(at + (TIGREX - OWN) * (STRIDE if at != TABLE_WORDS[2] else 4))
+        for at in TABLE_WORDS
+    ]
+
+
+def model_loaded(game: Game, refused: bool) -> None:
+    file = OWN + int(addresses.MONSTER_PAC) + int(addresses.ENGINE_SKEW)
+    game.lib.host_refuse_file(file if refused else 0)
+    game.lib.host_loaded(file)
+
+
+def quest(game: Game) -> None:
+    game.load("game_task")
+    game.load("em")
+
+
+def test_the_numbers_tables_go_over_the_copied_rows_and_code(game: Game) -> None:
+    game.claim()
+    assert tables(game) == 1
+    assert words(game) != [HURT, ZONES, ACTIONS]  # the game's code is not in yet
+    quest(game)
+    assert words(game) == [HURT, ZONES, ACTIONS]
+    check_rows(game, ROW + OWN * STRIDE + 0x200, ROW + OWN * STRIDE + 0x201)
+    assert familys(game) != words(game)
+    assert game.u32(ATTACKS[1]) == PATCHED
+    assert game.lib.host_handle() == ATTACKS_AT
+    for at, word in SET_WORDS:
+        half = (SETS + 0x8000) >> 16 if word >> 26 == 0x0F else SETS & 0xFFFF
+        assert game.u32(at) == word & 0xFFFF0000 | half
+    assert [game.u32(SETS + 4 * index) for index in range(SET_COUNT + 1)] == [
+        *(host_set(index) for index in range(SET_COUNT)),
+        0,
+    ]
+
+
+def test_without_tables_no_word_of_them_is_written(game: Game) -> None:
+    game.claim()
+    quest(game)
+    assert words(game) == familys(game)
+    assert game.u32(ATTACKS[1]) == asm.jal(ATTACKS[2])
+    assert [game.u32(at) for at, _ in SET_WORDS] == [word for _, word in SET_WORDS]
+    assert game.u32(SETS) == 0
+
+
+def test_tables_given_with_the_quests_code_in_are_written_at_once(game: Game) -> None:
+    game.claim()
+    quest(game)
+    tables(game)
+    assert words(game) == [HURT, ZONES, ACTIONS]
+    assert game.u32(ATTACKS[1]) == asm.jal(ATTACKS[2])  # the code waits for its next load
+    game.load("em")
+    assert game.u32(ATTACKS[1]) == PATCHED
+
+
+def test_no_row_is_written_before_its_chunk_is_in(game: Game) -> None:
+    game.claim()
+    tables(game)
+    last = int(addresses.ACTION_LISTS) + 4 * (TIGREX + 1)
+    for end in game.overlay("game_task"):
+        if end < ROW + TIGREX * STRIDE:
+            assert words(game) == [0, 0, 0]
+        elif end < last:
+            assert words(game)[2] == 0
+    assert words(game) == [HURT, ZONES, ACTIONS]
+
+
+def set_block(game: Game, at: int) -> list[int]:
+    return [game.u32(at + 4 * index) for index in range(SET_COUNT)]
+
+
+def pairs(game: Game) -> list[int]:
+    return [game.u32(at) for at, _ in SET_WORDS]
+
+
+def test_the_same_blocks_written_anew_are_whole_at_once(game: Game) -> None:
+    game.claim()
+    tables(game)
+    quest(game)
+    loaded = pairs(game)
+    game.write(SETS, bytes(4 * SET_COUNT))
+    assert tables(game) == 1
+    assert set_block(game, SETS) == [host_set(index) for index in range(SET_COUNT)]
+    assert (pairs(game), game.lib.host_handle()) == (loaded, ATTACKS_AT)
+
+
+@pytest.mark.parametrize(
+    "moved",
+    [
+        OwnTables(HURT, ZONES, ACTIONS, ATTACKS_AT + 0x100, SETS + 0x200),
+        OwnTables(HURT, ZONES, ACTIONS, ATTACKS_AT + 0x100, SETS),
+        OwnTables(HURT, ZONES, ACTIONS, ATTACKS_AT, SETS + 0x200),
+    ],
+    ids=["both", "attacks", "sets"],
+)
+def test_moved_attacks_and_sets_wait_for_the_next_load(game: Game, moved: OwnTables) -> None:
+    game.claim()
+    tables(game)
+    quest(game)
+    loaded = pairs(game)
+    tables(game, moved)
+    model_loaded(game, refused=False)
+    assert (pairs(game), game.lib.host_handle()) == (loaded, ATTACKS_AT)
+    assert set_block(game, moved.sets)[-1] == host_set(SET_COUNT - 1)
+    game.load("em")
+    assert game.lib.host_handle() == moved.attacks
+    assert (pairs(game) == loaded) is (moved.sets == SETS)
+
+
+def test_attacks_and_sets_taken_back_go_at_the_next_load(game: Game) -> None:
+    game.claim()
+    tables(game)
+    quest(game)
+    tables(game, OwnTables(hurtboxes=HURT))
+    game.load("em")
+    assert pairs(game) == [word for _, word in SET_WORDS]
+    assert game.lib.host_handle() == HANDLE
+
+
+@pytest.mark.parametrize("given", ["attacks", "sets"])
+def test_one_of_attacks_and_sets_given_later_waits_too(game: Game, given: str) -> None:
+    game.claim()
+    quest(game)
+    before = pairs(game)
+    tables(game, OwnTables(**{given: ATTACKS_AT}))
+    model_loaded(game, refused=False)
+    assert (pairs(game), game.lib.host_handle()) == (before, HANDLE)
+    game.load("em")
+    assert (pairs(game) != before) is (given == "sets")
+    assert game.lib.host_handle() == (ATTACKS_AT if given == "attacks" else HANDLE)
+
+
+@pytest.mark.parametrize("field", ["hurtboxes", "attacks", "sets"])
+def test_an_address_that_is_none_changes_nothing(game: Game, field: str) -> None:
+    game.claim()
+    tables(game)
+    quest(game)
+    assert tables(game, OwnTables(**{field: 0x1234})) == 0
+    model_loaded(game, refused=False)
+    assert (words(game), game.lib.host_handle()) == ([HURT, ZONES, ACTIONS], ATTACKS_AT)
+    assert "no address 0x00001234" in game.log
+
+
+def test_a_table_left_out_is_the_familys(game: Game) -> None:
+    game.claim()
+    tables(game, OwnTables(hurtboxes=HURT))
+    quest(game)
+    assert words(game) == [HURT, *familys(game)[1:]]
+    assert game.u32(ATTACKS[1]) == asm.jal(ATTACKS[2])
+    assert [game.u32(at) for at, _ in SET_WORDS] == [word for _, word in SET_WORDS]
+
+
+def test_a_refused_model_has_the_familys_tables_until_it_is_served(game: Game) -> None:
+    game.claim()
+    tables(game)
+    quest(game)
+    model_loaded(game, refused=True)
+    assert words(game) == familys(game)
+    assert game.lib.host_handle() == HANDLE
+    assert "model refused" in game.log
+    game.load("game_task")
+    assert words(game) == familys(game)
+    model_loaded(game, refused=False)
+    assert words(game) == [HURT, ZONES, ACTIONS]
+    assert game.lib.host_handle() == ATTACKS_AT
+
+
+@pytest.fixture(scope="module")
+def binding(
+    lua_lib: Callable[..., ctypes.CDLL], tmp_path_factory: pytest.TempPathFactory
+) -> ctypes.CDLL:
+    header = FRAMEWORK / "mods/lua_host/lua_host.h"
+    gen = tmp_path_factory.mktemp("lua_gen")
+    (gen / "lua_api.gen.h").write_text("", encoding="utf-8")  # its prototypes are not needed
+    return lua_lib(
+        "mods/lua_host/bind_own_species.cpp",
+        "mods/lua_host/stack.cpp",
+        "tests/own_species_bind_host.cpp",
+        flags=(f"-I{gen}", f"-I{header.parent}", "-DLUA_CORE=", "-include", str(header)),
+    )
+
+
+def test_each_table_reaches_the_field_of_its_name(binding: ctypes.CDLL) -> None:
+    given = ", ".join(f"{name} = {index + 1}" for index, (name, _) in enumerate(OwnTables._fields_))
+    got = OwnTables()
+    assert binding.host_run(f"tables(0x48, {{ {given} }})".encode(), ctypes.byref(got)) == 0
+    assert [getattr(got, name) for name, _ in OwnTables._fields_] == [1, 2, 3, 4, 5]
+    assert binding.host_run(b"tables(0x48, { hitboxes = 1 })", ctypes.byref(got)) != 0
+
+
+@pytest.mark.parametrize("number", [TIGREX, OWN + 1])
+def test_only_the_claimed_number_takes_tables(game: Game, number: int) -> None:
+    assert tables(game) == 0
+    game.claim()
+    assert tables(game, number=number) == 0
+
+
+def test_a_word_of_the_set_table_that_is_not_the_games_refuses(game: Game) -> None:
+    game.claim()
+    tables(game)
+    game.load("game_task")
+    game.load("em", damaged=SET_WORDS[2][0])
+    assert game.claim() == 0 and game.log.count("refused") == 1
+    assert game.u32(SET_WORDS[2][0]) == 0x24020000
 
 
 QUEST = MODULES["game_task"][1] - 0x1000

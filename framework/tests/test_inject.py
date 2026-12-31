@@ -160,6 +160,12 @@ class Inject:
         count = self.lib.host_heard(out, 64)
         return [(out[index], out[index + 1], out[index + 2]) for index in range(0, count, 3)]
 
+    def own_heard(self) -> list[tuple[int, int]]:
+        """(file, refused) as own_species.cpp saw them."""
+        out = (ctypes.c_uint32 * 64)()
+        count = self.lib.host_own_heard(out, 64)
+        return [(out[index], out[index + 1]) for index in range(0, count, 2)]
+
     def state(self, file: int, path: str = PATH) -> tuple[int, int]:
         served = self.lib.mhfu_inject_served(file, path.encode())
         return served, self.lib.mhfu_inject_refused(file)
@@ -742,6 +748,7 @@ def test_a_granted_hunt_after_a_refused_one(inject: Inject) -> None:
     assert inject.load(FILE, BUFFER, inject.slot(9, FILE, BUFFER)) == 1
     assert inject.state(FILE) == SERVED
     assert inject.heard() == [(FILE, *REFUSED), (FILE, *SERVED)]
+    assert inject.own_heard() == [(FILE, 1), (FILE, 0)]
 
 
 OTHER = "ms0:/other.bin"

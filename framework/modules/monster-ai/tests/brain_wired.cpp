@@ -48,6 +48,14 @@ int brain_wired_install(const uint8_t *file, uint32_t size, uint32_t at)
     return mhfu_brain_install("ms0:/brain");
 }
 
+/* brain_wired_install for `row`. */
+int brain_wired_install_row(const uint8_t *file, uint32_t size, uint32_t at, int row)
+{
+    g_stick.assign((const char *)file, size);
+    g_staged = at;
+    return mhfu_brain_install_row("ms0:/brain", row);
+}
+
 /* A load of `file_id` ends, refused or not. */
 void brain_wired_load(uint32_t file_id, int refused)
 {

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from mhfu import addresses, own_species
+from mhfu.mips import Code
 from mhfu.own_species import Event, Found, Load, classify
 from modkit_testing import scripts
 
@@ -82,6 +83,24 @@ def test_an_unanswered_lookup_of_the_family_is_a_fault():
 def test_faults_stop_the_render():
     with pytest.raises(ValueError, match="more than"):
         own_species.render(Found(faults=["em75 feeds more than tests"]))
+
+
+@pytest.mark.timeout(300)
+def test_no_other_code_forms_the_attack_tables(game):
+    wanted = {int(addresses.EM75_VOLUME_SETS), int(addresses.EM75_ATTACK_HANDLE)}
+    found = {
+        (name, pair.value, pair.lui_address)
+        for name, module in game.code().items()
+        for pair in Code(module, module.text).pairs
+        if pair.value in wanted
+    }
+    sets = int(addresses.EM75_VOLUME_SETS)
+    assert found == {
+        ("em75", sets, 0x09D4B510),  # noaddr
+        ("em75", sets, 0x09D4B958),  # noaddr
+        ("em75", sets, 0x09D4B9C0),  # noaddr
+        ("em75", int(addresses.EM75_ATTACK_HANDLE), 0x09D4B4F8),  # noaddr
+    }
 
 
 @pytest.mark.timeout(300)
