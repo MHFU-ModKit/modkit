@@ -2,7 +2,7 @@ schema = 1
 name = "example_ported_zinogre"
 doc = "framework/lua/examples/ported_zinogre.lua loads next to its port: the tick runs at 2 Hz and the Zinogre dashes."
 monster = [
-    { label = "zinogre", species = "Tigrex", summon = { distance = 2000.0 } },
+    { label = "zinogre", species = "Tigrex", summon = { distance = 2000.0 }, port = true },
 ]
 metric = [
     { name = "ticks", value = "framework.ticks" },

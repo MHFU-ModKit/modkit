@@ -29,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
@@ -161,6 +162,7 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
                 found.append(f"step[{index}]: no replacement {step.args[1]} under {root}")
         if step.rig == "push_brain" and not resolve(str(step.args[0]), root).is_file():
             found.append(f"step[{index}]: no brain file {step.args[0]} under {root}")
+    found += _unmarked_ports(scenario, root)
     if scenario.player.map_dir is not None:
         try:
             known = points_of(scenario, root)
@@ -176,9 +178,30 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
     return found
 
 
+def _unmarked_ports(scenario: model.Scenario, root: Path) -> list[str]:
+    """A monster of the Tigrex's species beside a build's port on it, with no `port = true`: the
+    port's monster goes by another number."""
+    if scenario.port_label is not None:
+        return []
+    family = addresses.OWN_SPECIES_FAMILY
+    hosted = []
+    for name in (*scenario.build.ports, *scenario.build.port_assets):
+        path = resolve(name, root)
+        if path.is_file():
+            port = tomllib.loads(path.read_text(encoding="utf-8")).get("port", {})
+            hosted += [name] if port.get("host_species") == family else []
+    return [
+        f"monster {monster.label!r}: {monster.species} is the host of {hosted[0]}, whose monster "
+        "goes by another number: set port = true"
+        for monster in scenario.monster
+        if hosted and SPECIES_IDS.get(family) == monster.species
+    ]
+
+
 # --- build ---
 
 
+NO_PORT = "--port needs a [[monster]] with port = true and no port in [build]"
 PORT_REPORT = "port.json"
 """The facts `mhfu-port inject --report` writes beside a built port's directories."""
 """The spliced brain `mhfu-port inject --brain` writes there when the manifest has a `[brain]`."""
@@ -605,8 +628,8 @@ def start_file(
     scenario = model.load(path)
     if found := check(scenario, root):
         raise model.ScenarioError("\n".join(found))
-    if port is not None and scenario.port_label is None:
-        raise model.ScenarioError(f"{path}: --port needs a [[monster]] with port = true")
+    if port is not None and not scenario.takes_port:
+        raise model.ScenarioError(f"{path}: {NO_PORT}")
     launcher = dataclasses.replace(launcher or Launcher.from_env(), lane=lane)
     if routes_over_exits(scenario):
         Extracted.find(None)  # a missing extracted game fails here, not a minute into a boot
@@ -621,10 +644,7 @@ def start_file(
         log=log,
     )
     try:
-        world = World(started.rig, scenario, root)
-        if port is not None:
-            world.port_species = port_facts(resolve(str(port), root)).host_species
-        setup(world)
+        setup(_world(started.rig, scenario, root, port))
     finally:
         started.rig.close()  # the emulator keeps running
     return started
@@ -667,6 +687,15 @@ class World:
         return self._plan
 
 
+def _world(rig: Rig, scenario: model.Scenario, root: Path, port: Path | None) -> World:
+    """A run's `World`, knowing the host of the port it rides: `port`, else the build's."""
+    ridden = [str(port)] if port else [*scenario.build.ports, *scenario.build.port_assets]
+    species = None
+    if scenario.port_label is not None and ridden:
+        species = port_facts(resolve(ridden[0], root)).host_species
+    return World(rig, scenario, root, port_species=species)
+
+
 def _bind(world: World) -> None:
     """Bind each `[[monster]]` label to the big monster of its species, waiting for a port's."""
     ids = {name: number for number, name in SPECIES_IDS.items()}
@@ -687,7 +716,7 @@ def _bind(world: World) -> None:
 
         try:
             bound = world.session.wait(
-                found, BIND_TIMEOUT, f"a {monster.species} for {monster.label!r}"
+                found, BIND_TIMEOUT, f"no {monster.species} for {monster.label!r}"
             )
         except TimeoutError as error:
             raise RunError(str(error)) from error
@@ -1202,9 +1231,7 @@ def _one_run(
             root=root,
             log=notes.append,
         )
-        world = World(outcome.started.rig, scenario, root)
-        if port is not None:
-            world.port_species = port_facts(resolve(str(port), root)).host_species
+        world = _world(outcome.started.rig, scenario, root, port)
         _execute(world, launcher, out, seed, outcome)
     except (DebuggerError, Disconnected, TimeoutError) as error:
         notes.append(f"debugger: {error}")
@@ -1294,8 +1321,8 @@ def run_file(
     scenario = model.load(path)
     if found := check(scenario, root):
         raise model.ScenarioError("\n".join(found))
-    if port is not None and scenario.port_label is None:
-        raise model.ScenarioError(f"{path}: --port needs a [[monster]] with port = true")
+    if port is not None and not scenario.takes_port:
+        raise model.ScenarioError(f"{path}: {NO_PORT}")
     if port is not None and not resolve(str(port), root).is_file():
         raise model.ScenarioError(f"port {port}: no such manifest under {root}")
     base = launcher or Launcher.from_env()

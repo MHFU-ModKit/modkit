@@ -35,7 +35,8 @@ shows as a diff.
 
 ## Ports
 
-A `[[monster]]` with `port = true` is the port the run is given: `mhfu scenario run
+A `[[monster]]` with `port = true` is a port's monster, bound by the number the port's goes by:
+the one port of `build.ports` or `port_assets`, else the port the run is given: `mhfu scenario run
 scenarios/port_fights.toml --port ports/zinogre.toml --lane 2 --seed 3` builds the port once (cached by
 its manifest and the builder) and rides it. Without `--port` the same file runs the native host,
 which `build.native_mods` puts where the port would ride: the baseline of the port's numbers.

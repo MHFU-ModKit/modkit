@@ -368,6 +368,26 @@ def test_the_port_monster_binds_its_own_number_else_the_hosts(monkeypatch, prese
     assert world.monsters["port"].species == bound
 
 
+@pytest.mark.parametrize("listed", ["ports", "port_assets"])
+def test_a_builds_port_on_the_tigrex_is_bound_by_its_number(root, monkeypatch, listed):
+    (root / "ports").mkdir(exist_ok=True)
+    (root / "ports/own.toml").write_text("[port]\nhost_species = 75\n")
+    built = f'[build]\n{listed} = ["ports/own.toml"]\n'
+    text = PORT_MONSTER.replace('[build]\nnative_mods = ["mods/native.lua"]\n', built)
+    scenario = model.loads(text)
+    monsters = [SimpleNamespace(species=number, base=number) for number in (0x4B, 0x48)]
+    monkeypatch.setattr(run, "big_monsters", lambda session: monsters)
+    monkeypatch.setattr(run, "port_facts", lambda manifest: SimpleNamespace(host_species=75))
+    session = SimpleNamespace(wait=lambda found, timeout, what: found())
+    world = run._world(SimpleNamespace(session=session), scenario, root, None)
+    run._bind(world)
+    assert world.monsters["port"].species == 0x48
+    assert not [problem for problem in run.check(scenario, root) if "port" in problem]
+    unmarked = model.loads(text.replace("port = true\n", ""))
+    (problem,) = [problem for problem in run.check(unmarked, root) if "port = true" in problem]
+    assert "'port'" in problem and "ports/own.toml" in problem
+
+
 def test_native_mods_must_exist(root):
     scenario = model.loads(PORT_MONSTER)
     assert any("native_mods" in problem for problem in run.check(scenario, root))

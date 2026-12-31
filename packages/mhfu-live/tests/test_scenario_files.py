@@ -90,10 +90,20 @@ def test_every_manifest_is_planned_for_a_fight_and_a_sever() -> None:
 
 
 def test_a_port_file_takes_its_port_from_the_command_line() -> None:
-    ported = [scenario for scenario in SCENARIO_BY_NAME.values() if scenario.port_label]
+    ported = [scenario for scenario in SCENARIO_BY_NAME.values() if scenario.takes_port]
     assert {scenario.name for scenario in ported} == {"port_fights", "port_sever"}
     for scenario in ported:
         assert not scenario.build.ports and scenario.build.native_mods and scenario.build.bridge
+
+
+def test_a_file_that_builds_a_port_on_the_tigrex_binds_it() -> None:
+    """Its monster goes by the port's own number, which a plain species does not find."""
+    built = {
+        scenario.name
+        for scenario in SCENARIO_BY_NAME.values()
+        if scenario.port_label and not scenario.takes_port
+    }
+    assert built == {"port_rides", "example_ported_brute", "example_ported_zinogre"}
 
 
 def test_the_recorded_series_and_census_name_the_port() -> None:

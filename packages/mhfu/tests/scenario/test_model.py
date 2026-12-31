@@ -61,9 +61,16 @@ def test_load_names_the_file(tmp_path):
         (
             {
                 "monster": [{"label": "a", "species": "Tigrex", "port": True}],
-                "build": {"ports": ["ports/p.toml"]},
+                "build": {"ports": ["ports/p.toml"], "port_assets": ["ports/q.toml"]},
             },
-            "build.ports stays empty",
+            "one port: the build has 2",
+        ),
+        (
+            {
+                "monster": [{"label": "a", "species": "Tigrex", "port": True}],
+                "build": {"ports": ["ports/p.toml"], "native_mods": ["m.lua"]},
+            },
+            "native_mods goes with",
         ),
         ({"build": {"native_mods": ["m.lua"]}}, "native_mods goes with"),
         ({"record": {"census": "ghost"}}, "not a monster label"),
