@@ -57,6 +57,10 @@ ID_OFFSETS: dict[int, dict[int, int]] = {75: {75: 0, 76: 33, 88: 70}}
 """{overlay species: {entity species: offset}}: em75's initialiser adds the offset to the
 handler's attack id, one table serving three species. Other overlays are unread."""
 
+CODE_SETS: dict[int, frozenset[int]] = {75: frozenset({12, 13})}
+"""Sets an overlay's code names itself, so no record does: em75's for the second phase of attacks
+0x15 and 0x16."""
+
 
 def id_offset(overlay_species: int, entity_species: int) -> int | None:
     """Record index = handler id + this; 0 for the overlay's own species, None if unknown."""
@@ -72,9 +76,9 @@ def own_ids(species: int, count: int) -> range:
 
 
 def spare_sets(species: int, asked: Sequence[int], sets: int) -> frozenset[int]:
-    """The volume sets of a table of `sets` that no record of `species` walks; `asked` is each
-    record's set."""
-    own = {asked[index] for index in own_ids(species, len(asked))}
+    """The volume sets of a table of `sets` that neither a record of `species` (`asked` is each
+    record's set) nor its code (`CODE_SETS`) walks."""
+    own = {asked[index] for index in own_ids(species, len(asked))} | CODE_SETS.get(species, set())
     return frozenset(range(sets)) - own
 
 
