@@ -10,6 +10,7 @@ import pytest
 from lupa.lua54 import LuaError, lua_type
 from mhfu import addresses, hitzone, inject
 from mhfu.memory import Image
+from mhfu.structs import Screen
 from mhfu_port import hit_tables, layout, manifest, moves, projectiles, travel
 from mhfu_port.testing import manifest_head
 from mhfu_sim.world import World
@@ -1476,8 +1477,10 @@ def test_a_brain_that_does_not_install_keeps_the_port_off(world: World, tmp_path
     world.lua.execute(DEFINE)
     world.fire("on_quest_targets_building", quest=ENT)
     world.lua.execute("ticks(2)")
+    world.fire("on_bigmonster_spawn", ent=ENT, species=OWN_NUMBER, slot=1, health=1)
     (line,) = [line for line in world.log if "no brain, so no port" in line]
     assert "no such file" in line
+    assert not [line for line in world.log if "not the one loaded" in line]
     assert world.lua.eval("zin.ent") == 0 and not swapped
     assert [call[0] for call in done] == ["claim"], "no tables for a port that is off"
 
@@ -1841,3 +1844,124 @@ def test_a_port_that_goes_off_empties_its_seam(world: World) -> None:
     )
     assert world.calls("em_tip")[-1] == ({},)
     assert world.calls("em_look")[-1] == (None,)
+
+
+def stand_in(world: World, tmp_path: Path) -> tuple[hit_tables.Block, int, str]:
+    """`zin` in place of species 1 with the host's words as loaded: its block, where it is
+    reserved, and the module of a rebuild that leaves links out."""
+    prepare(world)
+    numbers(world)
+    text, block = linked()
+    smaller, _ = linked(replace(BROUGHT, records=(), sets=()))
+    world.stub("inject_register", lambda _file, _path: True)
+    world.stub("entities_of_type", lambda number: [ENT] if number == OTHER else [])
+    base = HEAP + 0x20000
+    world.stub("reserve", lambda _name, _size: base)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(text)
+    for link in block.links:
+        world.memory.write(link.address, link.holds)
+    return block, base, smaller
+
+
+LINKED_DEFINE = (
+    'port = require("mhfu_port")\n'
+    'zin = port.define{ name = "zin", species = 1, pac = "zin.bin", inject_dir = "d" }\n'
+)
+
+
+def dropped(block: hit_tables.Block, text: str) -> hit_tables.Link:
+    """A link of `block`'s that the module `text` no longer names."""
+    return next(link for link in block.links if f"at = 0x{link.address:08X}" not in text)
+
+
+def test_no_link_is_written_outside_an_area(world: World, tmp_path: Path) -> None:
+    block, _, _ = stand_in(world, tmp_path)
+    world.screen = Screen.VILLAGE
+    world.lua.execute(LINKED_DEFINE + "ticks(3)")
+    for link in block.links:
+        assert world.memory.read(link.address, 4) == link.holds
+
+
+def test_words_that_lead_there_already_do_not_hold_up_the_rest(
+    world: World, tmp_path: Path
+) -> None:
+    block, base, _ = stand_in(world, tmp_path)
+    first = block.links[0]
+    world.memory.write_u32(first.address, base + first.offset)
+    world.screen = 17
+    world.lua.execute(LINKED_DEFINE)
+    for link in block.links:
+        assert world.memory.u32(link.address) == base + link.offset, link.what
+    assert not [line for line in world.log if "not linked" in line]
+
+
+def test_a_dropped_links_word_is_given_back_after_a_redefine(world: World, tmp_path: Path) -> None:
+    block, _, smaller = stand_in(world, tmp_path)
+    link = dropped(block, smaller)
+    world.screen = 17
+    world.lua.execute(LINKED_DEFINE + "ticks(1)")
+    world.lua.execute(LINKED_DEFINE + "ticks(1)")
+    reload(world, smaller)
+    assert world.memory.read(link.address, 4) == link.holds
+
+
+def test_a_dropped_links_word_that_leads_elsewhere_is_left(world: World, tmp_path: Path) -> None:
+    block, _, smaller = stand_in(world, tmp_path)
+    link = dropped(block, smaller)
+    world.screen = 17
+    world.lua.execute(LINKED_DEFINE + "ticks(1)")
+    world.memory.write_u32(link.address, 0x1234)
+    reload(world, smaller)
+    assert world.memory.u32(link.address) == 0x1234
+
+
+def test_a_port_that_loses_its_number_is_taken_off(world: World, tmp_path: Path) -> None:
+    prepare(world)
+    numbers(world)
+    world.stub("entities_of_type", lambda number: [ENT] if number == OWN_NUMBER else [])
+    text = module(brain=False).replace("return {", "return {\n  links = nil,")
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(text)
+    world.screen = 17
+    define = DEFINE.replace("replace = { 1 } }", "enraged = { meshes = { 0 } } }")
+    world.lua.execute(define + "ticks(2)")
+    assert world.lua.eval("zin.ent") == ENT
+    world.lua.execute(define.replace("zin.bin", "other.bin") + "ticks(3)")
+    assert world.lua.eval("zin.number") is None and world.lua.eval("zin.ent") == 0
+    assert not [line for line in world.log if "error" in line.lower()]
+
+
+def test_a_stand_in_registers_its_model_once(world: World, tmp_path: Path) -> None:
+    stand_in(world, tmp_path)
+    asked: list[object] = []
+    world.stub("inject_register", lambda _file, path: bool(asked.append(path)) or True)
+    world.lua.execute(LINKED_DEFINE + LINKED_DEFINE)
+    assert len(asked) == 1
+
+
+def test_a_stand_in_that_cannot_register_swaps_nothing(world: World, tmp_path: Path) -> None:
+    stand_in(world, tmp_path)
+    swapped: list[object] = []
+    world.stub("inject_register", lambda _file, _path: False)
+    world.stub("quest_replace_monster", lambda *args: bool(swapped.append(args)) or True)
+    world.stub("quest_has", lambda _quest, _victim: True)
+    define = LINKED_DEFINE.replace("inject_dir", "replace = { 2 }, inject_dir")
+    world.lua.execute(define)
+    world.fire("on_quest_targets_building", quest=0x1000)
+    world.lua.execute("ticks(1)")
+    assert not swapped
+    assert [line for line in world.log if "inject_register FAILED" in line]
+
+
+def test_the_rage_grid_waits_for_the_links(world: World, tmp_path: Path) -> None:
+    block, base, _ = stand_in(world, tmp_path)
+    world.stub("entities_of_type", lambda number: [ENT] if number == OTHER else [])
+    link = block.links[0]
+    world.memory.write_u32(link.address, 0x1234)
+    state = ENT + int(addresses.ENTITY.HITZONE_STATE)
+    world.memory.write_u32(ENT + int(addresses.ENTITY.FLAGS), 0x8020)
+    world.lua.execute(LINKED_DEFINE + "zin.enraged = { hitzones = true }\nticks(2)")
+    assert world.memory.u8(state) == 0
+    world.memory.write(link.address, link.holds)
+    world.lua.execute("ticks(1)")
+    assert world.memory.u8(state) == 1
+    assert world.memory.u32(link.address) == base + link.offset

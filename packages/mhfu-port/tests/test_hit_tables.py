@@ -385,10 +385,51 @@ def test_a_set_holds_what_the_engine_walks(make):
         hit_tables.plan(port_manifest, HOST)
 
 
+def test_a_sets_number_is_a_byte(make):
+    free = 256 - hit_tables.SETS
+    block = hit_tables.plan(make(), HOST, brought=hit_tables.Brought(sets=((),) * free))
+    assert "attacks" in block.tables
+    with pytest.raises(ManifestError, match="257 volume sets, a set's number is a byte"):
+        hit_tables.plan(make(), HOST, brought=hit_tables.Brought(sets=((),) * (free + 1)))
+
+
+def test_donor_sets_need_the_hosts_56(make):
+    sets = frozenset(range(8))
+    assert HOST.attacks is not None
+    fewer = replace(HOST, attacks=replace(HOST.attacks, sets=sets))
+    brought = hit_tables.Brought(sets=((b"v" * REC,),))
+    with pytest.raises(ManifestError, match="has 8 volume sets, the framework copies 56"):
+        hit_tables.plan(make(), fewer, brought=brought)
+
+
 def test_a_block_fits_a_reserve(make):
     sets = ((b"v" * REC,) * 60,) * 8
     with pytest.raises(ManifestError, match="mhfu.reserve holds"):
         hit_tables.plan(make(), HOST, brought=hit_tables.Brought(sets=sets))
+
+
+def test_the_word_behind_the_table_holds_its_own_bytes():
+    port_manifest = manifest.loads(manifest_head(name="t", species=1, model=5248))
+    assert LINKED.attacks is not None
+    first = bytes(range(len(RECORDS[0])))
+    host = replace(LINKED, attacks=replace(LINKED.attacks, records=(first, *RECORDS[1:])))
+    brought = hit_tables.Brought((RECORDS[0],), ((b"\2" * REC,),))
+    block = hit_tables.plan(port_manifest, host, brought=brought)
+    assert block.links[-1].holds == first[:4]
+
+
+def test_blocks_laid_out_differently_have_their_own_keys(make):
+    def planned(rows: int) -> hit_tables.Block:
+        host = replace(HOST, actions=(b"\1" * 8,) * rows)
+        return hit_tables.plan(
+            make(),
+            host,
+            brought=hit_tables.Brought(grids=(b"\3" * 70,), actions=(b"\3" * 8,) * rows),
+        )
+
+    one, two = planned(1), planned(2)
+    assert set(one.tables) == set(two.tables) and one.tables != two.tables
+    assert one.key != two.key
 
 
 def test_content_id(make):
