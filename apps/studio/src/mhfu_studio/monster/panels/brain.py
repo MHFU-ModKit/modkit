@@ -73,6 +73,7 @@ from mhfu_studio.monster.panels.brain_code import (
     tag_width,
 )
 from mhfu_studio.monster.panels.brain_graph import GraphPane
+from mhfu_studio.monster.panels.brain_table import CombatPage
 from mhfu_studio.monster.panels.move_preview import MovePopup
 from mhfu_studio.monster.panels.operand_bar import OperandBar
 from mhfu_studio.monster.sends import PUSH_BRAIN, PUSH_BRAIN_TIP, SEND_BRAIN, SEND_BRAIN_TIP
@@ -491,6 +492,7 @@ class BrainPanel(kit.Panel):
             "find",
         )
         self.query.textChanged.connect(self._rematch)
+        self.query.textEdited.connect(lambda _: self._to_script())
         self.query.step.connect(self._find)
         self.count = kit.label(role="muted", wrap=False)
         self.back = kit.icon_button(
@@ -523,7 +525,15 @@ class BrainPanel(kit.Panel):
         )
         self.live = kit.Elided("", None, role="muted")
         self.live.setVisible(False)
+        self.view_choice = kit.Segmented(
+            [("table", "Table"), ("script", "Script")],
+            name="page",
+            tip="Table: what the monster does, by where the hunter is. Script: the code and graph",
+            on=self._pick_page,
+            current=workspace.brain_page,
+        )
         bar = kit.row(
+            self.view_choice,
             self.species,
             self.variant,
             self.query,
@@ -618,7 +628,9 @@ class BrainPanel(kit.Panel):
         lay.addWidget(bar)
         lay.addWidget(self.tools)
         lay.addWidget(self.live)
-        lay.addWidget(self.main, 1)
+        self.content = QStackedWidget()
+        self.content.addWidget(self.main)
+        lay.addWidget(self.content, 1)
         lay.addWidget(self.more)
         self.gate = kit.Empty(NO_GAME, "")
         self.pages = kit.Pages(page, self.gate)
@@ -653,6 +665,11 @@ class BrainPanel(kit.Panel):
         self.graph.link_followed.connect(self.on_node)
         self.graph.scope_opened.connect(self.on_scope)
         self.plug(self.graph, self.operands)
+        self.combat = CombatPage(workspace, studio, self.preview)
+        self.combat.shown.connect(self._show_in_script)
+        self.combat.asked.connect(self._pull)
+        self.content.addWidget(self.combat)
+        self._pick_page(workspace.brain_page)
 
     # ---- what is shown ----------------------------------------------------------------- #
 
@@ -683,6 +700,8 @@ class BrainPanel(kit.Panel):
             self._load(species_id)
         elif self._editing:
             self._noticed()
+        if self.combat.stale():
+            self._pull()
         self._place()
         for part in self._parts:
             if callable(step := getattr(part, "sync", None)):
@@ -758,10 +777,49 @@ class BrainPanel(kit.Panel):
                     self._say(f"Reading {species.label(species_id)}'s AI script\u2026", "")
         if species_id is not None and self._editing and not workspace.brain_note:
             waiting = self._editor() or waiting
+        waiting = self._sheets() or waiting
         if waiting and self.isVisible():
             self.poll.start()
         else:
             self.poll.stop()
+
+    # ---- the two pages ------------------------------------------------------------------ #
+
+    def _pick_page(self, page: str) -> None:
+        """Shows the Table or the Script page; the choice lasts for the session."""
+        self.workspace.brain_page = page
+        self.view_choice.set(page)
+        if self._view is not None:
+            self._pull()
+        else:
+            self.content.setCurrentWidget(self.main)
+
+    def _sheets(self) -> bool:
+        """Keeps the Table page in step while it shows; without a script the note shows instead.
+        True while something is still on its way."""
+        view = self._view
+        table = self.workspace.brain_page == "table" and view is not None
+        self.content.setCurrentWidget(self.combat if table else self.main)
+        if not table or view is None:
+            return False
+        return self.combat.refresh(view.row, view.header)
+
+    def _to_script(self) -> None:
+        if self.workspace.brain_page != "script":
+            self._pick_page("script")
+
+    def _show_in_script(self, node: str, routine: str) -> None:
+        """A row of the table asked for its place in the script."""
+        view = self._view
+        if view is None:
+            return
+        self._to_script()
+        if self._editing:
+            self._show_node(node, routine, own=False)
+        elif (row := view.row_for(node, routine)) is not None:
+            self.goto(row)
+        else:
+            self.studio.message = f"{node} is not in this script"
 
     def _say(self, title: str, hint: str) -> None:
         self.note.say(title, hint)
@@ -1020,6 +1078,7 @@ class BrainPanel(kit.Panel):
         if not self._editing or view is None or workspace.brain_focused == self._focused:
             return
         self._focused = workspace.brain_focused
+        self._to_script()
         self._leave()
         self._want = (workspace.brain_focus, workspace.brain_routine)
         head = workspace.brain_header
@@ -1071,6 +1130,7 @@ class BrainPanel(kit.Panel):
         view = self._view
         if node is None or view is None or not self._editing:
             return
+        self._to_script()
         if view.row_for(node) is None and node in view.routine_row:
             self._show_node(None, node, own=False)
         else:
@@ -1156,6 +1216,7 @@ class BrainPanel(kit.Panel):
             self.history.visit(here)
 
     def _step(self, back: bool) -> None:
+        self._to_script()
         if back:
             self._mark()
         row = self.history.back() if back else self.history.forward()
@@ -1233,6 +1294,7 @@ class BrainPanel(kit.Panel):
     def _find(self, step: int) -> None:
         """The next match after the cursor, or the one before it; round the ends. The first
         Return after typing may land on the line the cursor is on."""
+        self._to_script()
         found = self._matches
         if not found:
             return
@@ -1249,6 +1311,7 @@ class BrainPanel(kit.Panel):
         self.goto(row)
 
     def _look(self) -> None:
+        self._to_script()
         self.query.setFocus()
         self.query.selectAll()
 
@@ -1293,6 +1356,8 @@ class BrainPanel(kit.Panel):
         head.resizeSection(PC, round(width))
 
     def _following(self, enabled: bool) -> None:
+        if enabled:
+            self._to_script()
         self.workspace.follow.set(enabled)
         if not enabled and self.workspace.count.busy:
             self.workspace.count.reset()  # a count in flight ends with Follow; a finished one stays

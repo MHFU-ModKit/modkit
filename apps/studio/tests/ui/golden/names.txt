@@ -196,6 +196,12 @@ studio/monster/Brain/addresses
 studio/monster/Brain/back
 studio/monster/Brain/canvas
 studio/monster/Brain/code
+studio/monster/Brain/combat/combos
+studio/monster/Brain/combat/coming_from
+studio/monster/Brain/combat/moves
+studio/monster/Brain/combat/port_brain
+studio/monster/Brain/combat/sheets
+studio/monster/Brain/combat/show
 studio/monster/Brain/copy
 studio/monster/Brain/counting
 studio/monster/Brain/find
@@ -205,6 +211,7 @@ studio/monster/Brain/forward
 studio/monster/Brain/lists
 studio/monster/Brain/more
 studio/monster/Brain/names
+studio/monster/Brain/page
 studio/monster/Brain/push
 studio/monster/Brain/routines
 studio/monster/Brain/send
