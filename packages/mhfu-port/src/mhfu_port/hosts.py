@@ -17,6 +17,8 @@ __all__ = ["HOSTS", "HostRow", "missing", "row"]
 
 @dataclass(frozen=True)
 class HostRow:
+    """What one host species is to the porter."""
+
     hub: tuple[int, int]
     """The pair an own move rides when it names no carrier: the species' alert hub, which takes one
     clip and hands back to the brain once it ends."""
@@ -50,6 +52,7 @@ def missing(species: int) -> str:
 
 
 def row(species: int) -> HostRow:
+    """The row of `species`; ManifestError says what it lacks."""
     found = HOSTS.get(species)
     if found is None:
         raise ManifestError(missing(species))
