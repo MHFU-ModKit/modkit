@@ -1607,6 +1607,28 @@ def test_a_rebuilt_layout_keeps_what_the_game_holds(world: World, tmp_path: Path
     assert not [line for line in world.log if "FAILED" in line]
 
 
+def test_dropping_the_last_own_attack_keeps_what_the_code_reads(
+    world: World, tmp_path: Path
+) -> None:
+    prepare(world)
+    done = numbers(world)
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(donor(2, hurtboxes=1))
+    world.screen = 17
+    world.lua.execute(DEFINE)
+    first = dict(done[-1][2])
+    games = struct.pack(f"<{hit_tables.SETS}I", *range(HEAP, HEAP + hit_tables.SETS))
+    world.memory.write(first["sets"], games)  # what the framework puts there
+    port_manifest = manifest.loads(manifest_head(name="zin", species=TIGREX))
+    port_manifest.hurtboxes = [manifest.Hurtbox(2, 1.0, 1, 3)]
+    reload(world, hit_tables.lua(port_manifest, HOST))
+    second = dict(done[-1][2])
+    assert [second[name] for name in ("attacks", "sets")] == [first["attacks"], first["sets"]]
+    records = world.memory.u32(first["attacks"])
+    held = b"".join(HOST.attacks.records)
+    assert world.memory.read(records, len(held)) == held
+    assert world.memory.read(first["sets"], len(games)) == games
+
+
 def test_a_living_monster_gets_the_hosts_actions_back(world: World, tmp_path: Path) -> None:
     prepare(world)
     numbers(world)

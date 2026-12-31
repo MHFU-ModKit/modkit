@@ -11,7 +11,7 @@ and the set table, all of which the game keeps reading where it saw them at the 
 the action rows the host has none for, the damage grids and the attack records, and last every
 record of a volume (the hurtboxes, then the sets) on one raster of its size: an attack alive over a
 rewrite has its old set's address, lands on a record and walks to an end. A part the port neither
-authors nor brings is left out.
+authors nor brings is left out, but a port with a number always has the records and the sets.
 
 What leads to it goes by the host. On `OWN_SPECIES_FAMILY` the port has a number of its own: the
 framework points that number's rows at the tables, and writes the game's `SETS` volume sets'
@@ -510,7 +510,10 @@ def plan(
     linked = _linked(port_manifest)
     row = addresses.SPECIES_TABLE + host.species * addresses.SPECIES.stride
     own_sets = sets_of(port_manifest)
-    attacked = bool(port_manifest.attacks or own_sets or brought.records or brought.sets)
+    # a port with a number always has them: the game's code keeps the word's address over a
+    # rewrite that drops the port's last own attack
+    authored = bool(port_manifest.attacks or own_sets or brought.records or brought.sets)
+    attacked = authored or (not linked and host.attacks is not None)
     records: list[bytes] = []
     added: dict[int, list[tuple[bytes, str]]] = {}
     if attacked:

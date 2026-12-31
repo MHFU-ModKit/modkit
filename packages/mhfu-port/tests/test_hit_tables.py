@@ -182,6 +182,20 @@ def test_a_whole_set_fewer_leaves_every_old_set_address_an_end(make):
     assert over[past : longer.size] == old[past : longer.size], "its own rows and end"
 
 
+def test_a_number_keeps_the_records_and_sets_without_an_attack_of_its_own(make):
+    port_manifest = with_attacks(with_hurtboxes(make()))
+    first = hit_tables.plan(port_manifest, HOST)
+    port_manifest.attacks, port_manifest.hitboxes = [], []
+    second = hit_tables.plan(port_manifest, HOST)
+    assert second.tables["attacks"] == first.tables["attacks"]
+    assert second.tables["sets"] == first.tables["sets"]
+    assert records(second, len(RECORDS)) == list(RECORDS)
+    hole = range(second.tables["sets"], second.tables["sets"] + 4 * hit_tables.SETS)
+    for offset, pieces in second.segments:
+        length = sum(len(piece) for piece, _ in pieces)
+        assert offset + length <= hole.start or offset >= hole.stop, "the game's sets stay"
+
+
 def test_a_set_the_port_authors_has_a_number_of_its_own(make):
     port_manifest = make()
     port_manifest.hitboxes = [Hitbox(9, 130.0, 19), Hitbox(9, 1.0, 13), Hitbox(8, 2.0, 19)]
@@ -203,7 +217,7 @@ def test_nothing_authored_is_nothing_written(make):
     port_manifest = with_hurtboxes(make())
     port_manifest.hitzones = []
     block = hit_tables.plan(port_manifest, HOST)
-    assert list(block.tables) == ["hurtboxes"]
+    assert list(block.tables) == ["attacks", "sets", "hurtboxes"]
     port_manifest = make()
     port_manifest.attacks = [Attack(6, power=40)]
     block = hit_tables.plan(port_manifest, HOST)
