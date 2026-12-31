@@ -171,6 +171,9 @@ BASE_SPECIES = { eu = 0x089AA1C8, type = "bytes", doc = "s8 per species id: its 
 SPECIES_TABLE = { eu = 0x09BB89B0, type = "SPECIES[90]", doc = "per-species data rows (struct SPECIES) indexed by ENTITY.SPECIES, 0 to 0x59: the ids above are no monsters; the parallel tables (SCRIPT_HEADERS) have as many rows" }
 ACTION_LISTS = { eu = 0x09BD3780, type = "ptr[90]", doc = "the ACTION_ROW list of each species, which a big monster's init copies to ENTITY.ACTION_LIST; the executor does not check an action id against its length" }
 ACTION_LIST_REMAP = { eu = 0x09BD38F0, type = "bytes", doc = "alternate action-descriptor list (type 0x3A) used while ENTITY.FLAGS bit 0 is set" }
+EM75_ATTACK_SET_CALL = { eu = 0x09D4B504, type = "code", doc = "em75: ATTACK_TABLE_SETTER on a new attack node, the entity in a1, the table handle in a3" }
+EM75_ATTACK_HANDLE = { eu = 0x09D61250, type = "ptr", doc = "em75: the word with its ATTACK_RECORD array's address, the handle ATTACK_TABLE_SETTER takes" }
+EM75_VOLUME_SETS = { eu = 0x09D60768, type = "ptr[56]", doc = "em75: the HIT_VOLUME sets by ATTACK_RECORD.VOLUME_SET; its records begin behind the last" }
 EM75_ENTER_ACTION = { eu = 0x09D3D608, type = "fn", doc = "em75 overlay's MONSTER_VTABLE.ENTER_ACTION implementation" }
 EM75_SPAWN_EFFECT = { eu = 0x09D36B58, type = "fn", doc = "em75 overlay's spawn_effect(entity, id, bone): bone position, EFFECT_OWNER and BASE_SPECIES, then EFFECT_SPAWN" }
 EM75_SCRIPT_STRUCT = { eu = 0x09D56448, type = "bytes", doc = "em75 overlay's AI-script struct; its first word turns nonzero once the script resources have streamed" }

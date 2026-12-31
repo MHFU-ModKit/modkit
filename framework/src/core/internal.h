@@ -85,6 +85,8 @@ void mhfu_own_species_chunk(uint32_t chunk_addr, uint32_t bytes);
 int  mhfu_own_species_ready(void);
 /* The buildTargets wrapper, behind its handlers: whether the quest lists the claimed number. */
 void mhfu_own_species_note_quest(int listed);
+/* inject.cpp: a registered file was loaded, or refused. */
+void mhfu_own_species_loaded(uint32_t file);
 
 /* --- files from the memory stick (inject.cpp) --- */
 /* The game file read where the registered file_id's own cannot be served, size answer included. */

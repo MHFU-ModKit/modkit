@@ -26,6 +26,7 @@ static int g_refuse = -1;                          /* the hook row refused */
 static int g_installed, g_released;
 static mhfu_quest_targets_cb_t g_targets;
 static std::vector<uint32_t> g_heard;              /* file, served, refused per load */
+static std::vector<uint32_t> g_own;                /* what own_species.cpp was told */
 static std::vector<uint32_t> g_caches;             /* kind, address, length, reads before it */
 
 static void heard(uint32_t file)
@@ -33,6 +34,12 @@ static void heard(uint32_t file)
     g_heard.push_back(file);
     g_heard.push_back((uint32_t)mhfu_inject_served(file, find(file)->path));
     g_heard.push_back((uint32_t)mhfu_inject_refused(file));
+}
+
+extern "C" void mhfu_own_species_loaded(uint32_t file)
+{
+    g_own.push_back(file);
+    g_own.push_back((uint32_t)mhfu_inject_refused(file));
 }
 
 volatile uint32_t *mhfu_host_word(uint32_t addr)
@@ -134,7 +141,7 @@ void host_reset(void)
 {
     g_arena.assign(ARENA_BYTES, 0);
     g_stick.clear(); g_sizes.clear(); g_open.clear(); g_seek.clear(); g_reads.clear();
-    g_log.clear(); g_heard.clear(); g_caches.clear();
+    g_log.clear(); g_heard.clear(); g_own.clear(); g_caches.clear();
     mhfu_inject_on_load(heard);
     g_original_calls = 0; g_read_limit = -1; g_refuse = -1; g_installed = g_released = 0;
     memset(g_entries, 0, sizeof(g_entries));
@@ -185,6 +192,11 @@ int host_caches(uint32_t *out, int cap)
     return (int)g_caches.size();
 }
 const char *host_log(void) { return g_log.c_str(); }
+int host_own_heard(uint32_t *out, int cap)
+{
+    for (int index = 0; index < (int)g_own.size() && index < cap; index++) out[index] = g_own[index];
+    return (int)g_own.size();
+}
 int host_heard(uint32_t *out, int cap)
 {
     for (int index = 0; index < (int)g_heard.size() && index < cap; index++) out[index] = g_heard[index];

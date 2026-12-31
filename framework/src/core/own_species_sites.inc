@@ -97,6 +97,14 @@ static const own_table_t k_tables[] = {
     {0x09cd8f7cu, 0x34u},
     {0x09ceef90u, 0x4u},
 };
+static const own_word_t k_set_words[] = {
+    {0x09d4b510u, 0x3c0309d6u},
+    {0x09d4b514u, 0x24630768u},
+    {0x09d4b958u, 0x3c0309d6u},
+    {0x09d4b95cu, 0x24630768u},
+    {0x09d4b9c0u, 0x3c0309d6u},
+    {0x09d4b9c4u, 0x24630768u},
+};
 /* 1026 uses of the number the binaries do not settle:
  * eboot opaque 22
  * eboot store 43

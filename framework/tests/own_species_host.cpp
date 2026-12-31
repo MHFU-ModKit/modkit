@@ -109,6 +109,7 @@ int mhfu_inject_register(uint32_t file, const char *path)
     g_served = path;
     return 0;
 }
+int mhfu_mem_valid(uint32_t address) { return to_host(address, 4) != 0; }
 int mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t) { return !g_landed.count(id); }
 int mhfu_inject_refused(uint32_t file) { return file == g_refused_file; }
 int mhfu_xram_read_at(const char *, uint32_t offset, void *dst, uint32_t length)
@@ -142,6 +143,8 @@ const char *host_log(void) { return g_log.c_str(); }
 void host_hooked(uint32_t address, uint32_t original) { g_originals[address] = original; }
 void host_stick(const char *bytes, uint32_t size) { g_stick.assign(bytes, size); }
 void host_refuse_file(uint32_t file) { g_refused_file = file; }
+void host_loaded(uint32_t file) { mhfu_own_species_loaded(file); }
+uint32_t host_handle(void) { return g_handle; }
 const uint32_t *host_vtable(void) { return g_vtable; }
 /* the group list the test found in the table */
 const char *host_list(uint32_t) { return (const char *)g_group; }
@@ -180,7 +183,12 @@ void host_reset(void)
     g_originals.clear();
     g_stick.clear();
     g_refused_file = g_mesh = 0;
+    g_tables = {0, 0, 0, 0, 0};
+    g_has_tables = 0;
+    g_handle = 0;
+    g_attacks = 0;
     g_listed = 0;
+    g_live_attacks = g_live_sets = 0;
     memset(g_vtable, 0, sizeof(g_vtable));
     memset(g_region, 0, sizeof(g_region));
     g_choose = 0;
