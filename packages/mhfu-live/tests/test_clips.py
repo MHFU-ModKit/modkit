@@ -240,7 +240,7 @@ def test_deploy(tmp_path):
     assert said[0] == "zin: the ride replaces Tigrex, over the installed choice Giadrome"
     assert [line.split()[1] for line in said[1:]] == ["old.lua", "older_rig.lua"]
     (mods / "zin.lua").write_text("-- mine\n")
-    with pytest.raises(ValueError, match="not a generated mod"):
+    with pytest.raises(ValueError, match="move it away$"):
         clips.deploy("zin", stick=stick)
     assert (mods / "zin.lua").read_text() == "-- mine\n"
 

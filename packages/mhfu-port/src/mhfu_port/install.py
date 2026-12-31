@@ -83,7 +83,10 @@ def choice(
     if args.no_mod:
         return None
     own = mods / inject.port_mod_name(port.name)
-    found = inject.read_port_mod(own)
+    try:
+        found = inject.read_port_mod(own)
+    except ValueError as error:
+        raise ValueError(f"{error}, or pass --no-mod") from None
     for path, _, names in inject.defining_mods(mods):
         if port.name in names and path != own:
             raise ValueError(

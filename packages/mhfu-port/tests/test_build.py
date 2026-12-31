@@ -305,7 +305,9 @@ def test_a_hand_written_mod_stops_the_install(data, tmp_path, capsys, choice):
     args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
     toml = str(PORTS / "brute_tigrex.toml")
     assert main(["inject", toml, *args, *choice]) == 1
-    assert "is not a generated mod" in capsys.readouterr().err
+    assert "is not a generated mod, so it is not written over: move it away, or pass --no-mod" in (
+        capsys.readouterr().err
+    )
     assert mine.read_text() == "-- mine\n" and list(tmp_path.rglob("*")) == [mods, mine]
     if not choice:
         assert main(["inject", toml, *args, "--no-mod"]) == 0

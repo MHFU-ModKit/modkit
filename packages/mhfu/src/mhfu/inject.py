@@ -151,10 +151,7 @@ def read_port_mod(path: Path) -> tuple[int, list[int]] | None:
         return None
     found = _DEFINED.search(text)
     if PORT_MOD_MARK not in text or found is None:
-        raise ValueError(
-            f"{path} is not a generated mod, so it is not written over: move it away, or pass "
-            "--no-mod"
-        )
+        raise ValueError(f"{path} is not a generated mod, so it is not written over: move it away")
     return int(found[1]), [int(word) for word in found[2].split(",") if word.strip()]
 
 
