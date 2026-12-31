@@ -1196,7 +1196,7 @@ install = function(handle)
   if block.data then
     local tables, base, room = write_block(handle.name, block)
     plan._tables, plan._base = tables, base
-    if tables then led.room = math.max(room, led.room) end
+    if room then led.room = math.max(room, led.room) end
     if plan._tables == nil then
       log("[port:%s] hit tables FAILED, the old ones stay: no memory for %d bytes (a block that "
           .. "grew needs a new game start)", handle.name, block.size)
