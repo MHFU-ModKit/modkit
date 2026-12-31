@@ -4,6 +4,7 @@ import struct
 
 import pytest
 from mhfu import files, mips
+from mhfu.data_folders import VARIABLES
 from mhfu.overlay import TEXT, Overlay
 from mhfu.testing import bare_overlay, em_files, overlay_image, write_game
 
@@ -69,7 +70,7 @@ def test_find_reads_the_named_variable(tmp_path, monkeypatch):
     assert files.Extracted.find(env="OTHER_DATA").root == tmp_path
     with pytest.raises(FileNotFoundError, match="set MHFU_DATA"):
         files.Extracted.find()
-    monkeypatch.setenv("MHFU_DATA", str(tmp_path))
+    monkeypatch.setenv(VARIABLES["mhfu"], str(tmp_path))
     assert files.Extracted.find().root == tmp_path
     monkeypatch.setenv("MHFU_DATA", "")
     with pytest.raises(FileNotFoundError, match="no extracted game"):
