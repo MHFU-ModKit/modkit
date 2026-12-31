@@ -182,8 +182,10 @@ if not _G.__cli_bridge_installed then
   _G.__cli_bridge_installed = true
   function mhfu_tick()
     local previous_tick = _G.__cli_bridge_prev_tick
-    if previous_tick then pcall(previous_tick) end
+    local ok, message = true, nil
+    if previous_tick then ok, message = pcall(previous_tick) end
     cli_bridge_tick()
+    if not ok then error(message, 0) end   -- lua_host counts and logs it
   end
 end
 

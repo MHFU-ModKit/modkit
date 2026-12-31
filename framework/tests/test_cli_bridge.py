@@ -185,3 +185,11 @@ def test_a_reload_applies_nothing_twice(game):
     game.load()
     game.tick()
     assert game.moves == [(game.slot_base(2), BR + CB.MOVE)]
+
+
+def test_an_error_of_the_wrapped_tick_reaches_the_host(bridge_world: World) -> None:
+    bridge_world.lua.execute('function mhfu_tick() error("broken mod", 0) end')
+    game = Game(bridge_world, PORT_LIB)
+    game.send(FORCE, slot=2, arg=7)  # the bridge still answers
+    assert game.action(5, slot=2) == 7
+    assert bridge_world.log[-1] == "[lua_host] mhfu_tick error: broken mod"
