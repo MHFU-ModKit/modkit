@@ -80,7 +80,7 @@ SETS = addresses.EM75_VOLUME_SETS.count
 SET_ROOM = 16
 """The port's own set words come in this many."""
 MAGIC = b"MPB1"
-"""Opens the header in front of a block's hurtboxes: then the block's size and its key."""
+"""Opens a block's header: then the block's size and its key."""
 HEADER = 3 * WORD
 
 
