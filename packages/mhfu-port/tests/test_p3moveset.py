@@ -4,7 +4,6 @@ import csv
 import io
 import struct
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -331,98 +330,112 @@ def test_translator(species):
     assert moveset.pairs[0, 2].computed  # a conditional rewrite leaves the pair its own row
 
 
-BASE = 0x0010_0000
-
-
-def virtual_address(index):
-    return BASE + 4 * index
-
-
-def interpreter(kind, *words, data=(), facts=None):
-    """The `kind` of interpreter whose code is `words` at BASE, followed by the data words."""
-    blob = struct.pack(f"<{len(words) + len(data)}I", *words, *data)
-    return kind(Code(Image(blob, BASE), range(BASE, virtual_address(len(words)))), BASE, facts)
-
-
-translator = partial(interpreter, p3moveset._Translator)
+def species_of(
+    translator: tuple[Item, ...] = TRANSLATOR,
+    query: tuple[Item, ...] = (),
+    data: tuple[Item, ...] = (),
+    species: int | None = None,
+) -> Moveset:
+    """The two mains with another translator, and `query` at the vtable's VT_QUERY."""
+    table = list(DATA)
+    if query:
+        at = table.index("mains")
+        table[at:at] = [0, 0, 0, 0, addr("query")]  # +0x8C .. +0x9C
+    text = TICK + THREE_WAY_SWITCH + HANDLERS + FIVE_WAY_SWITCH + translator + query
+    return Moveset(overlay(text, (*table, *data))[0], species)
 
 
 def test_translator_learns_equality():
-    run = translator(
+    code = (
+        "xlate",
         asm.lbu("v1", 0, "a1"),
         asm.lbu("a0", 0x585, "a0"),  # unknown
-        asm.bne("a0", "v1", virtual_address(6), virtual_address(2)),
+        bne("a0", "v1", "x_end"),
         asm.NOP,
         asm.sb("a0", 0, "a2"),  # sub = main where the two compared equal
-        asm.NOP,
+        "x_end",
         asm.RET,
         asm.NOP,
     )
-    assert run(3, 9) == {(3, 9), (3, 3)}
+    assert species_of(code).translator[1, 9] == {(1, 9), (1, 1)}
 
 
 @pytest.mark.parametrize(
-    ("facts", "into"),
-    [(None, {(3, 9), (3, 17)}), ({(SPECIES, 1): 43}, {(3, 9)}), ({(SPECIES, 1): 44}, {(3, 17)})],
+    ("species", "into"), [(None, {(1, 9), (1, 17)}), (43, {(1, 9)}), (44, {(1, 17)})]
 )
-def test_translator_knows_the_species(facts, into):
+def test_translator_knows_the_species(species, into):
     """Monsters that share an overlay are told apart by their id."""
-    run = translator(
+    code = (
+        "xlate",
         asm.lbu("v1", SPECIES, "a0"),
         asm.li("v0", 44),
-        asm.bne("v1", "v0", virtual_address(6), virtual_address(2)),
+        bne("v1", "v0", "x_end"),
         asm.li("at", 17),
         asm.sb("at", 0, "a2"),
-        asm.NOP,
+        "x_end",
         asm.RET,
         asm.NOP,
-        facts=facts,
     )
-    assert run(3, 9) == into
+    assert species_of(code, species=species).translator.get((1, 9), {(1, 9)}) == into
 
 
 def test_translator_through_a_jump_table():
-    table = virtual_address(17)
-    run = translator(
+    code = (
+        "xlate",
         asm.lbu("t0", 0, "a2"),
         asm.addiu("t0", "t0", -4),
         asm.sltiu("at", "t0", 2),
-        asm.beq("at", "zero", virtual_address(15), virtual_address(3)),
+        beq("at", "zero", "x_end"),
         asm.NOP,
-        asm.lui("t1", asm.hi(table)),
-        asm.addiu("t1", "t1", asm.lo(table)),
+        *la("t1", "cases"),
         asm.sll("t2", "t0", 2),
         asm.addu("t2", "t2", "t1"),
         asm.lw("t2", 0, "t2"),
         asm.jr("t2"),
         asm.NOP,
-        asm.li("t3", 8),  # 12: the case
+        "x_case",
+        asm.li("t3", 8),
         asm.sb("t3", 0, "a1"),
-        asm.NOP,
+        "x_end",
         asm.RET,
         asm.NOP,
-        data=(virtual_address(12), virtual_address(12)),
     )
-    assert run(0, 4) == {(8, 4)} and run(0, 5) == {(8, 5)}
-    assert run(0, 6) == {(0, 6)} and run(0, 3) == {(0, 3)}
+    translator = species_of(code, data=("cases", addr("x_case"), addr("x_case"))).translator
+    assert translator[0, 4] == {(8, 4)} and translator[0, 5] == {(8, 5)}
+    assert (0, 3) not in translator and (0, 6) not in translator
 
 
 def test_translator_forks_on_a_call():
-    run = translator(
+    code = (
+        "xlate",
         PROLOGUE,
         asm.addu("s0", "a2", "zero"),  # a call clobbers a2
-        asm.jal(virtual_address(12)),
+        jal("callee"),
         asm.NOP,
-        asm.beq("v0", "zero", virtual_address(9), virtual_address(4)),
+        beq("v0", "zero", "x_end"),
         asm.NOP,
         asm.li("at", 5),
         asm.sb("at", 0, "s0"),
+        "x_end",
+        *EPILOGUE,
         asm.NOP,
-        *asm.EPILOGUE,  # 9
-        asm.NOP,
-        *asm.LEAF,  # 12: the callee
+        "callee",
+        *asm.LEAF,
     )
-    assert run(2, 0) == {(2, 0), (2, 5)}
+    assert species_of(code).translator[0, 0] == {(0, 0), (0, 5)}
+
+
+def test_translator_evaluates_nor():
+    code = (
+        "xlate",
+        asm.lbu("v1", 0, "a1"),
+        asm.lbu("a0", 0, "a2"),
+        0x00600027 | (4 << 16) | (2 << 11),  # nor v0, v1, a0
+        asm.sb("v0", 0, "a2"),
+        asm.RET,
+        asm.NOP,
+    )
+    assert species_of(code).translator[1, 9] == {(1, 0xF6)}
 
 
 @pytest.mark.parametrize(
@@ -430,21 +443,23 @@ def test_translator_forks_on_a_call():
     [((0, 1), Stance((0xF50, 1), {1: 0, 0: 1})), ((3, 4), Stance((0xF50, 1), {4: 0, 3: 1}))],
 )
 def test_a_question_that_goes_by_one_byte_is_the_stance(answers, stance):
-    query = interpreter(
-        p3moveset._Query,
+    code = (
+        "query",
         asm.addiu("a3", "a0", 0xF50),
         asm.lbu("v1", 0, "a3"),
         asm.li("v0", 1),
-        asm.beq("v1", "v0", virtual_address(8), virtual_address(3)),
+        beq("v1", "v0", "q_one"),
         asm.NOP,
         asm.li("v0", answers[1]),
         asm.RET,
         asm.NOP,
+        "q_one",
         asm.li("v0", answers[0]),
         asm.RET,
         asm.NOP,
     )
-    assert query(0) == stance and list(query(0).values.values()) == [0, 1]
+    got = species_of(query=code).stance(0)
+    assert got == stance and list(got.values.values()) == [0, 1]
 
 
 ELSEWHERE = 0x09C00000  # noaddr: a function the reader does not know
@@ -454,16 +469,42 @@ ELSEWHERE = 0x09C00000  # noaddr: a function the reader does not know
     ("function", "answer"), [(p3moveset.PLAIN[0], 1), (ELSEWHERE, None)], ids=["plain", "other"]
 )
 def test_what_a_question_answers_in_a_plain_fight(function, answer):
-    query = interpreter(
-        p3moveset._Query,
+    code = (
+        "query",
         PROLOGUE,
         asm.jal(function),
         asm.NOP,
         asm.sltiu("v0", "v0", 1),
-        *asm.EPILOGUE,
+        *EPILOGUE,
         asm.NOP,
     )
-    assert query.usual(7) == answer
+    assert species_of(query=code).usual(7) == answer
+
+
+def test_a_question_with_a_path_that_does_not_return_has_no_usual_answer():
+    """The counted loop's exit is never taken twice, so the walk cuts that path."""
+    code = (
+        "query",
+        asm.lbu("v1", 0xF50, "a0"),
+        beq("v1", "zero", "q_count"),
+        asm.NOP,
+        asm.li("v0", 0xFF),
+        asm.RET,
+        asm.NOP,
+        "q_count",
+        asm.li("s1", 0),
+        "q_loop",
+        asm.addiu("s1", "s1", 1),
+        asm.li("v0", 3),
+        beq("s1", "v0", "q_done"),
+        asm.NOP,
+        j("q_loop"),
+        asm.NOP,
+        "q_done",
+        asm.RET,
+        asm.NOP,
+    )
+    assert species_of(query=code).usual(0) is None
 
 
 @pytest.mark.parametrize(
@@ -476,9 +517,11 @@ def test_what_a_question_answers_in_a_plain_fight(function, answer):
     ids=["always the same", "a number", "two bytes"],
 )
 def test_any_other_question_is_none(asked):
-    code = (*asked, asm.beq("v0", "zero", virtual_address(6), virtual_address(2)), asm.NOP)
-    query = interpreter(p3moveset._Query, *code, asm.NOP, asm.NOP, asm.RET, asm.NOP)
-    assert query(0) is None
+    code = ("query", *asked, beq("v0", "zero", "q_end"), asm.NOP, "q_end", asm.RET, asm.NOP)
+    assert species_of(query=code).stance(0) is None
+
+
+BASE = 0x0010_0000
 
 
 @pytest.fixture
@@ -591,18 +634,6 @@ def test_cli_by_monster_id(mhp3rd_data, capsys):
     assert len(list(csv.reader(io.StringIO(out)))) == 1 + 131
     assert "145 of 145 play calls reached" in err
     assert main(["p3moveset", "23", "--slot", "9", "--p3rd-data", str(mhp3rd_data)]) == 1
-
-
-def test_translator_evaluates_nor():
-    run = translator(
-        asm.lbu("v1", 0, "a1"),
-        asm.lbu("a0", 0, "a2"),
-        0x00600027 | (4 << 16) | (2 << 11),  # nor v0, v1, a0
-        asm.sb("v0", 0, "a2"),
-        asm.RET,
-        asm.NOP,
-    )
-    assert run(3, 9) == {(3, 0xF4)}
 
 
 class Table:
