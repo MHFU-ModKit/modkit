@@ -44,6 +44,7 @@ from mhfu_ai_script.container import Head
 
 from .layout import ENTRIES, source_of
 from .manifest import Hitbox, Hurtbox, Manifest, ManifestError
+from .problem import Problem
 
 __all__ = [
     "AttackTables",
@@ -60,6 +61,7 @@ __all__ = [
     "lua",
     "module_name",
     "plan",
+    "problems",
     "push_plan",
     "sets_of",
     "volume",
@@ -366,41 +368,51 @@ def check(port_manifest: Manifest, host: Host | None, source: str = "") -> None:
 
 
 def _fits(port_manifest: Manifest, host: Host | None, source: str) -> None:
+    if found := problems(port_manifest, host):
+        raise ManifestError(f"{source}: {found[0]}")
+
+
+def problems(port_manifest: Manifest, host: Host | None) -> list[Problem]:
+    """Every hit table the game cannot carry over `host`; None for a species nothing is known of."""
     name = f"host {em_label(port_manifest.port.host_species)}"
     attacks = host.attacks if host is not None else None
+    out: list[Problem] = []
+
+    def refuse(code: str, path: tuple[str | int, ...], text: str) -> None:
+        out.append(Problem(code, path, text))
+
     if (port_manifest.hitboxes or port_manifest.attacks) and attacks is None:
-        raise ManifestError(
-            f"{source} authors hitboxes or attacks but the host's attack table is unknown: build "
-            f"the {name} intel"
-        )
+        text = f"the port authors hitboxes or attacks, {name}'s attack table is unknown: "
+        refuse("ATTACK_TABLE_UNKNOWN", (), text + f"build the {name} intel")
     if host is None or not host.hurtboxes:
-        raise ManifestError(f"{source}: the set {name} walks is unknown: build its intel")
-    if port_manifest.hitzones and not host.grids:
-        raise ManifestError(f"{source} authors a hitzone grid but {name} has none known")
-    for what, count in (
-        ("hurtboxes", len(port_manifest.hurtboxes)),
-        *((f"set {index}", len(vols)) for index, vols in sets_of(port_manifest).items()),
-    ):
-        if count > MAX_SET:
-            raise ManifestError(f"{source}: {what}: {count} volumes, at most {MAX_SET}")
+        refuse("HURTBOX_SET_UNKNOWN", (), f"the set {name} walks is unknown: build its intel")
+    elif port_manifest.hitzones and not host.grids:
+        text = f"the port authors a hitzone grid but {name} has none known"
+        refuse("HITZONE_GRID_UNKNOWN", (), text)
+    if (count := len(port_manifest.hurtboxes)) > MAX_SET:
+        text = f"hurtboxes: {count} volumes, at most {MAX_SET}"
+        refuse("HURTBOX_OVER_CAPACITY", ("hurtbox", MAX_SET), text)
+    for index, volumes in sets_of(port_manifest).items():
+        if (count := len(volumes)) > MAX_SET:
+            text = f"set {index}: {count} volumes, at most {MAX_SET}"
+            refuse("HITBOX_OVER_CAPACITY", ("set", index), text)
     if attacks is None:
-        return
-    for hitbox in port_manifest.hitboxes:
-        if hitbox.set not in attacks.sets:
-            raise ManifestError(
-                f"{source}: hitbox set {hitbox.set}, {name} has {attacks.set_count} volume set(s) "
-                f"(0..{attacks.set_count - 1})"
-            )
-    for attack in port_manifest.attacks:
+        return out
+    held = f"{name} has {attacks.set_count} volume set(s)"
+    for index in dict.fromkeys(hitbox.set for hitbox in port_manifest.hitboxes):
+        if index not in attacks.sets:
+            text = f"hitbox set {index}, {held} (0..{attacks.set_count - 1})"
+            refuse("HITBOX_SET_UNKNOWN", ("set", index), text)
+    for number, attack in enumerate(port_manifest.attacks):
         if not 0 <= attack.id < attacks.record_count:
-            raise ManifestError(
-                f"{source}: attack id {attack.id}, {name} has {attacks.record_count} record(s)"
-            )
+            text = f"attack id {attack.id}, {name} has {attacks.record_count} record(s)"
+            refuse("ATTACK_RECORD_UNKNOWN", ("attack", number), text)
         if attack.volume is not None and attack.volume not in attacks.sets:
-            raise ManifestError(
-                f"{source}: attack id {attack.id} volume {attack.volume}, {name} has "
-                f"{attacks.set_count} set(s)"
+            text = f"attack id {attack.id} volume {attack.volume}, {name} has "
+            refuse(
+                "ATTACK_VOLUME_UNKNOWN", ("attack", number), text + f"{attacks.set_count} set(s)"
             )
+    return out
 
 
 def _hit_label(hitbox: Hitbox) -> str:

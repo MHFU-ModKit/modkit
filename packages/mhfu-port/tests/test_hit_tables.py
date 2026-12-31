@@ -344,6 +344,35 @@ def test_refused(make):
         hit_tables.plan(make(), HOST, brought=hit_tables.Brought((b"r" * RECORD,) * 150))
 
 
+def test_problems_lists_every_one(make):
+    port_manifest = make()
+    port_manifest.hurtboxes = [Hurtbox(bone=1, radius=1.0)] * (MAX_SET + 1)
+    port_manifest.hitboxes = [Hitbox(9, 1.0, 56), *[Hitbox(9, 1.0, 19)] * (MAX_SET + 1)]
+    port_manifest.attacks = [Attack(1, volume=60), Attack(107, power=1)]
+    found = hit_tables.problems(port_manifest, HOST)
+    assert [(problem.code, problem.path) for problem in found] == [
+        ("HURTBOX_OVER_CAPACITY", ("hurtbox", MAX_SET)),
+        ("HITBOX_OVER_CAPACITY", ("set", 19)),
+        ("HITBOX_SET_UNKNOWN", ("set", 56)),
+        ("ATTACK_VOLUME_UNKNOWN", ("attack", 0)),
+        ("ATTACK_RECORD_UNKNOWN", ("attack", 1)),
+    ]
+    with pytest.raises(ManifestError, match="hurtboxes: "):
+        hit_tables.check(port_manifest, HOST)
+
+
+def test_problems_of_a_host_little_is_known_of(make):
+    port_manifest = with_attacks(make())
+    assert [problem.code for problem in hit_tables.problems(port_manifest, None)] == [
+        "ATTACK_TABLE_UNKNOWN",
+        "HURTBOX_SET_UNKNOWN",
+    ]
+    port_manifest = make()
+    port_manifest.hitzones = [manifest.HitzoneState("a", [HITZONE_ROW])]
+    found = hit_tables.problems(port_manifest, hit_tables.Host(75, HURT))
+    assert [problem.code for problem in found] == ["HITZONE_GRID_UNKNOWN"]
+
+
 def test_a_set_holds_what_the_engine_walks(make):
     port_manifest = make()
     port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * MAX_SET
