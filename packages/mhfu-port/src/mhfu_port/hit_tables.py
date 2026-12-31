@@ -8,10 +8,10 @@ the game's is written over.
 The block is the only layout, and a rebuilt one is written over the last in a running game. So its
 front never moves: a header the push finds the block by, the word with the attack records' address
 and the set table, all of which the game keeps reading where it saw them at the code's load. Then
-the action rows the host has none for, and every record of a volume (hurtboxes and sets) on one
-raster of its size: an attack alive over a rewrite has its old set's address, lands on a record and
-walks to an end inside the block. Damage grids and attack records follow, then one more end. A part
-the port neither authors nor brings is left out.
+the action rows the host has none for, the damage grids and the attack records, and last every
+record of a volume (the hurtboxes, then the sets) on one raster of its size: an attack alive over a
+rewrite has its old set's address, lands on a record and walks to an end. A part the port neither
+authors nor brings is left out.
 
 What leads to it goes by the host. On `OWN_SPECIES_FAMILY` the port has a number of its own: the
 framework points that number's rows at the tables, and writes the game's `SETS` volume sets'
@@ -534,27 +534,6 @@ def plan(
             raise ManifestError(f"{host.label}: its action rows are unknown")
         actions = out.put(b"".join((*host.actions, *brought.actions)), table="actions")
 
-    # volume records, all on one raster
-    out.raster()
-    if port_manifest.hurtboxes:
-        rows = [
-            (volume(hurtbox), hurtbox.label or ("marker" if hurtbox.is_marker else ""))
-            for hurtbox in port_manifest.hurtboxes
-        ]
-        rows.append((hitzone.SENTINEL, "end of set"))
-    else:
-        rows = [(host.hurtboxes, "the host's")]
-    for index, (data, label) in enumerate(rows):
-        out.put(data, label, "" if index else "hurtboxes")
-    starts: dict[int, int] = {}
-    for number, volumes in added.items():
-        starts[number] = out.size
-        for index, (data, label) in enumerate(volumes):
-            out.put(data, label, name="" if index or len(starts) > 1 else "attack volumes")
-        out.put(hitzone.SENTINEL, f"end of set {number}")
-    if pointers:
-        out.fill(pointers, b"".join(map(_u32, starts.values())))
-
     grids = list(brought.grids)
     if port_manifest.hitzones:
         count = min(len(port_manifest.hitzones), len(host.grids))
@@ -586,8 +565,27 @@ def plan(
             label = labels.get(index) or f"attack {index}"
             out.put(record, label, name="" if index else "attack records")
         out.fill(word, _u32(at_records))
+
+    # volume records last, all on one raster: past a shorter block's end the longer one's stay
     out.raster()
-    out.put(hitzone.SENTINEL, "ends a walk of an older layout", name="closing end")
+    if port_manifest.hurtboxes:
+        rows = [
+            (volume(hurtbox), hurtbox.label or ("marker" if hurtbox.is_marker else ""))
+            for hurtbox in port_manifest.hurtboxes
+        ]
+        rows.append((hitzone.SENTINEL, "end of set"))
+    else:
+        rows = [(host.hurtboxes, "the host's")]
+    for index, (data, label) in enumerate(rows):
+        out.put(data, label, "" if index else "hurtboxes")
+    starts: dict[int, int] = {}
+    for number, volumes in added.items():
+        starts[number] = out.size
+        for index, (data, label) in enumerate(volumes):
+            out.put(data, label, name="" if index or len(starts) > 1 else "attack volumes")
+        out.put(hitzone.SENTINEL, f"end of set {number}")
+    if pointers:
+        out.fill(pointers, b"".join(map(_u32, starts.values())))
 
     if linked:  # the host's own words, each with what it holds as loaded
         if brought.actions:

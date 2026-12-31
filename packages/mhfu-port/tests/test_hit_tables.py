@@ -103,7 +103,7 @@ def test_block(make):
     port_manifest = with_attacks(with_hurtboxes(make()))
     block = hit_tables.plan(port_manifest, HOST)
     data = laid(block)
-    assert list(block.tables) == ["attacks", "sets", "hurtboxes", "hitzones"]
+    assert list(block.tables) == ["attacks", "sets", "hitzones", "hurtboxes"]
     own = [hit_tables.volume(box) for box in port_manifest.hurtboxes]
     at = block.tables["hurtboxes"]
     assert data[at : at + (len(own) + 1) * REC] == b"".join(own) + hitzone.SENTINEL
@@ -158,6 +158,28 @@ def test_an_old_set_address_walks_to_an_end_in_a_rebuilt_block(make):
         for offset in old:
             assert offset % REC == 0
             assert ends(data, offset) < block.size
+
+
+def test_a_whole_set_fewer_leaves_every_old_set_address_an_end(make):
+    port_manifest = make()
+    port_manifest.hurtboxes = [Hurtbox(2, 1.0, 1, 3)] * 3
+    port_manifest.hitboxes = [Hitbox(9, 1.0, 19)] * 4 + [Hitbox(9, 2.0, 13)] * 3
+    longer = hit_tables.plan(port_manifest, HOST)
+    old = bytearray(laid(longer))
+    starts = [word(old, 16 + 4 * number) - AT for number in (56, 57)]
+    port_manifest.hitboxes = port_manifest.hitboxes[:3]
+    shorter = hit_tables.plan(port_manifest, HOST)
+    assert shorter.size < longer.size
+    over = bytearray(old)
+    for address, _, pieces in shorter.filled(AT):
+        held = b"".join(piece for piece, _ in pieces)
+        over[address - AT : address - AT + len(held)] = held
+    for start in (*starts, longer.tables["hurtboxes"]):
+        assert start % REC == 0
+        ends(over, start)
+    past = starts[1]
+    assert past >= shorter.size, "the dropped set lay past the new end"
+    assert over[past : longer.size] == old[past : longer.size], "its own rows and end"
 
 
 def test_a_set_the_port_authors_has_a_number_of_its_own(make):
