@@ -168,7 +168,7 @@ typedef struct {
                                            * frame ago and how far it still goes */
 } mhfu_move_state_t;
 
-/* em75's alert hub, the carrier a move rides unless it names one (moves.HUBS in mhfu-port) */
+/* em75's alert hub, the carrier a move rides unless it names one (mhfu-port's hosts rows) */
 #define MHFU_MOVE_HUB_MAIN 0
 #define MHFU_MOVE_HUB_SUB  2
 
