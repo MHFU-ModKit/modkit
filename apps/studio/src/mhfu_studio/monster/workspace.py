@@ -162,7 +162,7 @@ READS, BRAIN = "reads", "brain"
 SPLICE = "splice"
 """Seconds after the last change before the script builds again."""
 NOT_PLAYED = "not played in the game"
-FIRST = " (the first time works out the port's own moves: up to a minute)"
+FIRST = " (the first time works out the port's own moves: a minute or two)"
 BRAIN_HINT = (
     "Edit the script in the Brain tab: pick a node, then change it in the bar or the palette"
 )
