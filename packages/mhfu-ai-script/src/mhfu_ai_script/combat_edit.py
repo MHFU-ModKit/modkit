@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cached_property
@@ -258,25 +258,38 @@ def drop_shares(
     program: ir.Program,
     cells: MutableMapping[str, ColumnEdit],
     table: str,
+    picks: Iterable[str],
     called: Callable[[str], str] = str,
 ) -> None:
-    """Give the columns in the block `table` back to the game, and those of the same table on
-    other maps."""
-    block = ir.Index(program).node(table)
-    here = [node.id for node in ir.walk([block] if isinstance(block, ir.Block) else [])]
+    """Give the columns `picks` of the block `table` back to the game, there and where other maps
+    run the same block."""
     for names in ({}, *on_other_maps(program, table)):
-        for node in here:
-            cells.pop(called(names.get(node, node)), None)
+        for pick in picks:
+            cells.pop(called(names.get(pick, pick)), None)
+
+
+def _asked(index: ir.Index, node: ir.Node) -> list[object]:
+    """What is asked around `node`, the innermost first, and the answers that lead to it."""
+    out: list[object] = []
+    inside = node
+    for block in index.around(node.id):
+        home = index.home(inside.id)
+        at = next((at for at, arm in enumerate(block.arms) if arm.body is home), None)
+        answer = {} if at is None else dict(block.arms[at].args)
+        answer.pop("weight", None)
+        out.append((block.opcode.name, block.args, at, answer))
+        inside = block
+    return out
 
 
 def on_other_maps(program: ir.Program, table: str) -> list[dict[str, str]]:
-    """The same table in the routines that other maps run in place of this one: what each id of
-    the block `table` is there."""
+    """The same table, asked for by the same questions, in the routines that other maps run in
+    place of this one: what each id of the block `table` is there."""
     index = ir.Index(program)
     block, here = index.node(table), index.routine(table)
     if not isinstance(block, ir.Block):
         return []
-    said = [line.text for line in source.render_nodes([block])]
+    said, asked = [line.text for line in source.render_nodes([block])], _asked(index, block)
 
     def equal(routine: ir.Routine) -> list[ir.Located]:
         return [
@@ -284,6 +297,7 @@ def on_other_maps(program: ir.Program, table: str) -> list[dict[str, str]]:
             for node in ir.walk(routine.body)
             if isinstance(node, ir.Block)
             and node.opcode is block.opcode
+            and _asked(index, node) == asked
             and [line.text for line in source.render_nodes([node])] == said
         ]
 

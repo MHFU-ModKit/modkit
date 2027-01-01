@@ -9,7 +9,7 @@ made of it is read as."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from mhfu.findings import Level
@@ -33,6 +33,7 @@ from mhfu_studio.monster.panels.share_table import ShareCell, ShareTable, percen
 from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:
+    from mhfu_studio.monster.document import PortDocument
     from mhfu_studio.monster.workspace import CombatSheets, MonsterWorkspace
     from mhfu_studio.shell.studio import Studio
 
@@ -74,6 +75,10 @@ def moves_of(steps: combat_model.Steps) -> Iterator[tuple[int, int]]:
                     yield from moves_of(inner)
 
 
+def _branches_of(row: combat_model.Row) -> frozenset[str]:
+    return frozenset(one.node for cell in row.cells.values() for one in cell.weights)
+
+
 class CombatPage(QWidget):
     """The combat sheets of the species the tab shows. `refresh` reads them from the workspace;
     `shown` carries (node, routine) of what "Show in script" was asked for, `asked` says the
@@ -88,15 +93,18 @@ class CombatPage(QWidget):
         self.workspace, self.studio, self.preview = workspace, studio, preview
         self._row: int | None = None
         self._header: str | None = None
-        #: whether the port's own brain was asked for, and is what shows
-        self._wanted = False
+        #: the port whose own brain was asked for, and whether that is what shows
+        self._wanted: PortDocument | None = None
         self._port = False
-        #: the sheets and words shown
+        #: whose sheets show and how they can be changed, and those with their words
+        self._shown: tuple[int, str, bool, str] | None = None
         self._sheets: CombatSheets | None = None
         self._words: cat.Words = cat.NO_WORDS
         #: the sheet picked by id, or a group's special cases by its title; the row by id
         self._sheet: str | None = None
         self._line: object = None
+        #: the branches of that row, which find it again once it has another id
+        self._branch_ids: frozenset[str] = frozenset()
         self._table: combat_text.SheetTable | None = None
         self._model: combat_model.Sheet | None = None
         #: why each of its columns cannot be set, and why none of this script can
@@ -162,7 +170,7 @@ class CombatPage(QWidget):
         self.undo_table = kit.button(
             "Table back to the game's",
             tip="Takes away everything set in this table",
-            on=lambda: self._edit(brain_edit.drop_shares(self._sheet)),
+            on=self._undo_table,
             name="undo_table",
         )
         self.undo_all = kit.button(
@@ -242,21 +250,22 @@ class CombatPage(QWidget):
         still on its way."""
         if (row, header) != (self._row, self._header):
             if row != self._row:
-                self._wanted, self._sheet = False, None
+                self._wanted, self._sheet = None, None
             self._row, self._header = row, header
         workspace = self.workspace
         own = workspace.splices(row)
-        if own and self._wanted and self.stale() and workspace.port_shown() is not None:
+        if own and self.stale():
             workspace.splice_port()
         spliced = workspace.port_brain() if own else None
         splicing = own and workspace.splicing()
-        self._wanted = self._wanted and own and (splicing or spliced is not None)
+        wanted = self._wants() and own and (splicing or spliced is not None)
+        self._wanted = workspace.doc if wanted else None
         errors = () if spliced is None else spliced.errors
-        self._port = self._wanted and workspace.port_shown() is not None and not errors
+        self._port = wanted and workspace.port_shown() is not None and not errors
         self._closed = "" if self._port or workspace.brain_editable(row) else CLOSED
         self._say_whose(row, own, splicing)
         self.failed.setText("\n".join(errors))
-        self.failed.setVisible(self._wanted and bool(errors))
+        self.failed.setVisible(wanted and bool(errors))
         misfits = workspace.table_misfits(row, port=self._port)
         self.misfits.setText("\n".join(("This no longer fits and is not sent:", *misfits)))
         self.misfit_bar.setVisible(bool(misfits))
@@ -272,18 +281,25 @@ class CombatPage(QWidget):
             return splicing or not why
         words = workspace.port_words(row) if self._port else workspace.brain_words(row)
         reading = splicing or workspace.brain_combat_pending()
-        # what was typed stays until the script it makes is read
-        waits = reading or (not self._port and workspace.brain_pending(row))
-        if sheets is not self._sheets or (words is not self._words and not waits):
-            self._sheets, self._words = sheets, words
+        shown = (row, header, self._port, self._closed)
+        new = sheets is not self._sheets or words is not self._words
+        # what was typed stays until the script it makes is read, and nothing moves below the keys
+        waits = reading or self.table.typing() or (not self._port and workspace.brain_pending(row))
+        if shown != self._shown or (new and not waits):
+            self._shown, self._sheets, self._words = shown, sheets, words
             self._list()
+            new = False
         self.pages.show_page(True)
-        return reading
+        return reading or new
+
+    def _wants(self) -> bool:
+        """The port's brain was asked for, of the manifest that is open."""
+        return self._wanted is not None and self._wanted is self.workspace.doc
 
     def stale(self) -> bool:
-        """The port's sheets shown are of a manifest that changed since."""
+        """What was made of the port's brain is of a manifest that changed since."""
         workspace = self.workspace
-        return self._port and not workspace.splicing() and workspace.port_brain() is None
+        return self._wants() and not workspace.splicing() and workspace.port_brain() is None
 
     def _say_whose(self, row: int, own: bool, splicing: bool) -> None:
         """With a port open: whose brain shows, and the way to the other one."""
@@ -302,13 +318,13 @@ class CombatPage(QWidget):
         self.switch.setText(f"Show the {name}'s own" if self._port else "Show the port's")
 
     def _toggle(self) -> None:
-        self._wanted = not self._port
-        if self._wanted:
+        self._wanted = None if self._port else self.workspace.doc
+        if self._wants():
             self.studio.act("splice the port's brain", self.workspace.splice_port)()
         self.asked.emit()
 
     def _forget(self) -> None:
-        self._sheets = None
+        self._sheets = self._shown = None
         self._picked = None
         self.preview.drop()
 
@@ -329,7 +345,7 @@ class CombatPage(QWidget):
                 keys[sheet.id] = child = QTreeWidgetItem([name])
                 child.setData(0, KEY, sheet.id)
                 child.setToolTip(0, name)
-                if count := sum(share.typed for share in self._shares(sheet)):
+                if count := self._typed_cells(sheet):
                     child.setText(1, str(count))
                     child.setForeground(1, theme.accent())
                     child.setToolTip(1, "How many of its cells you set")
@@ -384,9 +400,7 @@ class CombatPage(QWidget):
             "0",
         )
         self.coming.setVisible(len(parts) > 1)
-        notes = list(self._table.notes)
-        if more := len(combat_edit.on_other_maps(self._sheets.program, sheet.id)):
-            notes.append(f"the same table runs on {more} more kinds of map: a change counts there")
+        notes = [*self._table.notes, *self._elsewhere(sheet, names)]
         self.notes.setText("\n".join(notes))
         self.notes.setVisible(bool(notes))
         self.table.numbers_from = 1
@@ -409,6 +423,7 @@ class CombatPage(QWidget):
                 [column for column, cell in enumerate(row.cells, 1) if cell.kind != "share"]
                 for row in rows
             ],
+            [_branches_of(row.row) for row in rows],
         )
 
     def _put(
@@ -417,6 +432,7 @@ class CombatPage(QWidget):
         ids: list[str],
         cells: Sequence[Sequence[ShareCell]] = (),
         muted: Sequence[Sequence[int]] | None = None,
+        branches: Sequence[frozenset[str]] = (),
     ) -> None:
         column = max(self.table.currentColumn(), 0)
         self.table.blockSignals(True)
@@ -424,10 +440,9 @@ class CombatPage(QWidget):
         self.table.set_rows(rows, ids, muted=muted)
         self.table.set_cells(cells)
         self.table.clearSelection()
-        if self._line in ids:
-            self.table.setCurrentCell(ids.index(str(self._line)), column)
-        else:
-            self.table.setCurrentCell(-1, -1)
+        same = [at for at, nodes in enumerate(branches) if nodes & self._branch_ids]
+        at = ids.index(str(self._line)) if self._line in ids else next(iter(same), -1)
+        self.table.setCurrentCell(at, column if at >= 0 else -1)
         self.table.blockSignals(False)
         self._row_picked()
         self._say_cell()
@@ -439,6 +454,40 @@ class CombatPage(QWidget):
         assert self._sheets is not None
         changes = self._sheets.changes
         return [share for column in sheet.columns for share in changes.get(column.pick, ())]
+
+    def _typed_cells(self, sheet: combat_model.Sheet) -> int:
+        """How many cells of `sheet` are set."""
+        typed = {share.arm for share in self._shares(sheet) if share.typed}
+        cells = [cell for row in sheet.rows for cell in row.cells.values()]
+        return sum(any(one.node in typed for one in cell.weights) for cell in cells)
+
+    def _elsewhere(self, sheet: combat_model.Sheet, names: Mapping[str, str]) -> list[str]:
+        """Where else what is set in `sheet` counts."""
+        assert self._sheets is not None
+        program, notes = self._sheets.program, []
+        picks = {column.pick for column in sheet.columns if column.pick}
+        maps = combat_edit.on_other_maps(program, sheet.id)
+        if maps:
+            count = len(maps)
+            notes.append(f"the same table runs on {count} more kinds of map: a change counts there")
+        nodes = {node.id: node.origin for node in program.nodes()} if self._port else {}
+        origins = {nodes[pick] for pick in picks if nodes.get(pick)}
+        told = picks.union(*({found.get(pick, pick) for pick in picks} for found in maps))
+        # the splice may paste a choice of the donor more than once, and a cell goes by the donor's
+        twins = {one for one, origin in nodes.items() if origin in origins} - told
+        if twins:
+            sheets = [one for group in self._sheets.groups for one in group.sheets]
+            where = [
+                names[one.id] for one in sheets if twins & {column.pick for column in one.columns}
+            ]
+            said = f" ({'; '.join(where)})" if where else ""
+            notes.append(f"the donor's choices here stand in other tables too{said}")
+        return notes
+
+    def _undo_table(self) -> None:
+        if self._model is not None:
+            picks = [column.pick for column in self._model.columns if column.pick]
+            self._edit(brain_edit.drop_shares(self._model.id, picks))
 
     def _tools(self) -> None:
         """The line and the buttons under the table, for a table that takes changes."""
@@ -564,7 +613,7 @@ class CombatPage(QWidget):
         cell = self.table.item(index, 0)
         assert cell is not None
         data = cell.data(KEY)
-        self._line = data
+        self._line, self._branch_ids = data, frozenset()
         if self._table is None:
             case = self._cases[index]
             node = case.steps[0].node if case.steps else case.id
@@ -572,6 +621,7 @@ class CombatPage(QWidget):
             return _Picked(combo, case.ways, (), node, case.routine)
         part = self._table.parts[max(self.coming.currentIndex(), 0)]
         row = next(one.row for one in part.rows if one.row.id == data)
+        self._branch_ids = _branches_of(row)
         sheet = next(
             one for group in self._sheets.groups for one in group.sheets if one.id == self._sheet
         )

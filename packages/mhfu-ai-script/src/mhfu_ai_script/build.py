@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from mhfu.files import Extracted, em_label
 from mhfu.findings import Finding
 
-from mhfu_ai_script import asm, check, container, editset, ir, stick
+from mhfu_ai_script import asm, check, container, draw, editset, ir, stick
 from mhfu_ai_script import lift as lifting
 from mhfu_ai_script.budget import Budget
 from mhfu_ai_script.check import finding_at
@@ -91,7 +91,7 @@ class Built:
         runs = None
         if program is not lift:  # nothing edited, nothing for the checks to hold to the rules
             runs = Budget(program)
-            chosen = _arms_under(program, applied.shares)
+            chosen = _arms_of(program, applied.shares)
             findings += [
                 finding
                 for finding in check.check(program, image, runs)
@@ -106,12 +106,15 @@ class Built:
         return built
 
 
-def _arms_under(program: ir.Program, columns: Collection[str]) -> set[str]:
-    """The branches in the randoms `columns`: a share of 0 there is meant."""
+def _arms_of(program: ir.Program, columns: Collection[str]) -> set[str]:
+    """The branches that the draw of the randoms `columns` decides: a share of 0 there is meant."""
     index = ir.Index(program) if columns else None
-    picks = [] if index is None else [index.node(column) for column in columns]
-    nodes = ir.walk([pick for pick in picks if isinstance(pick, ir.Block)])
-    return {node.id for node in nodes if isinstance(node, ir.Arm)}
+    found = [] if index is None else [index.node(column) for column in columns]
+    picks = [node for node in found if isinstance(node, ir.Block)]
+    for pick in picks:
+        inside = [draw.inner(arm.body) for arm in pick.arms if pick.opcode.name == "random"]
+        picks += [within for within in inside if within is not None]
+    return {arm.id for pick in picks for arm in pick.arms}
 
 
 def _pairs(program: ir.Program, touched: Sequence[str], intel: SpeciesIntel) -> list[Finding]:

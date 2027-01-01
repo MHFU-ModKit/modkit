@@ -975,6 +975,18 @@ def test_what_did_not_fit_before_stops_no_other_change(maps: Rig) -> None:
     assert len(maps.edit_set.cells) == 2
 
 
+def test_a_column_with_what_does_not_fit_takes_no_more(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first, second, _ = (arm.id for arm in pick.arms)
+    edit_set = EditSet.from_lift(maps.lift)
+    edit_set.cells[pick.id] = ColumnEdit({first: 4, "75:00000002": 4}, "far")
+    maps.brain_file.put(edit_set)
+    maps.refuse(brain_edit.set_share(block.id, pick.id, [second], 20), "the combo .* is gone")
+    maps.run(brain_edit.set_share(block.id, pick.id, [first], None))
+    assert maps.edit_set is not None
+    assert maps.edit_set.cells[pick.id].shares == {"75:00000002": 4}
+
+
 def test_a_combo_of_another_column_is_set_again_and_taken_back() -> None:
     near, far = (edit.random([(16, [enter(at, 1)]), (16, [enter(at, 2)])]) for at in (1, 2))
     body = [edit.switch("switch_range", cases=[([near],), ([far],)]), edit.insn("end", 0)]
@@ -995,7 +1007,9 @@ def test_a_table_and_all_tables_go_back_to_the_game(maps: Rig) -> None:
         block, pick = picked(maps, number)
         maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 20))
     assert maps.edit_set is not None and len(maps.edit_set.cells) == 3
-    maps.run(brain_edit.drop_shares(picked(maps)[0].id))
+    block, pick = picked(maps)
+    maps.refuse(brain_edit.drop_shares("75:00000001", [pick.id]), "no node")
+    maps.run(brain_edit.drop_shares(block.id, [pick.id]))
     assert maps.edit_set is not None
     assert list(maps.edit_set.cells) == [picked(maps, 2)[1].id]
     maps.run(brain_edit.drop_shares())
@@ -1005,10 +1019,14 @@ def test_a_table_and_all_tables_go_back_to_the_game(maps: Rig) -> None:
 def test_a_step_adds_to_what_a_combo_has_now(maps: Rig) -> None:
     block, pick = picked(maps)
     arms = [pick.arms[0].id, pick.arms[2].id]
-    for more, want in ((1, 25), (1, 26), (-30, 0), (-1, 0), (40, 32)):
+    for more, want in ((1, 25), (1, 26), (-30, 0), (40, 32)):
         maps.run(brain_edit.step_share(block.id, pick.id, arms, more))
         assert maps.edit_set is not None
         assert sum(maps.edit_set.cells[pick.id].shares.values()) == want
+    before = maps.edit_set.copy()
+    maps.run(brain_edit.step_share(block.id, pick.id, arms, 1))
+    maps.run(brain_edit.step_share(block.id, pick.id, ["75:00000002"], -1))
+    assert maps.edit_set == before, "no step where there is none"
 
 
 @pytest.mark.parametrize("at", range(3))

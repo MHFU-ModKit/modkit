@@ -48,6 +48,8 @@ class Pick:
     """The random whose draw it splits: itself, or the one it is a branch of."""
     arms: tuple[tuple[tuple[str, ...], int], ...]
     """Of each arm the branches it comes to, and its draws of 32."""
+    maps: int = 0
+    """The other kinds of map that run the same random, where a change counts too."""
 
 
 class _Programs:
@@ -56,11 +58,12 @@ class _Programs:
     def __init__(self) -> None:
         self._built: Built | None = None
         self._index: ir.Index | None = None
+        self._maps: dict[str, int] = {}
 
     def pick(self, built: Built, ref: str) -> Pick | None:
         if built is not self._built or self._index is None:
             program = built.program
-            self._built, self._index = built, ir.Index(program)
+            self._built, self._index, self._maps = built, ir.Index(program), {}
         try:
             node = self._index.node(ref)
         except KeyError:
@@ -76,7 +79,9 @@ class _Programs:
         for arm in block.arms:
             inside = tuple(node.id for node in edit.everything([arm]) if node.id in now)
             arms.append((inside, sum(now[leaf] for leaf in inside)))
-        return Pick(column.id, tuple(arms))
+        if column.id not in self._maps:
+            self._maps[column.id] = len(combat_edit.on_other_maps(built.program, column.id))
+        return Pick(column.id, tuple(arms), self._maps[column.id])
 
 
 class OperandBar(QWidget):
@@ -312,11 +317,13 @@ class OperandBar(QWidget):
         back = kit.button(
             brain_edit.BACK,
             tip="Gives every branch the share the game has",
-            on=lambda: self._apply(brain_edit.drop_shares(pick.column)),
+            on=lambda: self._apply(brain_edit.drop_shares(pick.column, [pick.column])),
             name="shares_back",
         )
         self.fields["shares_back"] = back
         self.body.addWidget(back)
+        if pick.maps:
+            self.body.addWidget(kit.label(f"and on {pick.maps} more kinds of map", role="muted"))
 
     # -- the user's edits -- #
 

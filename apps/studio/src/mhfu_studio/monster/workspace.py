@@ -19,7 +19,7 @@ import copy
 import dataclasses
 import time
 import tomllib
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from importlib import import_module
@@ -356,18 +356,15 @@ class CombatSheets:
 class PortBrain:
     """The open port's own brain, the splice of its `[brain]`; `errors` say why there is none."""
 
-    program: ir.Program | None = None
+    built: Built | None = None
     brain_file: brainfile.BrainFile | None = None
     errors: tuple[str, ...] = ()
-    changes: combat_text.Changes = field(default_factory=dict)
-    """What the manifest's cells came to, by column."""
     misfits: tuple[str, ...] = ()
+    """What the manifest sets in a combat table and has no place there."""
 
-
-def _misfits(findings: Iterable[Finding]) -> tuple[str, ...]:
-    """What was set in a combat table and has no place there."""
-    codes = (combat_edit.GONE, combat_edit.FULL)
-    return tuple(finding.message for finding in findings if finding.code in codes)
+    @property
+    def program(self) -> ir.Program | None:
+        return None if self.built is None else self.built.program
 
 
 def _sheets_of(program: ir.Program, header: str, changes: combat_text.Changes) -> CombatSheets:
@@ -400,12 +397,9 @@ class _Splicer:
         errors = tuple(str(finding) for finding in report.findings if finding.level == "error")
         if errors:
             return PortBrain(errors=errors)
-        applied = report.built.applied
+        misfits = brain_edit.misfits_of(report.findings)
         return PortBrain(
-            applied.program,
-            spliced_file(report, manifest),
-            changes=applied.shares,
-            misfits=_misfits(report.findings),
+            report.built, spliced_file(report, manifest), misfits=tuple(misfits.values())
         )
 
 
@@ -1821,9 +1815,9 @@ class MonsterWorkspace(Workspace):
         """The program whose sheets show, and what was set in them."""
         if port:
             spliced = self.port_shown()
-            if spliced is None or spliced.program is None:
+            if spliced is None or spliced.built is None:
                 return None
-            return spliced.program, spliced.changes
+            return spliced.built.program, spliced.built.applied.shares
         if self.brain_view(row, header) is None:  # the decode, or the build
             return None
         if self.brain_editable(row):
@@ -1838,7 +1832,8 @@ class MonsterWorkspace(Workspace):
             spliced = self.port_shown()
             return () if spliced is None else spliced.misfits
         held = self._shown.get(row) if self.brain_editable(row) else None
-        return () if held is None else _misfits(held.built.findings)
+        findings = [] if held is None else held.built.findings
+        return tuple(brain_edit.misfits_of(findings).values())
 
     def edit_tables(self, gesture: brain_edit.Shares, row: int, *, port: bool = False) -> bool:
         """`edit_brain` for a gesture on the combat tables; of the open port with `port`, whose
@@ -1846,16 +1841,14 @@ class MonsterWorkspace(Workspace):
         if not port:
             return self.edit_brain(gesture, row)
         doc, spliced = self.doc, self.port_shown()
-        if doc is None or spliced is None or (program := spliced.program) is None:
+        if doc is None or spliced is None or (built := spliced.built) is None:
             self.message = f"{gesture.label}: the port's brain is not spliced yet"
             return False
-        names = {node.id: node.origin for node in program.nodes() if node.origin}
 
         def change(manifest: Manifest) -> None:
             assert manifest.brain is not None
             before = combat_edit.columns(manifest.brain.cells)
-            cells = copy.deepcopy(before)
-            gesture.put(brain_edit.Tables(program, cells, spliced.changes, names))
+            cells = gesture.on_port(built, before)
             if cells == before:
                 raise _Unchanged
             manifest.brain.cells = combat_edit.column_data(cells)

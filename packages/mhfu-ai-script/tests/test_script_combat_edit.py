@@ -576,6 +576,29 @@ def test_the_same_table_on_other_maps():
     assert found == [randoms(program, "h1_base_0")[0].id, randoms(program, "h2_base_0")[1].id]
 
 
+def test_a_table_in_another_situation_is_another():
+    def asked(name, *more):
+        return edit.if_(name, then=[pick(16, 16)], else_=[*more, enter(3, 1)])
+
+    drawn = edit.random([(20, [enter(), pick(16, 16)]), (12, [enter(4, 1)])])
+    program = maps(
+        (asked("if_enraged"), drawn, end()),
+        (asked("if_enraged", enter()), edit.random([(4, [enter(4, 1)])]), end()),
+        (edit.if_("if_enraged", then=[enter()], else_=[pick(16, 16)]), end()),
+        (asked("if_latch"), end()),
+        (edit.random([(1, [enter(), pick(16, 16)]), (31, [enter(4, 1)])]), end()),
+    )
+    first, _, inner = (one for one in randoms(program, "base_0")[1:] if one.arms)
+    found = [set(names.values()) for names in combat_edit.on_other_maps(program, first.id)]
+    assert [randoms(program, "h1_base_0")[1].id in names for names in found] == [True]
+    ((there,),) = [[names[inner.id]] for names in combat_edit.on_other_maps(program, inner.id)]
+    assert program_routine(program, there) == "h4_base_0", "whatever the odds that lead to it"
+
+
+def program_routine(program, node_id):
+    return ir.Index(program).routine(node_id).name
+
+
 def test_a_table_of_another_routine_is_another():
     program, (here, _) = world(pick(16, 16), end(), call_0=[pick(16, 16), end(1)])
     assert combat_edit.on_other_maps(program, here.id) == []
@@ -620,7 +643,9 @@ def test_a_share_counts_on_every_map_by_the_names_of_the_document():
     combat_edit.set_share(*found, here.id, [here.arms[0].id], 9, called="<{}>".format)
     named = {f"<{one.id}>": ColumnEdit({f"<{one.arms[0].id}>": 9}) for one in (here, there)}
     assert cells == {"mine": ColumnEdit({"x": 1})} | named
-    combat_edit.drop_shares(*found, called="<{}>".format)
+    combat_edit.drop_shares(*found, [], called="<{}>".format)
+    assert cells == {"mine": ColumnEdit({"x": 1})} | named
+    combat_edit.drop_shares(*found, [here.id], called="<{}>".format)
     assert cells == {"mine": ColumnEdit({"x": 1})}
     with pytest.raises(KeyError):
         combat_edit.set_share(*found, here.arms[0].id, [], 9)
@@ -638,6 +663,29 @@ def test_a_table_says_which_columns_are_locked():
     assert "other bits" in said[1]
     assert "one combo only" in said[2]
     assert "tables of its own" in said[3]
+
+
+def test_a_draw_that_decided_before_locks_its_column():
+    before = edit.random([(16, [edit.insn("set_var", 1, 1)]), (16, [enter(3, 1), end()])])
+    program, blocks = world(before, pick(8, 24), end())
+    sheets = {one.id: one for one in combat.read(program).sheets}
+    (said,) = combat_edit.locks(ir.Index(program), sheets[blocks[1].id])
+    assert "the same draw decided something before" in said
+
+
+def test_only_a_columns_own_branches_may_stand_at_nought():
+    nested = edit.if_("if_enraged", then=[pick(16, 16)])
+    program, (outer, part, low) = world(
+        edit.random([(16, [pick(16, 16)]), (16, [nested, enter(2, 2)])]), end()
+    )
+    edit_set = EditSet.from_lift(program)
+    shares = {part.arms[0].id: 0, part.arms[1].id: 0}
+    edit_set.cells = {outer.id: ColumnEdit(shares)}
+    for arm, weight in zip(low.arms, (0, 32), strict=True):
+        edit_set.node(arm.id).args["weight"] = weight
+    found = build.Built.from_lift(program, edit_set).findings
+    zeros = [check.node_of(one) for one in found if one.code == "WEIGHT_ZERO"]
+    assert zeros == [low.arms[0].id]
 
 
 # ---- the game's scripts

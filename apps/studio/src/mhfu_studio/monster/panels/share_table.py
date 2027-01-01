@@ -170,8 +170,8 @@ class _Shares(QStyledItemDelegate):
         self, editor: QWidget, model: QAbstractItemModel, index: _Index
     ) -> None:
         assert isinstance(editor, QLineEdit)
-        typed = editor.text()
-        if typed != str(index.data()).removesuffix("%"):
+        if editor.isModified():  # the chance it has now can be typed too, to hold it
+            typed = editor.text()
             self.table.take(index.row(), index.column(), int(typed) if typed else None)
 
 
@@ -210,6 +210,10 @@ class ShareTable(kit.Table):
         self.resizeRowsToContents()
         self.viewport().update()
 
+    def typing(self) -> bool:
+        """A percentage is being typed: another filling would take it away."""
+        return self.state() == QAbstractItemView.State.EditingState
+
     def cell(self, row: int, column: int) -> ShareCell | None:
         item = self.item(row, column)
         found = None if item is None else item.data(CELL)
@@ -239,7 +243,7 @@ class ShareTable(kit.Table):
             self.typed.emit(row, column, None)
         elif enter:
             # the Return that ends an edit comes here too
-            if self.state() != QAbstractItemView.State.EditingState:
+            if not self.typing():
                 self.edit(self.currentIndex())
         elif text in "+-":
             self.stepped.emit(row, column, 1 if text == "+" else -1)
