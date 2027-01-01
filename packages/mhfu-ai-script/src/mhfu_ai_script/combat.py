@@ -332,11 +332,8 @@ class _Reader(Bodies):
         random reads this draw, so that one's arms take its place."""
         parts, certain = self.parts(pick, draws)
         for part in parts:
-            inner = part.body[0] if len(part.body) == 1 else None
-            flat = pick.opcode.name == "random" and isinstance(inner, ir.Block)
-            reached = any(map(draw.reaches, part.parts))
-            if flat and reached and inner.opcode.name == "random":  # type: ignore[union-attr]
-                assert isinstance(inner, ir.Block)
+            inner = draw.inner(part.body) if pick.opcode.name == "random" else None
+            if inner is not None:
                 outer = (*within, part.arm.id)
                 yield from self.choices(inner, stack, context, tail, part.parts, wholes, outer)
                 continue

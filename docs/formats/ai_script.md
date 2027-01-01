@@ -205,6 +205,7 @@ and the resume point behind each `enter`) is an upper bound. `check` turns it in
 | `WEIGHT_ZERO` | warning | A random branch that never runs |
 | `PAIR_UNKNOWN` | warning | An `enter` of a pair the species' intel has no record of, or measured never entered; unmeasured says nothing |
 | `DOC_BUILD`, `DOC_ANCHOR`, `DOC_CONFLICT` | error | `apply`: edits for another build or row; a node, routine or entry they name is not there; edits that cannot go together |
+| `CELL_GONE`, `CELL_FULL` | warning | `apply`: a column or combo that a table edit names is not there; the column has no room for it. The column stays as it was |
 | `SHARED_LIST` | info | `apply`: the list edited is also another header's |
 | `ASSEMBLE` | error | `build.compile`: the program cannot be encoded |
 

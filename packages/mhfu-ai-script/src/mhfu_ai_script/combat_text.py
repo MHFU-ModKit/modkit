@@ -12,10 +12,12 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Literal, NamedTuple
 
 from mhfu_ai_script import catalogue as cat
-from mhfu_ai_script import combat_model, combat_words, ir
+from mhfu_ai_script import combat_model, combat_words, draw, ir
+from mhfu_ai_script.combat_edit import Share
 from mhfu_ai_script.combat_words import UNCERTAIN, percents, phrase
 from mhfu_ai_script.opcodes import slot
 
@@ -44,6 +46,7 @@ SPECIAL_CASES = "Special cases"
 _DISTANCES = frozenset({"switch_range", "switch_dist", "if_dist_flat", "if_dist_3d"})
 _SHOWN = 3
 """Branches a headline lists before it counts them."""
+_LEGEND = "* set by the edits; (in brackets) the share before them"
 _MOVES = 4
 """Different moves a headline lists before it counts them."""
 
@@ -452,6 +455,10 @@ class SheetCell(NamedTuple):
 
     text: str
     kind: Literal["none", "zero", "share", "below"]
+    was: str = ""
+    """What it was before the edits, where they changed it."""
+    typed: bool = False
+    """Set by an edit, not moved along."""
 
 
 class SheetRow(NamedTuple):
@@ -485,7 +492,40 @@ class SpecialLine(NamedTuple):
     routine: str
 
 
-def _cells(sheet: combat_model.Sheet, rows: Sequence[combat_model.Row]) -> list[list[SheetCell]]:
+Changes = Mapping[str, Sequence[Share]]
+"""The branches of each changed column, by its random (`editset.Applied.shares`)."""
+
+
+def _changed(
+    shares: Sequence[Share], cells: Sequence[combat_model.Cell], said: Sequence[str]
+) -> list[SheetCell]:
+    """A column's cells, `said` their percentages, with what they were."""
+    branches = {share.arm: share for share in shares}
+    held = [[branches[one.node] for one in cell.weights if one.node in branches] for cell in cells]
+    before = percents([Fraction(sum(one.was for one in few), draw.DRAW) for few in held])
+    return [
+        _cell(now)._replace(
+            was=was if any(one.was != one.now for one in few) else "",
+            typed=any(one.typed for one in few),
+        )
+        for now, was, few in zip(said, before, held, strict=True)
+    ]
+
+
+def _cell(share: str) -> SheetCell:
+    return SheetCell(share, "zero" if share == "0%" else "share")
+
+
+def _played(row: combat_model.Row, cells: Sequence[SheetCell]) -> bool:
+    """Whether the row ever happens, or did before it was changed."""
+    return any(cell.share for cell in row.cells.values()) or any(
+        cell.typed or cell.was for cell in cells
+    )
+
+
+def _cells(
+    sheet: combat_model.Sheet, rows: Sequence[combat_model.Row], changes: Changes
+) -> list[list[SheetCell]]:
     """The cells by row, each column's percentages adding up together."""
     out = [[SheetCell("-", "none")] * len(sheet.columns) for _ in rows]
     for number, column in enumerate(sheet.columns):
@@ -494,9 +534,12 @@ def _cells(sheet: combat_model.Sheet, rows: Sequence[combat_model.Row]) -> list[
                 line[number] = SheetCell("below", "below")
             continue
         held = [index for index, row in enumerate(rows) if number in row.cells]
-        said = percents([rows[index].cells[number].share for index in held])
-        for index, share in zip(held, said, strict=True):
-            out[index][number] = SheetCell(share, "zero" if share == "0%" else "share")
+        cells = [rows[index].cells[number] for index in held]
+        said = percents([cell.share for cell in cells])
+        for index, made in zip(
+            held, _changed(changes.get(column.pick, ()), cells, said), strict=True
+        ):
+            out[index][number] = made
     return out
 
 
@@ -511,20 +554,22 @@ def sheet_table(
     common: Sequence[str],
     names: Mapping[str, str],
     words: cat.Words,
+    changes: Changes | None = None,
 ) -> SheetTable:
     """A sheet as parts; `common` is from `titles`, `names` from `sheet_names`."""
     goes_on = any("" in way.after for way in sheet.ways)
     heads = tuple(", ".join(_said(column.where, words)) or "chance" for column in sheet.columns)
 
     def built(rows: Sequence[combat_model.Row]) -> tuple[SheetRow, ...]:
+        # what another draw made of a column before the edits is not known
+        cells = _cells(sheet, rows, changes or {} if rows is sheet.rows else {})
+        lines = list(zip(rows, cells, strict=True))
         # what never happens by this way is left out
-        played = [row for row in rows if any(cell.share for cell in row.cells.values())]
-        kept = played or list(rows)
-        labels = _numbered([_label(row, goes_on, words) for row in kept])
-        cells = _cells(sheet, kept)
+        kept = [(row, line) for row, line in lines if _played(row, line)] or lines
+        labels = _numbered([_label(row, goes_on, words) for row, _ in kept])
         return tuple(
             SheetRow(label, tuple(line), row)
-            for label, line, row in zip(labels, cells, kept, strict=True)
+            for label, (row, line) in zip(labels, kept, strict=True)
         )
 
     def shown(rows: tuple[SheetRow, ...]) -> tuple[tuple[str, tuple[SheetCell, ...]], ...]:
@@ -590,10 +635,14 @@ def _count(number: int, noun: str) -> str:
     return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
+def _marked(cell: SheetCell) -> str:
+    return f"{cell.text}{'*' if cell.typed else ''}{f' ({cell.was})' if cell.was else ''}"
+
+
 def _grid(heads: Sequence[str], rows: Sequence[SheetRow]) -> list[str]:
     wide = max([len(row.label) for row in rows] or [0])
-    widths = [max(len(head), 5) for head in heads]
-    lines = [["", *heads], *[[row.label, *[cell.text for cell in row.cells]] for row in rows]]
+    lines = [["", *heads], *[[row.label, *map(_marked, row.cells)] for row in rows]]
+    widths = [max(5, *map(len, column)) for column in list(zip(*lines, strict=True))[1:]]
     return [
         "  "
         + line[0].ljust(wide)
@@ -618,10 +667,11 @@ def render(
     *,
     everything: bool = False,
     width: int | None = None,
+    changes: Changes | None = None,
 ) -> str:
     """The sheets as text; without `everything` only the fights, the other groups counted. Lines
-    are cut at `width`."""
-    out: list[str] = []
+    are cut at `width`. What `changes` set has a star, and what it moved its share before."""
+    out = [_LEGEND, ""] if changes else []
     counted: list[str] = []
     found = groups(model, program)
     called = sheet_names(found, words)
@@ -634,7 +684,7 @@ def render(
         common, names = titles(group, words)
         out += [heading(group, words), ""]
         for sheet, name in zip(group.sheets, names, strict=True):
-            out += [name, *_table(sheet_table(sheet, common, called, words)), ""]
+            out += [name, *_table(sheet_table(sheet, common, called, words, changes)), ""]
         if group.specials:
             out.append(SPECIAL_CASES)
             for case in group.specials:

@@ -28,7 +28,7 @@ print(Budget(program).worst)  # the most instructions a run dispatches, of 999
 | Command | What it prints |
 |---|---|
 | `mhfu script EM`, `--all`, `--source` | A big monster's AI script, disassembled: routines, structure, stats; `--source` writes a species row as source text (a game listing: keep it out of repositories) |
-| `mhfu script EM --table [all]` | The fight as combat sheets: per situation a table of what the monster plays by distance, with the chance (`--variant N`: another map type, `--doc FILE`: a brain file's build, `--json`: the model) |
+| `mhfu script EM --table [all]` | The fight as combat sheets: per situation a table of what the monster plays by distance, with the chance (`--variant N`: another map type, `--doc FILE`: a brain file's build, what it changes marked, `--json`: the model) |
 | `mhfu script EM --vars` | The script variables 1 to 9, a line each: free to keep a value in, or kept by the engine, the species' own code or the script (`--doc FILE`: a brain file's build) |
 | `mhfu script EM --check FILE`, `--build FILE -o OUT` | An edited source text vetted, one line per finding; `--build` writes the image (`--base ADDR`, `--map MAP` for where things landed) unless a finding is an error |
 

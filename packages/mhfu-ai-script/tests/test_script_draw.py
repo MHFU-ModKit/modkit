@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
-from mhfu_ai_script import draw, edit
+from mhfu_ai_script import draw, edit, ir
 
 
 def pick(weights, *inside):
@@ -56,3 +56,63 @@ def test_a_shifted_random_is_not_a_parent():
     inner = pick([16, 16])
     shifted = edit.random([(16, [inner]), (16, [])], shift=2)
     assert draw.nested([shifted]) == {}
+
+
+@pytest.mark.parametrize(
+    ("weights", "whole", "want"),
+    [
+        ([25] * 4, 100, [8] * 4),
+        ([24, 13, 6, 17, 8, 6, 16, 10], 100, [8, 4, 2, 5, 3, 2, 5, 3]),
+        ([10], 100, [3]),
+        ([0, 100], 100, [0, 32]),
+        ([1, 99], 100, [1, 31]),
+        ([1, 2, 3, 4], 10, [3, 6, 10, 13]),
+        ([5, 5], 0, [16, 16]),
+        ([0, 0], 0, [0, 0]),
+    ],
+)
+def test_shares(weights, whole, want):
+    assert draw.shares(weights, whole)[0] == want
+
+
+@pytest.mark.parametrize(
+    ("weights", "total", "want"),
+    [([8, 8, 16], 20, [5, 5, 10]), ([1, 30], 2, [1, 1]), ([1, 1, 30], 2, [0, 0, 2])],
+)
+def test_shares_of_a_part(weights, total, want):
+    assert draw.shares(weights, total=total)[0] == want
+
+
+def test_shares_name_what_is_raised():
+    assert draw.shares([1, 99], 100)[1] == [0]
+
+
+def test_the_layout_gives_each_group_its_band():
+    assert draw.layout([[3, 2], [4], [1, 5]]) == [(5, [3, 29]), (4, [32]), (6, [10, 22])]
+
+
+def test_leaves_see_through_a_branch_that_is_a_random():
+    split = edit.random([(20, [pick([6, 26])]), (12, [edit.insn("nop"), pick([16, 16])])])
+    inner = split.arms[0].body[0]
+    for number, arm in enumerate([*split.arms, *inner.arms]):
+        arm.id = f"a{number}"
+    assert draw.leaves(split) == {"a2": 6, "a3": 14, "a1": 12}
+
+
+def test_a_branch_gives_way_to_a_plain_random_only():
+    labelled = pick([6, 26])
+    labelled.arms[0].args["weight"] = ir.Sym("x")
+    for split in (
+        edit.random([(20, [pick([6, 26])]), (12, [])], shift=5),
+        edit.random([(20, [labelled]), (12, [])]),
+    ):
+        for number, arm in enumerate(split.arms):
+            arm.id = f"a{number}"
+        assert draw.leaves(split) == {"a0": 20, "a1": 12}
+
+
+def test_leaves_of_a_branch_no_draw_reaches():
+    split = edit.random([(0, [pick([16, 16])]), (32, [])])
+    for number, arm in enumerate([*split.arms, *split.arms[0].body[0].arms]):
+        arm.id = f"a{number}"
+    assert draw.leaves(split) == {"a2": 0, "a3": 0, "a1": 32}

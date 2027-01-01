@@ -1,0 +1,583 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+from fractions import Fraction
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from mhfu_ai_script import asm, build, check, combat, draw, edit, editset, ir
+from mhfu_ai_script.combat_edit import FULL, GONE, ColumnEdit
+from mhfu_ai_script.doc import DocError
+from mhfu_ai_script.editset import EditSet
+from mhfu_ai_script.testing import plain, program_of
+
+
+def enter(main=0, sub=1):
+    return edit.insn("enter", main, sub, 0)
+
+
+def end(kind=0):
+    return edit.insn("end", kind)
+
+
+def pick(*weights, shift=None):
+    """A random whose branch `k` plays `(1, k)`."""
+    arms = [(weight, [enter(1, number)]) for number, weight in enumerate(weights)]
+    return edit.random(arms) if shift is None else edit.random(arms, shift=shift)
+
+
+def world(*body, **routines):
+    """A program of `base_0`, which may end as a return does too, and called routines; its
+    randoms in order."""
+    lists = {"base": ["base_0"], "ret": ["base_0"], "call": list(routines)}
+    program = program_of({"base_0": list(body), **routines}, {"h0": lists})
+    blocks = [node for node in program.nodes() if isinstance(node, ir.Block)]
+    return program, [block for block in blocks if block.opcode.name.startswith("random")]
+
+
+def put(program, cells, combos=None, **more):
+    edit_set = EditSet.from_lift(program)
+    edit_set.combos = combos or {}
+    edit_set.cells = {key: ColumnEdit(shares) for key, shares in cells.items()}
+    for name, value in more.items():
+        setattr(edit_set, name, value)
+    return editset.apply(program, edit_set)
+
+
+def now(got, block):
+    return [share.now for share in got.shares[block.id]]
+
+
+def codes(got):
+    return [finding.code for finding in got.findings]
+
+
+def played(got, block):
+    """What the table of the changed program shows for a column: share of 32 by its moves."""
+    for sheet in combat.read(got.program).sheets:
+        for at, column in enumerate(sheet.columns):
+            if column.pick == block.id:
+                return {
+                    tuple(
+                        (step.main, step.sub) for step in row.combo.steps if hasattr(step, "sub")
+                    ): (
+                        row.cells[at].share * 32,
+                        row.cells[at].ends,
+                    )
+                    for row in sheet.rows
+                    if at in row.cells
+                }
+    raise AssertionError(block.id)
+
+
+# ---- shares
+
+
+def test_the_others_make_room_as_the_game_shared_them():
+    program, (block,) = world(pick(8, 6, 2, 10, 2, 4), end())
+    got = put(program, {block.id: {block.arms[0].id: 13}})
+    assert now(got, block) == [13, 5, 2, 8, 1, 3] and codes(got) == []
+    assert [share.was for share in got.shares[block.id]] == [8, 6, 2, 10, 2, 4]
+    assert [share.typed for share in got.shares[block.id]] == [True] + [False] * 5
+    assert [share for share, _ in played(got, block).values()] == [13, 5, 2, 8, 1, 3]
+
+
+def test_the_program_it_starts_from_is_untouched():
+    program, (block,) = world(pick(16, 16), end())
+    before = plain(program.item("base_0").body)
+    got = put(program, {block.id: {block.arms[0].id: 1, "mine": 2}}, {"mine": ("2,2",)})
+    assert plain(program.item("base_0").body) == before
+    assert got.touched == ("base_0",)
+
+
+def test_cells_that_say_what_is_there_change_no_bytes():
+    program, (block,) = world(pick(20, 12), end())
+    got = put(program, {block.id: {block.arms[0].id: 20}})
+    assert asm.assemble(got.program).data == asm.assemble(program).data
+
+
+@given(st.data())
+def test_every_draw_goes_where_it_is_set(data):
+    cuts = sorted(data.draw(st.lists(st.integers(0, 32), min_size=1, max_size=12)))
+    weights = [high - low for low, high in zip([0, *cuts], [*cuts, 32], strict=True)]
+    program, (block,) = world(pick(*weights), end())
+    chosen = data.draw(st.sets(st.sampled_from(range(len(weights))), min_size=1))
+    set_ = {block.arms[number].id: data.draw(st.integers(0, 12)) for number in sorted(chosen)}
+    got = put(program, {block.id: set_})
+    rest = [weight for number, weight in enumerate(weights) if number not in chosen]
+    left = 32 - sum(set_.values())
+    if left < 0 or (left and not any(rest)):
+        assert codes(got) == [FULL] and not got.shares
+        return
+    shares = got.shares[block.id]
+    assert draw.leaves(ir.Index(got.program).node(block.id)) == {one.arm: one.now for one in shares}
+    assert sum(one.now for one in shares) == 32
+    assert {one.key: one.now for one in shares if one.typed} == set_
+    free = [(one.was, one.now) for one in shares if not one.typed]
+    assert all(after == 0 for was, after in free if not was)
+    # the smaller one may be a draw ahead, where a third is kept at 1
+    assert all(high[1] >= low[1] - 1 for high in free for low in free if high[0] > low[0])
+
+
+@given(st.integers(0, 32), st.integers(0, 32), st.integers(1, 31), st.booleans())
+def test_a_column_split_in_two_is_one_column(first, second, outer, deep):
+    left = edit.random([(10, [enter(2, 0)]), (22, [enter(2, 1)])])
+    right = edit.random([(outer, [enter(2, 2)]), (32 - outer, [enter(2, 3)])])
+    arms = [(outer, [left]), (32 - outer, [right])]
+    top = edit.random([(32, [edit.random(arms)]), (0, [enter(2, 4)])] if deep else arms)
+    program, randoms = world(top, end())
+    leaves = list(draw.leaves(randoms[0]))
+    got = put(program, {randoms[0].id: {leaves[0]: first, leaves[2]: second}})
+    if first + second > 32:
+        assert codes(got) == [FULL]
+        return
+    if GONE in codes(got) or FULL in codes(got):
+        assert not any(draw.leaves(randoms[0])[leaf] for leaf in leaves[1::2])
+        return
+    after = draw.leaves(ir.Index(got.program).node(randoms[0].id))
+    assert after == {one.arm: one.now for one in got.shares[randoms[0].id]}
+    assert (after[leaves[0]], after[leaves[2]]) == (first, second) and sum(after.values()) == 32
+
+
+def test_a_new_combo_goes_into_a_split_column():
+    inner = edit.random([(10, [enter(2, 0)]), (22, [enter(2, 1)])])
+    program, randoms = world(edit.random([(16, [inner]), (16, [enter(2, 2)])]), end())
+    got = put(program, {randoms[0].id: {"mine": 8}}, {"mine": ("3,3",)})
+    assert {key: share for key, (share, _) in played(got, randoms[0]).items()} == {
+        ((2, 0),): 8,
+        ((2, 1),): 4,
+        ((2, 2),): 12,
+        ((3, 3),): 8,
+    }
+
+
+def test_a_group_at_nothing_shows_its_combos_and_takes_shares_again():
+    inner = edit.random([(10, [enter(2, 0)]), (22, [enter(2, 1)])])
+    program, randoms = world(edit.random([(16, [inner]), (16, [enter(2, 2)])]), end())
+    combos = [arm.id for arm in inner.arms]
+    got = put(program, {randoms[0].id: dict.fromkeys(combos, 0)})
+    moves = [((2, 0),), ((2, 1),), ((2, 2),)]
+    assert [played(got, randoms[0])[move][0] for move in moves] == [0, 0, 32]
+    again = put(got.program, {randoms[0].id: {combos[1]: 8}})
+    assert [played(again, randoms[0])[move][0] for move in moves] == [0, 8, 24]
+
+
+def test_shares_start_from_the_other_edits():
+    program, (block,) = world(pick(16, 16), end())
+    nodes = {
+        block.arms[0].id: editset.NodeEdit({"weight": 24}),
+        block.arms[1].id: editset.NodeEdit({"weight": 8}),
+    }
+    inserts = {
+        "u1": editset.Insert(editset.Anchor("into", block.id), arm=ir.Arm(1, {"weight": 0}, []))
+    }
+    got = put(program, {block.id: {"u1.0": 16}}, nodes=nodes, inserts=inserts)
+    assert now(got, block) == [12, 4, 16]
+
+
+# ---- combos
+
+
+def test_a_new_combo_ends_as_most_of_the_column_does():
+    arms = [(20, [enter(1, 1), end(3)]), (6, [enter(1, 2)]), (6, [enter(1, 3)])]
+    program, (block,) = world(edit.random(arms), end())
+    got = put(program, {block.id: {"mine": 4}}, {"mine": ("2,2", "set_var 1 7", "2,3")})
+    after = played(got, block)
+    assert after[(2, 2), (2, 3)] == (4, after[((1, 1),)][1])
+    assert after[((1, 1),)][1] != after[((1, 2),)][1]
+
+
+def test_a_new_combo_may_end_itself():
+    program, (block,) = world(pick(16, 16), end())
+    got = put(program, {block.id: {"mine": 4}}, {"mine": ("2,2", "end 3")})
+    body = ir.Index(got.program).node(f"{block.id}/mine.0").body
+    assert [node.opcode.name for node in body] == ["enter", "end"]
+
+
+def test_a_combo_from_another_column_keeps_its_way_out():
+    there = [edit.random([(32, [enter(4, 4)])]), end(3)]
+    program, (block, other) = world(
+        edit.if_("if_latch", then=[pick(16, 16), end()], else_=there), end()
+    )
+    got = put(program, {block.id: {other.arms[0].id: 8}})
+    arm = ir.Index(got.program).node(f"{block.id}/{other.arms[0].id}.0")
+    assert [(node.opcode.name, node.args) for node in arm.body] == [
+        ("enter", {"main": 4, "sub": 4, "gate": 0}),
+        ("end", {"kind": 3}),
+    ]
+
+
+def test_a_way_out_leads_out_of_the_blocks_around():
+    there = [edit.random([(32, [enter(4, 4)])]), end(3)]
+    program, (block, other) = world(edit.if_("if_latch", then=[pick(16, 16)], else_=there), end())
+    got = put(program, {other.id: {block.arms[0].id: 8}})
+    arm = ir.Index(got.program).node(f"{other.id}/{block.arms[0].id}.0")
+    assert [(node.opcode.name, node.args.get("kind")) for node in arm.body] == [
+        ("enter", None),
+        ("end", 0),
+    ]
+
+
+def test_a_combo_of_a_repeat_has_no_way_out():
+    there = [edit.repeat(2, [edit.random([(32, [enter(4, 4)])])]), end(3)]
+    program, (block, other) = world(edit.if_("if_latch", then=[pick(16, 16)], else_=there), end())
+    got = put(program, {block.id: {other.arms[0].id: 8}})
+    arm = ir.Index(got.program).node(f"{block.id}/{other.arms[0].id}.0")
+    assert [node.opcode.name for node in arm.body] == ["enter"]
+
+
+def test_a_combo_that_ends_as_the_column_does_takes_no_ending():
+    there = [edit.random([(32, [enter(4, 4)])]), end()]
+    program, (block, other) = world(edit.if_("if_latch", then=[pick(16, 16)], else_=there), end())
+    got = put(program, {block.id: {other.arms[0].id: 8}})
+    arm = ir.Index(got.program).node(f"{block.id}/{other.arms[0].id}.0")
+    assert [node.opcode.name for node in arm.body] == ["enter"]
+
+
+def test_a_copied_combo_stays_where_it_was():
+    program, (block, other) = world(
+        edit.if_("if_latch", then=[pick(16, 16)], else_=[pick(20, 12)]), end()
+    )
+    ids = [node.id for node in program.nodes()]
+    got = put(program, {block.id: {other.arms[0].id: 8}})
+    assert [node.id for node in program.nodes()] == ids
+    there = ir.Index(got.program)
+    source = there.node(other.arms[0].id)
+    copied = there.node(f"{block.id}/{other.arms[0].id}.0")
+    assert plain(source.body) == plain(copied.body) == plain(other.arms[0].body)
+    assert [node.id for node in source.body] == [node.id for node in other.arms[0].body]
+    assert copied.body[0].id not in ids
+
+
+def test_a_copy_is_of_what_the_other_edits_left():
+    inside = pick(16, 16)
+    program, (block, other, inner) = world(
+        edit.if_(
+            "if_latch", then=[pick(16, 16)], else_=[edit.random([(32, [inside, enter(5, 5)])])]
+        ),
+        end(),
+    )
+    source = other.arms[0].id
+    got = put(program, {inner.id: {inner.arms[0].id: 30}, block.id: {source: 8}})
+    copied = ir.Index(got.program).node(f"{block.id}/{source}.0")
+    assert draw.weights(copied.body[0]) == [16, 16] and now(got, inner) == [30, 2]
+
+
+def test_new_combos_come_in_the_order_a_file_has():
+    program, (block,) = world(pick(16, 16), end())
+    combos = {"b": ("2,2",), "a": ("2,3",)}
+    edit_set = EditSet.from_lift(program)
+    edit_set.combos, edit_set.cells = combos, {block.id: ColumnEdit({"b": 4, "a": 4})}
+    again = EditSet.from_data(1, edit_set.to_data())
+    images = [asm.assemble(editset.apply(program, one).program).data for one in (edit_set, again)]
+    assert images[0] == images[1]
+
+
+def test_what_changes_is_new_code():
+    program, (block,) = world(pick(16, 8, 8), end())
+    got = put(program, {block.id: {block.arms[1].id: 8, block.arms[2].id: 0}})
+    after = ir.Index(got.program).node(block.id)
+    assert after.pc == block.pc and [arm.pc is None for arm in after.arms] == [True, False, True]
+    assert [arm.origin for arm in after.arms] == [block.arms[0].id, None, block.arms[2].id]
+    assert [found.code for found in check.check(got.program)] == ["WEIGHT_ZERO"]
+    more = put(program, {block.id: {"mine": 4}}, {"mine": ("2,2",)})
+    after = ir.Index(more.program).node(block.id)
+    assert (after.pc, after.origin) == (None, block.id)
+
+
+def test_a_combo_whose_column_is_deleted_comes_from_the_game():
+    program, (block, other) = world(
+        edit.if_("if_latch", then=[pick(16, 16)], else_=[pick(32)]), end()
+    )
+    gone = {other.id: editset.NodeEdit(delete=True)}
+    got = put(program, {block.id: {other.arms[0].id: 8}}, nodes=gone)
+    assert now(got, block) == [12, 12, 8] and codes(got) == []
+
+
+def test_thirteen_combos_give_up_the_last_that_never_plays():
+    program, (block,) = world(pick(*[4] * 5, 0, 2, 2, 0, 2, 2, 4, 0), end())
+    combos = {"a": ("2,2",), "b": ("2,3",), "c": ("2,4",)}
+    for count, gone in ((1, {8}), (2, {8, 5}), (3, {8, 5, 12})):
+        new = dict.fromkeys(list(combos)[:count], 1)
+        got = put(program, {block.id: {block.arms[12].id: 0} | new}, combos)
+        left = {arm.id for arm in ir.Index(got.program).node(block.id).arms}
+        assert len(left) == draw.ARMS
+        assert {at for at, arm in enumerate(block.arms) if arm.id not in left} == gone
+
+
+def test_a_column_in_a_combo_that_made_room():
+    inside = pick(16, 16)
+    arms = [(3, [enter(1, number)]) for number in range(10)]
+    arms += [(1, [enter(1, 10)]), (1, [enter(1, 11)]), (0, [inside, enter(5, 5)])]
+    program, (block, inner) = world(edit.random(arms), end())
+    got = put(program, {block.id: {"mine": 1}, inner.id: {inner.arms[0].id: 4}}, {"mine": ("2,2",)})
+    assert list(got.shares) == [block.id] and codes(got) == [GONE]
+
+
+@pytest.mark.parametrize("weights", [[2] * 12 + [8], [2] * 11 + [10, 0]])
+def test_a_full_column_stays_as_it_is(weights):
+    program, (block,) = world(pick(*weights), end())
+    got = put(program, {block.id: {"a": 1, "b": 1}}, {"a": ("2,2",), "b": ("2,3",)})
+    assert codes(got) == [FULL] and not got.shares
+    assert asm.assemble(got.program).data == asm.assemble(program).data
+
+
+# ---- what does not fit
+
+
+@pytest.mark.parametrize("lines", [(), ("no_such 1",)])
+def test_a_combo_that_cannot_be_read(lines):
+    program, (block,) = world(pick(16, 16), end())
+    got = put(program, {block.id: {"mine": 4}}, {"mine": lines})
+    assert codes(got) == [GONE] and "'mine'" in got.findings[0].message
+
+
+def test_what_does_not_fit_is_told_and_the_rest_is_done():
+    program, (block, other) = world(
+        edit.if_("if_latch", then=[pick(16, 16)], else_=[pick(20, 12)]), end()
+    )
+    got = put(
+        program,
+        {
+            block.id: {"1:00000001": 4, block.arms[0].id: 8},
+            other.id: {other.arms[0].id: 8},
+            "1:00000002": {"mine": 4},
+        },
+    )
+    assert sorted(codes(got)) == [GONE, GONE] and now(got, other) == [8, 24]
+    assert {finding.level for finding in got.findings} == {"warning"}
+    assert list(got.shares) == [other.id]
+
+
+def test_an_ending_of_another_routine_does_not_fit():
+    there = [edit.random([(32, [enter(4, 4)])]), end(1)]
+    program, (block, other) = world(pick(16, 16), end(), call_0=there)
+    got = put(program, {block.id: {other.arms[0].id: 8}})
+    assert codes(got) == [FULL] and "end return belongs to call" in got.findings[0].message
+    combos = {"mine": ("2,2", "end 1")}
+    assert codes(put(program, {block.id: {"mine": 8}}, combos)) == [FULL]
+
+
+def test_a_combo_with_a_choice_by_other_bits_is_not_copied():
+    shifted = edit.random([(16, []), (16, [])], shift=5)
+    program, (block, other, _) = world(
+        edit.if_(
+            "if_latch", then=[pick(16, 16)], else_=[edit.random([(32, [shifted, enter(3, 3)])])]
+        ),
+        end(),
+    )
+    got = put(program, {block.id: {other.arms[0].id: 8}})
+    assert codes(got) == [FULL] and "random_shifted inside random" in got.findings[0].message
+
+
+def test_a_part_of_a_choice_is_no_column():
+    inner = edit.random([(16, [enter(2, 0)]), (16, [enter(2, 1)])])
+    program, (outer, part) = world(edit.random([(16, [enter(2, 2)]), (16, [inner])]), end())
+    got = put(program, {part.id: {part.arms[0].id: 8}})
+    assert codes(got) == [GONE] and outer.id in got.findings[0].message
+
+
+def test_what_is_no_combo():
+    inner = edit.random([(16, [enter(2, 0)]), (16, [enter(2, 1)])])
+    test = edit.if_("if_latch", then=[pick(16, 16)], else_=[edit.random([(32, [inner])])])
+    program, (block, other, _) = world(test, end())
+    assert codes(put(program, {block.id: {other.arms[0].id: 8}})) == [GONE]
+    program, (block,) = world(edit.if_("if_latch", then=[pick(16, 16)], else_=[enter()]), end())
+    (branch,) = program.item("base_0").body[0].arms
+    assert codes(put(program, {block.id: {branch.id: 8}})) == [GONE]
+
+
+def test_a_combo_taken_out_of_its_column_stays_out():
+    program, (block,) = world(pick(16, 8, 8), end())
+    nodes = {
+        block.arms[0].id: editset.NodeEdit({"weight": 24}),
+        block.arms[1].id: editset.NodeEdit(delete=True),
+    }
+    got = put(program, {block.id: {block.arms[1].id: 4}}, nodes=nodes)
+    assert codes(got) == [GONE]
+
+
+@pytest.mark.parametrize("shares", [(20, 20), (4, 4)])
+def test_shares_that_cannot_add_up(shares):
+    program, (block,) = world(pick(16, 16), end())
+    ids = [arm.id for arm in block.arms]
+    got = put(program, {block.id: dict(zip(ids, shares, strict=True))})
+    assert codes(got) == [FULL]
+
+
+def test_a_choice_by_other_bits_takes_shares_but_no_combos():
+    program, (block,) = world(pick(16, 16, shift=5), end())
+    got = put(program, {block.id: {block.arms[0].id: 4}})
+    assert now(got, block) == [4, 28]
+    assert codes(put(program, {block.id: {"mine": 4}}, {"mine": ("2,2",)})) == [FULL]
+
+
+def test_a_choice_around_one_by_other_bits_stays():
+    inner = edit.random([(16, [edit.insn("set_var", 1, 1)]), (16, [])], shift=5)
+    program, randoms = world(edit.random([(16, [enter(1, 1)]), (16, [inner, enter(1, 2)])]), end())
+    got = put(program, {randoms[0].id: {randoms[0].arms[0].id: 4}})
+    assert codes(got) == [FULL]
+    deep = edit.if_("if_latch", then=[edit.random([(16, []), (16, [])], shift=5)], else_=[])
+    program, randoms = world(edit.random([(16, [enter(1, 1)]), (16, [deep, enter(1, 2)])]), end())
+    got = put(program, {randoms[0].id: {randoms[0].arms[0].id: 4}})
+    assert codes(got) == [FULL]
+
+
+def test_a_message_says_which_column():
+    program, _ = world(pick(16, 16), end())
+    edit_set = EditSet.from_lift(program)
+    edit_set.cells["1:00000001"] = ColumnEdit({"x": 1}, "calm > near")
+    (finding,) = editset.apply(program, edit_set).findings
+    assert str(finding).count("calm > near") == 1 and finding.code == GONE
+
+
+# ---- as data
+
+
+def edited():
+    return EditSet(
+        1,
+        "0" * 40,
+        combos={"mine": ("2,2", "set_var 1 7")},
+        cells={"1:00000010": ColumnEdit({"1:00000013": 4, "mine": 0}, "near")},
+        notes={"1:00000010": "why"},
+    )
+
+
+def test_data_round_trip():
+    data = edited().to_data()
+    assert data["combo"] == {"mine": ["2,2", "set_var 1 7"]}
+    assert data["cells"] == {"1:00000010": {"said": "near", "1:00000013": 4, "mine": 0}}
+    assert EditSet.from_data(1, data) == edited()
+
+
+@pytest.mark.parametrize(
+    ("section", "value", "said"),
+    [
+        ("combo", {"said": ["1,1"]}, "no name"),
+        ("combo", {"1:00000010": ["1,1"]}, "no name"),
+        ("combo", {"u1.0": ["1,1"]}, "no name"),
+        ("combo", {" ": ["1,1"]}, "no name"),
+        ("combo", {"mine": []}, "no steps"),
+        ("combo", {"mine": ["no_such 1"]}, "no_such"),
+        ("combo", {"mine": ["rng_step\nrng_step"]}, "no plain instruction"),
+        ("combo", {"mine": [4]}, "a step of"),
+        ("cells", {"1:00000010": {"mine": 33}}, "not 0 to 32"),
+        ("cells", {"1:00000010": {"mine": -1}}, "not 0 to 32"),
+        ("cells", {"1:00000010": {"mine": "4"}}, "mine"),
+        ("cells", {"1:00000010": 4}, "1:00000010"),
+    ],
+)
+def test_bad_data(section, value, said):
+    data = {**EditSet(1, "0" * 40).to_data(), section: value}
+    with pytest.raises(DocError, match=said):
+        EditSet.from_data(1, data)
+
+
+def test_names_with_a_colon():
+    data = {**EditSet(1, "0" * 40).to_data(), "combo": {"phase 2: slam": ["1,1"]}}
+    assert EditSet.from_data(1, data).combos == {"phase 2: slam": ("1,1",)}
+
+
+def test_another_row_has_its_own_ids():
+    got = edited().retarget(2)
+    assert got.cells == {"2:00000010": ColumnEdit({"2:00000013": 4, "mine": 0}, "near")}
+    assert got.combos == edited().combos
+
+
+def test_combos_alone_change_nothing_and_are_kept():
+    edit_set = EditSet(1, "0" * 40, combos={"mine": ("2,2",)})
+    assert edit_set.is_empty() and not edit_set.is_blank()
+    edit_set.cells["1:00000010"] = ColumnEdit(said="near")
+    assert edit_set.prune().cells == {} and edit_set.is_empty()
+    assert not edited().is_empty()
+
+
+def test_a_copy_is_its_own():
+    first = edited()
+    second = first.copy()
+    second.cells["1:00000010"].shares["mine"] = 9
+    second.combos["other"] = ("1,1",)
+    assert first == edited()
+
+
+def test_reverting_takes_the_cells_along():
+    program, (block, other) = world(
+        edit.if_("if_latch", then=[pick(16, 16)], else_=[pick(20, 12)]), end()
+    )
+    edit_set = EditSet.from_lift(program)
+    edit_set.cells = {one.id: ColumnEdit({one.arms[0].id: 4}) for one in (block, other)}
+    editset.revert_node(edit_set, program, block.id)
+    assert list(edit_set.cells) == [other.id]
+    editset.revert_routine(edit_set, program, "base_0")
+    assert edit_set.is_blank()
+
+
+def test_taking_an_insert_out_takes_its_cells_along():
+    program, (block,) = world(pick(16, 16), end())
+    edit_set = EditSet.from_lift(program)
+    anchor = editset.Anchor("after", block.id)
+    edit_set.inserts["u1"] = editset.Insert(anchor, nodes=[pick(16, 16)])
+    edit_set.cells = {
+        "u1.0": ColumnEdit({"u1.1": 30, "mine": 2}),
+        block.id: ColumnEdit({"u1.1": 4, block.arms[0].id: 8}),
+    }
+    editset.revert_insert(edit_set, "u1")
+    assert edit_set.cells == {block.id: ColumnEdit({block.arms[0].id: 8})}
+
+
+# ---- the game's scripts
+
+
+def columns(program):
+    """The weights of every column that is a random, by both their ids."""
+    out = {}
+    for sheet in combat.read(program).sheets:
+        for at, column in enumerate(sheet.columns):
+            cells = [row.cells[at] for row in sheet.rows if at in row.cells]
+            if column.pick:
+                out[column.pick] = {one.node: one for cell in cells for one in cell.weights}
+    return out
+
+
+@pytest.mark.parametrize("overlay", [2, 14, 15, 17, 20, 21, 33, 40, 54, 59, 75, 82, 83])
+def test_every_column_of_the_game_takes_a_share(game, overlay):
+    lifted = build.lift_row(game, overlay, overlay)
+    found = columns(lifted)
+    edit_set = EditSet.from_lift(lifted)
+    for number, (block, weights) in enumerate(found.items()):
+        names = list(weights)
+        edit_set.cells[block] = ColumnEdit({names[number % len(names)]: number % 33})
+    got = editset.apply(lifted, edit_set)
+    assert set(codes(got)) <= {FULL}
+    assert len(got.shares) >= 0.9 * len(found)
+    image = asm.assemble(got.program)
+    assert [x for x in check.check(got.program, image) if x.level == "error"] == []
+    after = columns(got.program)
+    for block, shares in got.shares.items():
+        certain = all(weight.certain for weight in found[block].values())
+        for share in shares if certain else ():
+            weight = after[block].get(share.arm)
+            assert (weight.share if weight else 0) == Fraction(share.now, 32), (block, share)
+
+
+@pytest.mark.parametrize("overlay", [2, 14, 15, 17, 20, 21, 33, 40, 54, 59, 75, 82, 83])
+def test_every_column_of_the_game_takes_a_combo_of_its_table(game, overlay):
+    lifted = build.lift_row(game, overlay, overlay)
+    edit_set = EditSet.from_lift(lifted)
+    rows = [row for sheet in combat.read(lifted).sheets for row in sheet.rows]
+    own = set()
+    for sheet in combat.read(lifted).sheets:
+        for at, column in enumerate(sheet.columns):
+            empty = [row for row in sheet.rows if at not in row.cells]
+            if column.pick:
+                own |= {column.pick} if empty else set()
+                # one of another table need not fit, but nothing may come of it
+                row = (empty or rows)[at % len(empty or rows)]
+                source = next(iter(row.cells.values())).weights[0].node
+                edit_set.cells[column.pick] = ColumnEdit({source: 4})
+    got = editset.apply(lifted, edit_set)
+    said = {check.node_of(found): found.message for found in got.findings}
+    assert all("room for 13" in said[pick] for pick in own - got.shares.keys())
+    image = asm.assemble(got.program)
+    assert [x for x in check.check(got.program, image) if x.level == "error"] == []

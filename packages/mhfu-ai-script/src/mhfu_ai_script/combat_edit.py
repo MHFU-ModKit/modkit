@@ -1,0 +1,343 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+"""Changes to a combat table: how often a column plays each combo, and combos of the modder's own.
+
+A column is a `random` and its cells are the branches, each with its part of the 32 draws. An edit
+holds only the parts that are set (`ColumnEdit`); the other branches share the rest as they shared
+it before. What a column has no branch for becomes one: a combo by name, or a copy of what another
+column's branch plays. A branch that is a random itself (`draw.leaves`) gives way to its own.
+
+A column takes all that is set in it or nothing: what no longer fits is a `Misfit`."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import cached_property
+from typing import NamedTuple
+
+from mhfu_ai_script import check, doc, draw, edit, ir, parse
+from mhfu_ai_script.combat_steps import is_leaving
+from mhfu_ai_script.opcodes import Shape
+
+__all__ = [
+    "FULL",
+    "GONE",
+    "ColumnEdit",
+    "Misfit",
+    "Share",
+    "code",
+    "combo_data",
+    "combos",
+    "columns",
+    "column_data",
+    "put",
+]
+
+GONE = "CELL_GONE"
+"""The choice, or a combo that is set in it, is not there."""
+FULL = "CELL_FULL"
+"""The choice has no room for what is set in it."""
+_SAID = "said"
+_PAIR = re.compile(r"(\d+),(\d+)")
+_ID = re.compile(r"\d+:[0-9A-F]{8}.*|\w+(\.\d+)+")
+"""The id of a node, which a combo's name is not."""
+
+
+@dataclass
+class ColumnEdit:
+    """What is set in one column."""
+
+    shares: dict[str, int] = field(default_factory=dict)
+    """Draws of 32, by the id of a branch, here or in another column, or by a combo's name."""
+    said: str = ""
+    """What the column is, for messages."""
+
+    def copy(self) -> ColumnEdit:
+        """One that shares nothing mutable with this one."""
+        return ColumnEdit(dict(self.shares), self.said)
+
+
+class Share(NamedTuple):
+    """A branch of a changed column."""
+
+    key: str
+    """What `ColumnEdit.shares` calls it."""
+    arm: str
+    """Its id in the program."""
+    was: int
+    """Its draws without the change, and with it."""
+    now: int
+    typed: bool
+    """Set, not moved along."""
+
+
+class Misfit(edit.EditError):
+    """Why a column cannot take what is set in it."""
+
+    def __init__(self, code: str, text: str) -> None:
+        super().__init__(text)
+        self.code = code
+
+
+# as data
+
+
+def combo_data(combos: Mapping[str, Sequence[str]]) -> doc.Plain:
+    """What `combos` reads back."""
+    return {name: list(lines) for name, lines in sorted(combos.items())}
+
+
+def combos(data: object) -> dict[str, tuple[str, ...]]:
+    """The combos of a document: by name, a line for each step (`code`)."""
+    out = {}
+    for name, value in doc.table("combo", data).items():
+        if name == _SAID or _ID.fullmatch(name) or not name.strip():
+            raise doc.DocError(f"{name!r} is no name for a combo")
+        what = f"combo {name!r}"
+        out[name] = tuple(doc.text(f"a step of {what}", line) for line in doc.items(what, value))
+        try:
+            code(out[name])
+        except (edit.EditError, parse.ParseError) as error:
+            raise doc.DocError(f"{what}: {error}") from None
+    return out
+
+
+def column_data(columns: Mapping[str, ColumnEdit]) -> doc.Plain:
+    """What `columns` reads back."""
+    return {
+        pick: ({_SAID: column.said} if column.said else {}) | dict(sorted(column.shares.items()))
+        for pick, column in sorted(columns.items())
+    }
+
+
+def columns(data: object) -> dict[str, ColumnEdit]:
+    """The changed columns of a document, by the id of the random."""
+    out = {}
+    for pick, value in doc.table("cells", data).items():
+        what = f"cells {pick}"
+        shares = doc.table(what, value)
+        said = doc.text(f"{what} {_SAID}", shares.pop(_SAID, ""))
+        for key, share in shares.items():
+            if not 0 <= doc.number(f"{what} {key}", share) <= draw.DRAW:
+                raise doc.DocError(f"{what} {key}: {share} is not 0 to {draw.DRAW}")
+        out[pick] = ColumnEdit(shares, said)
+    return out
+
+
+def code(lines: Sequence[str]) -> list[ir.Node]:
+    """A combo's code: each line a move, `main,sub`, or a plain instruction as source text."""
+    if not lines:
+        raise edit.EditError("it has no steps")
+    out: list[ir.Node] = []
+    for line in lines:
+        move = _PAIR.fullmatch(line)
+        made = parse.nodes(f"enter {move[1]} {move[2]} 0" if move else line)
+        if len(made) != 1 or not isinstance(made[0], ir.Insn):
+            raise edit.EditError(f"{line!r} is no move and no plain instruction")
+        out += made
+    return out
+
+
+# as code
+
+
+def _leaving(nodes: Sequence[ir.Node]) -> list[ir.Node]:
+    """The `end` or `goto` a list of nodes runs into, if it has one."""
+    return next(([node] for node in nodes if is_leaving(node)), [])
+
+
+def _said(nodes: Sequence[ir.Node]) -> str:
+    return repr([(node.opcode.name, node.args) for node in nodes])
+
+
+def _behind(index: ir.Index, pick: ir.Block) -> list[ir.Node]:
+    """What ends the branches of `pick` that run on, out of the blocks around it too."""
+    for node in (pick, *index.around(pick.id)):
+        if node.opcode.shape is Shape.REPEAT:
+            break
+        home = index.home(node.id)
+        at = next(at for at, other in enumerate(home) if other is node)
+        if ending := _leaving(home[at + 1 :]):
+            return ending
+    return []
+
+
+def _whole(index: ir.Index, pick: ir.Block) -> ir.Block:
+    """The random that `pick` is a part of (`draw.leaves`), or itself."""
+    outer = next(index.around(pick.id), None)
+    if outer is None or outer.opcode.name != "random":
+        return pick
+    part = any(draw.inner(arm.body) is pick for arm in outer.arms)
+    return _whole(index, outer) if part else pick
+
+
+def _own_ending(pick: ir.Block) -> list[ir.Node]:
+    """The ending of their own that most draws of `pick` come to."""
+    arms = {arm.id: arm for arm in edit.everything([pick]) if isinstance(arm, ir.Arm)}
+    found: Counter[str] = Counter()
+    endings: dict[str, list[ir.Node]] = {}
+    for arm_id, share in draw.leaves(pick).items():
+        ending = _leaving(arms[arm_id].body)
+        said = _said(ending)
+        endings.setdefault(said, ending)
+        found[said] += share
+    return endings[found.most_common(1)[0][0]]
+
+
+class _Sources:
+    """Where the code of a combo comes from that a column has no branch for."""
+
+    def __init__(
+        self, scope: ir.Index, lift: ir.Index, combos: Mapping[str, Sequence[str]]
+    ) -> None:
+        self.scope, self.lift, self.combos = scope, lift, combos
+
+    @cached_property
+    def _places(self) -> check.Places:
+        return check.Places(self.lift.program)
+
+    def body(self, key: str, pick: ir.Block) -> list[ir.Node]:
+        """What a new branch of `pick` plays and how it ends."""
+        made = self._made(key, pick)
+        routine = self.scope.routine(pick.id).name
+        around = [pick, *self.scope.around(pick.id)][::-1]
+        if why := self._places.refused(routine, around, made):
+            raise Misfit(FULL, f"the combo {key!r} cannot be here: {why}")
+        return made
+
+    def _made(self, key: str, pick: ir.Block) -> list[ir.Node]:
+        if key in self.combos:
+            try:
+                made = code(self.combos[key])
+            except (edit.EditError, parse.ParseError) as error:
+                raise Misfit(GONE, f"the combo {key!r}: {error}") from None
+            return made if _leaving(made) else made + edit.clone(_own_ending(pick))
+        index = self.scope if key in self.scope else self.lift
+        block = index.block_of(key)
+        arm = index.node(key) if key in index else None
+        if block is None or not isinstance(arm, ir.Arm) or "weight" not in arm.args:
+            raise Misfit(GONE, f"the combo {key} is gone")
+        if draw.inner(arm.body) is not None:
+            raise Misfit(GONE, f"{key} is a choice itself, no combo")
+        if _whole(index, block).id == pick.id:
+            raise Misfit(GONE, f"the combo {key} is taken out")
+        ending = [] if _leaving(arm.body) else _behind(index, block)
+        # a branch that ran on into another ending takes it along
+        taken = ending if _said(ending) != _said(_behind(self.scope, pick)) else []
+        return edit.clone([*arm.body, *taken])
+
+
+def _shifted(node: ir.Located) -> bool:
+    return isinstance(node, ir.Block) and node.opcode.name == "random_shifted"
+
+
+def _part(arm: ir.Arm, now: Mapping[str, int]) -> int:
+    if arm.id in now:
+        return now[arm.id]
+    within = draw.inner(arm.body)
+    return sum(_part(one, now) for one in within.arms) if within is not None else 0
+
+
+def _lay(block: ir.Block, now: Mapping[str, int], low: int = 0) -> None:
+    """Write the weights, so that each branch in `now` takes its draws, from `low` on."""
+    parts = [_part(arm, now) for arm in block.arms]
+    for arm, part, weight in zip(block.arms, parts, draw.band(parts, low), strict=True):
+        if arm.args != {"weight": weight}:
+            arm.args = {"weight": weight}
+            edit.renew(arm)
+        within = draw.inner(arm.body)
+        if within is not None and part and arm.id not in now:
+            _lay(within, now, low)
+        low += part
+
+
+def _make_room(pick: ir.Block, more: int, now: Mapping[str, int], set_: Mapping[str, int]) -> None:
+    """Take out branches that no draw takes, the last first, until `more` fit."""
+    over = len(pick.arms) + more - draw.ARMS
+    idle = [arm.id for arm in reversed(pick.arms) if not _part(arm, now)]
+    if over > len(idle):
+        raise Misfit(FULL, f"it has room for {draw.ARMS} branches, and too few of them are at 0")
+    gone = sorted(idle, key=lambda arm: arm in set_)[: max(0, over)]
+    pick.arms[:] = [arm for arm in pick.arms if arm.id not in gone]
+
+
+def _change(
+    pick: ir.Block, shares: Mapping[str, int], added: Mapping[str, list[ir.Node]]
+) -> tuple[Share, ...]:
+    """Give the branches of `pick` what is set, those in `added` new; `pick` is as it was when
+    that does not fit."""
+    was = draw.leaves(pick)
+    if any(_shifted(node) for arm in pick.arms for node in ir.walk(arm.body)):
+        # the game's scan for the next branch stops inside that one
+        raise Misfit(FULL, "a combo in it draws by other bits, so it stays as it is")
+    if added and _shifted(pick):
+        raise Misfit(FULL, "it draws by other bits, so it takes no more combos")
+    left = draw.DRAW - sum(shares.values())
+    if left < 0:
+        raise Misfit(FULL, f"what is set adds up to {draw.DRAW - left} of {draw.DRAW}")
+    free = {arm: share for arm, share in was.items() if arm not in shares}
+    if left and not any(free.values()):
+        raise Misfit(FULL, f"no combo is left to take the other {left} of {draw.DRAW}")
+    rest, _ = draw.shares(list(free.values()), total=left)
+    now = dict(zip(free, rest, strict=True)) | {key: shares[key] for key in shares if key in was}
+    _make_room(pick, len(added), now, shares)
+    out = [Share(key, key, was[key], now[key], key in shares) for key in was]
+    for key, body in added.items():
+        arm = ir.Arm(1, {"weight": 0}, body)
+        edit.stamp(f"{pick.id}/{key}", [arm])
+        pick.arms.append(arm)
+        now[arm.id] = shares[key]
+        out.append(Share(key, arm.id, 0, shares[key], True))
+    if added:
+        edit.renew(pick)
+    _lay(pick, now)
+    return tuple(out)
+
+
+_Bodies = dict[str, list[ir.Node]]
+
+
+def _plan(key: str, column: ColumnEdit, sources: _Sources) -> tuple[ir.Block, _Bodies]:
+    """The random `key` and what the branches play that it has not."""
+    pick = sources.scope.node(key) if key in sources.scope else None
+    if not isinstance(pick, ir.Block) or draw.weights(pick) is None or not pick.arms:
+        raise Misfit(GONE, "the choice is gone")
+    if (whole := _whole(sources.scope, pick)) is not pick:
+        raise Misfit(GONE, f"it is a part of the choice {whole.id}")
+    was = draw.leaves(pick)
+    # a file keeps them in this order
+    names = [name for name in sorted(column.shares) if name not in was]
+    return pick, {name: sources.body(name, pick) for name in names}
+
+
+def put(
+    program: ir.Program,
+    lift: ir.Index,
+    combos: Mapping[str, Sequence[str]],
+    columns: Mapping[str, ColumnEdit],
+) -> tuple[dict[str, tuple[Share, ...]], dict[str, Misfit]]:
+    """Change the randoms of `program`, in place: the shares of each that took its edit, and why
+    the others did not, both by id. A branch that `program` has not is copied from `lift`."""
+    sources = _Sources(ir.Index(program), lift, combos)
+    plans: dict[str, tuple[ir.Block, _Bodies]] = {}
+    done: dict[str, tuple[Share, ...]] = {}
+    misfits: dict[str, Misfit] = {}
+    # all copies first, so that none has the changes of another column
+    for key, column in sorted(columns.items()):
+        try:
+            plans[key] = _plan(key, column, sources)
+        except Misfit as misfit:
+            misfits[key] = misfit
+    for key, (pick, bodies) in plans.items():
+        try:
+            done[key] = _change(pick, columns[key].shares, bodies)
+        except Misfit as misfit:
+            misfits[key] = misfit
+    left = {node.id for node in program.nodes()}
+    for key in done.keys() - left:
+        del done[key]
+        misfits[key] = Misfit(GONE, "the combo it is in made room for another")
+    return done, misfits

@@ -18,13 +18,14 @@ shares every routine, list and header the edits leave alone with the lift, so tr
 read-only.
 
 `apply` runs in a fixed order: build check, new routines, opcode swaps, operands, arm order, then
-moves and inserts together, bypasses, deletes, lists and forks, labels. Moves and inserts go
-each after the one it is anchored in, so a game node can be moved before, after or into new code
-(`u<k>.<i>`, a new routine's node), and an insert can sit beside a game node that has moved;
-otherwise the moves go first, in the order of their ids, then the inserts by key. A bad or
-removed anchor, or edits that cannot go together, is a Finding (`DOC_ANCHOR`, `DOC_CONFLICT`)
-and leaves the rest applied; a build that is not the lift's refuses everything (`DOC_BUILD`).
-Names and notes are for display and change no bytes.
+moves and inserts together, bypasses, deletes, cells (`combat_edit`), lists and forks, labels.
+Moves and inserts go each after the one it is anchored in, so a game node can be moved before,
+after or into new code (`u<k>.<i>`, a new routine's node), and an insert can sit beside a game node
+that has moved; otherwise the moves go first, in the order of their ids, then the inserts by key. A
+bad or removed anchor, or edits that cannot go together, is a Finding (`DOC_ANCHOR`,
+`DOC_CONFLICT`) and leaves the rest applied; so do cells that no longer fit, a warning (`CELL_GONE`,
+`CELL_FULL`). A build that is not the lift's refuses everything (`DOC_BUILD`). Names and notes are
+for display and change no bytes.
 """
 
 from __future__ import annotations
@@ -37,8 +38,10 @@ from typing import Any
 
 from mhfu.findings import Finding
 
-from mhfu_ai_script import edit, ir, source
+from mhfu_ai_script import combat_edit, doc, edit, ir, source
 from mhfu_ai_script.check import finding_at
+from mhfu_ai_script.combat_edit import ColumnEdit, Share
+from mhfu_ai_script.doc import DocError, Plain
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.opcodes import BY_NAME, FIRST_DEEP, LISTS, Opcode, Operand, operands
 
@@ -70,14 +73,9 @@ _KEY = re.compile(r"u(\d+)")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DEEP = re.compile(r"deep(\d+)")
 
-Plain = dict[str, Any]
 Code = Callable[[Sequence[ir.Node]], str]
 """Writes nodes as code text, for a document that keeps them as source."""
 Parse = Callable[[str], list[ir.Node]]
-
-
-class DocError(EditError):
-    """Data that is no edit set."""
 
 
 # ---- the model
@@ -180,6 +178,10 @@ class EditSet:
     """A display name for a native routine."""
     notes: dict[str, str] = field(default_factory=dict)
     """A note on a node, an insert or a routine."""
+    combos: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    """Combos of the modder's own, by name: a line for each step."""
+    cells: dict[str, ColumnEdit] = field(default_factory=dict)
+    """What is set in the combat tables, by the id of a column's random."""
 
     @classmethod
     def from_lift(cls, lift: ir.Program) -> EditSet:
@@ -206,6 +208,8 @@ class EditSet:
             {key: value.copy() for key, value in self.lists.items()},
             dict(self.names),
             dict(self.notes),
+            dict(self.combos),
+            {key: value.copy() for key, value in self.cells.items()},
         )
 
     def prune(self) -> EditSet:
@@ -214,16 +218,22 @@ class EditSet:
         self.lists = {key: value for key, value in self.lists.items() if not value.is_empty()}
         self.names = {key: value for key, value in self.names.items() if value}
         self.notes = {key: value for key, value in self.notes.items() if value}
+        self.cells = {key: value for key, value in self.cells.items() if value.shares}
         return self
 
     def is_empty(self) -> bool:
-        """Whether it builds the game's own bytes: names and notes change none."""
+        """Whether it builds the game's own bytes: names, notes and combos change none."""
         return not (
             any(not value.is_empty() for value in self.nodes.values())
             or self.inserts
             or self.routines
             or any(not value.is_empty() for value in self.lists.values())
+            or any(value.shares for value in self.cells.values())
         )
+
+    def is_blank(self) -> bool:
+        """Whether there is nothing in it to keep."""
+        return self.is_empty() and not (self.names or self.notes or self.combos)
 
     def to_data(self, code: Code | None = None) -> Plain:
         """Plain dicts, lists, strings and ints, ready for TOML; the row is the document's key.
@@ -262,6 +272,12 @@ class EditSet:
         for ins in out.inserts.values():
             ins.anchor = anchor(ins.anchor)
         out.notes = {rid(key): value for key, value in out.notes.items()}
+        out.cells = {
+            rid(pick): ColumnEdit(
+                {rid(key): share for key, share in column.shares.items()}, column.said
+            )
+            for pick, column in out.cells.items()
+        }
         return out
 
 
@@ -348,6 +364,15 @@ def _drop(edit_set: EditSet, ids: set[str], names: set[str], gone: set[str]) -> 
             edit_set.nodes[key].move = None
         if not (lost or moved):
             break
+    edit_set.cells = {
+        pick: column
+        for pick, column in edit_set.cells.items()
+        if pick not in ids and _owner(pick) not in gone
+    }
+    for column in edit_set.cells.values():
+        column.shares = {
+            key: share for key, share in column.shares.items() if _owner(key) not in gone
+        }
     drop = ids | names
     edit_set.notes = {
         key: note
@@ -398,33 +423,6 @@ def revert_routine(edit_set: EditSet, lift: ir.Program, name: str) -> None:
 # ---- as data
 
 
-def _only(what: str, data: Any, allowed: Iterable[str] | None = None) -> Plain:
-    """`data` as a table; with `allowed`, its keys must be among them."""
-    if not isinstance(data, Mapping) or not all(isinstance(key, str) for key in data):
-        raise DocError(f"{what} is no table")
-    if allowed is not None and (extra := sorted(set(data) - set(allowed))):
-        raise DocError(f"{what} has no {extra[0]}")
-    return dict(data)
-
-
-def _list(what: str, value: Any) -> list[Any]:
-    if not isinstance(value, list):
-        raise DocError(f"{what} is no list")
-    return value
-
-
-def _int(what: str, value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise DocError(f"{what} is no number")
-    return value
-
-
-def _str(what: str, value: Any) -> str:
-    if not isinstance(value, str):
-        raise DocError(f"{what} is no text")
-    return value
-
-
 def _value_data(value: ir.Value) -> int | str:
     return f"@{value.label}" if isinstance(value, ir.Sym) else value
 
@@ -434,7 +432,7 @@ def _value(what: str, value: Any) -> ir.Value:
         if len(value) < 2 or value[0] != "@":
             raise DocError(f"{what}: {value!r} is no operand")
         return ir.Sym(value[1:])
-    return _int(what, value)
+    return doc.number(what, value)
 
 
 def _args_data(args: Mapping[str, ir.Value]) -> Plain:
@@ -442,11 +440,11 @@ def _args_data(args: Mapping[str, ir.Value]) -> Plain:
 
 
 def _args(what: str, data: Any) -> dict[str, ir.Value]:
-    return {name: _value(f"{what} {name}", value) for name, value in _only(what, data).items()}
+    return {name: _value(f"{what} {name}", value) for name, value in doc.table(what, data).items()}
 
 
 def _entry(what: str, value: Any) -> ir.Entry:
-    text = _str(what, value)
+    text = doc.text(what, value)
     if text == "-":
         return None
     if text.startswith("extern "):
@@ -485,10 +483,10 @@ def _arm_data(arm: ir.Arm, body: bool) -> Plain:
 
 
 def _node(data: Any) -> ir.Node:
-    data = _only("a node", data, ("op", "args", "origin", "head", "arms"))
-    name = _str("a node's op", data.get("op"))
-    head = [_node(x) for x in _list(f"{name} head", data.get("head", []))]
-    arms = [_arm(x) for x in _list(f"{name} arms", data.get("arms", []))]
+    data = doc.table("a node", data, ("op", "args", "origin", "head", "arms"))
+    name = doc.text("a node's op", data.get("op"))
+    head = [_node(x) for x in doc.items(f"{name} head", data.get("head", []))]
+    arms = [_arm(x) for x in doc.items(f"{name} arms", data.get("arms", []))]
     try:
         node = edit.build(name, _args(name, data.get("args", {})), head=head, arms=arms)
     except DocError:
@@ -496,15 +494,15 @@ def _node(data: Any) -> ir.Node:
     except EditError as error:
         raise DocError(str(error)) from None
     if "origin" in data:
-        node.origin = _str(f"{name} origin", data["origin"])
+        node.origin = doc.text(f"{name} origin", data["origin"])
     return node
 
 
 def _arm(data: Any) -> ir.Arm:
-    data = _only("an arm", data, ("sub", "args", "origin", "body"))
-    body = [_node(x) for x in _list("an arm's body", data.get("body", []))]
-    origin = _str("an arm's origin", data["origin"]) if "origin" in data else None
-    sub = _int("an arm's sub", data.get("sub", 1))
+    data = doc.table("an arm", data, ("sub", "args", "origin", "body"))
+    body = [_node(x) for x in doc.items("an arm's body", data.get("body", []))]
+    origin = doc.text("an arm's origin", data["origin"]) if "origin" in data else None
+    sub = doc.number("an arm's sub", data.get("sub", 1))
     return ir.Arm(sub, _args("an arm", data.get("args", {})), body, origin=origin)
 
 
@@ -517,7 +515,7 @@ def _code(what: str, value: Any, parse: Parse | None) -> list[ir.Node]:
         if parse is None:
             raise DocError(f"{what} is code text, and nothing reads it")
         return parse(value)
-    return [_node(x) for x in _list(what, value)]
+    return [_node(x) for x in doc.items(what, value)]
 
 
 def _anchor_data(anchor: Anchor) -> Plain:
@@ -528,9 +526,9 @@ def _anchor(what: str, data: Plain) -> Anchor:
     kinds = [kind for kind in KINDS if kind in data]
     if len(kinds) != 1:
         raise DocError(f"{what} needs one of before, after, into")
-    position = _int(f"{what} at", data["at"]) if "at" in data else None
+    position = doc.number(f"{what} at", data["at"]) if "at" in data else None
     try:
-        return Anchor(kinds[0], _str(f"{what} {kinds[0]}", data[kinds[0]]), position)
+        return Anchor(kinds[0], doc.text(f"{what} {kinds[0]}", data[kinds[0]]), position)
     except DocError:
         raise
     except EditError as error:
@@ -603,6 +601,8 @@ def _to_data(edit_set: EditSet, code: Code | None) -> Plain:
             {name: _code_data(body, code) for name, body in sorted(edit_set.routines.items())},
         ),
         ("list", lists),
+        ("combo", combat_edit.combo_data(edit_set.combos)),
+        ("cells", combat_edit.column_data(edit_set.cells)),
         ("name", dict(sorted(edit_set.names.items()))),
         ("note", dict(sorted(edit_set.notes.items()))),
     ):
@@ -617,53 +617,55 @@ def _number(key: str) -> int:
 
 
 def _from_data(row: int, data: Any, parse: Parse | None) -> EditSet:
-    top = ("build", "also", "node", "insert", "routine", "list", "name", "note")
-    parsed = _only("the edit set", data, top)
-    edit_set = EditSet(row, _str("build", parsed.get("build", "")))
-    edit_set.also = [_int("also", value) for value in _list("also", parsed.get("also", []))]
-    for nid, value in _only("node", parsed.get("node", {})).items():
-        value = _only(f"node {nid}", value, ("op", "args", "delete", "bypass", "move", "arms"))
+    edits = ("node", "insert", "routine", "list", "combo", "cells", "name", "note")
+    parsed = doc.table("the edit set", data, ("build", "also", *edits))
+    edit_set = EditSet(row, doc.text("build", parsed.get("build", "")))
+    edit_set.also = [
+        doc.number("also", value) for value in doc.items("also", parsed.get("also", []))
+    ]
+    for nid, value in doc.table("node", parsed.get("node", {})).items():
+        value = doc.table(f"node {nid}", value, ("op", "args", "delete", "bypass", "move", "arms"))
         delete = value.get("delete", False)
         if not isinstance(delete, bool):
             raise DocError(f"node {nid} delete is no yes or no")
         edit_set.nodes[nid] = NodeEdit(
             _args(f"node {nid}", value.get("args", {})),
             delete,
-            _str(f"node {nid} bypass", value["bypass"]) if "bypass" in value else None,
-            _anchor(f"node {nid} move", _only("move", value["move"], (*KINDS, "at")))
+            doc.text(f"node {nid} bypass", value["bypass"]) if "bypass" in value else None,
+            _anchor(f"node {nid} move", doc.table("move", value["move"], (*KINDS, "at")))
             if "move" in value
             else None,
-            [_str(f"node {nid} arms", x) for x in _list(f"node {nid} arms", value["arms"])]
+            [doc.text(f"node {nid} arms", x) for x in doc.items(f"node {nid} arms", value["arms"])]
             if "arms" in value
             else None,
-            _str(f"node {nid} op", value["op"]) if "op" in value else None,
+            doc.text(f"node {nid} op", value["op"]) if "op" in value else None,
         )
-    for key, value in _only("insert", parsed.get("insert", {})).items():
+    for key, value in doc.table("insert", parsed.get("insert", {})).items():
         if not _KEY.fullmatch(key):
             raise DocError(f"an insert is called u<k>, not {key!r}")
-        value = _only(f"insert {key}", value, (*KINDS, "at", "arm", "code"))
+        value = doc.table(f"insert {key}", value, (*KINDS, "at", "arm", "code"))
         anchor = _anchor(
             f"insert {key}", {kind: value[kind] for kind in (*KINDS, "at") if kind in value}
         )
         body = _code(f"insert {key} code", value.get("code", []), parse)
         if "arm" in value:
-            arm = _arm({**_only(f"insert {key} arm", value["arm"], ("sub", "args", "origin"))})
+            arm = _arm({**doc.table(f"insert {key} arm", value["arm"], ("sub", "args", "origin"))})
             arm.body = body
             edit_set.inserts[key] = Insert(anchor, [], arm)
         else:
             edit_set.inserts[key] = Insert(anchor, body)
-    for name, value in _only("routine", parsed.get("routine", {})).items():
+    for name, value in doc.table("routine", parsed.get("routine", {})).items():
         if not _NAME.fullmatch(name):
             raise DocError(f"{name!r} is no routine name")
         edit_set.routines[name] = _code(f"routine {name}", value, parse)
-    for key, value in _only("list", parsed.get("list", {})).items():
+    for key, value in doc.table("list", parsed.get("list", {})).items():
         _list_key("list", key)
-        value = _only(f"list {key}", value, ("fork", "set", "append"))
+        value = doc.table(f"list {key}", value, ("fork", "set", "append"))
         fork = value.get("fork", False)
         if not isinstance(fork, bool):
             raise DocError(f"list {key} fork is no yes or no")
         numbered: dict[int, ir.Entry] = {}
-        for slot_index, entry in _only(f"list {key} set", value.get("set", {})).items():
+        for slot_index, entry in doc.table(f"list {key} set", value.get("set", {})).items():
             try:
                 slot = int(slot_index)
             except ValueError:
@@ -671,12 +673,14 @@ def _from_data(row: int, data: Any, parse: Parse | None) -> EditSet:
             numbered[slot] = _entry(f"list {key} slot {slot_index}", entry)
         appended = [
             _entry(f"list {key} append", entry)
-            for entry in _list("append", value.get("append", []))
+            for entry in doc.items("append", value.get("append", []))
         ]
         edit_set.lists[key] = ListEdit(numbered, appended, fork)
     for field_, table in (("name", edit_set.names), ("note", edit_set.notes)):
-        for entry_name, value in _only(field_, parsed.get(field_, {})).items():
-            table[entry_name] = _str(f"{field_} {entry_name}", value)
+        for entry_name, value in doc.table(field_, parsed.get(field_, {})).items():
+            table[entry_name] = doc.text(f"{field_} {entry_name}", value)
+    edit_set.combos = combat_edit.combos(parsed.get("combo", {}))
+    edit_set.cells = combat_edit.columns(parsed.get("cells", {}))
     return edit_set
 
 
@@ -691,6 +695,8 @@ class Applied:
     findings: list[Finding] = field(default_factory=list)
     touched: tuple[str, ...] = ()
     """The routines the program has new objects for, native ones first, then the new ones."""
+    shares: dict[str, tuple[Share, ...]] = field(default_factory=dict)
+    """The branches of each random that `cells` changed, by its id."""
 
     @property
     def ok(self) -> bool:
@@ -699,14 +705,6 @@ class Applied:
 
 def _natural(key: str) -> tuple[int, str]:
     return _number(key), key
-
-
-def _stamp(prefix: str, items: Sequence[ir.Located]) -> None:
-    """Name new code `<prefix>.<i>` in source order, arms too, and make it addressless."""
-    for index, x in enumerate(edit.everything(items)):
-        x.id, x.pc = f"{prefix}.{index}", None
-        if isinstance(x, ir.Block):
-            x.close = None
 
 
 def _carry(
@@ -759,6 +757,7 @@ class _Apply:
         self.skip: set[str] = set()
         self.dead: set[str] = set()
         self.owned: set[str] = set()
+        self.shares: dict[str, tuple[Share, ...]] = {}
         self.result = lift
 
     def add(
@@ -827,6 +826,7 @@ class _Apply:
             if node_edit.move and node_id not in self.skip
         ]
         refs += [ins.anchor.ref for ins in edit_set.inserts.values()]
+        refs += edit_set.cells
         for ref in sorted(set(refs)):
             if ref in self.native:
                 self.touch(ref)
@@ -932,7 +932,7 @@ class _Apply:
                 self.add("DOC_CONFLICT", f"{name} is no name for a new routine", None, name)
                 continue
             body = edit.copy(self.edit_set.routines[name])
-            _stamp(name, body)
+            edit.stamp(name, body)
             routine = ir.Routine(name, body)
             if self.attempt(name, partial(edit.add, self.scope, routine), item=name):
                 self.names.add(name)
@@ -1082,7 +1082,7 @@ class _Apply:
             action: Callable[[], None]
             if insert_edit.arm is None:
                 nodes = edit.copy(insert_edit.nodes)
-                _stamp(key, nodes)
+                edit.stamp(key, nodes)
                 if beside:
                     action = partial(
                         edit.insert, self.scope, anchor.ref, nodes, after=anchor.kind == "after"
@@ -1091,7 +1091,7 @@ class _Apply:
                     action = partial(edit.put_in, self.scope, anchor.ref, nodes, anchor.position)
             else:
                 arm = edit.copy_arm(insert_edit.arm)
-                _stamp(key, [arm])
+                edit.stamp(key, [arm])
                 if beside:
                     action = partial(
                         edit.insert_arm, self.scope, anchor.ref, arm, after=anchor.kind == "after"
@@ -1118,6 +1118,18 @@ class _Apply:
             if node_edit.delete and nid not in self.skip:
                 gone = edit.delete_arm if isinstance(self.index.node(nid), ir.Arm) else edit.remove
                 self.attempt(nid, partial(gone, self.scope, nid), nid, vanished=True)
+
+    def cells(self) -> None:
+        """The combat tables, last, so that the shares are of what the other edits left."""
+        edit_set = self.edit_set
+        if not edit_set.cells:
+            return
+        self.shares, misfits = combat_edit.put(
+            self.scope, self.index, edit_set.combos, edit_set.cells
+        )
+        for pick, misfit in misfits.items():
+            text = f"{edit_set.cells[pick].said or pick}: {misfit}"
+            self.out.append(finding_at("warning", misfit.code, text, pick, self.item(pick)))
 
     # ---- lists
 
@@ -1242,10 +1254,11 @@ class _Apply:
         self.place()
         self.bypass()
         self.delete()
+        self.cells()
         self.assemble()
         self.lists()
         touched = (*self.copies, *(routine.name for routine in self.fresh))
-        return Applied(self.resolve(), self.out, touched)
+        return Applied(self.resolve(), self.out, touched, self.shares)
 
 
 def apply(lift: ir.Program, edits: EditSet) -> Applied:

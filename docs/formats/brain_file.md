@@ -64,6 +64,8 @@ No other key is allowed. A row is in one section only: its own, or the `also` of
 | `insert.uK` | New code and where it goes |
 | `routine.NAME` | The code of a new routine, which code reaches by label (`@NAME`) |
 | `list."HEADER.LIST"` | Changes to a header's list (`h0.call`, `h1.int_0x20`, `h0.deep2`): `fork`, `set.N`, `append` |
+| `combo` | Combos of the modder's own, by name: a list of steps |
+| `cells."ID"` | What is set in one column of a combat table: the `random` ID |
 | `name`, `note` | A display name for a native routine, a note on a node, an insert or a routine |
 
 Native nodes are named by the lift's ids, `{row}:{pc:08X}`, the address `mhfu script N` lists
@@ -83,13 +85,23 @@ anchor in another insert's code: `after = "u1.2"`.
 - `insert`: `before` or `after` a node (an arm: the start or end of its body), or `into` a list (a
   routine, a block's head or an arm) at `at`, by default the end. With `arm = { sub, args }` the
   code is the body of a new arm of the block named.
+- `combo`: each step is a move, `"main,sub"`, or a plain instruction as source text. A combo that
+  does not end itself ends as most combos of the column it goes into do. A name has not the form
+  of a node id (`75:09D50000`, `u1.0`) and is not `said`.
+- `cells`: draws of 32 by the branch's id, or by a combo's name. A branch of another column is
+  copied as the other edits left it, with its way out. The other branches share the rest as they
+  shared it before, and a new one takes the place of one at 0 when the column has 13. `said` names
+  the column in messages. What does not fit leaves its column as it is, with a warning
+  (`CELL_GONE`, `CELL_FULL`): so does a combo with an `end` its new routine cannot run. A
+  branch that is a `random` itself gives way to its branches; a column with a `random_shifted` in
+  a branch takes no change, and one that is a `random_shifted` no combo.
 - `list`: `fork` gives the header its own copy of a shared list first; `set` fills slots by index
   (`"-"` is empty, `"extern 0x..."` a word outside the program, else an item name); `append`
   adds entries.
 
 `apply` runs the edits in a fixed order: build check, new routines, `op`, `args`, `arms`, then
 moves and inserts in one pass in which each waits for the code it anchors in, `bypass`, `delete`,
-lists, labels. A bad anchor or a cycle is a finding, not a failure (`DOC_ANCHOR`,
+`cells`, lists, labels. A bad anchor or a cycle is a finding, not a failure (`DOC_ANCHOR`,
 `DOC_CONFLICT`); see `docs/formats/ai_script.md`, "Editing".
 
 ## Code
@@ -123,6 +135,7 @@ uv run mhfu brain deploy --doc brains/em75.toml                 # container and 
 uv run mhfu brain push   --doc brains/em75.toml                 # into the running game
 uv run mhfu script 75    --doc brains/em75.toml                 # findings, id and the worst run
 uv run mhfu script 75    --doc brains/em75.toml --source        # the program it builds, as text
+uv run mhfu script 75    --doc brains/em75.toml --table         # its combat tables, changes marked
 ```
 
 Both take `--row N`, another row the overlay serves; `mhfu brain` also `--intel FILE`, a species

@@ -4,9 +4,9 @@
 (`lift`, `ir`), edited (`edit`, `editset`, vetted by `check`, `walk` and `budget`), encoded back
 (`asm`), written as source text (`source`), read back from it (`parse`), worded for an editor
 (`catalogue`) and drawn as a graph (`graph`), kept as a species' edit file (`brainfile`) and
-built from it (`build`), read as combat sheets (`combat`, `combat_text`), packed in its
-container (`container`), put on the memory stick for the framework to load (`stick`) and
-surveyed for the script variables a modder may use (`vars`).
+built from it (`build`), read as combat sheets (`combat`, `combat_text`) and edited as such
+(`combat_edit`), packed in its container (`container`), put on the memory stick for the
+framework to load (`stick`) and surveyed for the script variables a modder may use (`vars`).
 
     import mhfu_ai_script as script
     sc = script.Scripts(game, 75)         # an em overlay and the species table in game_task

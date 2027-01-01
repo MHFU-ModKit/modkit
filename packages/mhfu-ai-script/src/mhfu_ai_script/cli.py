@@ -38,7 +38,15 @@ from mhfu.files import EM_SPECIES, Extracted, em_label
 from mhfu.findings import Finding
 
 import mhfu_ai_script as script
-from mhfu_ai_script import brainfile, build, combat, combat_model, combat_text, gamewords
+from mhfu_ai_script import (
+    brainfile,
+    build,
+    combat,
+    combat_edit,
+    combat_model,
+    combat_text,
+    gamewords,
+)
 from mhfu_ai_script.check import node_of
 from mhfu_ai_script.parse import ParseError
 from mhfu_ai_script.vars import Var
@@ -151,6 +159,8 @@ def table(game: Extracted, args: argparse.Namespace) -> int:
         raise ValueError(f"{args.doc} is em{species}'s, not em{args.species}'s")
     row = species if args.row is None else args.row
     names: dict[str, str] = {}
+    changes: combat_text.Changes = {}
+    misfits: list[str] = []
     if brain_file is None:
         program = script.lift.lift(script.Scripts(game, species), args.row)
     else:
@@ -158,7 +168,12 @@ def table(game: Extracted, args: argparse.Namespace) -> int:
         errors = [finding for finding in built.findings if finding.level == "error"]
         if not report(errors):
             return 1
-        program = built.program
+        program, changes = built.program, built.applied.shares
+        misfits = [
+            f"left out: {finding.message}"
+            for finding in built.findings
+            if finding.code in (combat_edit.GONE, combat_edit.FULL)
+        ]
         if edits := brain_file.edits(row):
             names = edits.names
     headers = program.headers()
@@ -175,11 +190,15 @@ def table(game: Extracted, args: argparse.Namespace) -> int:
     )
     width = shutil.get_terminal_size().columns if args.out is None and sys.stdout.isatty() else None
     everything = args.table == "all"
-    text = combat_text.render(model, program, words, everything=everything, width=width)
+    text = combat_text.render(
+        model, program, words, everything=everything, width=width, changes=changes
+    )
     if header is not None and (rest := [kind for kind in others if kind not in header.variants]):
         here = ", ".join(map(str, header.variants))
         maps = f"Map type {here}; other maps: --variant {', '.join(map(str, rest))}"
         text = f"{maps}\n\n{text}"
+    if misfits:
+        text = "\n".join([*misfits, "", text])
     emit(text, args.out)
     return 0
 

@@ -218,25 +218,28 @@ class Index:
     another after it."""
 
     def __init__(self, program: Program) -> None:
+        self.program = program
         self._at: dict[int, list[Located]] = {}
         self._ending: dict[int, Node] = {}
         self._node: dict[str, Located] = {}
         self._routine: dict[str, Routine] = {}
         self._home: dict[str, list[Node]] = {}
         self._block: dict[str, Block] = {}
+        self._around: dict[str, Block | None] = {}
         for routine in program.routines():
-            self._add(routine, routine.body)
+            self._add(routine, routine.body, None)
 
-    def _add(self, routine: Routine, nodes: list[Node]) -> None:
+    def _add(self, routine: Routine, nodes: list[Node], around: Block | None) -> None:
         for node in nodes:
             self._see(routine, node, nodes)
+            self._around[node.id] = around
             if isinstance(node, Block):
-                self._add(routine, node.head)
+                self._add(routine, node.head, node)
                 for arm in node.arms:
                     self._see(routine, arm, None)
                     if arm.id:
                         self._block[arm.id] = node
-                    self._add(routine, arm.body)
+                    self._add(routine, arm.body, node)
 
     def _see(self, routine: Routine, node: Located, home: list[Node] | None) -> None:
         if node.pc is not None:
@@ -280,6 +283,13 @@ class Index:
     def block_of(self, arm_id: str) -> Block | None:
         """The block an arm belongs to, by the arm's id; None for an id that is no arm's."""
         return self._block.get(arm_id)
+
+    def around(self, nid: str) -> Iterator[Block]:
+        """The blocks a node is in, the innermost first."""
+        block = self._around[nid]
+        while block is not None:
+            yield block
+            block = self._around[block.id]
 
 
 @dataclass

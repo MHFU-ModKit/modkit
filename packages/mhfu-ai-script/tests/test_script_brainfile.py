@@ -11,6 +11,7 @@ from mhfu import checkout
 from mhfu.files import EM_SPECIES
 from mhfu_ai_script import brainfile, build, edit, editset, ir, parse
 from mhfu_ai_script.brainfile import BrainFileError
+from mhfu_ai_script.combat_edit import ColumnEdit
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, ListEdit
 
 SHA = "ab" * 20
@@ -292,6 +293,22 @@ def test_a_file_that_cannot_be_written():
         brainfile.dumps(brain_file)
     with pytest.raises(BrainFileError):
         brainfile.new(3)
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        {"combos": {"said": ("1,1",)}},
+        {"combos": {"v1.2": ("1,1",)}},
+        {"combos": {"mine": ()}},
+        {"combos": {"mine": ("1,1",)}, "cells": {"75:00000001": ColumnEdit({"mine": 40})}},
+    ],
+)
+def test_a_table_edit_that_would_not_load_is_not_written(edits):
+    brain_file = brainfile.new(75)
+    brain_file.rows[75] = EditSet(75, SHA, **edits)
+    with pytest.raises(BrainFileError, match="row 75: "):
+        brainfile.dumps(brain_file)
 
 
 # ---- on disk
