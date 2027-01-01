@@ -419,6 +419,20 @@ def test_a_build_does_not_touch_what_is_being_typed(qtbot: Any, typing_on: Typin
     assert sorted(shares) == [[8], [24]]
 
 
+def test_what_waited_for_the_keys_shows_after_them(qtbot: Any, typing_on: Typing) -> None:
+    panel = typing_on(four())
+    page = panel.combat
+    enter_share(qtbot, page, 3, CLOSE, "25")
+    page.table.setCurrentCell(2, NEAR)
+    qtbot.keyClicks(page.table, "7")
+    read_anew(qtbot, panel)
+    before = column(page, CLOSE)
+    editor = page.table.findChild(QLineEdit)
+    assert editor is not None
+    qtbot.keyClick(editor, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: column(page, CLOSE) != before)
+
+
 def test_what_was_typed_stays_while_the_words_change(qtbot: Any, typing: BrainPanel) -> None:
     page, workspace = typing.combat, typing.workspace
     enter_share(qtbot, page, 0, CLOSE, "25")
@@ -590,7 +604,7 @@ def test_a_changed_manifest_drops_the_splice(qtbot: Any, port_ws: MonsterWorkspa
     qtbot.waitUntil(lambda: port_ws.port_brain() is not None)
     path = port_ws.doc.path
     port_ws.doc = PortDocument.open(path)
-    assert port_ws.port_brain() is None
+    assert port_ws.port_brain() is None and port_ws.port_shown() is None
     panel.sync()
     qtbot.waitUntil(lambda: panel.combat.whose.text().endswith("own brain"))
 

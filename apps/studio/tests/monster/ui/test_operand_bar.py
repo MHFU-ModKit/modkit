@@ -24,7 +24,7 @@ from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.testing import Clock
 from mhfu_studio.ui import kit
-from PySide6.QtWidgets import QComboBox, QPushButton, QSpinBox
+from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QSpinBox
 
 from ..conftest import end, enter
 from ..test_workspace_brain import settle
@@ -257,6 +257,22 @@ def test_what_was_set_stays_until_it_goes_back(bench: Bench) -> None:
     bench.bar.fields["shares_back"].click()  # type: ignore[attr-defined]
     bench.settle()
     assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
+
+
+def test_a_pick_says_on_how_many_kinds_of_map_it_stands(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def said() -> list[str]:
+        bench.show(pick_id(bench.program))
+        return [
+            one.text() for one in bench.bar.findChildren(QLabel) if "kinds of map" in one.text()
+        ]
+
+    assert said() == []
+    monkeypatch.setattr(operand_bar.combat_edit, "on_other_maps", lambda program, pick: [1, 2])
+    bench.bar._programs = operand_bar._Programs()
+    bench.show(None)
+    assert said() == ["and on 2 more kinds of map"]
 
 
 def test_an_arm_of_a_pick_shows_the_picks_weights_too(bench: Bench) -> None:
