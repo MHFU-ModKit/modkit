@@ -535,7 +535,7 @@ def plan(
     word = out.put(bytes(WORD), "the records' address", "attacks", [0]) if attacked else 0
     pointers = 0
     if attacked and not linked:
-        out.tables["sets"] = out.size
+        out.tables["sets"] = out.size = HEADER + addresses.HIT_FRONT.SET_TABLE
         out.size += WORD * SETS  # the framework's
         # a word for every set a port may author, the unused on an end: a set more moves nothing
         room = max(SETS, len(added))

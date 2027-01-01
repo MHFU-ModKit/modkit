@@ -25,6 +25,9 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from mhfu import addresses
 from mhfu.memory import Memory
+from mhfu.species import name as shown_name
+from mhfu.species import read_block
+from mhfu.structs import port_monsters
 from mhfu_ai_script import Shape, asm, edit, graph, ir
 from mhfu_ai_script.build import Built
 from mhfu_ai_script.container import Container
@@ -54,6 +57,7 @@ NO_GAME = "no game running"
 READING = "reading the game…"
 PUSHED = "runs pushed code this view does not show"
 NOT_SHOWN = "runs a script this view does not show"
+PORT_SCRIPT = "runs its own script, which this view does not show"
 OWN = "runs the game's own script"
 NOT_BUILT = "your edits do not build yet"
 NOT_FOLLOWING = "follow a running monster first"
@@ -96,6 +100,8 @@ class Read(NamedTuple):
     box: Container | None
     """The container the followed monster's script header lies in: found by `locate` when `fetch`
     has `seen`, else the one at SCRIPT_PUSH."""
+    port: str = ""
+    """The name of the port the followed monster is; empty for the game's own."""
 
 
 class Target(NamedTuple):
@@ -108,6 +114,8 @@ class Target(NamedTuple):
     """The container's id; None for the game's own script and for one nothing identifies."""
     load: int | None
     """Where the container's image sits."""
+    port: str = ""
+    """`Read.port`."""
 
 
 def locate(mem: Memory, header: int, seen: Seen) -> Container | None:
@@ -129,22 +137,36 @@ def fetch(
     row: int,
     known: Container | None = None,
     seen: Seen | None = None,
+    port: bool = False,
 ) -> Read:
-    """Attaches to the game and reads the monsters of species `row` and their container: with
+    """Attaches to the game and reads the monsters of species `row`, with `port` those a port on
+    it goes by (`port_monsters`), and their container: with
     `seen` (`Follow.seen`) the one around the followed monster's header, wherever it sits; without,
     the one pushed at SCRIPT_PUSH (`known`, the last read's, is not read again). The seam the tests
     fake; it runs on a worker."""
     with attach() as session:
-        found = {
-            key: monster
-            for key, monster in script.monsters(session.mem).items()
-            if monster.species == row
-        }
+        live = script.monsters(session.mem)
+        wanted = (
+            port_monsters(live.values(), row)
+            if port
+            else [monster for monster in live.values() if monster.species == row]
+        )
+        found = {key: monster for key, monster in live.items() if monster in wanted}
         if not found:
             return Read(row, found, None)
+        first = found[min(found)]
         if seen is None:
-            return Read(row, found, script_push.pushed(session.mem, known))
-        return Read(row, found, locate(session.mem, found[min(found)].header, seen))
+            box = script_push.pushed(session.mem, known)
+        else:
+            box = locate(session.mem, first.header, seen)
+        return Read(row, found, box, _port_name(session.mem, first.species, row) if port else "")
+
+
+def _port_name(mem: Memory, number: int, row: int) -> str:
+    """The port a monster of `number` is on the tab of species `row`, empty for that species."""
+    if number == row and read_block(mem, number) is None:
+        return ""
+    return shown_name(number, mem=mem)
 
 
 def context_words(context: int) -> str:
@@ -411,15 +433,15 @@ class Follow:
     ) -> None:
         first = min(got.monsters)
         state = got.monsters[first]
-        who = f"following {DOT} slot {first}"
+        who = " ".join(filter(None, ("following", got.port, DOT, f"slot {first}")))
         if len(got.monsters) > 1:
             who += f" {DOT} first of {len(got.monsters)}"
         runs = got.box is not None and state.header in got.box.head.addresses
         box = got.box if runs else None
         if built is None:
-            self._game(view, heads, state, box, who)
+            self._game(view, heads, state, box, who, got.port)
         else:
-            self._edited(view, heads, state, box, who, built)
+            self._edited(view, heads, state, box, who, built, got.port)
 
     def _game(
         self,
@@ -428,6 +450,7 @@ class Follow:
         state: ScriptState,
         box: Container | None,
         who: str,
+        port: str,
     ) -> None:
         """A view of the game's own script: the monster's, or a container's mapped back to it."""
         native: Native = (lambda position: position) if box is None else box.native
@@ -437,10 +460,12 @@ class Follow:
             None,
         )
         why = NOT_SHOWN if box is None else PUSHED
+        if box is not None and port:
+            why = PORT_SCRIPT
         if box is not None:
-            self.target = Target(state.entity, OTHER, box.head.id, box.load)
+            self.target = Target(state.entity, OTHER, box.head.id, box.load, port)
         else:
-            self.target = Target(state.entity, OTHER if want is None else NATIVE, None, None)
+            self.target = Target(state.entity, OTHER if want is None else NATIVE, None, None, port)
         if want is None:
             self.status = f"{who} {DOT} {why}"
             return
@@ -458,6 +483,7 @@ class Follow:
         box: Container | None,
         who: str,
         built: Built,
+        port: str,
     ) -> None:
         """A view of an edited build: marks only while the monster runs that very build."""
         entity = state.entity
@@ -474,6 +500,9 @@ class Follow:
         elif box is None:
             self.target = Target(entity, OTHER, None, None)
             self.status = f"{who} {DOT} {NOT_SHOWN}"
+        elif box.head.id != built.id and port:
+            self.target = Target(entity, OTHER, box.head.id, box.load, port)
+            self.status = f"{who} {DOT} {PORT_SCRIPT}"
         elif box.head.id != built.id:
             self.target = Target(entity, OTHER, box.head.id, box.load)
             then = box.load not in PUSH_AREA and pushed
@@ -668,6 +697,8 @@ def basis_of(target: Target, built: Built | None, lift: ir.Program | None) -> Ba
         if built is None or built.image is None or built.id != target.id or target.load is None:
             return "the monster runs an older build than the view shows: Send or Push, then count"
         return Basis(built.program, built.id, built.image, target.load)
+    if target.port and target.runs == OTHER:
+        return f"{target.port} {PORT_SCRIPT}: there is nothing here to count it against"
     program = lift or (None if built is None else built.lift)
     if target.runs == NATIVE:
         return NO_LIFT if program is None else Basis(program, None)

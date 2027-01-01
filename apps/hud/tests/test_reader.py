@@ -3,6 +3,7 @@
 """The reader over a fake PPSSPP: what a quest's memory turns into, in a few batched reads."""
 
 from mhfu import addresses
+from mhfu.testing import hit_block
 from mhfu_hud.calibration import Calibration
 from mhfu_hud.monster_db import identify, species_name
 from mhfu_hud.reader import QUEST_MAP, MemoryReader
@@ -72,3 +73,24 @@ def test_a_claimed_numbers_monster_is_shown(fake, tmp_path):
     finally:
         reader._client.close()
     assert [(shown.slot, shown.vtable) for shown in monsters][0] == (1, addresses.TIGREX_VTABLE)
+
+
+def test_a_port_is_shown_by_its_blocks_name(fake, tmp_path):
+    fake.poke("B", fake.tigrex + addresses.ENTITY.SPECIES, int(addresses.OWN_SPECIES))
+    for address, data in hit_block("zinogre", fake.tigrex + 0x10000):
+        fake.memory[address - fake.base : address - fake.base + len(data)] = data
+    sections = Calibration(tmp_path / "cal.json").section_map(QUEST_MAP)
+    reader = MemoryReader(port=fake.port, sections=sections)
+    reader._client = Client.connect("127.0.0.1", fake.port, timeout=2.0)
+    try:
+        shown = reader.poll().monsters[0]
+    finally:
+        reader._client.close()
+    assert (shown.name, shown.icon_slug) == ("zinogre", "tigrex")
+
+
+def test_a_port_without_a_block_is_not_species_72():
+    assert identify(addresses.TIGREX_VTABLE, int(addresses.OWN_SPECIES)) == (
+        "port (Tigrex)",
+        "tigrex",
+    )

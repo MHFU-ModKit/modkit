@@ -162,7 +162,7 @@ READS, BRAIN = "reads", "brain"
 SPLICE = "splice"
 """Seconds after the last change before the script builds again."""
 NOT_PLAYED = "not played in the game"
-FIRST = " (the first time works out the port's own moves: up to a minute)"
+FIRST = " (the first time works out the port's own moves: a minute or two)"
 BRAIN_HINT = (
     "Edit the script in the Brain tab: pick a node, then change it in the bar or the palette"
 )
@@ -417,6 +417,7 @@ class MonsterWorkspace(Workspace):
                 int,
                 Container | None,
                 brain_game.Seen,
+                bool,
             ],
             brain_game.Read,
         ] = brain_game.fetch
@@ -1569,6 +1570,7 @@ class MonsterWorkspace(Workspace):
             row,
             known,
             self.follow.seen,
+            self.manifest is not None and row == self.host_species,
             periodic=True,
         )
 

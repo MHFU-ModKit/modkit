@@ -26,7 +26,7 @@ from typing import Any, Generic, Literal, NamedTuple, TypeVar
 import tomli_w
 from mhfu import addresses, files, hitzone, steering
 from mhfu.codec import Codec, key_of, keyed
-from mhfu.structs import species_label
+from mhfu.species import species_label
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour

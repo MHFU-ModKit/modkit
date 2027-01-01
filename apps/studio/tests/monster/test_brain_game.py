@@ -14,6 +14,7 @@ import pytest
 from mhfu import addresses as mhfu_addresses
 from mhfu.files import Extracted
 from mhfu.memory import Image, Memory, Space
+from mhfu.testing import hit_block
 from mhfu.views import layout
 from mhfu_ai_script import asm, edit, graph, ir
 from mhfu_ai_script import container as container_module
@@ -490,6 +491,46 @@ def test_fetch_reads_the_monsters_of_the_row_with_their_pair() -> None:
     assert got.row == 75 and sorted(got.monsters) == [1, 4] and got.box is None
     assert got.monsters[1].pair == (1, 4) and got.monsters[4].pair == (1, 7)
     assert got.monsters[1].pc == 2  # context 0x20
+
+
+OWN = int(mhfu_addresses.OWN_SPECIES)
+
+
+def with_block(mem: Space, port: str) -> Space:
+    """`mem` with `port`'s hit block led to by the claimed number's row."""
+    base = mhfu_addresses.USER_RAM + 0x800000
+    room = mhfu_addresses.RESERVED_BYTES
+    (at, block), (pointer, word) = hit_block(port, base)
+    return Space([*mem.images, Image(bytes(room) + block, at - room), Image(word, pointer)])
+
+
+def test_fetch_on_a_ports_tab_takes_the_ports_monster() -> None:
+    mem = with_block(world(monster(75), monster(OWN)), "zinogre")
+    got = brain_game.fetch(Attached(mem), 75, port=True)
+    assert sorted(got.monsters) == [2] and got.port == "zinogre"
+    native = brain_game.fetch(Attached(mem), 75)
+    assert sorted(native.monsters) == [1] and native.port == ""
+
+
+def test_fetch_on_a_ports_tab_without_the_port_takes_the_species() -> None:
+    got = brain_game.fetch(Attached(world(monster(75))), 75, port=True)
+    assert sorted(got.monsters) == [1] and got.port == ""
+
+
+def test_a_followed_port_is_named_and_its_own_script_is_not_counted(
+    view: BrainView, heads: list[Variant]
+) -> None:
+    other = brain_game.Target(1, brain_game.OTHER, 0x1234, 0x100, "zinogre")
+    assert brain_game.basis_of(other, None, None) == (
+        "zinogre runs its own script, which this view does not show:"
+        " there is nothing here to count it against"
+    )
+    follower = brain_game.Follow()
+    follower.set(True)
+    follower._read = brain_game.Read(view.row, {2: state(header=0x10)}, None, "zinogre")
+    follower.place(view, heads)
+    assert follower.status.startswith("following zinogre ")
+    assert follower.target is not None and follower.target.port == "zinogre"
 
 
 def test_fetch_reads_nothing_more_when_no_monster_is_there() -> None:

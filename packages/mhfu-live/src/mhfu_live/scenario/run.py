@@ -51,6 +51,7 @@ from mhfu.scenario.result import (
     StartRef,
     dumps_result,
 )
+from mhfu.species import species_id
 from mhfu.stage import map_manager
 from mhfu.structs import (
     SPECIES_IDS,
@@ -61,7 +62,6 @@ from mhfu.structs import (
     Player,
     Screen,
     port_monsters,
-    species_id,
 )
 from mhfu_ai_script import brainfile, build
 from mhfu_ai_script import stick as brain_stick

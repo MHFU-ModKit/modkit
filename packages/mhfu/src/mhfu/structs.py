@@ -7,19 +7,20 @@ framework's blocks (`FrameworkStatus`, the move player's `MoveState`, the own-mo
 
 from __future__ import annotations
 
-import difflib
 import math
 import struct
 from collections.abc import Callable, Iterable
 from enum import IntEnum
-from typing import TypeVar
+from typing import Protocol, TypeVar
 
 from . import addresses
 from .addresses import Struct
 from .entries import input_action
-from .files import em_label, monster_pac
+from .files import monster_pac
 from .memory import Image, Memory, Unmapped
 from .resources import resident_files
+from .species import SPECIES_IDS, SPECIES_NAMES
+from .species import name as shown_name
 from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u8s, u16, u16s, u32, u32s, vec3
 
 __all__ = [
@@ -69,91 +70,6 @@ def vtable_class(read_u32: Callable[[int], int], word: int) -> int:
     except Unmapped:
         return word
     return source if addresses.VTABLE_BAND <= source < addresses.VTABLE_BAND_END else word
-
-
-def _named(suffix: str) -> dict[int, str]:
-    table = addresses.table().addresses
-    return {
-        int(value): name.removesuffix(suffix)
-        for name, value in table.items()
-        if name.endswith(suffix)
-    }
-
-
-SPECIES_NAMES = {value: name.replace("_", " ").title() for value, name in _named("_VTABLE").items()}
-"""Entity vtable -> name; the vtable tells a species apart better than ENTITY.SPECIES."""
-
-SPECIES_IDS = {
-    0x01: "Rathian",
-    0x05: "Bullfango",
-    0x06: "Yian Kut-Ku",
-    0x08: "Cephadrome",
-    0x0B: "Rathalos",
-    0x0E: "Diablos",
-    0x0F: "Khezu",
-    0x11: "Gravios",
-    0x13: "Vespoid",
-    0x14: "Gypceros",
-    0x15: "Plesioth",
-    0x16: "Basarios",
-    0x1A: "Monoblos",
-    0x1B: "Velocidrome",
-    0x1C: "Gendrome",
-    0x1F: "Iodrome",
-    0x21: "Kirin",
-    0x23: "Giaprey",
-    0x25: "Pink Rathian",
-    0x26: "Blue Yian Kut-Ku",
-    0x27: "Purple Gypceros",
-    0x28: "Yian Garuga",
-    0x29: "Silver Rathalos",
-    0x2A: "Gold Rathian",
-    0x2B: "Black Diablos",
-    0x2D: "Red Khezu",
-    0x2E: "Green Plesioth",
-    0x2F: "Black Gravios",
-    0x30: "Daimyo Hermitaur",
-    0x31: "Azure Rathalos",
-    0x33: "Blangonga",
-    0x34: "Congalala",
-    0x35: "Rajang",
-    0x3D: "Blango",
-    0x43: "Shogun Ceanataur",
-    0x45: "Anteka",
-    0x46: "Popo",
-    0x48: "Popo",
-    0x4B: "Tigrex",
-    0x4C: "Akantor",
-    0x4D: "Giadrome",
-    0x51: "Nargacuga",
-}
-"""ENTITY.SPECIES (the em id) -> name, for the ids checked in the game."""
-
-
-def species_label(number: int) -> str:
-    """`SPECIES_IDS`'s name, else the number."""
-    return SPECIES_IDS.get(number, str(number))
-
-
-def _folded(name: str) -> str:
-    return "".join(filter(str.isalnum, name.lower()))
-
-
-def species_id(word: str) -> int:
-    """A species by number or by its `SPECIES_IDS` name (the lowest of a shared one), spaces and
-    dashes left out; ValueError lists the close names."""
-    try:
-        number = int(word, 0)
-    except ValueError:
-        ids = {_folded(name): number for number, name in reversed(SPECIES_IDS.items())}
-        if _folded(word) in ids:
-            return ids[_folded(word)]
-        close = difflib.get_close_matches(_folded(word), ids, n=5, cutoff=0.5)
-        near = ", ".join(SPECIES_IDS[ids[name]] for name in close) or "no name is close"
-        raise ValueError(f"unknown monster {word!r}: {near} (or give its number)") from None
-    if not 0 < number <= 0xFF:
-        raise ValueError(f"unknown monster {word!r}: a number is 1..255")
-    return number
 
 
 class Screen(IntEnum):
@@ -263,7 +179,7 @@ class Entity(View):
 
     @property
     def name(self) -> str:
-        return SPECIES_NAMES.get(self.vtable, em_label(self.species))
+        return shown_name(self.species, self.vtable, self.mem)
 
     @property
     def action(self) -> int:
@@ -503,7 +419,12 @@ class EmMoves(View):
     chained = u32(addresses.EM_MOVES.CHAINED)
 
 
-_Monster = TypeVar("_Monster", bound=Entity)
+class _Numbered(Protocol):
+    @property
+    def species(self) -> int: ...
+
+
+_Monster = TypeVar("_Monster", bound=_Numbered)
 
 
 def port_monsters(monsters: Iterable[_Monster], family: int) -> list[_Monster]:

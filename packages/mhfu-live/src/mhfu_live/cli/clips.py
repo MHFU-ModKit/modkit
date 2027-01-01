@@ -19,7 +19,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu.structs import species_id
+from mhfu.species import species_id
 from ppsspp_debug import DebuggerError
 
 from mhfu_live import clips

@@ -30,7 +30,8 @@ from pathlib import Path, PurePosixPath
 from mhfu import addresses, checkout, inject
 from mhfu.entries import ACTION_INPUT_STEP, ENTRY_BANK, entry_clip, input_action
 from mhfu.memory import Memory
-from mhfu.structs import BigMonster, ClipBlock, species_label
+from mhfu.species import species_label
+from mhfu.structs import BigMonster, ClipBlock
 from ppsspp_debug import Lane
 
 from mhfu_live import stick as stick_module

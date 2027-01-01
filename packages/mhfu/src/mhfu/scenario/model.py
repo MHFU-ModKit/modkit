@@ -24,7 +24,7 @@ import tomli_w
 
 from mhfu import addresses, codec
 from mhfu.scenario import expr, names
-from mhfu.structs import species_id
+from mhfu.species import species_id
 
 __all__ = [
     "SAMPLE",

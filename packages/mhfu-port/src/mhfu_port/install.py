@@ -11,7 +11,7 @@ from pathlib import Path
 
 from mhfu import addresses, checkout, inject
 from mhfu.files import GAME_TASK, Extracted
-from mhfu.structs import species_id, species_label
+from mhfu.species import species_id, species_label
 
 from .manifest import Port
 

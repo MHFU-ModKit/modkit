@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from mhfu import addresses
+from mhfu.species import read_block
 from mhfu.structs import Game
 from mhfu.writes import Pushed, Refused, apply
 from mhfu_port import hit_tables
@@ -52,13 +52,12 @@ def attach() -> Iterator[tuple[Game, str]]:
 
 
 def block_at(game: Game, block: Block) -> int:
-    """Where the block lies if the game holds it, from the hurtbox pointer of the row that leads
-    to it; `Refused` where that is no place for one."""
-    row = addresses.SPECIES_TABLE + block.number * addresses.SPECIES.stride
-    at = game.mem.u32(row + addresses.SPECIES.HURTBOX_SET) - block.tables["hurtboxes"]
-    if at < addresses.RAM.start:
+    """Where the block lies if the game holds it, as the row that leads to it says
+    (`read_block`); `Refused` where it leads to none."""
+    found = read_block(game.mem, block.number)
+    if found is None:
         raise Refused(STALE.format(why=f"no row leads to one for species 0x{block.number:02X}"))
-    return at
+    return found.base
 
 
 def to_game(manifest: Manifest, host: Host | None, source: str = "") -> Pushed:

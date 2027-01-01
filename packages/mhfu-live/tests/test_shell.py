@@ -2,12 +2,14 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import base64
 import io
+import struct
 import time
 
 import pytest
 from mhfu import addresses, hitbox, hitzone
 from mhfu.cli import main
 from mhfu.entries import ACTION_INPUT_BASE
+from mhfu.testing import hit_block
 from mhfu_live import Session, shell_anim
 from mhfu_live import shell as shell_module
 from mhfu_live.shell import Shell
@@ -18,6 +20,7 @@ MON2 = MON + 0x1_0000
 SET = addresses.RAM.start + 0xA0_0000
 GRIDS = addresses.RAM.start + 0xA1_0000
 ACTIONS = addresses.RAM.start + 0xA2_0000
+BLOCK = addresses.RAM.start + 0xB0_0000  # a port's hit block
 E = addresses.ENTITY
 BRIDGE = addresses.CLI_BRIDGE_BLOCK
 B = addresses.CLI_BRIDGE
@@ -352,6 +355,33 @@ def test_hitbox(live_shell, fake, game):
     assert run(live_shell, "hitbox show 2").splitlines()[0].endswith("(em75.ovl)")
     fake.poke("I", table.volume_table, 0)
     assert "relocated" in run(live_shell, "hitbox show 1")
+
+
+def test_a_ports_hitbox_is_its_blocks(live_shell, fake, game):
+    ovl = game.species_overlay(75)
+    fake.memory[ovl.base - fake.base : ovl.end - fake.base] = ovl.data
+    live_shell.data = game.root
+    number, step = int(addresses.OWN_SPECIES), hitbox.RECORD
+    monster(fake, species=number)
+    front = BLOCK + addresses.HIT_BLOCK.step
+    sets = front + addresses.HIT_FRONT.SET_TABLE
+    records = sets + 4 * 57  # behind the game's 56 and the port's one
+    volumes = records + 2 * step
+    body = bytearray(volumes - front)
+    struct.pack_into("<I", body, addresses.HIT_FRONT.RECORDS, records)
+    struct.pack_into("<I", body, sets - front + 4 * 56, volumes)
+    body[records - front + step + addresses.ATTACK_RECORD.POWER] = 42
+    body[records - front + step + addresses.ATTACK_RECORD.VOLUME_SET] = 56
+    body += hitzone.pack(7, hitzone.SPHERE, 0, 0, 0, 33.0, (0.0,) * 3, (0.0,) * 3)
+    body += hitzone.SENTINEL
+    for address, data in hit_block("zinogre", BLOCK, number, bytes(body), attacks=2, sets=1):
+        fake.memory[address - fake.base : address - fake.base + len(data)] = data
+    out = run(live_shell, "hitbox show 1").splitlines()
+    assert out[0] == f"mon 1 zinogre: 2 attacks at 0x{records:08X} (the block of zinogre)"
+    one = run(live_shell, "hitbox show 1 1").splitlines()
+    assert "power 42" in one[0] and one[-1].split()[:2] == ["0", "7"]
+    run(live_shell, "hitbox set 1 1 power 99")
+    assert fake.peek("B", records + step + addresses.ATTACK_RECORD.POWER) == (99,)
 
 
 # --- the command ---
