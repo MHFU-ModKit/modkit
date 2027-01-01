@@ -20,6 +20,7 @@ names game nodes by id and holds no game code.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar
@@ -46,6 +47,7 @@ from mhfu_ai_script.opcodes import (
     slot,
 )
 from mhfu_port.brain import cells as port_cells
+from mhfu_port.manifest import Brain
 
 from mhfu_studio.monster import brain
 
@@ -67,6 +69,7 @@ __all__ = [
     "check_operands",
     "default_node",
     "delete",
+    "drop_combo",
     "drop_misfits",
     "drop_shares",
     "earlier",
@@ -78,6 +81,7 @@ __all__ = [
     "move_to",
     "name_range",
     "name_var",
+    "put_combo",
     "remove_arm",
     "remove_else",
     "rename_routine",
@@ -88,6 +92,7 @@ __all__ = [
     "set_pair",
     "set_share",
     "step_share",
+    "take_over",
     "wrap_if",
     "wrap_pick",
 ]
@@ -153,14 +158,15 @@ class Gesture:
         if old is not None and old.build.lower() != lift.sha1:
             raise EditError("the edits in the file are for another build of the game")
         edit_set = _open(old, lift)
-        was = {key: column.copy() for key, column in edit_set.cells.items()}
+        was, had = {key: one.copy() for key, one in edit_set.cells.items()}, dict(edit_set.combos)
         context = _Context(lift, edit_set)
         names = context.tagged()
         self.change(context)
         _renumber(context, names)
         _anchor_later(context)
         _tidy(edit_set)
-        _verify(lift, context.findings, edit_set, self.refused, _typed(was, edit_set.cells))
+        typed = _typed(was, edit_set.cells, _changed(had, edit_set.combos))
+        _verify(lift, context.findings, edit_set, self.refused, typed)
         _store(brain_file, old, edit_set)
 
     def change(self, context: _Context) -> None:
@@ -199,13 +205,25 @@ def _key(finding: Finding) -> tuple[str, str]:
     return finding.code, finding.message
 
 
-def _typed(was: Mapping[str, ColumnEdit], now: Mapping[str, ColumnEdit]) -> set[str]:
-    """The columns of a combat table that a share was set in."""
+Combos = Mapping[str, tuple[str, ...]]
+"""Combos of the modder's own, by name: a line for each step."""
+
+
+def _changed(was: Combos, now: Combos) -> set[str]:
+    """The combos that are new or have other steps."""
+    return {name for name, steps in now.items() if was.get(name) != steps}
+
+
+def _typed(
+    was: Mapping[str, ColumnEdit], now: Mapping[str, ColumnEdit], combos: Collection[str]
+) -> set[str]:
+    """The columns of a combat table that a share was set in, or that play one of `combos`."""
     nothing = ColumnEdit()
     return {
         key
         for key, column in now.items()
         if column.shares.items() - was.get(key, nothing).shares.items()
+        or not column.shares.keys().isdisjoint(combos)
     }
 
 
@@ -1149,12 +1167,15 @@ class Tables:
 
     program: ir.Program
     cells: dict[str, ColumnEdit]
+    combos: dict[str, tuple[str, ...]]
     changes: Mapping[str, Sequence[combat_edit.Share]]
     """What the cells came to in `program`, by column."""
     misfits: Collection[str] = ()
     """The columns in which what is set no longer fits."""
     names: Mapping[str, str] = field(default_factory=dict)
     """What the cells call an id of `program`, where that is another name."""
+    moves: port_cells.Moves = field(default_factory=dict)
+    """The moves of a port's own that a combo can play."""
 
     def called(self, ref: str) -> str:
         """What the cells call `ref`; a branch they added goes by what it was copied from."""
@@ -1169,32 +1190,76 @@ class Tables:
             raise EditError(f"no node {ref}")
         return node
 
+    def draws(self, column: str, arms: Sequence[str]) -> int:
+        """What the branches `arms` take: what is set, which `program` may not have yet, or else
+        what it has."""
+        edited = self.cells.get(self.called(column), ColumnEdit())
+        names = [self.called(arm) for arm in arms]
+        if all(name in edited.shares for name in names):
+            return sum(edited.shares[name] for name in names)
+        return combat_edit.share_of(self.block(column), arms)
+
+    def share(
+        self, table: str, column: str, arms: Sequence[str], share: int | None, said: str
+    ) -> None:
+        self.block(table)
+        combat_edit.set_share(
+            self.program, self.cells, table, column, arms, share, said, self.called
+        )
+
+    def fault(self, name: str) -> str:
+        """Why the combo `name` cannot be played; empty when it can."""
+        _, found = port_cells.steps({name: self.combos[name]}, self.moves)
+        return found[0].message if found else ""
+
+    def take_out(self, name: str) -> None:
+        """Forget the combo `name`; what it took the place of (`_TakeOver`) comes back."""
+        del self.combos[name]
+        for key, column in list(self.cells.items()):
+            if name in column.shares:
+                rest = {one: share for one, share in column.shares.items() if share and one != name}
+                self.cells[key] = ColumnEdit(rest, column.said)
+                if not rest:
+                    del self.cells[key]
+
 
 @dataclass(frozen=True)
 class Shares(Gesture):
     """A gesture on the combat tables alone, which a port's manifest takes too."""
 
     def change(self, context: _Context) -> None:
-        found = misfits_of(context.findings)
-        self.put(Tables(context.program, context.edit_set.cells, context.shares, found))
+        edit_set, found = context.edit_set, misfits_of(context.findings)
+        self.put(Tables(context.program, edit_set.cells, edit_set.combos, context.shares, found))
 
-    def on_port(self, built: Built, cells: Mapping[str, ColumnEdit]) -> dict[str, ColumnEdit]:
-        """The `cells` of a port after this, which go by the donor's addresses; `built` is the
-        splice that is shown, which may have older ones. EditError refuses, as `edit` does."""
-        program, out = built.program, {key: column.copy() for key, column in cells.items()}
-        names = {node.id: node.origin for node in program.nodes() if node.origin}
+    def on_port(self, built: Built, brain: Brain, moves: port_cells.Moves) -> Brain:
+        """The `[brain]` of a port after this, whose cells go by the donor's addresses; `built`
+        is the splice that is shown, which may have older ones. EditError refuses, as `edit`
+        does."""
+        cells, out = (combat_edit.columns(brain.cells) for _ in range(2))
+        combos, own = (combat_edit.combo_lines(brain.combo) for _ in range(2))
+        names = {node.id: node.origin for node in built.program.nodes() if node.origin}
         found, shares = misfits_of(built.applied.findings), built.applied.shares
-        self.put(Tables(program, out, shares, [names.get(one, one) for one in found], names))
-        typed = _typed(cells, out)
+        misfits = [names.get(one, one) for one in found]
+        self.put(Tables(built.program, out, own, shares, misfits, names, moves))
+        if (cells, combos) == (out, own):
+            return brain
+        typed = _typed(cells, out, _changed(combos, own))
         edit_set = built.edits.copy()
         edit_set.cells = {}
+        edit_set.combos, _ = port_cells.steps(own, moves)
         edit_set.cells = port_cells.placed(built.lift, edit_set, out)
         here = {one for one, origin in names.items() if origin in typed} | typed
         _verify(built.lift, built.applied.findings, edit_set, self.refused, here)
-        return out
+        return dataclasses.replace(
+            brain, cells=combat_edit.column_data(out), combo=combat_edit.combo_data(own)
+        )
 
     def put(self, tables: Tables) -> None:
         raise NotImplementedError
+
+
+_FITS = frozenset({combat_edit.FULL, combat_edit.GONE})
+"""What a gesture that sets something in a table must not bring."""
 
 
 @dataclass(frozen=True)
@@ -1206,34 +1271,74 @@ class _SetShare(Shares):
     said: str
     step: bool = False
     """`share` is added to what it is now."""
-    refused = frozenset({combat_edit.FULL, combat_edit.GONE})
+    refused = _FITS
 
     def put(self, tables: Tables) -> None:
-        tables.block(self.table)
         share = self.share
         if self.step and share is not None:
-            now = self._now(tables)
+            now = tables.draws(self.column, self.arms)
             share = min(max(now + share, 0), cat.DRAW)
             if share == now:
                 return
-        combat_edit.set_share(
-            tables.program,
-            tables.cells,
-            self.table,
-            self.column,
-            self.arms,
-            share,
-            self.said,
-            tables.called,
-        )
+        tables.share(self.table, self.column, self.arms, share, self.said)
 
-    def _now(self, tables: Tables) -> int:
-        """Its draws: what is set, which the program shown may not have yet, or else has."""
-        column = tables.cells.get(tables.called(self.column), ColumnEdit())
-        names = [tables.called(arm) for arm in self.arms]
-        if all(name in column.shares for name in names):
-            return sum(column.shares[name] for name in names)
-        return combat_edit.share_of(tables.block(self.column), self.arms)
+
+@dataclass(frozen=True)
+class _PutCombo(Shares):
+    name: str
+    steps: tuple[str, ...]
+    was: str = ""
+    """What it was called before, when it is no new one."""
+    refused = _FITS
+
+    def put(self, tables: Tables) -> None:
+        name, was = self.name.strip(), self.was
+        if name != was and name in tables.combos:
+            raise EditError(f"a combo is called {name} already")
+        made = combat_edit.combo_lines({name: list(self.steps)})
+        tables.combos.pop(was, None)
+        tables.combos.update(made)
+        if why := tables.fault(name):
+            raise EditError(why)
+        for column in tables.cells.values():
+            if was in column.shares:
+                column.shares[name] = column.shares.pop(was)
+
+
+@dataclass(frozen=True)
+class _TakeOver(Shares):
+    """A new combo in place of one the game has."""
+
+    combo: _PutCombo
+    table: str
+    columns: tuple[tuple[str, tuple[str, ...], str], ...]
+    """By the random, the branches that play the old one, and the words for the column."""
+    refused = _FITS
+
+    def put(self, tables: Tables) -> None:
+        self.combo.put(tables)
+        changes = tables.changes.values()
+        added = {share.arm for shares in changes for share in shares if share.key != share.arm}
+        for column, arms, said in self.columns:
+            now = tables.draws(column, arms)
+            own = [arm for arm in arms if arm not in added]
+            new = [arm for arm in arms if arm in added]
+            if now and own:
+                tables.share(self.table, column, own, 0, said)
+            if now and new:
+                tables.share(self.table, column, new, None, said)
+            if now:
+                tables.share(self.table, column, [self.combo.name.strip()], now, said)
+
+
+@dataclass(frozen=True)
+class _DropCombo(Shares):
+    name: str
+
+    def put(self, tables: Tables) -> None:
+        if self.name not in tables.combos:
+            raise EditError(f"no combo is called {self.name}")
+        tables.take_out(self.name)
 
 
 @dataclass(frozen=True)
@@ -1254,8 +1359,13 @@ class _DropShares(Shares):
 @dataclass(frozen=True)
 class _DropMisfits(Shares):
     def put(self, tables: Tables) -> None:
+        faulty = [name for name in tables.combos if tables.fault(name)]
+        mended = [key for key, one in tables.cells.items() if one.shares.keys() & set(faulty)]
+        for name in faulty:
+            tables.take_out(name)
         for column in tables.misfits:
-            tables.cells.pop(column, None)
+            if column not in mended:
+                tables.cells.pop(column, None)
 
 
 # ---- words
@@ -1532,6 +1642,27 @@ def set_share(
 def step_share(table: str, column: str, arms: Sequence[str], more: int, said: str = "") -> Shares:
     """`set_share` with `more` draws than now."""
     return _SetShare("Set a share", table, column, tuple(arms), more, said, step=True)
+
+
+def put_combo(name: str, steps: Sequence[str], was: str = "") -> Shares:
+    """A combo of the modder's own, to be given a share: its steps as `combat_edit.code` takes
+    them, a port's own moves by name. `was` is the one that it changes."""
+    return _PutCombo("Change a combo" if was else "New combo", name, tuple(steps), was)
+
+
+def take_over(
+    name: str, steps: Sequence[str], table: str, columns: Sequence[tuple[str, Sequence[str], str]]
+) -> Shares:
+    """A new combo with the draws of one that the game has in `table`, which goes to 0: by the
+    random of each column, the old one's branches and the words for the column."""
+    label = "Change a combo"
+    there = tuple((column, tuple(arms), said) for column, arms, said in columns)
+    return _TakeOver(label, _PutCombo(label, name, tuple(steps)), table, there)
+
+
+def drop_combo(name: str) -> Shares:
+    """Without a combo of the modder's own, in every table; what it took over comes back."""
+    return _DropCombo("Remove a combo", name)
 
 
 def drop_shares(table: str | None = None, columns: Sequence[str] = ()) -> Shares:

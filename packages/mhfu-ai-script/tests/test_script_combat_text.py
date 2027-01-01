@@ -19,7 +19,7 @@ from mhfu_ai_script import (
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script.combat_edit import ColumnEdit
 from mhfu_ai_script.opcodes import BY_NAME, Shape
-from mhfu_ai_script.testing import program_of
+from mhfu_ai_script.testing import native, program_of
 
 
 def enter(main=0, sub=1):
@@ -186,11 +186,11 @@ def test_changed_cells_show_what_they_were():
     text = combat_text.render(
         combat.read(got.program), got.program, cat.NO_WORDS, everything=True, changes=got.shares
     )
-    lines = [line.split() for line in text.splitlines() if line.startswith("  move")]
+    lines = [line.split() for line in text.splitlines() if "move" in line]
     assert lines == [
         ["move", "1-1", "38%*", "(63%)"],
         ["move", "1-2", "37%"],
-        ["move", "2-2", "25%*", "(0%)"],
+        ["mine:", "move", "2-2", "25%*", "(0%)"],
     ]
     assert text.startswith("* set by the edits")
     plain = combat_text.render(combat.read(got.program), got.program, cat.NO_WORDS, everything=True)
@@ -217,6 +217,37 @@ def test_a_combo_set_to_nothing_stays_in_the_table():
         ("move 1-1", "0%", "50%"),
         ("move 1-2", "100%", "50%"),
     ]
+
+
+def test_an_own_combo_goes_by_its_name():
+    half = [edit.random([(16, [enter(1, 1)]), (16, [enter(1, 2)])]), end()]
+    program = program_of({"base_0": half}, {"h0": {"base": ["base_0"]}})
+    pick = ir.Index(program).node(combat.read(program).sheets[0].columns[0].pick)
+    edit_set = editset.EditSet.from_lift(program)
+    edit_set.combos["mine"] = ("2,2", "set_var 1 7")
+    edit_set.cells[pick.id] = ColumnEdit({"mine": 8, pick.arms[0].id: 8})
+    got = editset.apply(program, edit_set)
+    (sheet,) = combat.read(got.program).sheets
+    (part,) = combat_text.sheet_table(sheet, (), {}, cat.NO_WORDS, got.shares).parts
+    made = combat_text.combo_of(edit_set.combos["mine"])
+    said = combat_text.named_label("mine", combat_text.headline(made, cat.NO_WORDS))
+    assert sorted((row.name, row.label) for row in part.rows) == [
+        ("", "move 1-1"),
+        ("", "move 1-2"),
+        ("mine", said),
+    ]
+
+
+def test_a_copied_combo_goes_by_its_moves():
+    near, far = ([edit.random([(32, [enter(at, 1)])]), end()] for at in (1, 2))
+    case = edit.switch("switch_range", cases=[(near,), (far,)])
+    program = native(program_of({"base_0": [case, end()]}), pc_ids=True)
+    edit_set = editset.EditSet.from_lift(program)
+    edit_set.cells[near[0].id] = ColumnEdit({far[0].arms[0].id: 8})
+    got = editset.apply(program, edit_set)
+    (sheet,) = combat.read(got.program).sheets
+    (part,) = combat_text.sheet_table(sheet, (), {}, cat.NO_WORDS, got.shares).parts
+    assert [(row.name, row.label) for row in part.rows] == [("", "move 1-1"), ("", "move 2-1")]
 
 
 def test_only_the_sheets_own_numbers_say_what_they_were():

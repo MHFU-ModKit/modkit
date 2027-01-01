@@ -12,9 +12,11 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
+from mhfu import addresses
 from mhfu.findings import Level
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import combat_edit, combat_model, combat_text, combat_words, draw, ir
+from mhfu_port.brain import cells as port_cells
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QHeaderView,
@@ -28,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from mhfu_studio.monster import brain_edit, species
+from mhfu_studio.monster.panels.combo_editor import ComboEditor, Playable
 from mhfu_studio.monster.panels.move_preview import MovePopup, on_screen
 from mhfu_studio.monster.panels.share_table import ShareCell, ShareTable, percent_of
 from mhfu_studio.ui import kit, theme
@@ -48,6 +51,9 @@ HINT = (
 )
 SECOND_WAY = "on this way the draw was used before, so its odds follow the first way's"
 CLOSED = "open this monster itself to change it"
+NEW_COMBO = "A combo of your own: save it, then type how often it comes"
+TAKES_OVER = "This becomes a combo of your own, with the chances the old one has in this table"
+EVERYWHERE = "A combo of your own: a change counts in every table that plays it"
 
 
 class _Picked(NamedTuple):
@@ -58,6 +64,14 @@ class _Picked(NamedTuple):
     weights: tuple[tuple[str, tuple[combat_model.Weight, ...]], ...]
     node: str
     routine: str
+
+
+class _Edited(NamedTuple):
+    """The combo that is being changed: its name when it has one, else what it takes over."""
+
+    was: str = ""
+    table: str = ""
+    columns: tuple[tuple[str, tuple[str, ...], str], ...] = ()
 
 
 def moves_of(steps: combat_model.Steps) -> Iterator[tuple[int, int]]:
@@ -106,7 +120,15 @@ class CombatPage(QWidget):
         self._line: object = None
         #: the branches of that row, which find it again once it has another id
         self._branch_ids: frozenset[str] = frozenset()
+        #: the combos of the modder's own, and the one that row is
+        self._combos: brain_edit.Combos = {}
+        self._name = ""
+        self._edited = _Edited()
+        #: what the calls do that the script's combos make, by their lines
+        self._calls: dict[str, combat_model.Combo] = {}
         self._table: combat_text.SheetTable | None = None
+        #: the rows shown, with those of their combos that no column here plays
+        self._rows: list[combat_text.SheetRow] = []
         self._model: combat_model.Sheet | None = None
         #: why each of its columns cannot be set, and why none of this script can
         self._locks: list[str] = []
@@ -187,7 +209,15 @@ class CombatPage(QWidget):
             on=lambda: self._edit(brain_edit.drop_shares()),
             name="undo_all",
         )
-        self.editing = kit.row(self.cell, self.undo_table, self.undo_all, grow=self.cell)
+        self.new_combo = kit.button(
+            "New combo",
+            tip="Makes a combo of your own, for the tables of this monster",
+            on=self._start_new,
+            name="new_combo",
+        )
+        self.editing = kit.row(
+            self.cell, self.new_combo, self.undo_table, self.undo_all, grow=self.cell
+        )
         self.hint = kit.label(HINT, role="muted")
         self.notes = kit.label("", role="muted", selectable=True)
         top = QWidget()
@@ -212,11 +242,18 @@ class CombatPage(QWidget):
         self.moves.picked.connect(self._play)
         self.moves.viewport().installEventFilter(self)
         self.show_button = kit.button("Show in script", tip=SHOW_TIP, on=self._show, name="show")
+        self.change_combo = kit.button(
+            "Edit steps",
+            tip="Changes what the combo does; one of the game's becomes your own",
+            on=self._start_change,
+            name="change_combo",
+        )
         side = QWidget()
         side_lay = QVBoxLayout(side)
         side_lay.setContentsMargins(0, 0, 0, 0)
         side_lay.setSpacing(6)
         side_lay.addWidget(self.moves, 1)
+        side_lay.addWidget(self.change_combo)
         side_lay.addWidget(self.show_button)
         self.detail = QSplitter(Qt.Orientation.Horizontal)
         self.detail.addWidget(self.text)
@@ -228,7 +265,14 @@ class CombatPage(QWidget):
         right.setChildrenCollapsible(False)
         right.addWidget(top)
         right.addWidget(self.detail)
-        right.setSizes([420, 220])
+        self.editor = ComboEditor()
+        self.editor.saved.connect(self._save_combo)
+        self.editor.removed.connect(self._remove_combo)
+        self.editor.left.connect(self._stop)
+        self.editor.moves.itemEntered.connect(lambda item: self._play(item.data(KEY).pair))
+        self.editor.moves.viewport().installEventFilter(self)
+        right.addWidget(self.editor)
+        right.setSizes([420, 220, 260])
         right.setStretchFactor(0, 1)
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -250,6 +294,7 @@ class CombatPage(QWidget):
         self.failed.hide()
         self.misfit_bar.hide()
         self.detail.hide()
+        self.editor.hide()
 
     # ---- what is shown ----------------------------------------------------------------- #
 
@@ -292,15 +337,21 @@ class CombatPage(QWidget):
         counted = counts is not self._counts
         reading = splicing or workspace.brain_combat_pending()
         shown = (row, header, self._port, self._closed)
+        combos = workspace.table_combos(row, port=self._port)
         new = sheets is not self._sheets or words is not self._words
         # what was typed stays until the script it makes is read, and nothing moves below the keys
         waits = reading or self.table.typing() or (not self._port and workspace.brain_pending(row))
         if shown != self._shown or (new and not waits):
-            self._shown, self._sheets, self._words, self._counts = shown, sheets, words, counts
+            if shown != self._shown:
+                self._stop()
+            self._shown, self._sheets, self._words = shown, sheets, words
+            self._counts, self._combos = counts, combos
             self._list()
             new = counted = False
-        elif counted and not waits:
-            self._counts = counts
+        elif (counted and not waits) or (
+            self._port and combos != self._combos and not self.table.typing()
+        ):  # a combo takes its chances at once: a splice may be a minute away
+            self._counts, self._combos = counts, combos
             self._fill(max(self.coming.currentIndex(), 0))
             counted = False
         self.pages.show_page(True)
@@ -340,6 +391,7 @@ class CombatPage(QWidget):
     def _forget(self) -> None:
         self._sheets = self._shown = None
         self._picked = None
+        self._stop()
         self.preview.drop()
 
     def _list(self) -> None:
@@ -383,6 +435,8 @@ class CombatPage(QWidget):
         parent = None if item is None else item.parent()
         if self._sheets is None or item is None or parent is None or key is None:
             return
+        if key != self._sheet:
+            self._stop()
         self._sheet = key
         words = self._words
         found = self._sheets.groups
@@ -400,6 +454,7 @@ class CombatPage(QWidget):
             lines = [combat_text.special_line(case, common, words) for case in self._cases]
             self.table.numbers_from = 3
             self.table.set_headers(["When", "Plays", "Routine"])
+            self._rows = []
             self._put([list(line) for line in lines], [case.id for case in self._cases])
             return
         names = combat_text.sheet_names(found, words)
@@ -425,7 +480,7 @@ class CombatPage(QWidget):
         """The rows of one part of the sheet."""
         if self._table is None:
             return
-        rows = self._table.parts[index].rows
+        rows = self._rows = [*self._table.parts[index].rows, *self._unused(index)]
         self._put(
             [
                 [row.label, *["" if cell.kind == "none" else cell.text for cell in row.cells]]
@@ -439,6 +494,27 @@ class CombatPage(QWidget):
             ],
             [_branches_of(row.row) for row in rows],
         )
+
+    def _unused(self, index: int) -> Iterator[combat_text.SheetRow]:
+        """A row for each combo of the modder's own that no column here plays."""
+        assert self._table is not None
+        there = {row.name for row in self._table.parts[index].rows}
+        for name, steps in self._combos.items():
+            if name in there:
+                continue
+            try:
+                combo = combat_text.combo_of(self._entered(steps))
+            except ValueError:  # the bar above the table says what is wrong with it
+                continue
+            label = combat_text.named_label(name, combat_text.headline(combo, self._words))
+            cells = (combat_text.SheetCell("-", "none"),) * len(self._table.heads)
+            row = combat_model.Row(combo, {}, id=f"combo {name}")
+            yield combat_text.SheetRow(label, cells, row, name)
+
+    def _entered(self, steps: Sequence[str]) -> list[str]:
+        """The steps of a combo, a port's own moves as the lines that enter them."""
+        moves = self.workspace.table_moves(port=self._port)
+        return [line for step in steps for line in moves.get(step, (step,))]
 
     def _put(
         self,
@@ -455,6 +531,7 @@ class CombatPage(QWidget):
         self.table.set_cells(cells)
         self.table.clearSelection()
         same = [at for at, nodes in enumerate(branches) if nodes & self._branch_ids]
+        same += [at for at, row in enumerate(self._rows) if row.name and row.name == self._name]
         at = ids.index(str(self._line)) if self._line in ids else next(iter(same), -1)
         self.table.setCurrentCell(at, column if at >= 0 else -1)
         self.table.blockSignals(False)
@@ -508,6 +585,7 @@ class CombatPage(QWidget):
         takes = self._model is not None and not self._closed
         self.editing.setVisible(self._model is not None)
         self.hint.setVisible(takes)
+        self.new_combo.setVisible(takes)
         self.undo_table.setVisible(takes)
         self.undo_all.setVisible(takes)
         self.undo_table.setEnabled(self._model is not None and bool(self._shares(self._model)))
@@ -544,8 +622,7 @@ class CombatPage(QWidget):
         stand = self.table.cell(row, column)
         parts = []
         if stand is not None and self._table is not None:
-            part = self._table.parts[max(self.coming.currentIndex(), 0)]
-            held = part.rows[row].row.cells.get(column - 1)
+            held = self._rows[row].row.cells.get(column - 1)
             steps = 0 if held is None else held.share * draw.DRAW
             said = f"{self._table.heads[column - 1]}: {percent_of(round(steps))}%"
             parts.append(f"{said}, {round(steps)} of {draw.DRAW} draws")
@@ -561,15 +638,20 @@ class CombatPage(QWidget):
 
     def _branches(self, row: int, column: int) -> tuple[str, str, list[str], str] | None:
         """The table, the column, the branches and the words for the column of a cell. One that
-        has no branch there takes a copy of the first that plays it in another column."""
+        has no branch there takes a copy of the first that plays it in another column, or the
+        modder's own combo."""
         if self._table is None or self._model is None:
             return None
-        cells = self._table.parts[0].rows[row].row.cells
+        cells = self._rows[row].row.cells
         held = cells.get(column - 1)
         every = [one.node for at in sorted(cells) for one in cells[at].weights]
-        arms = every[:1] if held is None else [one.node for one in held.weights]
-        said = f"{self.title.text()} > {self._table.heads[column - 1]}"
-        return self._model.id, self._model.columns[column - 1].pick, arms, said
+        copied = every[:1] or [self._rows[row].name]
+        arms = copied if held is None else [one.node for one in held.weights]
+        return self._model.id, self._model.columns[column - 1].pick, arms, self._said(column - 1)
+
+    def _said(self, column: int) -> str:
+        assert self._table is not None
+        return f"{self.title.text()} > {self._table.heads[column]}"
 
     def _typed(self, row: int, column: int, share: int | None) -> None:
         if (found := self._branches(row, column)) is not None:
@@ -583,9 +665,14 @@ class CombatPage(QWidget):
 
     def _edit(self, gesture: brain_edit.Shares) -> None:
         """One undo step; a refusal says why under the table and puts back what it shows."""
+        if not self._takes(gesture):
+            self._fill(max(self.coming.currentIndex(), 0))
+            self._tell(self.workspace.message)
+
+    def _takes(self, gesture: brain_edit.Shares) -> bool:
         species_row, port = self._row, self._port
         if species_row is None:
-            return
+            return False
         done: list[bool] = []
         self.studio.act(
             gesture.label,
@@ -593,9 +680,121 @@ class CombatPage(QWidget):
         )()
         if done == [True]:
             self.asked.emit()
+        return done == [True]
+
+    # ---- a combo of the modder's own ------------------------------------------------------ #
+
+    def _start_new(self) -> None:
+        self._start(_Edited(), (), NEW_COMBO)
+
+    def _start_change(self) -> None:
+        """Opens the steps of the combo picked; one of the game's is taken over, in the columns
+        that take changes."""
+        at = self.table.currentRow()
+        if self._sheets is None or self._model is None or not 0 <= at < len(self._rows):
             return
-        self._fill(max(self.coming.currentIndex(), 0))
-        self._tell(self.workspace.message)
+        row = self._rows[at]
+        if row.name in self._combos:
+            self._start(_Edited(was=row.name), self._combos[row.name], EVERYWHERE)
+            return
+        cells = sorted(row.row.cells.items())
+        locked = [self._locks[column] for column, _ in cells if self._locks[column]]
+        columns = tuple(
+            (self._model.columns[column].pick, tuple(one.node for one in cell.weights), said)
+            for column, cell in cells
+            if not self._locks[column]
+            for said in [self._said(column)]
+        )
+        arms = [arm for _, nodes, _ in columns for arm in nodes]
+        try:
+            if not arms:
+                raise ValueError(locked[0])
+            steps = combat_edit.steps_of(self._sheets.program, arms, row.row.combo)
+            steps = port_cells.named(steps, self.workspace.table_moves(port=self._port))
+        except ValueError as error:
+            self._tell(f"These steps cannot be changed here: {error}")
+            return
+        about = f"{TAKES_OVER}; not where {locked[0]}" if locked else TAKES_OVER
+        self._start(_Edited(table=self._model.id, columns=columns), steps, about)
+
+    def _start(self, edited: _Edited, steps: Sequence[str], about: str) -> None:
+        assert self._sheets is not None
+        self._edited = edited
+        sheets = [sheet for group in self._sheets.groups for sheet in group.sheets]
+        every = tuple(step for sheet in sheets for row in sheet.rows for step in row.combo.steps)
+        calls = combat_edit.called(self._sheets.program, every)
+        self._calls = {
+            line: combat_model.Combo((one.call,))
+            for one in calls.values()
+            for line in combat_edit.lines([one.node])
+        }
+        free = (f"my combo {number}" for number in range(1, len(self._combos) + 2))
+        name = edited.was or next(one for one in free if one not in self._combos)
+        kept = bool(edited.was)
+        self.editor.start(name, steps, self._playable(), self._say_step, about=about, kept=kept)
+        self.detail.hide()
+        self.editor.show()
+
+    def _stop(self) -> None:
+        self.editor.hide()
+        self.preview.drop()
+        self.detail.setVisible(self._picked is not None)
+
+    def _save_combo(self, name: str, steps: tuple[str, ...]) -> None:
+        edited = self._edited
+        if edited.columns:
+            gesture = brain_edit.take_over(name, steps, edited.table, edited.columns)
+        else:
+            gesture = brain_edit.put_combo(name, steps, edited.was)
+        before = self._line, self._branch_ids, self._name
+        self._line, self._branch_ids, self._name = None, frozenset(), name.strip()
+        if self._takes(gesture):
+            self._stop()
+        else:
+            self._line, self._branch_ids, self._name = before
+            self.editor.refuse(self.workspace.message)
+
+    def _remove_combo(self) -> None:
+        if self._takes(brain_edit.drop_combo(self._edited.was)):
+            self._stop()
+        else:
+            self.editor.refuse(self.workspace.message)
+
+    def _playable(self) -> list[Playable]:
+        """The moves a combo can play: a port's own by name, then the pairs that have a name or
+        that the script plays."""
+        assert self._sheets is not None
+        own = (addresses.OWN_MOVE_MAIN, addresses.OWN_COMBO_MAIN)
+        out = []
+        for name in sorted(self.workspace.table_moves(port=self._port)):
+            (*_, pair) = moves_of(combat_text.combo_of(self._entered([name])).steps)
+            out.append(Playable(name, name, pair))
+        pairs = set(self._words.pairs)
+        for node in self._sheets.program.nodes():
+            if isinstance(node, ir.Insn) and node.opcode.name == "enter":
+                main, sub = node.args["main"], node.args["sub"]
+                if isinstance(main, int) and isinstance(sub, int):
+                    pairs.add((main, sub))
+        for main, sub in sorted(pairs):
+            if main not in own:
+                out.append(Playable(f"{main},{sub}", self._pair_text(main, sub), (main, sub)))
+        return out
+
+    def _pair_text(self, main: int, sub: int) -> str:
+        name = " > ".join(combat_words.move_names(main, sub, self._words))
+        pair = f"move {main}-{sub}"
+        return name if name == pair else f"{name} ({pair})"
+
+    def _say_step(self, step: str) -> str:
+        """A step of a combo in words."""
+        if step in self.workspace.table_moves(port=self._port):
+            return step
+        try:
+            combo = combat_text.combo_of(self._entered([step]))
+        except ValueError:
+            return step
+        said = combat_text.headline(self._calls.get(step, combo), self._words)
+        return said or next(iter(combat_text.detail(combo, self._words)), step)
 
     def _double(self, item: QTableWidgetItem) -> None:
         if not item.flags() & Qt.ItemFlag.ItemIsEditable:
@@ -607,7 +806,7 @@ class CombatPage(QWidget):
         selected = self.table.selectionModel().selectedRows()
         self.preview.drop()
         self._picked = None if not selected else self._pick(selected[0].row())
-        self.detail.setVisible(self._picked is not None)
+        self.detail.setVisible(self._picked is not None and self.editor.isHidden())
         if self._picked is None:
             return
         picked, words = self._picked, self._words
@@ -621,12 +820,11 @@ class CombatPage(QWidget):
         self.text.setPlainText("\n".join(lines))
         items = []
         for main, sub in dict.fromkeys(moves_of(picked.combo.steps)):
-            name = " > ".join(combat_words.move_names(main, sub, words))
-            pair = f"move {main}-{sub}"
-            text = name if name == pair else f"{name} ({pair})"
+            text = self._pair_text(main, sub)
             items.append(kit.Item(text, (main, sub), cat.pair_text(main, sub)))
         self.moves.set_items(items)
-        self.show_button.setEnabled(not self._port)
+        self.change_combo.setVisible(self._table is not None and not self._closed)
+        self.show_button.setEnabled(not self._port and bool(picked.node))
         self.show_button.setToolTip(PORT_ONLY if self._port else SHOW_TIP)
 
     def _pick(self, index: int) -> _Picked | None:
@@ -635,14 +833,13 @@ class CombatPage(QWidget):
         cell = self.table.item(index, 0)
         assert cell is not None
         data = cell.data(KEY)
-        self._line, self._branch_ids = data, frozenset()
+        self._line, self._branch_ids, self._name = data, frozenset(), ""
         if self._table is None:
             case = self._cases[index]
             node = case.steps[0].node if case.steps else case.id
             combo = combat_model.Combo(case.steps)
             return _Picked(combo, case.ways, (), node, case.routine)
-        part = self._table.parts[max(self.coming.currentIndex(), 0)]
-        row = next(one.row for one in part.rows if one.row.id == data)
+        row, self._name = self._rows[index].row, self._rows[index].name
         self._branch_ids = _branches_of(row)
         sheet = next(
             one for group in self._sheets.groups for one in group.sheets if one.id == self._sheet

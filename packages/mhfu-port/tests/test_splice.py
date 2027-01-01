@@ -8,6 +8,7 @@ import pytest
 from mhfu import addresses
 from mhfu_ai_script import brainfile, budget, build, draw, edit, ir, opcodes, source, walk
 from mhfu_ai_script import vars as script_vars
+from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import Anchor
 from mhfu_port import hosts, manifest
 from mhfu_port.brain import cells, defaults, p3, p3ops, splice
@@ -1872,7 +1873,11 @@ def test_a_combo_enters_own_moves_by_name():
         combo={"mine": ["slam", "1,9", "set_var 1 7"], "idle": ["bite"]},
         cells={at(pick): {"mine": 16}},
     )
-    assert result.edits.combos["mine"] == (f"enter {OWN} 5 0", "1,9", "set_var 1 7")
+    steps = result.edits.combos["mine"]
+    assert steps == (f"{OWN},5", "1,9", "set_var 1 7")
+    assert cells.named(steps, result.moves) == ("slam", "1,9", "set_var 1 7")
+    with pytest.raises(EditError, match="has no name for"):
+        cells.named((f"{OWN},7",), result.moves)
     assert result.slots == {"slam": 5, "bite": 2}
     assert sums(built) == {2: 8, 3: 8, 5: 16}
 

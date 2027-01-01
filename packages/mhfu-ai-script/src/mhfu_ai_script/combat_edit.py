@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping, Sequence
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property
 from typing import NamedTuple
 
 from mhfu_ai_script import check, combat_model, doc, draw, edit, ir, parse, source
-from mhfu_ai_script.combat_steps import is_leaving
+from mhfu_ai_script.combat_steps import end_kind, is_leaving
 from mhfu_ai_script.opcodes import Shape
 
 __all__ = [
@@ -29,6 +29,7 @@ __all__ = [
     "ColumnEdit",
     "Misfit",
     "Share",
+    "called",
     "code",
     "combo_data",
     "combo_lines",
@@ -37,11 +38,14 @@ __all__ = [
     "column_data",
     "column_of",
     "drop_shares",
+    "is_name",
+    "lines",
     "locks",
     "on_other_maps",
     "put",
     "set_share",
     "share_of",
+    "steps_of",
 ]
 
 GONE = "CELL_GONE"
@@ -95,6 +99,11 @@ class Misfit(edit.EditError):
 # as data
 
 
+def is_name(key: str) -> bool:
+    """Whether a key of `ColumnEdit.shares` is the name of a combo."""
+    return not _ID.fullmatch(key)
+
+
 def combo_data(combos: Mapping[str, Sequence[str]]) -> doc.Plain:
     """What `combos` reads back."""
     return {name: list(lines) for name, lines in sorted(combos.items())}
@@ -105,7 +114,7 @@ def combo_lines(data: object) -> dict[str, tuple[str, ...]]:
     out = {}
     for name, value in doc.table("combo", data).items():
         what = f"combo {name!r}"
-        if name == _SAID or _ID.fullmatch(name) or not name.strip():
+        if name == _SAID or not is_name(name) or not name.strip():
             raise doc.DocError(f"{what}: that is no name for one")
         out[name] = tuple(doc.text(f"a step of {what}", line) for line in doc.items(what, value))
         if not out[name]:
@@ -160,7 +169,107 @@ def code(lines: Sequence[str]) -> list[ir.Node]:
     return out
 
 
-# a table's columns
+def lines(nodes: Iterable[ir.Node]) -> tuple[str, ...]:
+    """What `code` reads as `nodes`; EditError for one that asks or draws."""
+    out = []
+    for node in nodes:
+        if not isinstance(node, ir.Insn):
+            raise edit.EditError("it decides on its way")
+        main, sub, *rest = node.args.values() if node.opcode.name == "enter" else (None, None, 1)
+        plain = not any(rest) and isinstance(main, int) and isinstance(sub, int)
+        out.append(f"{main},{sub}" if plain else _text(node))
+    return tuple(out)
+
+
+def _text(node: ir.Node) -> str:
+    return source.render_nodes([node])[0].text
+
+
+class Called(NamedTuple):
+    """A call of a combo, followed."""
+
+    call: combat_model.Call
+    lost: bool
+    """It comes back to an outer caller, so nothing behind it runs."""
+    node: ir.Insn
+    """It as the step of another combo."""
+
+
+def _kept(program: ir.Program, node: ir.Insn, routine: str) -> ir.Insn:
+    """A call of a routine that the game has not by its name: each build gives it a new place in
+    the list."""
+    item = program.item(routine)
+    if not isinstance(item, ir.Routine) or item.address is not None:
+        return node
+    *_, operand = node.args
+    return replace(node, args={**node.args, operand: ir.Sym(routine)})
+
+
+def called(program: ir.Program, steps: combat_model.Steps) -> dict[str, Called]:
+    """The calls that a combo of `program` makes, by their lines there."""
+    index = ir.Index(program)
+
+    def calls(steps: combat_model.Steps) -> Iterator[tuple[str, Called]]:
+        for step, after in zip(steps, (*steps[1:], None), strict=True):
+            if isinstance(step, combat_model.Call):
+                yield from calls(step.steps)
+                lost = isinstance(after, combat_model.End) and not after.node
+                node = index.node(step.node)
+                assert isinstance(node, ir.Insn)
+                yield _text(node), Called(step, lost, _kept(program, node, step.routine))
+
+    return dict(calls(steps))
+
+
+def _unfolded(
+    program: ir.Program, nodes: Iterable[ir.Node], calls: Mapping[str, Called]
+) -> tuple[list[ir.Node], list[ir.Node]]:
+    """What `nodes` do and the ending they come to, with the calls in `calls` as what they do
+    where that neither asks nor draws."""
+    out: list[ir.Node] = []
+    for node in nodes:
+        if is_leaving(node):
+            return out, [node]
+        found = calls.get(_text(node)) if isinstance(node, ir.Insn) else None
+        if found is not None and found.call.certain:
+            routine = program.item(found.call.routine)
+            assert isinstance(routine, ir.Routine)
+            others = {line: one for line, one in calls.items() if one is not found}
+            inside, ending = _unfolded(program, routine.body, others)
+            if ending and all(isinstance(one, ir.Insn) for one in inside):
+                out += inside
+                if found.lost or _returns(ending[0]) != found.call.returns:
+                    return out, ending
+                continue
+        out.append(node if found is None else found.node)
+    return out, []
+
+
+def _returns(node: ir.Node) -> str:
+    return end_kind(node) if node.opcode.name == "end" else ""
+
+
+def steps_of(
+    program: ir.Program, arms: Iterable[str], combo: combat_model.Combo | None = None
+) -> tuple[str, ...]:
+    """The lines of the combo that the branches `arms` play, with the calls of `combo`, as the
+    sheet has it, unfolded. How it ends is among them where a new branch beside them would end
+    otherwise."""
+    calls = {} if combo is None else called(program, combo.steps)
+    index, found, own = ir.Index(program), [], True
+    for arm_id in arms:
+        arm, pick = index.node(arm_id), index.block_of(arm_id)
+        assert isinstance(arm, ir.Arm) and pick is not None
+        column = column_of(index, pick)
+        body, ending = _unfolded(program, arm.body, calls)
+        own = own and _said(ending) == _said(_own_ending(column))
+        found.append((body, ending or _behind(index, column)))
+    body, ending = found[0]
+    if own:
+        return lines(body)
+    if not ending or len({_said(one) for _, one in found}) > 1:
+        raise edit.EditError("it does not end as the combos beside it do")
+    return lines([*body, *ending])
 
 
 def _locked(pick: ir.Block) -> str:

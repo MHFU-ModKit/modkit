@@ -58,6 +58,7 @@ from mhfu_live import script_push
 from mhfu_live.script import Trace
 from mhfu_port import build, continuity, donors, hit_tables, layout, sequence, slots
 from mhfu_port.behaviour import Trigger
+from mhfu_port.brain import cells as port_cells
 from mhfu_port.data import Data
 from mhfu_port.manifest import MOVE_ATTACKS, AttackWindow, Manifest, ManifestError, Move
 from mhfu_port.manifest import Clip as ManifestClip
@@ -1861,6 +1862,20 @@ class MonsterWorkspace(Workspace):
         findings = [] if held is None else held.built.findings
         return tuple(brain_edit.misfits_of(findings).values())
 
+    def table_combos(self, row: int, *, port: bool = False) -> brain_edit.Combos:
+        """The combos of the modder's own for the tables of `row`, or of the open port."""
+        if port:
+            brain = None if self.manifest is None else self.manifest.brain
+            return {} if brain is None else combat_edit.combo_lines(brain.combo)
+        doc = self.species_doc if self.brain_editable(row) else None
+        held = None if doc is None else doc.brainfile.edits(row)
+        return {} if held is None else dict(held.combos)
+
+    def table_moves(self, *, port: bool = False) -> port_cells.Moves:
+        """The moves that only the script shown has, by what a combo calls them."""
+        spliced = self.port_shown() if port else None
+        return {} if spliced is None else spliced.moves
+
     def edit_tables(self, gesture: brain_edit.Shares, row: int, *, port: bool = False) -> bool:
         """`edit_brain` for a gesture on the combat tables; of the open port with `port`, whose
         manifest keeps what is set by the donor's addresses."""
@@ -1873,11 +1888,10 @@ class MonsterWorkspace(Workspace):
 
         def change(manifest: Manifest) -> None:
             assert manifest.brain is not None
-            before = combat_edit.columns(manifest.brain.cells)
-            cells = gesture.on_port(built, before)
-            if cells == before:
+            after = gesture.on_port(built, manifest.brain, spliced.moves)
+            if after is manifest.brain:
                 raise _Unchanged
-            manifest.brain.cells = combat_edit.column_data(cells)
+            manifest.brain = after
 
         if not self._commits(gesture, lambda: doc.edit(change)):
             return False

@@ -85,9 +85,10 @@ anchor in another insert's code: `after = "u1.2"`.
 - `insert`: `before` or `after` a node (an arm: the start or end of its body), or `into` a list (a
   routine, a block's head or an arm) at `at`, by default the end. With `arm = { sub, args }` the
   code is the body of a new arm of the block named.
-- `combo`: each step is a move, `"main,sub"`, or a plain instruction as source text. A combo that
-  does not end itself ends as most combos of the column it goes into do. A name has not the form
-  of a node id (`75:09D50000`, `u1.0`) and is not `said`.
+- `combo`: each step is a move, `"main,sub"`, or a plain instruction as source text, which calls a
+  new routine by its name (`"call @name"`). A combo that does not end itself ends as most combos of
+  the column it goes into do. A name has not the form of a node id (`75:09D50000`, `u1.0`) and is
+  not `said`.
 - `cells`: draws of 32 by the branch's id, or by a combo's name. A branch of another column is
   copied as the other edits left it, with its way out. The other branches share the rest as they
   shared it before, and a new one takes the place of one at 0 when the column has 13. `said` names

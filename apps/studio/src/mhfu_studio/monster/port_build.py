@@ -8,13 +8,14 @@ from __future__ import annotations
 import copy
 import dataclasses
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Generic, NamedTuple, TypeVar
 
 from mhfu.findings import Finding
 from mhfu_ai_script import brainfile, ir
 from mhfu_ai_script.build import Built
 from mhfu_port import build, donors
+from mhfu_port.brain import cells as port_cells
 from mhfu_port.brain.report import SpliceReport, compile_brain, splice_report
 from mhfu_port.brain.report import brain_file as spliced_file
 from mhfu_port.build import Built as Model
@@ -36,6 +37,8 @@ class PortBrain:
     errors: tuple[str, ...] = ()
     misfits: tuple[str, ...] = ()
     """What the manifest sets in a combat table and has no place there."""
+    moves: port_cells.Moves = field(default_factory=dict)
+    """The port's own moves, which a combo can play."""
 
     @property
     def program(self) -> ir.Program | None:
@@ -106,7 +109,10 @@ class PortMaker:
             return PortBrain(errors=errors)
         misfits = brain_edit.misfits_of(report.findings)
         return PortBrain(
-            report.built, spliced_file(report, manifest), misfits=tuple(misfits.values())
+            report.built,
+            spliced_file(report, manifest),
+            misfits=tuple(misfits.values()),
+            moves=report.spliced.moves,
         )
 
     def make(self, manifest: Manifest, games: Data) -> Made:

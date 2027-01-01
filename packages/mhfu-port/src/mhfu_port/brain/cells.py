@@ -8,15 +8,21 @@ writes, and here they become the ids that code has."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
+from mhfu import addresses
 from mhfu.findings import Finding
-from mhfu_ai_script import brainfile, combat_edit, draw, editset, ir
+from mhfu_ai_script import combat_edit, draw, editset, ir
 from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.combat_edit import ColumnEdit
+from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import EditSet
 
-__all__ = ["address", "placed", "steps"]
+__all__ = ["Moves", "address", "named", "placed", "steps"]
+
+Moves = Mapping[str, tuple[str, ...]]
+"""By name, the lines of a combo that enter each of a port's own moves (`combat_edit.lines`)."""
+_OWN = tuple(f"{main}," for main in (addresses.OWN_MOVE_MAIN, addresses.OWN_COMBO_MAIN))
 
 
 def address(donor: int, pc: int | None) -> str | None:
@@ -25,17 +31,16 @@ def address(donor: int, pc: int | None) -> str | None:
 
 
 def steps(
-    combos: Mapping[str, Sequence[str]], enter: Callable[[str], list[ir.Node] | None]
+    combos: Mapping[str, Sequence[str]], entered: Moves
 ) -> tuple[dict[str, tuple[str, ...]], list[Finding]]:
-    """The combos with each own move as the lines that `enter` it; one with a step that is no move
+    """The combos with each own move as the lines that enter it; one with a step that is no move
     is left out, and told."""
     out: dict[str, tuple[str, ...]] = {}
     found = []
     for name, lines in combos.items():
         made: list[str] = []
         for line in lines:
-            nodes = enter(line)
-            made += [line] if nodes is None else brainfile.code(nodes).splitlines()
+            made += entered.get(line, (line,))
         try:
             combat_edit.code(made)
         except ValueError as error:
@@ -44,6 +49,21 @@ def steps(
             continue
         out[name] = tuple(made)
     return out, found
+
+
+def named(lines: Sequence[str], entered: Moves) -> tuple[str, ...]:
+    """`steps` of one combo the other way round: what enters an own move as its name, since its
+    slot is another in the next build. EditError for a slot that is no own move's."""
+    out: list[str] = []
+    at = 0
+    while at < len(lines):
+        here = [name for name, made in entered.items() if tuple(lines[at : at + len(made)]) == made]
+        name = max(here, key=lambda one: len(entered[one]), default="")
+        if not name and lines[at].startswith(_OWN):
+            raise EditError("it plays a move that a port file has no name for")
+        out.append(name or lines[at])
+        at += len(entered[name]) if name else 1
+    return tuple(out)
 
 
 def placed(

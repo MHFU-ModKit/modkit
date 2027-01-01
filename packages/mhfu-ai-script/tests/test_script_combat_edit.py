@@ -16,6 +16,7 @@ from mhfu_ai_script import (
     editset,
     graph,
     ir,
+    source,
 )
 from mhfu_ai_script.combat_edit import FULL, GONE, ColumnEdit
 from mhfu_ai_script.doc import DocError
@@ -203,6 +204,120 @@ def test_a_new_combo_may_end_itself():
     got = put(program, {block.id: {"mine": 4}}, {"mine": ("2,2", "end 3")})
     body = ir.Index(got.program).node(f"{block.id}/mine.0").body
     assert [node.opcode.name for node in body] == ["enter", "end"]
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        ([enter(1, 2)], ("1,2",)),
+        ([enter(1, 2), edit.insn("set_var", 1, 7)], ("1,2", "set_var 1 7")),
+        ([enter(1, 2), end(3), enter(1, 3)], ("1,2", "end return_ret")),
+    ],
+)
+def test_a_branch_as_the_steps_of_a_combo(body, want):
+    arms = [(8, [enter(1, 1)]), (8, [enter(1, 4)]), (16, body)]
+    program, (block,) = world(edit.random(arms), end())
+    steps = combat_edit.steps_of(program, [block.arms[2].id])
+    assert steps == want
+    got = put(program, {block.id: {"mine": 16, block.arms[2].id: 0}}, {"mine": steps})
+    made = ir.Index(got.program).node(f"{block.id}/mine.0").body
+    texts = [[line.text for line in source.render_nodes(nodes)] for nodes in (made, body)]
+    assert texts[0] == texts[1][: len(made)]
+
+
+def test_a_branch_that_runs_on_where_the_others_end():
+    arms = [(20, [enter(1, 1), end(3)]), (12, [enter(1, 2)])]
+    program, (block,) = world(edit.random(arms), end())
+    run_on, ends = block.arms[1].id, block.arms[0].id
+    assert combat_edit.steps_of(program, [run_on]) == ("1,2", "end base")
+    assert combat_edit.steps_of(program, [ends]) == ("1,1",)
+    with pytest.raises(edit.EditError, match="does not end as"):
+        combat_edit.steps_of(program, [run_on, ends])
+
+
+def unfolded(program, block):
+    """The steps of the combos of a column as the sheet has them, by the first branch."""
+    sheet = next(
+        sheet for sheet in combat.read(program).sheets if sheet.columns[0].pick == block.id
+    )
+    out = {}
+    for row in sheet.rows:
+        arms = [one.node for one in row.cells[0].weights]
+        out[arms[0]] = combat_edit.steps_of(program, arms, row.combo)
+    return [out.get(arm.id) for arm in block.arms]
+
+
+def test_a_call_is_what_it_does():
+    shared = {
+        "plain": [enter(1, 1), edit.insn("set_var", 1, 7), end(1)],
+        "picks": [pick(16, 16), end(1)],
+        "leaves": [enter(1, 2), end(0)],
+    }
+    arms = [(8, [edit.insn("call", number), enter(3, 3)]) for number in range(3)]
+    program, (block, _) = world(edit.random([*arms, (8, [enter(4, 4)])]), end(), **shared)
+    assert unfolded(program, block) == [
+        ("1,1", "set_var 1 7", "3,3"),
+        ("call 1", "3,3"),
+        ("1,2", "end base"),
+        ("4,4",),
+    ]
+
+
+def test_a_call_in_a_call_is_what_it_does():
+    """The second deep call saves no return, so `inner` comes back to `call_0`."""
+    routines = {
+        "base_0": [edit.random([(16, [edit.insn("call", 0)]), (16, [enter(4, 4)])]), end()],
+        "call_0": [edit.insn("call_deep", 0, 0), enter(3, 3), end(1)],
+        "outer": [edit.insn("call_deep", 0, 1), enter(5, 5), end(2)],
+        "inner": [enter(1, 1), end(2)],
+    }
+    lists = {"base": ["base_0"], "call": ["call_0"], "deep0": ["outer", "inner"]}
+    program = program_of(routines, {"h0": lists})
+    (block,) = (node for node in program.nodes() if isinstance(node, ir.Block))
+    plays, _ = unfolded(program, block)
+    assert plays == ("1,1", "3,3")
+
+
+def test_a_call_that_may_not_come_back_stays_a_call():
+    deep = edit.insn("call_deep", 0, 0)
+    routines = {
+        "base_0": [edit.random([(16, [deep, enter(2, 2)]), (16, [enter(4, 4)])]), end()],
+        "deep_0": [enter(1, 1), end(2)],
+    }
+    program = program_of(routines, {"h0": {"base": ["base_0"], "deep0": ["deep_0"]}})
+    (block,) = (node for node in program.nodes() if isinstance(node, ir.Block))
+    assert unfolded(program, block)[0] == ("call_deep 0 0", "2,2")
+
+
+def test_a_call_of_new_code_goes_by_its_name():
+    known = [edit.if_("if_latch", then=[edit.insn("call", 0)]), pick(16, 16), end()]
+    program, (block,) = world(*known, known=[enter(2, 2), end(1)])
+    edit_set = EditSet.from_lift(program)
+    edit_set.routines["mine"] = [pick(8, 24), end(1)]
+    edit_set.inserts["u1"] = editset.Insert(
+        editset.Anchor("before", block.arms[0].id), [edit.insn("call", ir.Sym("mine"))]
+    )
+    made = editset.apply(program, edit_set).program
+    steps = unfolded(made, ir.Index(made).node(block.id))[0]
+    assert steps == ("call @mine", "1,0")
+    edit_set.combos["own"] = steps
+    edit_set.cells[block.id] = ColumnEdit({"own": 8})
+    got = editset.apply(program, edit_set)
+    assert not codes(got)
+    (call, *_) = ir.Index(got.program).node(f"{block.id}/own.0").body
+    assert call.args == {"routine": 1}
+
+
+def test_only_a_plain_enter_is_a_pair():
+    nodes = [enter(3, 3), edit.insn("enter", 3, 3, 1), edit.insn("set_var", 1, 7)]
+    assert combat_edit.lines(nodes) == ("3,3", "enter 3 3 1", "set_var 1 7")
+
+
+def test_a_branch_that_asks_has_no_steps():
+    asks = edit.if_("if_latch", then=[enter(1, 1)])
+    program, (block,) = world(edit.random([(16, [enter(1, 1)]), (16, [asks])]), end())
+    with pytest.raises(edit.EditError, match="decides on its way"):
+        combat_edit.steps_of(program, [block.arms[1].id])
 
 
 def test_a_combo_from_another_column_keeps_its_way_out():
