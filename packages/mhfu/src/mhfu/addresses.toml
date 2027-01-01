@@ -838,16 +838,18 @@ doc = "one attack record in a species overlay's attack table"
 size = 0x18
 [struct.ATTACK_RECORD.fields]
 LEAD = { offset = 0x00, type = "u8", doc = "AI frames the node waits before it can hit, mostly 0; measured" }
-UNKNOWN_01 = { offset = 0x01, type = "u8", doc = "measured not to change the damage; meaning unknown" }
+ACTIVE = { offset = 0x01, type = "u8", doc = "AI frames the node can hit; measured" }
 POWER = { offset = 0x02, type = "u8", doc = "attack power; measured, the damage follows it" }
-KIND = { offset = 0x03, type = "u8", doc = "small enum (1, 2, 3, 0x1D); a label from its shape only" }
-FAMILY = { offset = 0x05, type = "u8", doc = "0x00 or 0x10, splits the records in two; a label from its shape only" }
-ANGLE = { offset = 0x06, type = "u8", doc = "0..255; an angle, inferred from its range" }
-TAG = { offset = 0x08, type = "u8", doc = "0x0A, 0x0F, 0x27, 0x28 or 0x32; a label from its shape only" }
-ELEMENT = { offset = 0x09, type = "u8", doc = "element gate bits the player-damage resolver picks a resistance by; measured" }
+KIND = { offset = 0x03, type = "u8", doc = "the reaction: 1 staggers, 2 knocks over, 3 and 4 launch, 5 to 7 wind, 19 and 20 tremor, 22 to 30 roar" }
+FAMILY = { offset = 0x05, type = "u8", doc = "bits: 0x10 the push is away from the hit, not by ANGLE; 0xC0 no guard holds it without Guard Inc" }
+ANGLE = { offset = 0x06, type = "s8", doc = "degrees the push is off the monster's YAW at the spawn" }
+TAG = { offset = 0x08, type = "u8", doc = "weight on a guard: from 15 a medium recoil, from 40 a heavy one; up to 10 super armour ignores the hit" }
+ELEMENT = { offset = 0x09, type = "u8", doc = "bits of the one resistance that takes from the damage (hitbox.ELEMENTS); 0x01 has no effect; measured" }
 VOLUME_SET = { offset = 0x0A, type = "u8", doc = "index into the overlay's HIT_VOLUME set pointer table; measured" }
-HALF_0C = { offset = 0x0C, type = "u16", doc = "the only 16-bit field (the copy uses lhu); meaning unknown" }
-VALUE_14 = { offset = 0x14, type = "u32", doc = "2, 10, 20, 25 or 30; a label from its shape only" }
+STATUS = { offset = 0x0C, type = "u16", doc = "bits of what it leaves on the hunter (hitbox.STATUSES)" }
+AMOUNT = { offset = 0x0E, type = "u8", doc = "what STATUS adds to the hunter's count of it" }
+DEADLY = { offset = 0x11, type = "u8", doc = "0x80 + the amount of a strong poison, in place of AMOUNT" }
+STUN = { offset = 0x14, type = "u8", doc = "added to the hunter's stun count, which stuns from 50" }
 
 [struct.CLI_BRIDGE]
 doc = "framework-owned command block at CLI_BRIDGE_BLOCK: the debug CLI writes it, cli_bridge.lua polls it"
@@ -957,7 +959,7 @@ OWNER = { offset = 0x10, type = "ptr", doc = "the attacking entity" }
 RECORD = { offset = 0x1C, type = "bytes", doc = "verbatim copy of the ATTACK_RECORD" }
 VOLUME_SET = { offset = 0x34, type = "ptr", doc = "the HIT_VOLUME set the record's VOLUME_SET selects; the overlay stores it right after the setter call" }
 POSITION = { offset = 0x40, type = "vec3", doc = "the node's own position; bones 126 and 127 test against it" }
-STATE = { offset = 0x14, type = "u8", doc = "0 ended, 1 waiting out the record's LEAD frames, 2 active (COLLISION_TEST tests only these) for the record's UNKNOWN_01 frames, counted down in place" }
+STATE = { offset = 0x14, type = "u8", doc = "0 ended, 1 waiting out the record's LEAD frames, 2 active (COLLISION_TEST tests only these) for the record's ACTIVE frames, counted down in place" }
 STATE_FN = { offset = 0x78, type = "bytes", doc = "pointer to the member function (3 words) the node runs each frame; COLLISION_WORLD's update deletes a node once it is null" }
 
 [struct.PROJECTILE_NODE]

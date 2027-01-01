@@ -20,7 +20,7 @@ HOST_RECORDS, HOST_SETS = 107, 56
 
 def host_attack(index: int, **fields: int) -> SimpleNamespace:
     """The host's record `index`, a plain hit but for `fields`; its id is in the last byte."""
-    held = {"kind": 2, "family": 0, "angle": 0, "half_0c": 0, "power": 50, "unknown_01": 10}
+    held = {"kind": 2, "family": 0, "angle": 0, "status": 0, "power": 50, "active": 10}
     raw = bytes(range(100, 123)) + bytes([index])
     return SimpleNamespace(index=index, raw=raw, **held | fields)
 
@@ -185,7 +185,7 @@ def test_no_volume_on_the_rig_or_no_such_record():
 
 
 def test_a_hit_on_em75_borrows_from_the_next_plain_one():
-    odd = {"r34": {"kind": 1}, "r36": {"half_0c": 1}, "r37": {"angle": 1}, "r38": {"family": 16}}
+    odd = {"r34": {"kind": 1}, "r36": {"status": 1}, "r37": {"angle": 1}, "r38": {"family": 16}}
     tbl = table(**odd)
     got = records.templates(75, tbl, ["hit", "weak", "hit", "hit"])
     assert [got[index][-1] for index in (0, 2, 3)] == [33, 35, 41], "39 and 40 are the code's"
@@ -199,7 +199,7 @@ def test_another_host_has_one_template_a_family():
     hit, weak, roar, again = records.templates(7, table(), ["hit", "weak", "roar", "hit"])
     fields = addresses.ATTACK_RECORD
     assert hit == again and {len(raw) for raw in (hit, weak, roar)} == {fields.step}
-    asked = (fields.FAMILY, fields.TAG, fields.ELEMENT, fields.VALUE_14)
+    asked = (fields.FAMILY, fields.TAG, fields.ELEMENT, fields.STUN)
     assert [[raw[offset] for offset in asked] for raw in (hit, weak, roar)] == [
         [0, 40, 0x21, 20],
         [0, 30, 1, 0],
@@ -285,7 +285,7 @@ def test_a_donor_record_that_hurts_is_the_ports_and_a_match_only_scales_it():
     assert not port_manifest.attacks and not port_manifest.hitboxes, "the port file's stay its own"
     # host power 50 against donor 40 and 100: ratios 1.25 and 0.5, median 0.875
     assert powers(brought) == [round(power * 0.875) for power in (40, 100, 60)]
-    assert brought.records[2][addresses.ATTACK_RECORD.UNKNOWN_01] == 40
+    assert brought.records[2][addresses.ATTACK_RECORD.ACTIVE] == 40
     notes = [finding for finding in found if finding.code == "P3_OWN_RECORD"]
     assert [(note.level, note.where) for note in notes] == [("info", "p3_7_13")] * 3
     assert "donor record 1 plays its own volumes (host 25: 0.50)" in notes[0].message
@@ -370,5 +370,5 @@ def test_a_record_off_the_rig_without_a_match_is_left_out():
 def test_a_node_held_past_its_record_widens_it_and_the_window_is_not_cut():
     _, brought, found = derive(donor(rec(1, length=10)), {}, [Hit(0, 1, 0, 85.0, 144.0)])
     assert brought is not None
-    assert brought.records[0][addresses.ATTACK_RECORD.UNKNOWN_01] == 59
+    assert brought.records[0][addresses.ATTACK_RECORD.ACTIVE] == 59
     assert "P3_OWN_ACTIVE" not in [finding.code for finding in found]

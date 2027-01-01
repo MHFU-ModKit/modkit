@@ -51,7 +51,7 @@ _RECORD = addresses.ATTACK_RECORD
 _BLOW = {0x07: 0xE0, 0x0F: 1, 0x10: 5}
 """What a blow's record holds at the offsets without a name."""
 TEMPLATE: Mapping[Family, Mapping[int, int]] = {
-    "hit": {**_BLOW, _RECORD.TAG: 40, _RECORD.ELEMENT: 0x21, _RECORD.VALUE_14: 20},
+    "hit": {**_BLOW, _RECORD.TAG: 40, _RECORD.ELEMENT: 0x21, _RECORD.STUN: 20},
     "weak": {**_BLOW, _RECORD.TAG: 30, _RECORD.ELEMENT: 1},
     "roar": {0x07: 0xE0, 0x0B: 1, _RECORD.FAMILY: 0x10, _RECORD.TAG: 10, _RECORD.ELEMENT: 1},
 }
@@ -101,7 +101,7 @@ def templates(species: int, table: hitbox.AttackTable, families: Iterable[Family
         for attack in table.attacks[hitbox.own_ids(species, len(table.attacks)).stop :]
         if attack.index not in ruled
         and attack.kind == HOST_KIND["hit"]
-        and not (attack.half_0c or attack.angle or attack.family)
+        and not (attack.status or attack.angle or attack.family)
     )
     fixed = {
         name: bytes(held.get(offset, 0) for offset in range(_RECORD.step))

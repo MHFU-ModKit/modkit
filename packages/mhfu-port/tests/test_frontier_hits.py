@@ -83,7 +83,7 @@ def test_attack_record():
     assert (record[fields.LEAD], record[1], record[fields.POWER]) == (2, 0xFF, 40)
     assert (record[fields.KIND], record[fields.FAMILY]) == (0x16, 0x10)
     assert (record[fields.VOLUME_SET], record[fields.ANGLE]) == (3, 0xE0)
-    assert struct.unpack_from("<HB", record, fields.HALF_0C) == (2, 40)
+    assert struct.unpack_from("<HB", record, fields.STATUS) == (2, 40)
 
 
 @pytest.mark.parametrize("wrong", [{"kind": 9}, {"family": 0x50}])

@@ -76,10 +76,9 @@ LEVERS = {
     "element": addresses.ATTACK_RECORD.ELEMENT,
     "volume": addresses.ATTACK_RECORD.VOLUME_SET,
     "kind": addresses.ATTACK_RECORD.KIND,
-    "active": addresses.ATTACK_RECORD.UNKNOWN_01,
+    "active": addresses.ATTACK_RECORD.ACTIVE,
 }
-"""The attack record bytes a manifest may set; `active` is the byte the struct leaves unnamed at
-+0x01, which counts the frames the node is active (measured)."""
+"""The attack record bytes a manifest may set."""
 WORD = 4
 SETS = addresses.EM75_VOLUME_SETS.count
 """The sets of the host's table, which the framework copies in front of a port's own."""

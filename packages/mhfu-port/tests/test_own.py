@@ -111,7 +111,7 @@ class Fake:
         return own.Match(record, host, 1.0 if host is not None else 0.1, False, 4)
 
     def attack(self, host: int) -> object:
-        return SimpleNamespace(unknown_01=self.active, power=50)
+        return SimpleNamespace(active=self.active, power=50)
 
 
 def derive(plan: Plan, spare: Sequence[int] = (), **kwargs):
@@ -1838,7 +1838,7 @@ def test_brute_hind_feet_get_a_record_of_their_own(expanded):
     ], "the donor's two volumes, on the port's joints"
     # power 25 scaled by the median of 1.0, 0.8, 0.67 and 0.42, the matched records' ratios; its
     # node is held from frame 76 to the clip's end
-    levers = (fields.POWER, fields.KIND, fields.UNKNOWN_01)
+    levers = (fields.POWER, fields.KIND, fields.ACTIVE)
     assert [record[offset] for offset in levers] == [18, 2, 70]
     notes = [finding.message for finding in found if finding.code == "P3_OWN_RECORD"]
     assert len(notes) == len(brought.records) == 7, "every record that hurts"

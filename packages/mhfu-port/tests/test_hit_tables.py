@@ -202,7 +202,7 @@ def test_a_set_the_port_authors_has_a_number_of_its_own(make):
     assert walked(block, number) == [
         hit_tables.attack_volume(box) for box in port_manifest.hitboxes if box.set == 19
     ]
-    assert records(block, 35)[34] == levered(34, POWER=18, VOLUME_SET=number, KIND=2, UNKNOWN_01=59)
+    assert records(block, 35)[34] == levered(34, POWER=18, VOLUME_SET=number, KIND=2, ACTIVE=59)
     assert not named & {19, 13}, "no record keeps the game's number of an authored set"
     assert any("set 13" in note for note in block.notes)
 

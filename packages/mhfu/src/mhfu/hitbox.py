@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Literal
 
 from rabbitizer import InstrId
 
@@ -26,14 +27,22 @@ from .hitzone import SENTINEL_BONE, STRIDE, HitVolume, VolumeSet, within_bounds
 from .memory import Memory, Unmapped
 from .mips import Code, Gpr
 from .overlay import Overlay
-from .views import View, u8, u16, u32
+from .views import View, s8, u8, u16
 
 __all__ = [
+    "AWAY",
     "Attack",
     "AttackTable",
+    "DEADLY",
+    "ELEMENTS",
+    "Element",
     "ID_OFFSETS",
     "MAX_SET",
+    "NO_ELEMENT",
+    "PIERCES",
     "RECORD",
+    "STATUSES",
+    "Status",
     "id_offset",
     "own_ids",
     "primary_table",
@@ -42,6 +51,34 @@ __all__ = [
 ]
 
 RECORD: int = addresses.ATTACK_RECORD.step
+Element = Literal["fire", "water", "thunder", "dragon", "ice"]
+ELEMENTS: dict[Element, int] = {
+    "fire": 0x04,
+    "water": 0x10,
+    "thunder": 0x40,
+    "dragon": 0x20,
+    "ice": 0x80,
+}
+"""ATTACK_RECORD.ELEMENT; of several bits the game goes by the first here."""
+NO_ELEMENT = 0x01
+"""ATTACK_RECORD.ELEMENT of nearly every record, beside an element's bit."""
+AWAY, PIERCES = 0x10, 0xC0
+"""ATTACK_RECORD.FAMILY: the push is away from the hit, not by ANGLE; only Guard Inc. holds it."""
+Status = Literal[
+    "sleep", "poison", "paralysis", "snowman", "stench", "fatigue", "defence_down", "deadly_poison"
+]
+STATUSES: dict[Status, int] = {
+    "sleep": 0x0001,
+    "poison": 0x0002,
+    "paralysis": 0x0004,
+    "snowman": 0x0200,
+    "stench": 0x0400,
+    "fatigue": 0x0800,
+    "defence_down": 0x1000,
+    "deadly_poison": 0x0002,
+}
+"""ATTACK_RECORD.STATUS; the last is the poison's bit with its amount in DEADLY, `DEADLY` added."""
+DEADLY = 0x80
 MAX_SET = 64
 """A longer walk ran off its set: the most volumes a set holds."""
 MAX_RADIUS = 4000.0
@@ -74,16 +111,18 @@ class Attack(View):
 
     struct = addresses.ATTACK_RECORD
     lead = u8(addresses.ATTACK_RECORD.LEAD)
-    unknown_01 = u8(addresses.ATTACK_RECORD.UNKNOWN_01)
+    active = u8(addresses.ATTACK_RECORD.ACTIVE)
     power = u8(addresses.ATTACK_RECORD.POWER)
     kind = u8(addresses.ATTACK_RECORD.KIND)
     family = u8(addresses.ATTACK_RECORD.FAMILY)
-    angle = u8(addresses.ATTACK_RECORD.ANGLE)
+    angle = s8(addresses.ATTACK_RECORD.ANGLE)
     tag = u8(addresses.ATTACK_RECORD.TAG)
     element = u8(addresses.ATTACK_RECORD.ELEMENT)
     volume_set = u8(addresses.ATTACK_RECORD.VOLUME_SET)
-    half_0c = u16(addresses.ATTACK_RECORD.HALF_0C)
-    value_14 = u32(addresses.ATTACK_RECORD.VALUE_14)
+    status = u16(addresses.ATTACK_RECORD.STATUS)
+    amount = u8(addresses.ATTACK_RECORD.AMOUNT)
+    deadly = u8(addresses.ATTACK_RECORD.DEADLY)
+    stun = u8(addresses.ATTACK_RECORD.STUN)
 
     def __init__(self, mem: Memory, base: int, index: int) -> None:
         super().__init__(mem, base)

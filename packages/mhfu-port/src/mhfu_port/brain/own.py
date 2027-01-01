@@ -1210,7 +1210,7 @@ class Derivation:
             if match.host is None:
                 return None
         active = matcher.attack(match.host)
-        return match.host, None if active is None else active.unknown_01
+        return match.host, None if active is None else active.active
 
     def _own_records(self) -> Records:
         if self._records is None:

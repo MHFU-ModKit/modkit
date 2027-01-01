@@ -285,7 +285,7 @@ def _record(kind: ProjectileKind, game_task: Memory) -> bytes:
     )
     image = Image(game_task.read(addresses.PROJECTILE_RECORDS + step * number, step), 0)
     record = hitbox.Attack(image, 0, 0)
-    record.lead, record.unknown_01, record.power = 0, kind.lasts, kind.power
+    record.lead, record.active, record.power = 0, kind.lasts, kind.power
     record.kind = _HOST_KIND[kind.hits]
     return record.raw
 
