@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Literal
 
 from mhfu.findings import LEVELS, Level
 from mhfu_ai_script import catalogue as cat
-from mhfu_ai_script.graph import ROOT, edited_ids
+from mhfu_ai_script.graph import ROOT, edited_ids, moved_branches
 from PySide6.QtCore import (
     QModelIndex,
     QPersistentModelIndex,
@@ -865,7 +865,9 @@ class BrainPanel(kit.Panel):
     def _changed(self, row: int) -> frozenset[str]:
         """The ids of the game's nodes the edits of the build change."""
         built = self.workspace.brain_built(row)
-        return frozenset() if built is None else edited_ids(built.edits)
+        if built is None:
+            return frozenset()
+        return edited_ids(built.edits) | moved_branches(built.applied)
 
     def _trail(self, old: brain.BrainView, view: brain.BrainView) -> tuple[list[int], int]:
         """The history as the rows of `view`: each stop follows its line, a gone one drops."""

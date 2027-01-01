@@ -1,29 +1,35 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The Brain tab's first page: the script's program as combat sheets, read-only.
+"""The Brain tab's first page: the script's program as combat sheets, whose chances are typed.
 
 The sheets on the left; the one picked as a table, its rows combos and its columns where the
-hunter is, and under it the row picked. What a sheet says comes from `combat_text`."""
+hunter is, and under it the row picked. What a sheet says comes from `combat_text`, what can be set
+in it from `combat_edit`; a change is a gesture of `brain_edit`, and the table shows what the script
+made of it is read as."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
+from mhfu.findings import Level
 from mhfu_ai_script import catalogue as cat
-from mhfu_ai_script import combat_model, combat_text, combat_words, draw
+from mhfu_ai_script import combat_edit, combat_model, combat_text, combat_words, draw, ir
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import (
+    QHeaderView,
     QPlainTextEdit,
     QSplitter,
+    QTableWidgetItem,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from mhfu_studio.monster import species
+from mhfu_studio.monster import brain_edit, species
 from mhfu_studio.monster.panels.move_preview import MovePopup, on_screen
+from mhfu_studio.monster.panels.share_table import ShareCell, ShareTable, percent_of
 from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:
@@ -34,6 +40,12 @@ LIST_WIDTH = 240
 KEY = Qt.ItemDataRole.UserRole
 SHOW_TIP = "Opens the Script page at the first line of what is picked"
 PORT_ONLY = "This is the port's own brain: the Script page shows the base monster's"
+HINT = (
+    "Type a percentage; the cells you did not set share the rest as the game had them. + and - are"
+    " one step of 32, Delete gives the cell back to the game"
+)
+SECOND_WAY = "on this way the draw was used before, so its odds follow the first way's"
+CLOSED = "open this monster itself to change it"
 
 
 class _Picked(NamedTuple):
@@ -86,6 +98,10 @@ class CombatPage(QWidget):
         self._sheet: str | None = None
         self._line: object = None
         self._table: combat_text.SheetTable | None = None
+        self._model: combat_model.Sheet | None = None
+        #: why each of its columns cannot be set, and why none of this script can
+        self._locks: list[str] = []
+        self._closed = ""
         self._cases: list[combat_model.Special] = []
         self._picked: _Picked | None = None
         self._build()
@@ -101,12 +117,24 @@ class CombatPage(QWidget):
         )
         self.bar = kit.row(self.whose, self.switch, stretch=True)
         self.failed = kit.Alert("", "error")
+        self.misfits = kit.Alert("", "warning")
+        self.drop_misfits = kit.button(
+            "Remove",
+            tip="Takes away what was set but fits no more; the rest stays",
+            on=lambda: self._edit(brain_edit.drop_misfits()),
+            name="drop_misfits",
+        )
+        self.misfit_bar = kit.row(self.misfits, self.drop_misfits, grow=self.misfits)
 
         self.sheets = kit.named(QTreeWidget(), "sheets")
         self.sheets.setToolTip(
             "The places where the script decides, by what starts them; fights first"
         )
         self.sheets.setHeaderHidden(True)
+        self.sheets.setColumnCount(2)
+        self.sheets.header().setStretchLastSection(False)
+        self.sheets.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.sheets.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.sheets.setIndentation(12)
         self.sheets.currentItemChanged.connect(lambda item, _: self._choose(item))
 
@@ -118,15 +146,33 @@ class CombatPage(QWidget):
             on=lambda cid: self._fill(int(cid)),
             name="coming_from",
         )
-        self.table = kit.Table(
-            [""],
+        self.table = ShareTable(
             name="combos",
             tip="What the monster does (rows) by where the hunter is (columns), with the chance."
-            " Pick a row for its detail; double-click shows it in the script",
-            numbers_from=1,
+            " Pick a row for its detail; double-click its name to see it in the script",
         )
         self.table.itemSelectionChanged.connect(self._row_picked)
-        self.table.itemDoubleClicked.connect(lambda _: self._show())
+        self.table.currentCellChanged.connect(lambda *_: self._say_cell())
+        self.table.itemDoubleClicked.connect(self._double)
+        self.table.typed.connect(self._typed)
+        self.table.stepped.connect(self._stepped)
+        self.table.told.connect(self._tell)
+        self.cell = kit.Elided("", None)
+        self.cell.setToolTip("The cell picked: its draws of 32, and why it cannot be set")
+        self.undo_table = kit.button(
+            "Table back to the game's",
+            tip="Takes away everything set in this table",
+            on=lambda: self._edit(brain_edit.drop_shares(self._sheet)),
+            name="undo_table",
+        )
+        self.undo_all = kit.button(
+            "All tables back",
+            tip="Takes away everything set in every table of this monster",
+            on=lambda: self._edit(brain_edit.drop_shares()),
+            name="undo_all",
+        )
+        self.editing = kit.row(self.cell, self.undo_table, self.undo_all, grow=self.cell)
+        self.hint = kit.label(HINT, role="muted")
         self.notes = kit.label("", role="muted", selectable=True)
         top = QWidget()
         lay = QVBoxLayout(top)
@@ -135,6 +181,8 @@ class CombatPage(QWidget):
         for widget in (self.about, self.title, self.coming):
             lay.addWidget(widget)
         lay.addWidget(self.table, 1)
+        lay.addWidget(self.editing)
+        lay.addWidget(self.hint)
         lay.addWidget(self.notes)
 
         self.text = kit.named(QPlainTextEdit(), "detail")
@@ -180,9 +228,11 @@ class CombatPage(QWidget):
         lay.setSpacing(6)
         lay.addWidget(self.bar)
         lay.addWidget(self.failed)
+        lay.addWidget(self.misfit_bar)
         lay.addWidget(self.pages, 1)
         self.bar.hide()
         self.failed.hide()
+        self.misfit_bar.hide()
         self.detail.hide()
 
     # ---- what is shown ----------------------------------------------------------------- #
@@ -196,14 +246,20 @@ class CombatPage(QWidget):
             self._row, self._header = row, header
         workspace = self.workspace
         own = workspace.splices(row)
+        if own and self._wanted and self.stale() and workspace.port_shown() is not None:
+            workspace.splice_port()
         spliced = workspace.port_brain() if own else None
         splicing = own and workspace.splicing()
         self._wanted = self._wanted and own and (splicing or spliced is not None)
         errors = () if spliced is None else spliced.errors
-        self._port = self._wanted and spliced is not None and not errors
+        self._port = self._wanted and workspace.port_shown() is not None and not errors
+        self._closed = "" if self._port or workspace.brain_editable(row) else CLOSED
         self._say_whose(row, own, splicing)
         self.failed.setText("\n".join(errors))
         self.failed.setVisible(self._wanted and bool(errors))
+        misfits = workspace.table_misfits(row, port=self._port)
+        self.misfits.setText("\n".join(("This no longer fits and is not sent:", *misfits)))
+        self.misfit_bar.setVisible(bool(misfits))
         sheets = workspace.brain_combat(row, header, port=self._port)
         if sheets is None:
             why = workspace.brain_combat_error(row, header, port=self._port)
@@ -215,11 +271,14 @@ class CombatPage(QWidget):
             self.pages.show_page(False)
             return splicing or not why
         words = workspace.port_words(row) if self._port else workspace.brain_words(row)
-        if sheets is not self._sheets or words is not self._words:
+        reading = splicing or workspace.brain_combat_pending()
+        # what was typed stays until the script it makes is read
+        waits = reading or (not self._port and workspace.brain_pending(row))
+        if sheets is not self._sheets or (words is not self._words and not waits):
             self._sheets, self._words = sheets, words
             self._list()
         self.pages.show_page(True)
-        return splicing or workspace.brain_combat_pending()
+        return reading
 
     def stale(self) -> bool:
         """The port's sheets shown are of a manifest that changed since."""
@@ -270,6 +329,10 @@ class CombatPage(QWidget):
                 keys[sheet.id] = child = QTreeWidgetItem([name])
                 child.setData(0, KEY, sheet.id)
                 child.setToolTip(0, name)
+                if count := sum(share.typed for share in self._shares(sheet)):
+                    child.setText(1, str(count))
+                    child.setForeground(1, theme.accent())
+                    child.setToolTip(1, "How many of its cells you set")
                 top.addChild(child)
             if group.specials:
                 key = f"special:{group.title}"
@@ -298,6 +361,8 @@ class CombatPage(QWidget):
         self.title.setText(item.text(0))
         common, _ = combat_text.titles(group, words)
         sheet = next((one for one in group.sheets if one.id == key), None)
+        self._model = sheet
+        self._tools()
         if sheet is None:
             self._table, self._cases = None, group.specials
             self.coming.hide()
@@ -308,8 +373,10 @@ class CombatPage(QWidget):
             self._put([list(line) for line in lines], [case.id for case in self._cases])
             return
         names = combat_text.sheet_names(found, words)
-        self._table = combat_text.sheet_table(sheet, common, names, words)
+        changes = self._sheets.changes
+        self._table = combat_text.sheet_table(sheet, common, names, words, changes)
         self._cases = []
+        self._locks = combat_edit.locks(ir.Index(self._sheets.program), sheet)
         parts = self._table.parts
         kit.refill(
             self.coming,
@@ -317,8 +384,11 @@ class CombatPage(QWidget):
             "0",
         )
         self.coming.setVisible(len(parts) > 1)
-        self.notes.setText("\n".join(self._table.notes))
-        self.notes.setVisible(bool(self._table.notes))
+        notes = list(self._table.notes)
+        if more := len(combat_edit.on_other_maps(self._sheets.program, sheet.id)):
+            notes.append(f"the same table runs on {more} more kinds of map: a change counts there")
+        self.notes.setText("\n".join(notes))
+        self.notes.setVisible(bool(notes))
         self.table.numbers_from = 1
         self.table.set_headers(["", *self._table.heads])
         self._fill(0)
@@ -334,22 +404,131 @@ class CombatPage(QWidget):
                 for row in rows
             ],
             [row.row.id for row in rows],
+            [[self._stand(row, at, index) for at, _ in enumerate(row.cells)] for row in rows],
             [
-                [column for column, cell in enumerate(row.cells, 1) if cell.kind == "zero"]
+                [column for column, cell in enumerate(row.cells, 1) if cell.kind != "share"]
                 for row in rows
             ],
         )
 
     def _put(
-        self, rows: list[list[str]], ids: list[str], muted: list[list[int]] | None = None
+        self,
+        rows: list[list[str]],
+        ids: list[str],
+        cells: Sequence[Sequence[ShareCell]] = (),
+        muted: Sequence[Sequence[int]] | None = None,
     ) -> None:
+        column = max(self.table.currentColumn(), 0)
         self.table.blockSignals(True)
+        self.table.closed = self._closed
         self.table.set_rows(rows, ids, muted=muted)
+        self.table.set_cells(cells)
         self.table.clearSelection()
         if self._line in ids:
-            self.table.selectRow(ids.index(str(self._line)))
+            self.table.setCurrentCell(ids.index(str(self._line)), column)
+        else:
+            self.table.setCurrentCell(-1, -1)
         self.table.blockSignals(False)
         self._row_picked()
+        self._say_cell()
+
+    # ---- what is set in it --------------------------------------------------------------- #
+
+    def _shares(self, sheet: combat_model.Sheet) -> list[combat_edit.Share]:
+        """The branches of the columns of `sheet` that were changed."""
+        assert self._sheets is not None
+        changes = self._sheets.changes
+        return [share for column in sheet.columns for share in changes.get(column.pick, ())]
+
+    def _tools(self) -> None:
+        """The line and the buttons under the table, for a table that takes changes."""
+        takes = self._model is not None and not self._closed
+        self.editing.setVisible(self._model is not None)
+        self.hint.setVisible(takes)
+        self.undo_table.setVisible(takes)
+        self.undo_all.setVisible(takes)
+        self.undo_table.setEnabled(self._model is not None and bool(self._shares(self._model)))
+        self.undo_all.setEnabled(self._sheets is not None and bool(self._sheets.changes))
+
+    def _stand(self, row: combat_text.SheetRow, at: int, part: int) -> ShareCell:
+        """How the cell of `row` in column `at` stands, in part `part` of the table."""
+        assert self._sheets is not None and self._model is not None
+        cell, held = row.cells[at], row.row.cells.get(at)
+        shares = self._sheets.changes.get(self._model.columns[at].pick, ())
+        nodes = [] if held is None else [one.node for one in held.weights]
+        mine = [share for share in shares if share.arm in nodes]
+        added = bool(mine) and all(share.key != share.arm for share in mine)
+        was = f"was {cell.was}" if cell.was else ""
+        taken = sum(share.now for share in shares if share.typed and share not in mine)
+        return ShareCell(
+            "set" if cell.typed else "moved" if cell.was else "own",
+            "new here" if added else was,
+            SECOND_WAY if part else self._locks[at],
+            draw.DRAW - taken,
+        )
+
+    def _say_cell(self) -> None:
+        """The cell picked, in draws, and why it cannot be set."""
+        row, column = self.table.currentRow(), self.table.currentColumn()
+        stand = self.table.cell(row, column)
+        parts = []
+        if stand is not None and self._table is not None:
+            part = self._table.parts[max(self.coming.currentIndex(), 0)]
+            held = part.rows[row].row.cells.get(column - 1)
+            steps = 0 if held is None else held.share * draw.DRAW
+            said = f"{self._table.heads[column - 1]}: {percent_of(round(steps))}%"
+            parts.append(f"{said}, {round(steps)} of {draw.DRAW} draws")
+            if stand.state == "set":
+                parts.append("set by you")
+            if why := self._closed or stand.why:
+                parts.append(f"cannot be set: {why}")
+        self._tell("; ".join(parts), None)
+
+    def _tell(self, text: str, level: Level | None = "warning") -> None:
+        self.cell.setText(text)
+        self.cell.set_level(level)
+
+    def _branches(self, row: int, column: int) -> tuple[str, str, list[str], str] | None:
+        """The table, the column, the branches and the words for the column of a cell. One that
+        has no branch there takes a copy of the first that plays it in another column."""
+        if self._table is None or self._model is None:
+            return None
+        cells = self._table.parts[0].rows[row].row.cells
+        held = cells.get(column - 1)
+        every = [one.node for at in sorted(cells) for one in cells[at].weights]
+        arms = every[:1] if held is None else [one.node for one in held.weights]
+        said = f"{self.title.text()} > {self._table.heads[column - 1]}"
+        return self._model.id, self._model.columns[column - 1].pick, arms, said
+
+    def _typed(self, row: int, column: int, share: int | None) -> None:
+        if (found := self._branches(row, column)) is not None:
+            table, pick, arms, said = found
+            self._edit(brain_edit.set_share(table, pick, arms, share, said))
+
+    def _stepped(self, row: int, column: int, more: int) -> None:
+        if (found := self._branches(row, column)) is not None:
+            table, pick, arms, said = found
+            self._edit(brain_edit.step_share(table, pick, arms, more, said))
+
+    def _edit(self, gesture: brain_edit.Shares) -> None:
+        """One undo step; a refusal says why under the table and puts back what it shows."""
+        species_row, port = self._row, self._port
+        if species_row is None:
+            return
+        done: list[bool] = []
+        self.studio.act(
+            gesture.label,
+            lambda: done.append(self.workspace.edit_tables(gesture, species_row, port=port)),
+        )()
+        if done == [True]:
+            self.asked.emit()
+            return
+        self._fill(max(self.coming.currentIndex(), 0))
+        self._tell(self.workspace.message)
+
+    def _double(self, item: QTableWidgetItem) -> None:
+        if not item.flags() & Qt.ItemFlag.ItemIsEditable:
+            self._show()
 
     # ---- the row picked ----------------------------------------------------------------- #
 

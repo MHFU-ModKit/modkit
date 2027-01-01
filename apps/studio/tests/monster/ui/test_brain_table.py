@@ -11,15 +11,18 @@ from typing import Any
 
 import pytest
 from mhfu.cli import main
-from mhfu_ai_script import combat, combat_text, edit, ir
-from mhfu_ai_script.testing import program_of
+from mhfu_ai_script import combat, combat_edit, combat_text, edit, editset, ir
+from mhfu_ai_script.combat_edit import ColumnEdit
+from mhfu_ai_script.editset import EditSet
+from mhfu_ai_script.testing import native, program_of
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.panels.brain import BrainPanel
 from mhfu_studio.monster.panels.brain_table import KEY, CombatPage, moves_of
+from mhfu_studio.monster.panels.share_table import steps_of
 from mhfu_studio.monster.workspace import MonsterWorkspace, PortBrain
 from mhfu_studio.ui import kit, theme
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QTreeWidgetItem
+from PySide6.QtWidgets import QLineEdit, QTreeWidgetItem
 
 from ..conftest import PORT
 from .test_brain import make, real  # noqa: F401 (a fixture)
@@ -227,6 +230,152 @@ def test_every_control_is_named(qtbot: Any, fight_ws: MonsterWorkspace) -> None:
     assert panel.studio.errors == []
 
 
+# ---- typing into it ---------------------------------------------------------------------------- #
+
+
+CLOSE, NEAR = 1, 2
+"""The table's columns that are a draw."""
+
+
+@pytest.fixture
+def typing(qtbot: Any, edit_ws: MonsterWorkspace) -> BrainPanel:
+    """The page on a brain file, with the first table shown."""
+    edit_ws.decode_brain = lambda game, row: native(fighting(row))
+    edit_ws.clock = time.monotonic
+    panel = opened(qtbot, edit_ws)
+    qtbot.waitUntil(lambda: panel.combat._closed == "")
+    return panel
+
+
+def column(page: CombatPage, at: int) -> list[str]:
+    """Of the two rows that are combos; the third is a distance with none."""
+    return [line[at] for line in cells(page)[:2]]
+
+
+def enter_share(
+    qtbot: Any, page: CombatPage, row: int, at: int, text: str, last: Qt.Key = Qt.Key.Key_Return
+) -> None:
+    """Typed into the cell, and Return."""
+    page.table.setCurrentCell(row, at)
+    qtbot.keyClicks(page.table, text[:1])
+    editor = page.table.findChild(QLineEdit)
+    assert editor is not None
+    qtbot.keyClicks(editor, text[1:])
+    qtbot.keyClick(editor, last)
+    qtbot.waitUntil(lambda: page.table.findChild(QLineEdit) is None)
+
+
+def saved(panel: BrainPanel) -> dict[str, ColumnEdit]:
+    doc = panel.workspace.species_doc
+    assert doc is not None
+    edit_set = doc.brainfile.edits(75)
+    return {} if edit_set is None else edit_set.cells
+
+
+def test_a_typed_share_moves_the_others(qtbot: Any, typing: BrainPanel) -> None:
+    page = typing.combat
+    assert column(page, CLOSE) == ["50%", "50%"]
+    enter_share(qtbot, page, 0, CLOSE, "26")
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["25%", "75%"])
+    here, other = page.table.cell(0, CLOSE), page.table.cell(1, CLOSE)
+    assert here is not None and other is not None
+    assert (here.state, here.was) == ("set", "was 50%")
+    assert (other.state, other.was, other.most) == ("moved", "was 50%", 24)
+    ((_, edited),) = saved(typing).items()
+    assert list(edited.shares.values()) == [8]
+    assert edited.said == f"{page.title.text()} > {heads(page)[CLOSE]}"
+    assert page.table.currentColumn() == CLOSE and "set by you" in page.cell.text()
+    assert page.sheets.currentItem().text(1) == "1"
+    assert typing.workspace.species_doc is not None
+    typing.workspace.species_doc.undo()
+    typing.sync()
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["50%", "50%"])
+    assert saved(typing) == {}
+
+
+def test_keys_step_a_share_and_give_it_back(qtbot: Any, typing: BrainPanel) -> None:
+    page = typing.combat
+    page.table.setCurrentCell(1, CLOSE)
+    for key in "++-":
+        qtbot.keyClicks(page.table, key)
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["47%", "53%"])
+    qtbot.keyClick(page.table, Qt.Key.Key_Delete)
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["50%", "50%"])
+    assert saved(typing) == {}
+
+
+def test_an_empty_cell_takes_a_copy_of_its_combo(qtbot: Any, typing: BrainPanel) -> None:
+    page = typing.combat
+    row = next(at for at, line in enumerate(cells(page)) if line[NEAR] == "100%")
+    enter_share(qtbot, page, 1 - row, NEAR, "25")
+    qtbot.waitUntil(lambda: column(page, NEAR)[row] == "75%")
+    assert column(page, NEAR)[1 - row] == "25%"
+
+
+def test_more_than_fits_is_not_typed(qtbot: Any, typing: BrainPanel) -> None:
+    page = typing.combat
+    enter_share(qtbot, page, 0, CLOSE, "75")
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["75%", "25%"])
+    enter_share(qtbot, page, 1, CLOSE, "30", Qt.Key.Key_Escape)
+    assert "At most 25% fits: the others you set here take 75%" in page.cell.text()
+    assert [list(one.shares.values()) for one in saved(typing).values()] == [[24]]
+
+
+def test_a_refused_share_puts_the_table_back(qtbot: Any, typing: BrainPanel) -> None:
+    page = typing.combat
+    enter_share(qtbot, page, 0, CLOSE, "75")
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["75%", "25%"])
+    enter_share(qtbot, page, 1, CLOSE, "12")
+    assert column(page, CLOSE) == ["75%", "25%"]
+    assert "no combo is left to take the other 4 of 32" in page.cell.text()
+
+
+def test_a_table_goes_back_to_the_game(qtbot: Any, typing: BrainPanel) -> None:
+    page = typing.combat
+    first, second = entries(page)[:2]
+    assert not page.undo_table.isEnabled() and not page.undo_all.isEnabled()
+    for name in (first.text(0), second.text(0)):
+        item = next(one for one in entries(page) if one.text(0) == name)
+        page.sheets.setCurrentItem(item)
+        enter_share(qtbot, page, 0, CLOSE, "75")
+        qtbot.waitUntil(lambda: column(page, CLOSE) == ["75%", "25%"])
+    page.undo_table.click()
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["50%", "50%"])
+    assert len(saved(typing)) == 1 and not page.undo_table.isEnabled()
+    page.undo_all.click()
+    qtbot.waitUntil(lambda: not page.undo_all.isEnabled())
+    assert saved(typing) == {}
+
+
+def test_what_fits_no_more_is_told_and_removed(qtbot: Any, typing: BrainPanel) -> None:
+    page = typing.combat
+    edit_set = EditSet.from_lift(native(fighting()))
+    edit_set.cells["75:00000001"] = ColumnEdit({"75:00000002": 4}, "calm > far")
+    typing.workspace.species_doc.edit(lambda brain_file: brain_file.put(edit_set))
+    typing.sync()
+    qtbot.waitUntil(page.misfit_bar.isVisible)
+    assert "calm > far: the choice is gone" in page.misfits.text()
+    page.drop_misfits.click()
+    qtbot.waitUntil(lambda: not page.misfit_bar.isVisible())
+    assert saved(typing) == {}
+
+
+def test_without_a_brain_file_the_table_is_read(qtbot: Any, fight_ws: MonsterWorkspace) -> None:
+    page = opened(qtbot, fight_ws).combat
+    page.table.setCurrentCell(0, CLOSE)
+    qtbot.keyClicks(page.table, "4")
+    assert page.table.findChild(QLineEdit) is None
+    assert "cannot be set" in page.cell.text()
+    assert not page.hint.isVisible() and not page.undo_all.isVisible()
+
+
+@pytest.mark.parametrize(
+    ("percent", "draws"), [(0, 0), (1, 1), (3, 1), (40, 13), (50, 16), (99, 32)]
+)
+def test_a_percentage_in_draws(percent: int, draws: int) -> None:
+    assert steps_of(percent) == draws
+
+
 # ---- a port ------------------------------------------------------------------------------------ #
 
 
@@ -285,6 +434,46 @@ def test_a_changed_manifest_drops_the_splice(qtbot: Any, port_ws: MonsterWorkspa
     assert port_ws.port_brain() is None
     panel.sync()
     qtbot.waitUntil(lambda: panel.combat.whose.text().endswith("own brain"))
+
+
+def spliced(manifest: Any, games: Any) -> PortBrain:
+    """As the porter does: the donor's addresses on the choices, and the manifest's cells in it."""
+    program = native(fighting())
+    nodes = {node.id: f"43:{number:08X}" for number, node in enumerate(program.nodes())}
+    for node in program.nodes():
+        node.origin = nodes[node.id]
+    ids = {origin: node for node, origin in nodes.items()}
+    edit_set = EditSet.from_lift(program)
+    for pick, changed in combat_edit.columns(manifest.brain.cells).items():
+        shares = {ids.get(key, key): share for key, share in changed.shares.items()}
+        edit_set.cells[ids.get(pick, pick)] = ColumnEdit(shares, changed.said)
+    got = editset.apply(program, edit_set)
+    misfits = tuple(finding.message for finding in got.findings)
+    return PortBrain(got.program, changes=got.shares, misfits=misfits)
+
+
+def test_a_port_keeps_its_shares_by_the_donors_addresses(
+    qtbot: Any, port_ws: MonsterWorkspace
+) -> None:
+    port_ws.splice_brain = spliced
+    panel = opened(qtbot, port_ws)
+    page = panel.combat
+    page.switch.click()
+    qtbot.waitUntil(lambda: page.whose.text() == "This is the port's brain" and sheets_shown(page))
+    enter_share(qtbot, page, 0, CLOSE, "25")
+    assert page.whose.text() != "This is the Tigrex's own brain"  # the last one stays meanwhile
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["25%", "75%"])
+    assert port_ws.manifest is not None and port_ws.manifest.brain is not None
+    ((pick, changed),) = port_ws.manifest.brain.cells.items()
+    said, *shares = changed.items()
+    assert pick.startswith("43:") and [key[:3] for key, _ in shares] == ["43:"]
+    assert said[1] and [share for _, share in shares] == [8]
+    page.table.setCurrentCell(0, CLOSE)
+    qtbot.keyClicks(page.table, "+")
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["28%", "72%"])
+    page.undo_all.click()
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["50%", "50%"])
+    assert port_ws.manifest.brain.cells == {}
 
 
 # ---- the game's own --------------------------------------------------------------------------- #

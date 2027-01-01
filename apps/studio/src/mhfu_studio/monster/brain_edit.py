@@ -21,7 +21,7 @@ names game nodes by id and holds no game code.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ClassVar
 
 from mhfu.findings import Finding
@@ -56,6 +56,8 @@ __all__ = [
     "Gesture",
     "PaletteEntry",
     "Place",
+    "Shares",
+    "Tables",
     "add_arm",
     "add_else",
     "back_to_game",
@@ -66,7 +68,6 @@ __all__ = [
     "drop_misfits",
     "drop_shares",
     "earlier",
-    "even_weights",
     "insert",
     "insert_code",
     "insert_entry",
@@ -83,7 +84,7 @@ __all__ = [
     "set_operands",
     "set_pair",
     "set_share",
-    "set_weights",
+    "step_share",
     "wrap_if",
     "wrap_pick",
 ]
@@ -1119,81 +1120,91 @@ class _SetOperands(Gesture):
         _put(context, self.ref, dict(self.args))
 
 
-@dataclass(frozen=True)
-class _SetWeights(Gesture):
-    block: str
-    weights: tuple[int, ...]
-
-    def change(self, context: _Context) -> None:
-        block = _block(context, self.block)
-        if block.opcode.shape is not Shape.RANDOM:
-            raise EditError(f"{cat.title(block)} has no weights")
-        weights = self.weights or tuple(_even(len(block.arms)))
-        if len(weights) != len(block.arms):
-            raise EditError(f"{len(block.arms)} arms, but {len(weights)} weights")
-        if sum(weights) != cat.DRAW:
-            raise EditError(f"weights add up to {sum(weights)}, and {cat.DRAW} is all there is")
-        _weights(context, block, weights)
-
-
 # ---- the combat tables
 
 
 @dataclass(frozen=True)
-class _SetShare(Gesture):
+class Tables:
+    """What the combat tables' gestures work on: the script that is shown, and what its document
+    has set."""
+
+    program: ir.Program
+    cells: dict[str, ColumnEdit]
+    changes: Mapping[str, Sequence[combat_edit.Share]]
+    """What the cells came to in `program`, by column."""
+    names: Mapping[str, str] = field(default_factory=dict)
+    """What the cells call an id of `program`, where that is another name."""
+
+    def called(self, ref: str) -> str:
+        """What the cells call `ref`; a branch they added goes by what it was copied from."""
+        shares = (share for column in self.changes.values() for share in column)
+        key = next((share.key for share in shares if share.arm == ref), ref)
+        return self.names.get(key, key)
+
+    def block(self, ref: str) -> ir.Block:
+        index = ir.Index(self.program)
+        node = index.node(ref) if ref in index else None
+        if not isinstance(node, ir.Block):
+            raise EditError(f"no node {ref}")
+        return node
+
+
+@dataclass(frozen=True)
+class Shares(Gesture):
+    """A gesture on the combat tables alone, which a port's manifest takes too."""
+
+    def change(self, context: _Context) -> None:
+        self.put(Tables(context.program, context.edit_set.cells, context.shares))
+
+    def put(self, tables: Tables) -> None:
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class _SetShare(Shares):
     table: str
     column: str
     arms: tuple[str, ...]
     share: int | None
     said: str
+    step: bool = False
+    """`share` is added to what it is now."""
     refused = frozenset({combat_edit.FULL, combat_edit.GONE})
 
-    def change(self, context: _Context) -> None:
-        _block(context, self.table)
-        for names in ({}, *combat_edit.on_other_maps(context.program, self.table)):
-            pick = _block(context, names.get(self.column, self.column))
-            arms = [names.get(arm, arm) for arm in self.arms]
-            self._set(context, pick, arms)
-
-    def _set(self, context: _Context, pick: ir.Block, arms: Sequence[str]) -> None:
-        # a branch that the cells added goes by what it was copied from
-        keys = {share.arm: share.key for share in context.shares.get(pick.id, ())}
-        cells = context.edit_set.cells
-        column = cells.setdefault(pick.id, ColumnEdit())
-        column.said = self.said
-        if self.share is None:
-            for arm in arms:
-                column.shares.pop(keys.get(arm, arm), None)
-        else:
-            shares = combat_edit.share_out(pick, arms, self.share)
-            column.shares |= {keys.get(arm, arm): share for arm, share in shares.items()}
-        if not column.shares:
-            del cells[pick.id]
+    def put(self, tables: Tables) -> None:
+        pick, share = tables.block(self.column), self.share
+        tables.block(self.table)
+        if self.step and share is not None:
+            share = min(max(combat_edit.share_of(pick, self.arms) + share, 0), cat.DRAW)
+        combat_edit.set_share(
+            tables.program,
+            tables.cells,
+            self.table,
+            self.column,
+            self.arms,
+            share,
+            self.said,
+            tables.called,
+        )
 
 
 @dataclass(frozen=True)
-class _DropShares(Gesture):
+class _DropShares(Shares):
     table: str | None
 
-    def change(self, context: _Context) -> None:
-        cells = context.edit_set.cells
+    def put(self, tables: Tables) -> None:
         if self.table is None:
-            cells.clear()
+            tables.cells.clear()
             return
-        tables = [self.table]
-        tables += [
-            names[self.table] for names in combat_edit.on_other_maps(context.program, self.table)
-        ]
-        for column in {ref for table in tables for ref in context.inside(table)}:
-            cells.pop(column, None)
+        tables.block(self.table)
+        combat_edit.drop_shares(tables.program, tables.cells, self.table, tables.called)
 
 
 @dataclass(frozen=True)
-class _DropMisfits(Gesture):
-    def change(self, context: _Context) -> None:
-        cells = context.edit_set.cells
-        for column in cells.keys() - context.shares.keys():
-            del cells[column]
+class _DropMisfits(Shares):
+    def put(self, tables: Tables) -> None:
+        for column in tables.cells.keys() - {tables.called(ref) for ref in tables.changes}:
+            del tables.cells[column]
 
 
 # ---- words
@@ -1308,7 +1319,28 @@ class _Back(Gesture):
             editset.revert_routine(edit_set, context.lift, self.ref)
         else:
             raise EditError(f"{self.ref} is new code: delete it, or take its insert out")
+        _shares_back(context, self.ref)
         _unhang(context)
+
+
+def _shares_back(context: _Context, ref: str) -> None:
+    """Give back the shares set in the code `ref`, on every map that has the table; for a branch
+    that only made room, those of its whole column."""
+    program, cells = context.program, context.edit_set.cells
+    if (block := context.blocks.get(ref)) is not None:
+        column = combat_edit.column_of(context.index, block).id
+        shares = context.shares.get(column, ())
+        if any(share.typed and share.arm == ref for share in shares):
+            combat_edit.set_share(program, cells, column, column, [ref], None)
+            return
+        inside = [column] if any(share.arm == ref for share in shares) else []
+    else:
+        bodies = [routine.body for routine in program.routines() if routine.name == ref]
+        if ref in context.index:
+            bodies = [[context.node(ref)]]
+        inside = [node.id for body in bodies for node in ir.walk(body)]
+    for column in context.shares.keys() & set(inside):
+        combat_edit.drop_shares(program, cells, column)
 
 
 def _unhang(context: _Context) -> None:
@@ -1436,18 +1468,9 @@ def set_pair(ref: str, main: int, sub: int) -> Gesture:
     return set_operands(ref, {"main": main, "sub": sub}, "Set move")
 
 
-def set_weights(block: str, weights: Sequence[int]) -> Gesture:
-    """All weights of a pick at once; they add up to 32."""
-    return _SetWeights("Weights", block, tuple(weights))
-
-
-def even_weights(block: str) -> Gesture:
-    return _SetWeights("Even", block, ())
-
-
 def set_share(
     table: str, column: str, arms: Sequence[str], share: int | None, said: str = ""
-) -> Gesture:
+) -> Shares:
     """A combo's part of a combat table's column, in draws of 32: of the branches `arms` of the
     random `column`, there and on every map that has the same table; None gives it back to the
     game. `said` names the column in messages."""
@@ -1455,12 +1478,17 @@ def set_share(
     return _SetShare(label, table, column, tuple(arms), share, said)
 
 
-def drop_shares(table: str | None = None) -> Gesture:
+def step_share(table: str, column: str, arms: Sequence[str], more: int, said: str = "") -> Shares:
+    """`set_share` with `more` draws than now."""
+    return _SetShare("Set a share", table, column, tuple(arms), more, said, step=True)
+
+
+def drop_shares(table: str | None = None) -> Shares:
     """The game's own shares for a whole combat table, or for every one."""
     return _DropShares("Back to the game's table" if table else "Back to the game's tables", table)
 
 
-def drop_misfits() -> Gesture:
+def drop_misfits() -> Shares:
     """Without the shares that fit no more."""
     return _DropMisfits("Remove what does not fit")
 

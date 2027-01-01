@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import random
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -14,13 +15,15 @@ from typing import Any
 import mhfu_ai_script as script
 import pytest
 from mhfu.files import Extracted
-from mhfu_ai_script import asm, brainfile, build, edit, editset, ir, parse, source
+from mhfu_ai_script import asm, brainfile, build, draw, edit, editset, ir, parse, source
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script.check import is_terminal
+from mhfu_ai_script.combat_edit import ColumnEdit
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import Anchor, EditSet, ListEdit
 from mhfu_ai_script.opcodes import Shape, operands
 from mhfu_ai_script.testing import native as native_program
+from mhfu_ai_script.testing import program_of
 from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.brain_edit import Gesture, Place
 
@@ -873,25 +876,6 @@ def test_set_a_weight_and_a_case(site: Site) -> None:
     rig.refuse(brain_edit.set_operands(case.id, {"weight": 1}), "takes")
 
 
-def test_set_all_weights_and_even(site: Site) -> None:
-    rig = site.rig
-    arms = arms_of(site.program, site.pick)
-    arm_count = len(arms)
-    uneven = [32 - (arm_count - 1)] + [1] * (arm_count - 1)
-    want = rig.model()
-    for arm, weight in zip(arms_of(want, site.pick), uneven, strict=True):
-        edit.modify(want, arm.id, weight=weight)
-    rig.run(brain_edit.set_weights(site.pick, uneven), want)
-    even = [32 // arm_count + (index < 32 % arm_count) for index in range(arm_count)]
-    want = rig.model()
-    for arm, weight in zip(arms_of(want, site.pick), even, strict=True):
-        edit.modify(want, arm.id, weight=weight)
-    rig.run(brain_edit.even_weights(site.pick), want)
-    rig.refuse(brain_edit.set_weights(site.pick, [1] * arm_count), "add up")
-    rig.refuse(brain_edit.set_weights(site.pick, [32]), "arms")
-    rig.refuse(brain_edit.set_weights(site.switch, [32]), "no weights")
-
-
 def test_a_call_names_a_list_entry_or_a_new_routine(rig: Rig) -> None:
     call = next(x for x in rig.lift.nodes() if isinstance(x, ir.Insn) and x.opcode.name == "call")
     other = (call.args["routine"] + 1) % 2
@@ -913,6 +897,167 @@ def test_a_layout_that_follows_the_first_operand() -> None:
     assert brain_edit.check_operands(node, {"b": 9}) == {"kind": 1, "a": 2, "b": 9}
     with pytest.raises(EditError, match="takes"):
         brain_edit.check_operands(node, {"section": 1})
+
+
+# ---- the combat tables
+
+
+def table(*weights: int) -> ir.Block:
+    """A distance test whose first case picks: branches 0 and 2 play the same."""
+    arms = [(weight, [enter(1, number % 2)]) for number, weight in enumerate(weights)]
+    return edit.switch("switch_range", cases=[([edit.random(arms)],), ([enter(3, 3)],)])
+
+
+@pytest.fixture
+def maps() -> Rig:
+    """The same table on two maps, and on a third another."""
+    bodies = [table(8, 8, 16), table(8, 8, 16), table(8, 16, 8)]
+    names = ["base_0", "h1_base_0", "h2_base_0"]
+    routines = {name: [body, edit.insn("end", 0)] for name, body in zip(names, bodies, strict=True)}
+    lists: dict[str, dict[str, list[ir.Entry]]] = {
+        f"h{number}": {"base": [name]} for number, name in enumerate(names)
+    }
+    return Rig(native(program_of(routines, lists, row=75)))
+
+
+def picked(rig: Rig, number: int = 0) -> tuple[ir.Block, ir.Block]:
+    """A map's table and its random."""
+    block = rig.lift.routines()[number].body[0]
+    assert isinstance(block, ir.Block)
+    pick = block.arms[0].body[0]
+    assert isinstance(pick, ir.Block)
+    return block, pick
+
+
+def weights_of(rig: Rig) -> list[list[int] | None]:
+    index = ir.Index(rig.program)
+    out = []
+    for number in range(3):
+        pick = index.node(picked(rig, number)[1].id)
+        assert isinstance(pick, ir.Block)
+        out.append(draw.weights(pick))
+    return out
+
+
+def test_a_share_goes_to_every_map_with_the_table(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first, second, third = (arm.id for arm in pick.arms)
+    maps.run(brain_edit.set_share(block.id, pick.id, [first, third], 12, "near"))
+    assert weights_of(maps) == [[4, 20, 8], [4, 20, 8], [8, 16, 8]]
+    assert maps.edit_set is not None and len(maps.edit_set.cells) == 2
+    assert maps.edit_set.cells[pick.id] == ColumnEdit({first: 4, third: 8}, "near")
+    maps.run(brain_edit.set_share(block.id, pick.id, [first, third], None, "near"))
+    maps.run(brain_edit.set_share(block.id, pick.id, [second], 4, "near"))
+    assert weights_of(maps) == [[9, 4, 19], [9, 4, 19], [8, 16, 8]]
+    maps.run(brain_edit.set_share(block.id, pick.id, [second], None))
+    assert maps.edit_set is None
+
+
+def test_a_share_that_does_not_fit_is_refused(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first, second, third = (arm.id for arm in pick.arms)
+    maps.run(brain_edit.set_share(block.id, pick.id, [second], 20))
+    maps.refuse(brain_edit.set_share(block.id, pick.id, [first, third], 13), "33 of 32")
+    maps.refuse(brain_edit.set_share(block.id, pick.id, [first, third], 11), "other 1 of 32")
+    maps.refuse(brain_edit.set_share(block.id, pick.id, ["75:00000001"], 4), "gone")
+    maps.refuse(brain_edit.set_share("75:00000001", pick.id, [first], 4), "no node")
+
+
+def test_what_did_not_fit_before_stops_no_other_change(maps: Rig) -> None:
+    block, pick = picked(maps)
+    edit_set = EditSet.from_lift(maps.lift)
+    edit_set.cells["75:00000001"] = ColumnEdit({"75:00000002": 4}, "far")
+    maps.brain_file.put(edit_set)
+    maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[1].id], 20))
+    assert maps.edit_set is not None and len(maps.edit_set.cells) == 3
+    maps.run(brain_edit.drop_misfits())
+    assert maps.edit_set is not None and "75:00000001" not in maps.edit_set.cells
+    assert len(maps.edit_set.cells) == 2
+
+
+def test_a_combo_of_another_column_is_set_again_and_taken_back() -> None:
+    near, far = (edit.random([(16, [enter(at, 1)]), (16, [enter(at, 2)])]) for at in (1, 2))
+    body = [edit.switch("switch_range", cases=[([near],), ([far],)]), edit.insn("end", 0)]
+    rig = Rig(native(program_of({"base_0": body}, row=75)))
+    (block,) = [node for node in rig.lift.routines()[0].body if isinstance(node, ir.Block)]
+    source = far.arms[0].id
+    rig.run(brain_edit.set_share(block.id, near.id, [source], 4))
+    added = f"{near.id}/{source}.0"
+    assert ir.Index(rig.program).node(added)
+    rig.run(brain_edit.set_share(block.id, near.id, [added], 10))
+    assert rig.edit_set is not None and rig.edit_set.cells[near.id].shares == {source: 10}
+    rig.run(brain_edit.set_share(block.id, near.id, [added], None))
+    assert rig.edit_set is None
+
+
+def test_a_table_and_all_tables_go_back_to_the_game(maps: Rig) -> None:
+    for number in (0, 2):
+        block, pick = picked(maps, number)
+        maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 20))
+    assert maps.edit_set is not None and len(maps.edit_set.cells) == 3
+    maps.run(brain_edit.drop_shares(picked(maps)[0].id))
+    assert maps.edit_set is not None
+    assert list(maps.edit_set.cells) == [picked(maps, 2)[1].id]
+    maps.run(brain_edit.drop_shares())
+    assert maps.edit_set is None
+
+
+def test_a_step_adds_to_what_a_combo_has_now(maps: Rig) -> None:
+    block, pick = picked(maps)
+    arms = [pick.arms[0].id, pick.arms[2].id]
+    for more, want in ((1, 25), (1, 26), (-30, 0), (-1, 0), (40, 32)):
+        maps.run(brain_edit.step_share(block.id, pick.id, arms, more))
+        assert maps.edit_set is not None
+        assert sum(maps.edit_set.cells[pick.id].shares.values()) == want
+
+
+@pytest.mark.parametrize("at", range(3))
+def test_a_branch_gives_its_share_back_on_every_map(maps: Rig, at: int) -> None:
+    block, pick = picked(maps)
+    for number, draws in ((0, 10), (1, 6)):
+        maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[number].id], draws))
+    maps.run(brain_edit.back_to_game(pick.arms[at].id))
+    left = {0: 1, 1: 1, 2: 0}[at]  # the last branch only made room: the whole column goes back
+    assert maps.edit_set is None or len(maps.edit_set.cells) == 2
+    cells = {} if maps.edit_set is None else maps.edit_set.cells
+    assert [len(column.shares) for column in cells.values()] == [left] * len(cells)
+    assert bool(cells) is bool(left)
+
+
+def test_a_block_and_a_routine_give_their_shares_back(maps: Rig) -> None:
+    block, pick = picked(maps)
+    for ref in (pick.id, block.id, "base_0"):
+        maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 20))
+        maps.run(brain_edit.back_to_game(ref))
+        assert maps.edit_set is None
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_shares_outlast_any_other_edit(lift: ir.Program, seed: int) -> None:
+    fuzz = Fuzz(lift, seed)
+    for number in range(20):
+        gesture = fuzz.make_share() if number % 3 == 0 else fuzz.make()[0]
+        with contextlib.suppress(EditError):
+            gesture.edit(fuzz.rig.brain_file, fuzz.rig.row, lift)
+            fuzz.ran[gesture.label] += 1
+        fuzz.rig.check()
+    assert fuzz.ran["Set a share"] > 2
+
+
+def test_shares_follow_new_code_as_its_ids_shift(maps: Rig) -> None:
+    first = picked(maps)[0]
+    maps.run(brain_edit.insert(Place.after(first.id), [table(16, 8, 8)]))
+    added = ir.Index(maps.program).node("u1.0")
+    assert isinstance(added, ir.Block)
+    pick = added.arms[0].body[0]
+    assert isinstance(pick, ir.Block)
+    maps.run(brain_edit.set_share(added.id, pick.id, [pick.arms[0].id], 30))
+    maps.run(brain_edit.insert(Place.before(added.id), [enter(7, 7)]))
+    assert maps.edit_set is not None
+    ((moved, column),) = maps.edit_set.cells.items()
+    assert moved != pick.id and list(column.shares.values()) == [30]
+    after = ir.Index(maps.program).node(moved)
+    assert isinstance(after, ir.Block) and draw.weights(after) == [30, 1, 1]
 
 
 # ---- notes and names
@@ -1575,7 +1720,7 @@ def test_the_usual_edits_build_clean(lift: ir.Program) -> None:
         brain_edit.wrap_if([ids[0]], "if_aware"),
         brain_edit.add_else(bare.id),
         brain_edit.add_arm(pick.id),
-        brain_edit.even_weights(pick.id),
+        brain_edit.set_share(pick.id, pick.id, [pick.arms[0].id], 3),
         brain_edit.earlier(ids[1]),
         brain_edit.set_note(routine.name, "a note"),
         brain_edit.rename_routine(routine.name, "Mine"),
@@ -1808,18 +1953,19 @@ class Fuzz:
         ]
         if not picks:
             return self.make_delete()
-        block = self.rng.choice(picks)
-        arm_count = len(block.arms)
+        arm, weight = self.rng.choice(self.rng.choice(picks).arms), self.rng.randint(0, 32)
 
         def model(brain_program: ir.Program) -> None:
-            for arm, weight in zip(
-                arms_of(brain_program, block.id),
-                [32 // arm_count + (index < 32 % arm_count) for index in range(arm_count)],
-                strict=True,
-            ):
-                edit.modify(brain_program, arm.id, weight=weight)
+            edit.modify(brain_program, arm.id, weight=weight)
 
-        return brain_edit.even_weights(block.id), model
+        return brain_edit.set_operands(arm.id, {"weight": weight}), model
+
+    def make_share(self) -> Gesture:
+        picks = [node for node in blocks(self.rig.program, "random") if node.arms]
+        pick = self.rng.choice(picks)
+        return brain_edit.set_share(
+            pick.id, pick.id, [self.rng.choice(pick.arms).id], self.rng.randint(0, 20)
+        )
 
     def make_word(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         """A note or a name: the program reads the same."""

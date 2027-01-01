@@ -15,7 +15,7 @@ it the run budget). Nothing here writes: `stick.ship` and `script_push.push` tak
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -91,7 +91,12 @@ class Built:
         runs = None
         if program is not lift:  # nothing edited, nothing for the checks to hold to the rules
             runs = Budget(program)
-            findings += check.check(program, image, runs)
+            chosen = _arms_under(program, applied.shares)
+            findings += [
+                finding
+                for finding in check.check(program, image, runs)
+                if finding.code != "WEIGHT_ZERO" or check.node_of(finding) not in chosen
+            ]
             if intel is not None:
                 findings += _pairs(program, applied.touched, intel)
         built = cls(lift.row, lift, edit_set, applied, findings, image, runs=runs)
@@ -99,6 +104,14 @@ class Built:
             built.container = stick.build(program, image)
             built.id = container.Head.parse(built.container).id
         return built
+
+
+def _arms_under(program: ir.Program, columns: Collection[str]) -> set[str]:
+    """The branches in the randoms `columns`: a share of 0 there is meant."""
+    index = ir.Index(program) if columns else None
+    picks = [] if index is None else [index.node(column) for column in columns]
+    nodes = ir.walk([pick for pick in picks if isinstance(pick, ir.Block)])
+    return {node.id for node in nodes if isinstance(node, ir.Arm)}
 
 
 def _pairs(program: ir.Program, touched: Sequence[str], intel: SpeciesIntel) -> list[Finding]:

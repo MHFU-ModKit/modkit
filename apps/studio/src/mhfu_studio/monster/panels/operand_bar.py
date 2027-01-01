@@ -3,8 +3,8 @@
 """The operand bar under the Brain tab's graph: the selected node's or arm's operands, one control
 each.
 
-`workspace.brain_bar` says what to offer (`brain_edit.Bar`); a pick's weights add to a whole draw,
-so they are edited as one set, with an Even button. A control never changes the file itself: its
+`workspace.brain_bar` says what to offer (`brain_edit.Bar`); a pick's weights are set as the shares
+of a combat table are, and the others make room. A control never changes the file itself: its
 gesture runs through `studio.act`, one undo step, and a refusal puts the control back with its
 reason.
 """
@@ -17,7 +17,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from mhfu_ai_script import catalogue as cat
-from mhfu_ai_script import ir
+from mhfu_ai_script import combat_edit, draw, edit, ir
 from mhfu_ai_script.build import Built
 from mhfu_ai_script.opcodes import Shape
 from PySide6.QtCore import Qt
@@ -40,38 +40,14 @@ NO_FILE = "Open a brain file to edit this script"
 NO_NODE = "Select a node to edit its operands"
 
 
-def rebalance(
-    weights: Sequence[int], position: int, value: int, total: int = cat.DRAW
-) -> list[int]:
-    """`weights` with weight `position` made `value` (within the draw) and the others sharing what
-    is left, each keeping its share of it; they add up to `total`."""
-    value = max(0, min(value, total))
-    rest = [index for index in range(len(weights)) if index != position]
-    left = total - value
-    out = list(weights)
-    out[position] = value
-    if not rest:
-        out[position] = total
-        return out
-    base = sum(weights[index] for index in rest)
-    exact = [weights[index] * left / base if base else left / len(rest) for index in rest]
-    whole = [int(x) for x in exact]
-    by_fraction = sorted(
-        range(len(rest)), key=lambda index: exact[index] - whole[index], reverse=True
-    )
-    for arm_slot in by_fraction[: left - sum(whole)]:
-        whole[arm_slot] += 1
-    for index, weight in zip(rest, whole, strict=True):
-        out[index] = weight
-    return out
-
-
 @dataclass(frozen=True)
 class Pick:
-    """A pick the selection is, or is an arm of: its block and each arm's id and weight."""
+    """A pick the selection is, or is an arm of."""
 
-    block: str
-    arms: tuple[tuple[str, int], ...]
+    column: str
+    """The random whose draw it splits: itself, or the one it is a branch of."""
+    arms: tuple[tuple[tuple[str, ...], int], ...]
+    """Of each arm the branches it comes to, and its draws of 32."""
 
 
 class _Programs:
@@ -92,13 +68,15 @@ class _Programs:
         block = self._index.block_of(ref) if isinstance(node, ir.Arm) else node
         if not isinstance(block, ir.Block) or block.opcode.shape is not Shape.RANDOM:
             return None
-        arms: list[tuple[str, int]] = []
+        if draw.weights(block) is None:
+            return None
+        column = combat_edit.column_of(self._index, block)
+        now = draw.leaves(column)
+        arms = []
         for arm in block.arms:
-            weight = arm.args.get("weight")
-            if not isinstance(weight, int):
-                return None
-            arms.append((arm.id, weight))
-        return Pick(block.id, tuple(arms))
+            inside = tuple(node.id for node in edit.everything([arm]) if node.id in now)
+            arms.append((inside, sum(now[leaf] for leaf in inside)))
+        return Pick(column.id, tuple(arms))
 
 
 class OperandBar(QWidget):
@@ -120,7 +98,6 @@ class OperandBar(QWidget):
         #: the controls of the bar shown, by what they edit
         self.fields: dict[str, QWidget] = {}
         self.weights: list[QSpinBox] = []
-        self.total: kit.Alert | None = None
         self.title = kit.label("", role="heading", wrap=False)
         self.note = kit.Elided("", None, role="muted")
         self.body = QHBoxLayout()
@@ -206,7 +183,7 @@ class OperandBar(QWidget):
             if (widget := item.widget()) is not None:
                 widget.deleteLater()
         self.fields.clear()
-        self.weights, self.total = [], None
+        self.weights = []
 
     def _say(self) -> None:
         """The refusal beside the bar, else that an edit is still being built."""
@@ -281,9 +258,9 @@ class OperandBar(QWidget):
         )
         box.setEditable(True)
         box.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        edit = box.lineEdit()
-        if edit is not None:
-            edit.editingFinished.connect(partial(self._typed, bar, control, box, listed))
+        line = box.lineEdit()
+        if line is not None:
+            line.editingFinished.connect(partial(self._typed, bar, control, box, listed))
         return box
 
     def _typed(self, bar: Bar, control: Control, box: QComboBox, listed: Sequence[Choice]) -> None:
@@ -316,40 +293,30 @@ class OperandBar(QWidget):
         self.body.addWidget(box)
 
     def _pick_row(self, pick: Pick) -> None:
-        """Each branch's weight and what is left of the draw; one edit moves the others."""
+        """Each branch's draws; what is set stays, and the branches that are not make room."""
         self.weights = []
-        for index, (_, weight) in enumerate(pick.arms):
+        for index, (branches, weight) in enumerate(pick.arms):
             spin = kit.integer(
-                tip=f"Branch {index + 1}'s share of the draw; the other branches give or take the"
-                " difference",
+                tip=f"Branch {index + 1}'s share of the {cat.DRAW} draws; the branches you did not"
+                " set give or take the difference",
                 value=weight,
                 low=0,
                 high=cat.DRAW,
-                on=partial(self._set_weight, pick, index),
+                on=partial(self._set_weight, pick, branches),
                 name=f"weight.{index}",
             )
             self.weights.append(spin)
             self.fields[f"weight {index + 1}"] = spin
             self.body.addWidget(kit.label(str(index + 1), role="muted", wrap=False))
             self.body.addWidget(spin)
-        self.total = kit.Alert("", None, role="muted", wrap=False)
-        self.total.setToolTip("The draw is split into this many steps; the weights must fill it")
-        self._total([weight for _, weight in pick.arms])
-        even = kit.button(
-            "Even",
-            tip="Gives every branch of this pick the same weight",
-            on=self._even,
-            name="even",
+        back = kit.button(
+            brain_edit.BACK,
+            tip="Gives every branch the share the game has",
+            on=lambda: self._apply(brain_edit.drop_shares(pick.column)),
+            name="shares_back",
         )
-        self.fields["total"], self.fields["even"] = self.total, even
-        self.body.addWidget(self.total)
-        self.body.addWidget(even)
-
-    def _total(self, shares: Sequence[int]) -> None:
-        if self.total is not None:
-            got = sum(shares)
-            self.total.setText(f"{got} of {cat.DRAW}")
-            self.total.set_level(None if got == cat.DRAW else "warning")
+        self.fields["shares_back"] = back
+        self.body.addWidget(back)
 
     # -- the user's edits -- #
 
@@ -362,22 +329,8 @@ class OperandBar(QWidget):
         if isinstance(main, QSpinBox) and isinstance(sub, QSpinBox):
             self._apply(bar.pair(main.value(), sub.value()))
 
-    def _set_weight(self, pick: Pick, position: int, value: int) -> None:
-        now = [weight for _, weight in pick.arms]
-        shares = rebalance(now, position, value)
-        if shares != now and self._apply(brain_edit.set_weights(pick.block, shares)):
-            self._weights_now(shares)
-
-    def _even(self) -> None:
-        if self._pick is not None:
-            self._apply(brain_edit.even_weights(self._pick.block))
-
-    def _weights_now(self, shares: Sequence[int]) -> None:
-        """What the spin boxes show after an edit that is still being built: the shares the
-        edit made."""
-        for spin, share in zip(self.weights, shares, strict=True):
-            kit.put(spin, share)
-        self._total(shares)
+    def _set_weight(self, pick: Pick, branches: Sequence[str], value: int) -> None:
+        self._apply(brain_edit.set_share(pick.column, pick.column, branches, value))
 
     def _apply(self, gesture: Gesture) -> bool:
         """One gesture, one undo step; whether it took. A refusal says why beside the bar and

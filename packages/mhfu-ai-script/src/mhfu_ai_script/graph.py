@@ -69,6 +69,7 @@ __all__ = [
     "edited_ids",
     "head_key",
     "join_id",
+    "moved_branches",
 ]
 
 ROOT = ""
@@ -717,6 +718,12 @@ def edited_ids(source: EditSet | Applied) -> frozenset[str]:
         for x in ir.walk(routine.body)
         if x.pc is None and x.id
     )
+
+
+def moved_branches(applied: Applied) -> set[str]:
+    """The branches that the shares of a combat table gave other draws, but for those they added."""
+    shares = (share for column in applied.shares.values() for share in column)
+    return {share.arm for share in shares if share.arm == share.key and share.now != share.was}
 
 
 class Projection:
