@@ -5,7 +5,7 @@ from fractions import Fraction
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from mhfu_ai_script import asm, build, check, combat, draw, edit, editset, ir
+from mhfu_ai_script import asm, build, check, combat, combat_edit, draw, edit, editset, ir
 from mhfu_ai_script.combat_edit import FULL, GONE, ColumnEdit
 from mhfu_ai_script.doc import DocError
 from mhfu_ai_script.editset import EditSet
@@ -524,6 +524,60 @@ def test_taking_an_insert_out_takes_its_cells_along():
     }
     editset.revert_insert(edit_set, "u1")
     assert edit_set.cells == {block.id: ColumnEdit({block.arms[0].id: 8})}
+
+
+# ---- a table's columns
+
+
+def maps(*bodies):
+    """A program whose header `k` runs `bodies[k]` as its `base_0`."""
+    names = ["base_0", *(f"h{number}_base_0" for number in range(1, len(bodies)))]
+    lists = {f"h{number}": {"base": [name]} for number, name in enumerate(names)}
+    return program_of(dict(zip(names, map(list, bodies), strict=True)), lists)
+
+
+def randoms(program, routine):
+    body = program.item(routine).body
+    return [node for node in ir.walk(body) if isinstance(node, ir.Block) and node.arms]
+
+
+def test_the_same_table_on_other_maps():
+    program = maps(
+        (pick(16, 16), pick(20, 12), pick(16, 16), end()),
+        (enter(5, 5), pick(16, 16), pick(16, 16), end()),
+        (pick(20, 12), pick(16, 16), end()),
+        (pick(1, 31), end()),
+    )
+    here, there = randoms(program, "base_0")[2], randoms(program, "h1_base_0")[1]
+    (names,) = combat_edit.on_other_maps(program, here.id)
+    assert names[here.id] == there.id
+    assert [names[arm.id] for arm in here.arms] == [arm.id for arm in there.arms]
+    first = randoms(program, "base_0")[0]
+    found = [names[first.id] for names in combat_edit.on_other_maps(program, first.id)]
+    assert found == [randoms(program, "h1_base_0")[0].id, randoms(program, "h2_base_0")[1].id]
+
+
+def test_a_table_of_another_routine_is_another():
+    program, (here, _) = world(pick(16, 16), end(), call_0=[pick(16, 16), end(1)])
+    assert combat_edit.on_other_maps(program, here.id) == []
+    assert combat_edit.on_other_maps(program, here.arms[0].id) == []
+
+
+@pytest.mark.parametrize(
+    ("weights", "total", "want"),
+    [((8, 4, 20), 6, [4, 2]), ((8, 4, 20), 1, [1, 0]), ((0, 0, 32), 5, [3, 2])],
+)
+def test_a_combos_branches_share_its_part(weights, total, want):
+    block = world(pick(*weights), end())[1][0]
+    arms = [arm.id for arm in block.arms[:2]]
+    assert combat_edit.share_out(block, arms, total) == dict(zip(arms, want, strict=True))
+
+
+def test_a_column_says_why_it_is_locked():
+    inside = edit.random([(16, [pick(16, 16, shift=3)]), (16, [enter()])])
+    _, blocks = world(inside, pick(16, 16), end())
+    assert "other bits" in combat_edit.locked(blocks[0])
+    assert combat_edit.locked(blocks[-1]) == ""
 
 
 # ---- the game's scripts

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import NamedTuple
 
-from mhfu_ai_script import check, doc, draw, edit, ir, parse
+from mhfu_ai_script import check, doc, draw, edit, ir, parse, source
 from mhfu_ai_script.combat_steps import is_leaving
 from mhfu_ai_script.opcodes import Shape
 
@@ -34,7 +34,10 @@ __all__ = [
     "combos",
     "columns",
     "column_data",
+    "locked",
+    "on_other_maps",
     "put",
+    "share_out",
 ]
 
 GONE = "CELL_GONE"
@@ -43,6 +46,8 @@ FULL = "CELL_FULL"
 """The choice has no room for what is set in it."""
 _SAID = "said"
 _PAIR = re.compile(r"(\d+),(\d+)")
+_MAP = re.compile(r"h\d+_")
+"""In front of the name of a routine that only another header (map type) has."""
 _ID = re.compile(r"\d+:[0-9A-F]{8}.*|\w+(\.\d+)+")
 """The id of a node, which a combo's name is not."""
 
@@ -148,6 +153,55 @@ def code(lines: Sequence[str]) -> list[ir.Node]:
         if len(made) != 1 or not isinstance(made[0], ir.Insn):
             raise edit.EditError(f"{line!r} is no move and no plain instruction")
         out += made
+    return out
+
+
+# a table's columns
+
+
+def locked(pick: ir.Block) -> str:
+    """Why nothing can be set in the column `pick`; empty when it can."""
+    if any(_shifted(node) for arm in pick.arms for node in ir.walk(arm.body)):
+        # the game's scan for the next branch stops inside that one
+        return "a combo in it draws by other bits, so it stays as it is"
+    return ""
+
+
+def share_out(pick: ir.Block, arms: Sequence[str], total: int) -> dict[str, int]:
+    """`total` draws for those branches of `pick` that play one combo, as they share them now."""
+    now = draw.leaves(pick)
+    parts = [now[arm] for arm in arms]
+    taken, _ = draw.shares(parts if any(parts) else [1] * len(arms), total=total)
+    return dict(zip(arms, taken, strict=True))
+
+
+def on_other_maps(program: ir.Program, table: str) -> list[dict[str, str]]:
+    """The same table in the routines that other maps run in place of this one: what each id of
+    the block `table` is there."""
+    index = ir.Index(program)
+    block, here = index.node(table), index.routine(table)
+    if not isinstance(block, ir.Block):
+        return []
+    said = [line.text for line in source.render_nodes([block])]
+
+    def equal(routine: ir.Routine) -> list[ir.Located]:
+        return [
+            node
+            for node in ir.walk(routine.body)
+            if isinstance(node, ir.Block)
+            and node.opcode is block.opcode
+            and [line.text for line in source.render_nodes([node])] == said
+        ]
+
+    at = next(at for at, node in enumerate(equal(here)) if node is block)
+    name = _MAP.sub("", here.name, count=1)
+    out = []
+    for routine in program.routines():
+        if routine is here or _MAP.sub("", routine.name, count=1) != name:
+            continue
+        if len(found := equal(routine)) > at:
+            pairs = zip(edit.everything([block]), edit.everything([found[at]]), strict=True)
+            out.append({one.id: other.id for one, other in pairs})
     return out
 
 
@@ -280,9 +334,8 @@ def _change(
     """Give the branches of `pick` what is set, those in `added` new; `pick` is as it was when
     that does not fit."""
     was = draw.leaves(pick)
-    if any(_shifted(node) for arm in pick.arms for node in ir.walk(arm.body)):
-        # the game's scan for the next branch stops inside that one
-        raise Misfit(FULL, "a combo in it draws by other bits, so it stays as it is")
+    if why := locked(pick):
+        raise Misfit(FULL, why)
     if added and _shifted(pick):
         raise Misfit(FULL, "it draws by other bits, so it takes no more combos")
     left = draw.DRAW - sum(shares.values())
