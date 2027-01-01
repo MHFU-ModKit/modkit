@@ -24,7 +24,7 @@ from mhfu.overlay import Overlay
 from rabbitizer import RegGprO32 as Gpr
 
 from .manifest import Hits
-from .p3hits import RECORD, RECORD_SET, RECORD_SIZE, Record, Volume, volume_set
+from .p3hits import RECORD_SIZE, Record, Volume, volume_set
 from .p3species import GAME_TASK
 
 __all__ = ["Flight", "read"]
@@ -68,14 +68,11 @@ ORB_LIFE = 0x09D520E0  # noaddr: the low half of the instruction that holds its 
 VECTOR = struct.Struct("<4f")
 NODE_KIND = 0x0D
 ATTACH_EFFECT = 0x09C09428  # noaddr: game_sub (package, effect, ...), plays it on a node
-STATUS = 0x0C
-"""A record's element or status (u32) and its amount (f32)."""
 
 
 class _Hits(NamedTuple):
     record: Record
     volumes: tuple[Volume, ...]
-    status: int
 
 
 @dataclass(frozen=True)
@@ -88,8 +85,6 @@ class Flight:
     """What a frame adds to `rise`."""
     record: Record
     volumes: tuple[Volume, ...]
-    status: int
-    """The element or status it leaves on the hunter, 0 for none."""
     yaw: int = 0
     """YAW units to the angle it is launched at."""
     swing: float = 0.0
@@ -112,11 +107,8 @@ class Flight:
 
 
 def _hits(ovl: Overlay, records: int, sets: int, index: int) -> _Hits:
-    raw = ovl.read(records + RECORD_SIZE * index, RECORD_SIZE)
-    start, length, power, hurts = RECORD.unpack_from(raw)
-    record = Record(index, start, length, power, hurts, 0, raw[RECORD_SET])
-    (status,) = struct.unpack_from("<I", raw, STATUS)
-    return _Hits(record, volume_set(ovl, ovl.u32(sets + 4 * record.volumes)), status)
+    record = Record.read(index, ovl.read(records + RECORD_SIZE * index, RECORD_SIZE))
+    return _Hits(record, volume_set(ovl, ovl.u32(sets + 4 * record.volumes)))
 
 
 def _played(ovl: Overlay, starts: int) -> Callable[[int], tuple[int, ...]]:

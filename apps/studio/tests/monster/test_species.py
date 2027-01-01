@@ -43,7 +43,8 @@ def test_cache(tmp_path, monkeypatch):
     def build(game_data, species):
         builds.append(species)
         sha1 = hashlib.sha1(ovl.read_bytes()).hexdigest()
-        return {"host_species": species, "overlay": {"sha1": sha1}, "pairs": [], "events": {}}
+        overlay = {"sha1": sha1}
+        return {"schema": intel.SCHEMA, "host_species": species, "overlay": overlay, "pairs": []}
 
     monkeypatch.setattr(intel, "build", build)
     assert species.find(75, data=game).host_species == 75 and builds == [75]
@@ -54,9 +55,8 @@ def test_cache(tmp_path, monkeypatch):
     assert builds == [75, 75]
     path = species.cache_dir() / "em75.json"
     old = json.loads(path.read_text())
-    del old["events"]  # a document from before the animation events
-    path.write_text(json.dumps(old))
-    assert species.find(75, data=game).has_events and builds == [75, 75, 75]
+    path.write_text(json.dumps(old | {"schema": "mhfu.species_intel/1"}))
+    assert species.find(75, data=game) is not None and builds == [75, 75, 75]
     assert species.find(76, data=game) is None
     monkeypatch.delenv("MHFU_DATA", raising=False)
     assert species.find(75) is None

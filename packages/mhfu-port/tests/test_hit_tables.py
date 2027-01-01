@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 from mhfu import addresses, hitzone, inject, species
 from mhfu.hitbox import MAX_SET
+from mhfu.hitbox import Attack as AttackRecord
 from mhfu.hitzone import HitVolume
 from mhfu.memory import Image, Space
 from mhfu_ai_script import container as brain_formats
@@ -202,7 +203,7 @@ def test_a_set_the_port_authors_has_a_number_of_its_own(make):
     assert walked(block, number) == [
         hit_tables.attack_volume(box) for box in port_manifest.hitboxes if box.set == 19
     ]
-    assert records(block, 35)[34] == levered(34, POWER=18, VOLUME_SET=number, KIND=2, UNKNOWN_01=59)
+    assert records(block, 35)[34] == levered(34, POWER=18, VOLUME_SET=number, KIND=2, ACTIVE=59)
     assert not named & {19, 13}, "no record keeps the game's number of an authored set"
     assert any("set 13" in note for note in block.notes)
 
@@ -245,6 +246,24 @@ def donated(number):
     record = bytearray(b"r" * RECORD)
     record[addresses.ATTACK_RECORD.VOLUME_SET] = number
     return hit_tables.Brought((bytes(record),), ((b"\1" * REC, b"\2" * REC),), labels=("claw",))
+
+
+@pytest.mark.parametrize(
+    ("status", "packed"),
+    [
+        (None, (0, 0, 0)),
+        ("snowman", (0x200, 9, 0)),
+        ("fatigue", (0x800, 9, 0)),
+        ("deadly_poison", (2, 9, 0x89)),
+    ],
+)
+def test_a_blow_is_all_a_record_does_to_a_hunter(status, packed):
+    held = bytes([0xFF]) * addresses.ATTACK_RECORD.step
+    amount = 0 if status is None else 9
+    raw = hit_tables.struck(held, manifest.Blow(None, status, amount, 1, 2, 3))
+    attack = AttackRecord(Image(raw, 0), 0, 0)
+    assert (attack.status, attack.amount, attack.deadly) == packed
+    assert (attack.element, attack.stun, attack.tag, attack.angle, attack.family) == (1, 1, 2, 3, 0)
 
 
 def test_brought_beside_the_ports_own(make):

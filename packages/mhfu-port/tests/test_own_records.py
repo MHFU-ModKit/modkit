@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 from mhfu import addresses
 from mhfu.hitzone import HitVolume
 from mhfu.memory import Image
@@ -20,7 +21,7 @@ HOST_RECORDS, HOST_SETS = 107, 56
 
 def host_attack(index: int, **fields: int) -> SimpleNamespace:
     """The host's record `index`, a plain hit but for `fields`; its id is in the last byte."""
-    held = {"kind": 2, "family": 0, "angle": 0, "half_0c": 0, "power": 50, "unknown_01": 10}
+    held = {"kind": 2, "family": 0, "angle": 0, "status": 0, "power": 50, "active": 10}
     raw = bytes(range(100, 123)) + bytes([index])
     return SimpleNamespace(index=index, raw=raw, **held | fields)
 
@@ -57,8 +58,8 @@ BIND = np.array(
 )
 
 
-def made(hits, tbl=None, joint_of=None, species=75) -> records.Records:
-    return records.Records(species, hits, tbl or table(), joint_of or {5: 9, 6: 12}, BIND, 0.5)
+def made(hits, tbl=None, joint_of=None) -> records.Records:
+    return records.Records(hits, tbl or table(), joint_of or {5: 9, 6: 12}, BIND, 0.5)
 
 
 def boxes(own_records: records.Records, number: int = 0) -> list[HitVolume]:
@@ -80,7 +81,6 @@ def test_a_record_of_its_own_behind_the_hosts():
     assert volume.offset == (0.0, 1.0, 2.0)
     brought = own_records.brought()
     assert brought is not None and brought.labels == ("donor 1",)
-    assert brought.records == (levered(host_attack(33).raw, got.attack),)
 
 
 def test_the_roots_volumes_are_at_the_monsters_place():
@@ -171,8 +171,8 @@ def test_a_record_that_hurts_nobody_is_the_hosts_it_stands_for():
     brought = own_records.brought()
     assert brought is not None and brought.records == (
         levered(tbl.attacks[8].raw, got.attack),
-        levered(tbl.attacks[33].raw, hit.attack),
-    ), "it borrows nothing"
+        levered(hit.record, hit.attack),
+    )
 
 
 def test_no_volume_on_the_rig_or_no_such_record():
@@ -180,36 +180,93 @@ def test_no_volume_on_the_rig_or_no_such_record():
     assert own_records.take(1) == "none of its volumes lands on the port's rig"
     assert own_records.take(40) == "the donor has no such record"
     assert own_records.brought() is None, "nothing is kept for a refusal"
-    nothing = records.Records(75, None, None, {}, BIND)
+    nothing = records.Records(None, None, {}, BIND)
     assert nothing.take(1) == "the host has no attack table" and nothing.brought() is None
 
 
-def test_a_hit_on_em75_borrows_from_the_next_plain_one():
-    odd = {"r34": {"kind": 1}, "r36": {"half_0c": 1}, "r37": {"angle": 1}, "r38": {"family": 16}}
-    tbl = table(**odd)
-    got = records.templates(75, tbl, ["hit", "weak", "hit", "hit"])
-    assert [got[index][-1] for index in (0, 2, 3)] == [33, 35, 41], "39 and 40 are the code's"
-    lent = records.templates(75, tbl, ["hit"] * 80)
-    fixed = records.templates(7, tbl, ["hit"])[0]
-    assert not {99, 100} & {raw[-1] for raw in lent}
-    assert lent.index(fixed) == 107 - 33 - 8 and set(lent[66:]) == {fixed}, "none left"
+PLAIN = [0, 10, 25, 2, 0, 0, 0, 0xE0, 40, 1, 56, 0, 0, 0, 0, 1, 5, 0, 0, 0, 0, 0, 0, 0]
 
 
-def test_another_host_has_one_template_a_family():
-    hit, weak, roar, again = records.templates(7, table(), ["hit", "weak", "roar", "hit"])
-    fields = addresses.ATTACK_RECORD
-    assert hit == again and {len(raw) for raw in (hit, weak, roar)} == {fields.step}
-    asked = (fields.FAMILY, fields.TAG, fields.ELEMENT, fields.VALUE_14)
-    assert [[raw[offset] for offset in asked] for raw in (hit, weak, roar)] == [
-        [0, 40, 0x21, 20],
-        [0, 30, 1, 0],
-        [0x10, 10, 1, 0],
-    ]
-    own_records = made(donor(rec(1)), table(records=40), species=7)
-    got = own_records.take(1)
+@pytest.mark.parametrize(
+    ("fields", "packed"),
+    [
+        ({}, {}),
+        ({"element": 0x4040}, {9: 0x41}),
+        ({"element": 0x1000}, {9: 0x41}),
+        ({"element": 0x0200}, {9: 0x05}),
+        ({"element": 0x0004}, {9: 0x05}),
+        ({"element": 0x0400}, {9: 0x11}),
+        ({"element": 0x0010}, {9: 0x11}),
+        ({"element": 0x0020}, {9: 0x21}),
+        ({"element": 0x0800}, {9: 0x81}),
+        ({"status": 0x1, "amount": 9}, {12: 1, 14: 9}),
+        ({"status": 0x2, "amount": 50}, {12: 2, 14: 50}),
+        ({"status": 0x10000, "amount": 30}, {12: 2, 14: 30, 17: 0x9E}),
+        ({"status": 0x4, "amount": 3}, {12: 4, 14: 3}),
+        ({"status": 0x400, "amount": 90}, {13: 4, 14: 90}),
+        ({"status": 0x800, "amount": 1}, {13: 0x10, 14: 1}),
+        ({"status": 0x800000, "amount": 90}, {13: 0x10, 14: 90}),
+        ({"status": 0x80040, "amount": 7}, {}),
+        ({"stun": 20, "tag": 30}, {20: 20, 8: 30}),
+        ({"flags": 0x10, "angle": 64}, {5: 0x10}),
+        ({"flags": 0x60}, {5: 0xC0}),
+        ({"angle": 8}, {6: 11}),
+        ({"angle": 64}, {6: 90}),
+        ({"angle": 192}, {6: 0x100 - 90}),
+        ({"angle": 224}, {6: 0x100 - 45}),
+        ({"angle": 90}, {6: 127}),
+        ({"angle": 91}, {6: 127}),
+        ({"angle": 96}, {6: 127}),
+        ({"angle": 160}, {6: 0x80}),
+        ({"angle": 100}, {5: 0x10}),
+        ({"angle": 128}, {5: 0x10}),
+    ],
+)
+def test_a_hit_does_to_a_hunter_what_the_donors_does(fields, packed):
+    own_records = made(donor(rec(1)._replace(**fields)))
+    own_records.take(1)
     brought = own_records.brought()
-    assert isinstance(got, records.Own) and got.id == 40 and brought is not None
-    assert brought.records == (levered(hit, got.attack),)
+    assert brought is not None
+    assert [*brought.records[0]] == [packed.get(at, held) for at, held in enumerate(PLAIN)]
+
+
+def test_a_hit_that_hurts_nobody_and_has_no_hosts():
+    own_records = made(donor(rec(1, power=0)._replace(element=0x40)))
+    own_records.take(1)
+    brought = own_records.brought()
+    assert brought is not None
+    quiet = {2: 0, 3: 0x1D, 5: 0x10, 8: 10, 11: 1, 15: 0, 16: 0}
+    assert [*brought.records[0]] == [quiet.get(at, held) for at, held in enumerate(PLAIN)]
+
+
+@pytest.mark.parametrize(
+    ("fields", "packed"),
+    [({"stun": 50}, {20: 50}), ({"status": 0x1, "amount": 20}, {12: 1, 14: 20})],
+)
+def test_a_hit_without_power_still_stuns_or_leaves_its_status(fields, packed):
+    own_records = made(donor(rec(1, power=0, kind=1)._replace(**fields)))
+    got, brought = own_records.take(1), own_records.brought()
+    assert isinstance(got, records.Own) and got.family == "weak" and brought is not None
+    packed = {2: 0, 3: 1} | packed
+    assert [*brought.records[0]] == [packed.get(at, held) for at, held in enumerate(PLAIN)]
+
+
+@pytest.mark.parametrize(
+    ("fields", "said"),
+    [
+        ({"element": 0x40}, ["its thunder leaves no blight"]),
+        ({"element": 0x4040}, []),
+        ({"element": 0x20}, []),
+        ({"status": 0x8000}, ["it lowers no resistance"]),
+        ({"status": 0x400000}, ["it lowers no resistance"]),
+        ({"angle": 128}, ["it pushes away from the hit, not backward"]),
+        ({"angle": 128, "flags": 0x10}, []),
+        ({"flags": 0x40}, ["a guard has to face it"]),
+        ({"flags": 0x40, "power": 0}, []),
+    ],
+)
+def test_what_mhfu_has_nothing_like(fields, said):
+    assert records.lost(rec(1)._replace(**fields)) == said
 
 
 def test_the_label_names_the_donor_record():
@@ -220,6 +277,7 @@ def test_the_label_names_the_donor_record():
 def test_family():
     assert records.family(rec(1, power=0, kind=2)) == "roar"
     assert records.family(rec(1, power=9, kind=records.NO_DAMAGE)) == "roar"
+    assert records.family(rec(1, power=0, kind=records.NO_DAMAGE)._replace(stun=9)) == "roar"
     assert records.family(rec(1, power=9, kind=1)) == "weak"
     assert records.family(rec(1, power=9, kind=31)) == "hit"
 
@@ -274,7 +332,8 @@ def powers(brought: Brought | None) -> list[int]:
 
 
 def test_a_donor_record_that_hurts_is_the_ports_and_a_match_only_scales_it():
-    hits = donor(rec(1, power=40), rec(2, power=100), rec(3, power=60, length=40))
+    chilly = rec(1, power=40)._replace(element=0x80)
+    hits = donor(chilly, rec(2, power=100), rec(3, power=60, length=40))
     spawns = [Hit(0, 1, 0, 135.0, 165.0), Hit(1, 2, 0, 135.0, 165.0), Hit(0, 3, 0, 140.0, 170.0)]
     port_manifest, brought, found = derive(hits, {1: 7, 2: 8}, spawns)
     assert port_manifest.moves["p3_7_13"].attacks == [
@@ -285,11 +344,12 @@ def test_a_donor_record_that_hurts_is_the_ports_and_a_match_only_scales_it():
     assert not port_manifest.attacks and not port_manifest.hitboxes, "the port file's stay its own"
     # host power 50 against donor 40 and 100: ratios 1.25 and 0.5, median 0.875
     assert powers(brought) == [round(power * 0.875) for power in (40, 100, 60)]
-    assert brought.records[2][addresses.ATTACK_RECORD.UNKNOWN_01] == 40
+    assert brought.records[2][addresses.ATTACK_RECORD.ACTIVE] == 40
     notes = [finding for finding in found if finding.code == "P3_OWN_RECORD"]
     assert [(note.level, note.where) for note in notes] == [("info", "p3_7_13")] * 3
     assert "donor record 1 plays its own volumes (host 25: 0.50)" in notes[0].message
     assert "attack 107 on set 56 (1 volume(s) on joint(s) 9)" in notes[0].message
+    assert notes[0].message.endswith("; its ice leaves no blight")
     assert "P3_OWN_ATTACK" not in [finding.code for finding in found]
     manifest.check(port_manifest)
 
@@ -370,5 +430,5 @@ def test_a_record_off_the_rig_without_a_match_is_left_out():
 def test_a_node_held_past_its_record_widens_it_and_the_window_is_not_cut():
     _, brought, found = derive(donor(rec(1, length=10)), {}, [Hit(0, 1, 0, 85.0, 144.0)])
     assert brought is not None
-    assert brought.records[0][addresses.ATTACK_RECORD.UNKNOWN_01] == 59
+    assert brought.records[0][addresses.ATTACK_RECORD.ACTIVE] == 59
     assert "P3_OWN_ACTIVE" not in [finding.code for finding in found]

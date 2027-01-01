@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Everything the overlay and the log say about a species' behaviour pairs, joined into one
-document per species (schema `mhfu.species_intel/1`), and its typed reader (`SpeciesIntel`).
+document per species (schema `mhfu.species_intel/2`), and its typed reader (`SpeciesIntel`).
 
 Each pair field says where it comes from: `static` (read from the overlay's code, the same in
 every run), `measured` (a census sample) or `absent`. A census is attached only to the species
@@ -75,7 +75,7 @@ __all__ = [
     "summarise",
 ]
 
-SCHEMA = "mhfu.species_intel/1"
+SCHEMA = "mhfu.species_intel/2"
 EFFECT_CALL_DEPTH = 2
 """Calls followed from a handler when crediting spawn sites; most handlers are thin."""
 STATIC, MEASURED, ABSENT = "static", "measured", "absent"
@@ -289,13 +289,14 @@ RECORD_FIELDS = {
     "power": addresses.ATTACK_RECORD.POWER,
     "volume": addresses.ATTACK_RECORD.VOLUME_SET,
     "element": addresses.ATTACK_RECORD.ELEMENT,
-    "u16_0c": addresses.ATTACK_RECORD.HALF_0C,
-    "unknown_01": addresses.ATTACK_RECORD.UNKNOWN_01,
+    "status": addresses.ATTACK_RECORD.STATUS,
+    "amount": addresses.ATTACK_RECORD.AMOUNT,
+    "active": addresses.ATTACK_RECORD.ACTIVE,
     "kind": addresses.ATTACK_RECORD.KIND,
     "flags": addresses.ATTACK_RECORD.FAMILY,
     "angle": addresses.ATTACK_RECORD.ANGLE,
     "tag": addresses.ATTACK_RECORD.TAG,
-    "value_14": addresses.ATTACK_RECORD.VALUE_14,
+    "stun": addresses.ATTACK_RECORD.STUN,
 }
 """The attack record's JSON keys and the fields they hold; a field's doc says how it is known."""
 
@@ -311,8 +312,10 @@ def _record(record: hitbox.Attack) -> Doc:
         "flags": f"0x{record.family:02X}",
         "angle": record.angle,
         "tag": f"0x{record.tag:02X}",
-        "u16_0c": record.half_0c,
-        "value_14": record.value_14,
+        "status": record.status,
+        "amount": record.amount,
+        "active": record.active,
+        "stun": record.stun,
         "raw": record.raw.hex(),
     }
 
@@ -1305,8 +1308,10 @@ class AttackRecord:
     flags: int = 0
     angle: int = 0
     tag: int = 0
-    u16_0c: int = 0
-    value_14: int = 0
+    status: int = 0
+    amount: int = 0
+    active: int = 0
+    stun: int = 0
     raw: bytes = b""
 
     @property
@@ -1329,8 +1334,10 @@ class AttackRecord:
             _address(doc.get("flags")) or 0,
             int(doc.get("angle", 0)),
             _address(doc.get("tag")) or 0,
-            int(doc.get("u16_0c", 0)),
-            int(doc.get("value_14", 0)),
+            int(doc.get("status", 0)),
+            int(doc.get("amount", 0)),
+            int(doc.get("active", 0)),
+            int(doc.get("stun", 0)),
             bytes.fromhex(doc["raw"]) if doc.get("raw") else b"",
         )
 

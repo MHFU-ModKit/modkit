@@ -110,8 +110,10 @@ from .records import (
     POWER_SCALE,
     Own,
     Records,
+    blow,
     family,
     labelled_record,
+    lost,
     record_label,
 )
 
@@ -717,7 +719,8 @@ class Derivation:
                     "P3_OWN_RECORD",
                     f"donor record {record} plays its own volumes{near}: attack {got.id} on set "
                     f"{got.set} ({len(got.joints)} volume(s) on joint(s) {joints}), power "
-                    f"{attack.power}, {got.family}, active {attack.active} frames",
+                    f"{attack.power}, {got.family}, active {attack.active} frames"
+                    + "".join(f"; {loss}" for loss in lost(self.matcher().hits.records[record])),
                 )
         return None if self._records is None else self._records.brought()
 
@@ -1084,9 +1087,8 @@ class Derivation:
             return name
         dealt = flight.record.power
         power = max(1, round(dealt * self._scale())) if dealt else 0
-        if flight.status:
-            text = f"the donor's projectile {launch.key} leaves an element or a status: left out"
-            self.find("info", "P3_OWN_LAUNCH", text)
+        for loss in lost(flight.record):
+            self.find("info", "P3_OWN_LAUNCH", f"the donor's projectile {launch.key}: {loss}")
         radius = max(volume.radius for volume in flight.volumes)
         self._visible(launch, shot.mesh, radius)
         half = p3projectiles.HALVES
@@ -1096,6 +1098,7 @@ class Derivation:
             radius=radius,
             power=min(power, 0xFF),
             hits=p3projectiles.HURTS.get(flight.record.kind, "hit" if power else "weak"),
+            blow=blow(flight.record),
             lasts=flight.record.length // (half if flight.fuse else 1),
             offset=None if launch.offset is None else list(launch.offset),
             mesh=shot.mesh,
@@ -1210,13 +1213,12 @@ class Derivation:
             if match.host is None:
                 return None
         active = matcher.attack(match.host)
-        return match.host, None if active is None else active.unknown_01
+        return match.host, None if active is None else active.active
 
     def _own_records(self) -> Records:
         if self._records is None:
             matcher = self.matcher()
             self._records = Records(
-                self.manifest.port.host_species,
                 matcher.hits,
                 matcher.table,
                 matcher.rig.joint_of,

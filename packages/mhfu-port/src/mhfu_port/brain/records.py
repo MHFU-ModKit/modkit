@@ -2,20 +2,21 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """A donor's attacks as attack records of the port's own, with the donor's volumes on its joints.
 
-`Records` makes one for each donor record it is asked for: power, kind, active frames and volumes
-are the donor's, every other byte is `templates`'. They go behind the host's own records and sets
-in the port's block (`hit_tables.Brought`), so any host takes them.
+`Records` makes one for each donor record it is asked for: power, active frames, volumes and what
+it does to a hunter (`blow`) are the donor's. They go behind the host's own records and sets in the
+port's block (`hit_tables.Brought`), so any host takes them.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal, NamedTuple
 
 from mhfu import addresses, hitbox
 
-from ..hit_tables import Brought, attack_volume, levered
-from ..manifest import Attack, Hitbox
+from .. import p3hits
+from ..hit_tables import Brought, attack_volume, levered, struck
+from ..manifest import Attack, Blow, Hitbox
 from ..p3hits import Hits, Record
 from ..volumes import Floats, ride
 
@@ -27,8 +28,9 @@ __all__ = [
     "POWER_SCALE",
     "Records",
     "WEAK",
+    "blow",
     "family",
-    "templates",
+    "lost",
 ]
 
 Family = Literal["hit", "weak", "roar"]
@@ -47,15 +49,18 @@ median over the records the two share."""
 MAX_ACTIVE = 255
 ORIGIN = (0.0, 0.0, 0.0)
 
+TURN = 256
+"""A donor angle's units a turn."""
+NEAR = 10
+"""The degrees a push may be off the donor's: the host's byte ends short of a half turn."""
+
 _RECORD = addresses.ATTACK_RECORD
-_BLOW = {0x07: 0xE0, 0x0F: 1, 0x10: 5}
-"""What a blow's record holds at the offsets without a name."""
-TEMPLATE: Mapping[Family, Mapping[int, int]] = {
-    "hit": {**_BLOW, _RECORD.TAG: 40, _RECORD.ELEMENT: 0x21, _RECORD.VALUE_14: 20},
-    "weak": {**_BLOW, _RECORD.TAG: 30, _RECORD.ELEMENT: 1},
-    "roar": {0x07: 0xE0, 0x0B: 1, _RECORD.FAMILY: 0x10, _RECORD.TAG: 10, _RECORD.ELEMENT: 1},
-}
-"""The bytes of each family's record by offset, the rest 0: as most of the game's plain ones."""
+PLAIN = bytes({0x07: 0xE0, 0x0F: 1, 0x10: 5}.get(at, 0) for at in range(_RECORD.step))
+"""What a record that hurts holds beside what the donor says, as most of the game's."""
+NOBODY = struck(
+    bytes({0x07: 0xE0, 0x0B: 1}.get(at, 0) for at in range(_RECORD.step)), Blow(stun=0, guard=10)
+)
+"""A record that hurts nobody where no record of the host's does the same."""
 
 
 class Own(NamedTuple):
@@ -67,14 +72,15 @@ class Own(NamedTuple):
     joints: tuple[int, ...]
     """The port joint each of its volumes sits on."""
     attack: Attack
-    """What it has of the donor's."""
-    like: bytes | None
-    """The host's record it stands for: one that hurts nobody."""
+    """Its power, active frames and volumes."""
+    record: bytes
+    """What the rest of it holds."""
 
 
 def family(record: Record) -> Family:
-    """What kind of node a donor record is."""
-    if record.power == 0 or record.kind == NO_DAMAGE:
+    """What kind of node a donor record is; one without power may still stun or leave a status."""
+    does = record.power or record.stun or blow(record).status
+    if record.kind == NO_DAMAGE or not does:
         return "roar"
     return "weak" if record.kind == WEAK else "hit"
 
@@ -90,24 +96,42 @@ def labelled_record(label: str) -> int | None:
     return int(number) if name == "donor" and number.isdigit() else None
 
 
-def templates(species: int, table: hitbox.AttackTable, families: Iterable[Family]) -> list[bytes]:
-    """A record for each of `families`, to be `levered`: the family's `TEMPLATE`.
-
-    On em75 each "hit" has instead what the next plain hit of the two species that share its table
-    has, by id, as the ports were tuned with; those its node code treats by id lend nothing."""
-    ruled = {39, 40, 99, 100}
-    lending = (
-        attack.raw
-        for attack in table.attacks[hitbox.own_ids(species, len(table.attacks)).stop :]
-        if attack.index not in ruled
-        and attack.kind == HOST_KIND["hit"]
-        and not (attack.half_0c or attack.angle or attack.family)
+def blow(record: Record) -> Blow:
+    """What the donor's hit does to a hunter, as far as MHFU can (`lost`)."""
+    turned = ((record.angle + TURN // 2) % TURN - TURN // 2) * 360 / TURN
+    degrees = max(-0x80, min(0x7F, round(turned)))
+    away = record.flags & p3hits.AWAY or abs(turned - degrees) > NEAR
+    status = next((name for bits, name in p3hits.STATUSES.items() if record.status & bits), None)
+    return Blow(
+        next((name for bits, name in p3hits.ELEMENTS.items() if record.element & bits), None),
+        status,
+        0 if status is None else record.amount,
+        record.stun,
+        record.tag,
+        None if away else degrees,
+        bool(record.flags & p3hits.PIERCES),
     )
-    fixed = {
-        name: bytes(held.get(offset, 0) for offset in range(_RECORD.step))
-        for name, held in TEMPLATE.items()
-    }
-    return [next(lending, fixed[one]) if one == "hit" else fixed[one] for one in families]
+
+
+def lost(record: Record) -> list[str]:
+    """What the donor's hit does to a hunter that MHFU has nothing like."""
+    if family(record) == "roar":
+        return []
+    does = blow(record)
+    element, aimed = does.element, not record.flags & p3hits.AWAY
+    return [
+        text
+        for holds, text in (
+            (
+                element not in (None, "dragon") and not record.element & p3hits.NO_BLIGHT,
+                f"its {element} leaves no blight",
+            ),
+            (record.status & p3hits.RESISTANCES_DOWN, "it lowers no resistance"),
+            (record.flags & p3hits.ANY_SIDE, "a guard has to face it"),
+            (aimed and does.angle is None, "it pushes away from the hit, not backward"),
+        )
+        if holds
+    ]
 
 
 class Records:
@@ -115,14 +139,13 @@ class Records:
 
     def __init__(
         self,
-        species: int,
         hits: Hits | None,
         table: hitbox.AttackTable | None,
         joint_of: Mapping[int, int],
         bind: Floats,
         scale: float = POWER_SCALE,
     ) -> None:
-        self.species, self.hits, self.table = species, hits, table
+        self.hits, self.table = hits, table
         self.joint_of, self.bind, self.scale = joint_of, bind, scale
         self._asked: dict[int, Own | str] = {}
         self._sets: dict[int, tuple[bytes, ...]] = {}
@@ -167,10 +190,11 @@ class Records:
                 for row in rows
             )
         kind = family(donor)
+        hurts = donor.power > 0 and kind != "roar"
         number = len(self.table.volumes) + [*self._sets].index(donor.volumes)
         attack = Attack(
             len(self.table.attacks) + len(self.own),
-            0 if kind == "roar" else max(1, min(255, round(donor.power * self.scale))),
+            max(1, min(255, round(donor.power * self.scale))) if hurts else 0,
             None,
             number,
             HOST_KIND[kind] if like is None else like.kind,
@@ -178,7 +202,8 @@ class Records:
             record_label(record),
         )
         joints = tuple(row.joint for row in rows)
-        return Own(attack.id, number, kind, joints, attack, None if like is None else like.raw)
+        held = NOBODY if kind == "roar" else struck(PLAIN, blow(donor))
+        return Own(attack.id, number, kind, joints, attack, held if like is None else like.raw)
 
     @property
     def own(self) -> list[Own]:
@@ -189,10 +214,8 @@ class Records:
         """What the port brings; None for no record."""
         if self.table is None or not self.own:
             return None
-        families = [one.family for one in self.own if one.like is None]
-        plain = iter(templates(self.species, self.table, families))
         return Brought(
-            tuple(levered(one.like or next(plain), one.attack) for one in self.own),
+            tuple(levered(one.record, one.attack) for one in self.own),
             tuple(self._sets.values()),
             labels=tuple(one.attack.label for one in self.own),
         )

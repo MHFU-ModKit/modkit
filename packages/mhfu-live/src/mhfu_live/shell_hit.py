@@ -243,14 +243,14 @@ def hitbox_show(shell: Shell, args: argparse.Namespace) -> str:
                 attack_record.kind,
                 attack_record.volume_set,
                 attack_record.tag,
-                attack_record.value_14,
+                attack_record.stun,
             ]
         )
     head = (
         f"mon {args.slot} {monster.name}: {len(rows)} attacks at 0x{attack_table.records:08X} "
         f"({source})"
     )
-    return head + "\n" + table(["i", "power", "element", "kind", "set", "tag", "value_14"], rows)
+    return head + "\n" + table(["i", "power", "element", "kind", "set", "tag", "stun"], rows)
 
 
 def hitbox_set(shell: Shell, args: argparse.Namespace) -> str:

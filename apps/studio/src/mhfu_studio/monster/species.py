@@ -4,8 +4,8 @@
 from the extracted game (`places.MHFU`) through `mhfu.em.intel.build`.
 
 The cache is `$XDG_CACHE_HOME/mhfu-studio/species/emNN.json` (`~/.cache` without the variable);
-a cached document is rebuilt when its overlay's sha1 is not the extracted overlay's, or it
-predates the animation events. Intel with a census attached comes from `mhfu intel --log` into a
+a cached document is rebuilt when its overlay's sha1 is not the extracted overlay's, or its schema
+is an older one. Intel with a census attached comes from `mhfu intel --log` into a
 directory you name.
 """
 
@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 
 from mhfu import files
+from mhfu.em import intel
 from mhfu.em.intel import HostSummary, SpeciesIntel
 from mhfu.files import Extracted, em_label
 from mhfu.structs import SPECIES_IDS
@@ -69,10 +70,11 @@ def cached(species: int, game: Extracted, root: Path | None = None) -> SpeciesIn
     sha1 = hashlib.sha1(game.read(files.em_overlay(species))).hexdigest()
     if path.is_file():
         species_intel = SpeciesIntel.load(path)
-        if species_intel.overlay.get("sha1") == sha1 and species_intel.has_events:
+        if (
+            species_intel.overlay.get("sha1") == sha1
+            and species_intel.doc.get("schema") == intel.SCHEMA
+        ):
             return species_intel
-    from mhfu.em import intel
-
     doc = intel.build(intel.Game(game), species)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")

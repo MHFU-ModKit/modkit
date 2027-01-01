@@ -846,8 +846,10 @@ ATTACK_RECORD_DOC = {
     "flags": "0x04",
     "angle": 90,
     "tag": "0x07",
-    "u16_0c": 12,
-    "value_14": 14,
+    "status": 12,
+    "amount": 13,
+    "active": 15,
+    "stun": 14,
     "raw": "00ff10",
 }
 
@@ -876,7 +878,7 @@ def test_attack_set_text():
 def test_attack_record_read():
     record = intel.AttackRecord.read(ATTACK_RECORD_DOC)
     assert record == intel.AttackRecord(
-        6, 0x60, 64, 0x21, 2, 1, 4, 90, 7, 12, 14, bytes.fromhex("00ff10")
+        6, 0x60, 64, 0x21, 2, 1, 4, 90, 7, 12, 13, 15, 14, bytes.fromhex("00ff10")
     )
     assert intel.AttackRecord.read({"id": 1}) == intel.AttackRecord(1, 0, 0, 0, 0)
     assert intel.AttackRecord.read({"id": 1, "raw": ""}).raw == b""

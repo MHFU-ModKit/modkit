@@ -322,7 +322,7 @@ def test_intel_without_a_census_names_the_reason(whole, tmp_path, capsys):
 # --- the attacks block of the species document ---
 
 RECORD_VALUES = {
-    "UNKNOWN_01": 9,
+    "ACTIVE": 9,
     "POWER": 60,
     "KIND": 3,
     "FAMILY": 0x10,
@@ -330,6 +330,8 @@ RECORD_VALUES = {
     "TAG": 0x27,
     "ELEMENT": 0x21,
     "VOLUME_SET": 1,
+    "AMOUNT": 30,
+    "STUN": 25,
 }
 FIRST_RECORD_AT = 0x28
 
@@ -344,10 +346,8 @@ def attacks_doc(record_values=None, volumes=None, extra_code=None):
     for name, value in (record_values or {}).items():
         image[data_at + FIRST_RECORD_AT + getattr(addresses.ATTACK_RECORD, name)] = value
     if record_values:
-        half = data_at + FIRST_RECORD_AT + addresses.ATTACK_RECORD.HALF_0C
+        half = data_at + FIRST_RECORD_AT + addresses.ATTACK_RECORD.STATUS
         image[half : half + 2] = struct.pack("<H", 0x1234)
-        word = data_at + FIRST_RECORD_AT + addresses.ATTACK_RECORD.VALUE_14
-        image[word : word + 4] = struct.pack("<I", 25)
     for at, blob in (volumes or {}).items():
         image[data_at + at : data_at + at + len(blob)] = blob
     patched = Overlay(bytes(image), ovl.name)
@@ -420,10 +420,12 @@ def test_attacks_record_fields():
         "volume": 1,
         "kind": 3,
         "flags": "0x10",
-        "angle": 200,
+        "angle": 200 - 0x100,
         "tag": "0x27",
-        "u16_0c": 0x1234,
-        "value_14": 25,
+        "status": 0x1234,
+        "amount": 30,
+        "active": 9,
+        "stun": 25,
         "raw": patched["raw"],
     }
     assert len(patched["raw"]) == 2 * 0x18 and patched["raw"][4:6] == "3c"

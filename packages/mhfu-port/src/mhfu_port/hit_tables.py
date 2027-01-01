@@ -38,13 +38,15 @@ from mhfu import addresses, hitzone, inject
 from mhfu.em import intel
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import GAME_TASK, Extracted, em_label
-from mhfu.hitbox import MAX_SET
+from mhfu.hitbox import AWAY, DEADLY, ELEMENTS, MAX_SET, NO_ELEMENT, PIERCES, STATUSES
+from mhfu.hitbox import Attack as AttackRecord
+from mhfu.memory import Image
 from mhfu.writes import Plan, Write
 from mhfu_ai_script.container import Head
 
 from . import hosts
 from .layout import source_of
-from .manifest import Attack, Hitbox, Hurtbox, Manifest, ManifestError
+from .manifest import Attack, Blow, Hitbox, Hurtbox, Manifest, ManifestError
 from .problem import Problem
 
 __all__ = [
@@ -67,6 +69,7 @@ __all__ = [
     "problems",
     "push_plan",
     "sets_of",
+    "struck",
     "volume",
 ]
 
@@ -76,10 +79,9 @@ LEVERS = {
     "element": addresses.ATTACK_RECORD.ELEMENT,
     "volume": addresses.ATTACK_RECORD.VOLUME_SET,
     "kind": addresses.ATTACK_RECORD.KIND,
-    "active": addresses.ATTACK_RECORD.UNKNOWN_01,
+    "active": addresses.ATTACK_RECORD.ACTIVE,
 }
-"""The attack record bytes a manifest may set; `active` is the byte the struct leaves unnamed at
-+0x01, which counts the frames the node is active (measured)."""
+"""The attack record bytes a manifest may set."""
 WORD = 4
 SETS = addresses.EM75_VOLUME_SETS.count
 """The sets of the host's table, which the framework copies in front of a port's own."""
@@ -434,6 +436,18 @@ def levered(record: bytes, attack: Attack) -> bytes:
         if (value := getattr(attack, lever)) is not None:
             out[offset] = value
     return bytes(out)
+
+
+def struck(record: bytes, blow: Blow) -> bytes:
+    """The attack record with what `blow` does to a hunter."""
+    out = AttackRecord(Image(record, 0), 0, 0)
+    out.family = (AWAY if blow.angle is None else 0) | (PIERCES if blow.pierces else 0)
+    out.angle, out.tag, out.stun = blow.angle or 0, blow.guard, blow.stun
+    out.element = NO_ELEMENT | (0 if blow.element is None else ELEMENTS[blow.element])
+    out.status = 0 if blow.status is None else STATUSES[blow.status]
+    out.amount = blow.amount
+    out.deadly = DEADLY | blow.amount if blow.status == "deadly_poison" else 0
+    return out.raw
 
 
 def _hit_label(hitbox: Hitbox) -> str:

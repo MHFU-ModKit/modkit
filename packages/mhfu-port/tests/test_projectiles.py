@@ -8,7 +8,8 @@ import rabbitizer
 from mhfu import addresses, hitbox, hitzone
 from mhfu.files import GAME_TASK
 from mhfu.memory import Image
-from mhfu_port import manifest, p3projectiles, projectiles
+from mhfu_port import hit_tables, manifest, p3projectiles, projectiles
+from mhfu_port.brain import records
 from mhfu_port.manifest import Impact, Look
 
 
@@ -87,6 +88,25 @@ def test_an_own_kinds_record():
     assert walked is not None and [(each.bone, each.radius) for each in walked.volumes] == [
         (126, 100.0)
     ]
+
+
+def test_an_own_kinds_blow():
+    port_manifest = _throwing()
+    port_manifest.projectile_kinds["orb"].blow = manifest.Blow(
+        "fire", "poison", 3, 15, 20, -45, True
+    )
+    attack = hitbox.Attack(Image(_own(port_manifest), 0), int(addresses.OWN_PROJECTILE.RECORD), 0)
+    assert (attack.element, attack.status, attack.amount, attack.stun) == (5, 2, 3, 15)
+    assert (attack.tag, attack.angle, attack.family, attack.deadly) == (20, -45, 0xC0, 0)
+
+
+def test_a_blow_left_out_is_the_games(game):
+    like = projectiles.RECORD_LIKE
+    at = addresses.PROJECTILE_KIND_RECORD + 2 * like
+    game_task, step = game.overlay(GAME_TASK), addresses.ATTACK_RECORD.step
+    number = int.from_bytes(game_task.read(at, 2), "little")
+    held = game_task.read(addresses.PROJECTILE_RECORDS + step * number, step)
+    assert hit_tables.struck(held, manifest.Blow()) == held
 
 
 TRAIL = """
@@ -256,7 +276,13 @@ def test_a_donors_flights(p3rd):
     ball = flights["5,49"]
     assert ball.leaves() == pytest.approx(12.53, abs=0.01)
     assert ball.gravity < 0 and ball.volumes[0].shape == "sphere"
-    assert flights["5,50"].status and not ball.status
+    thrown = {key: records.blow(flights[key].record) for key in ("5,49", "5,50", "40,2", "40,15")}
+    assert thrown == {
+        "5,49": manifest.Blow("ice", stun=15, guard=35, angle=0),
+        "5,50": manifest.Blow(None, "paralysis", 3, 15, 20, 0),
+        "40,2": manifest.Blow("thunder", stun=20, guard=30, angle=0),
+        "40,15": manifest.Blow("thunder", stun=20, guard=30, angle=0),
+    }
     assert (ball.effects, flights["5,13"].effects) == ((0,), (8, 9))
     assert all(each.record.length and each.volumes for each in flights.values())
 

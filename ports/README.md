@@ -215,6 +215,15 @@ glow = true         # drawn additively
 rides = false       # true: it stays on the projectile
 faces = true        # the camera; false: it points the way the projectile was sent
 
+[projectile_kinds.orb.blow]       # what it does to a hunter beside the damage
+element = "thunder" # or fire, water, dragon, ice: the resistance that takes from the damage
+status = "paralysis"   # or sleep, poison, deadly_poison, stench, fatigue, defence_down, snowman
+amount = 3          # how much of the status a hit adds; stench and fatigue need none
+stun = 20           # added to the count that stuns the hunter from 50
+guard = 30          # its weight on a guard: from 15 a medium recoil, from 40 a heavy one
+angle = 0           # the push, in degrees to the left of the way the monster faces; left out: away from the hit
+pierces = false     # true: only Guard Inc. holds it
+
 [[moves.throw.projectile]]
 frame = 58
 bone = 1
@@ -223,7 +232,8 @@ swing = -600.0      # four different ones to a kind
 ```
 
 In `[brain.projectiles]` the trail is read from the donor's effect unless a `trail` is given; `life = 0`
-is none.
+is none. The blow is the donor's too, as it is for the moves' own attacks; its blights have nothing
+like them in MHFU and are left out.
 
 A kind with a `fuse` strikes instead of flying, and `strikes` says where, all as one of the move's
 projectiles. They stop when the move's clip ends or is cut short:

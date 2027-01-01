@@ -308,9 +308,10 @@ port's do), so their ids start at the host's record count (107 on em75) and any 
 port file never has them.
 
 - **Record.** The donor's are the power, the kind (hit 2, weak 1, a node that hurts nobody 29: donor
-  kind 0x34 or power 0), the active frames and the volumes. Every other byte is a template's, one a
-  family (`records.templates`); a node that hurts nobody has the bytes of the host record it stands
-  for, a hit on em75 those of a plain record of the two species that share its table.
+  kind 0x34, or no power, stun or status), the active frames, the volumes and what it does to a hunter
+  (`records.blow`): element, status, stun, weight on a guard and push. What MHFU has nothing like, the
+  blights above all, is a finding (`records.lost`). A node that hurts nobody has the bytes of the
+  host record it stands for.
 - **Power** is the donor's times the median of host power over donor power across this port's
   matched records (0.78, em75 against em058, where none matched); 0 for a node that hurts nobody.
 - **Active frames** are the donor's LEN, grown to the longest window a move holds the node
