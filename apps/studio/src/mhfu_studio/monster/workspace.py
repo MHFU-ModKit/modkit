@@ -2492,7 +2492,7 @@ class MonsterWorkspace(Workspace):
 
     def bind_move(self, name: str = "") -> None:
         """The clip on screen for the selected action, as `[moves.<name>]`: by default the
-        selected move, updated in place (its after, hold_max and claim kept), else a new
+        selected move, updated in place (its claim kept), else a new
         `move_<main>_<sub>`; an unnamed clip gets a name."""
         alignment, port_session = self.alignment, self.label_session
         if alignment is None or port_session is None:

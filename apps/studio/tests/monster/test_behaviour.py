@@ -395,25 +395,19 @@ def test_the_palette_offers_every_kind(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_zinogre_reads(ports: Path) -> None:
     port_manifest = manifest.load(ports / "zinogre.toml")
     reading = behaviour.read(port_manifest)
-    assert len(port_manifest.behaviour.blocks) == 17 and len(reading.paths) == 10
+    assert len(port_manifest.behaviour.blocks) == 11 and len(reading.paths) == 8
     assert sorted(rank for ranks in reading.priority.values() for rank in ranks) == list(
-        range(1, 11)
+        range(1, 9)
     )
     assert reading.loose == [] and reading.refused == {} and reading.capped is None
     assert [rule_path.blocks[-1] for rule_path in reading.paths if rule_path.play is None] == [
         "b15",
         "b17",
     ]
-    assert [rule_path.play is None for rule_path in reading.paths] == [True] * 2 + [False] * 8, (
+    assert [rule_path.play is None for rule_path in reading.paths] == [True] * 2 + [False] * 6, (
         "bookkeeping runs first"
     )
     assert model.names(port_manifest, "var") == ["in_combat"]
-    skid = reading.paths[2]  # while the lunge plays: past the hunter, a skid
-    assert (skid.blocks, skid.during, skid.play) == (
-        ("b1", "b2", "b3", "b4"),
-        "lunge",
-        "lunge_stop",
-    )
     assert behaviour.natural_rage(port_manifest) and not [
         block for block in port_manifest.behaviour.blocks.values() if block.kind == "enrage"
     ]
@@ -428,9 +422,9 @@ def test_renaming_a_move_keeps_its_paths(ports: Path) -> None:
     z = PortDocument(manifest.load(ports / "zinogre.toml"))
     before = model.compile(z.manifest)
     clips.rename_move(z, "notice_howl", "greet")
-    clips.rename_move(z, "lunge", "lunge_fwd")
-    assert {"greet", "lunge_fwd"} <= set(z.manifest.behaviour.moves)
-    names = {"greet": "notice_howl", "lunge_fwd": "lunge"}
+    clips.rename_move(z, "topple_left", "fall")
+    assert {"greet", "fall"} <= set(z.manifest.behaviour.moves)
+    names = {"greet": "notice_howl", "fall": "topple_left"}
     back = [
         dataclasses.replace(
             rule,
@@ -474,12 +468,12 @@ def test_a_move_the_brain_plays_is_not_deleted(dashing: PortDocument) -> None:
         clips.drop_move(dashing, "dash")
 
 
-def test_a_move_in_use_is_not_deleted(ports: Path) -> None:
+def test_a_move_in_use_is_not_deleted(ports: Path, document: PortDocument) -> None:
     z = PortDocument(manifest.load(ports / "zinogre.toml"))
     with pytest.raises(ManifestError, match="block b18 plays it"):
         clips.drop_move(z, "flinch_head")
-    with pytest.raises(ManifestError, match="while lunge plays"):
-        clips.drop_move(z, "lunge")
+    with pytest.raises(ManifestError, match="while charge plays"):
+        clips.drop_move(document, "charge")
     clips.drop_move(z, "idle")
     assert "idle" not in z.manifest.moves
 
@@ -905,8 +899,8 @@ def test_rules_that_share_their_first_block_cannot_be_reordered(document: PortDo
 def test_a_reorder_leaves_the_other_triggers_ranks_alone(ports: Path) -> None:
     z = PortDocument(manifest.load(ports / "zinogre.toml"))
     before = model.compile(z.manifest)
-    ranks = trigger(z.manifest, "during:lunge").ranks
-    paths = [rule_path for _, rule_path in trigger(z.manifest, "during:lunge").rules]
+    ranks = trigger(z.manifest, "on_part_broken").ranks
+    paths = [rule_path for _, rule_path in trigger(z.manifest, "on_part_broken").rules]
     behaviour.move_rule(z, paths, 0, 0)
     assert model.compile(z.manifest) == before, "a no-op changes nothing"
     behaviour.move_rule(z, paths, 0, 1)

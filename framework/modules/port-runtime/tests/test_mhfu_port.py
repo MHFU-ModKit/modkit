@@ -64,24 +64,30 @@ def test_log_survives_reload(world: World) -> None:
     assert "from a handler of the first load" in world.log
 
 
-def test_play_fallback(world: World) -> None:
-    world.stub("em_installed", lambda: False)
-    world.stub("entities_of_type", lambda _species: [ENT])
-    world.stub("entity_alive", lambda ent: ent != 0)
+@pytest.mark.parametrize(
+    "call",
+    [
+        'x:play("charge")',
+        "x:pin()",
+        "x:unpin()",
+        "x:hold_pin()",
+        "port.act_set(ENT, 2, 8)",
+        "port.native_status()",
+    ],
+)
+def test_a_removed_name_says_what_to_use(world: World, call: str) -> None:
     world.lua.execute(
-        """
+        f"""
         port = require("mhfu_port")
-        port.mod("m", function(port)
-          port.define{ name = "x", species = 75, clips = { run = 61 },
-                    moves = { charge = { main = 2, sub = 8, clip = "run" } } }
-            :brain(function(s) if not s.move then s.port:play("charge") end end)
-        end)
+        x = port.define{{ name = "x", species = 75 }}
+        x.ent, ENT = 1, 1
+        assert({call} == nil and {call} == nil)
         mhfu_tick()
         """
     )
-    assert world.memory.u8(ENT + addresses.ENTITY.MAIN_STATE) == 2
-    assert world.memory.u8(ENT + addresses.ENTITY.SUB_STATE) == 8
-    assert world.lua.eval("port.ports.x.clip") == 61
+    name = call.partition("(")[0].rpartition(":")[2].rpartition(".")[2]
+    said = [line for line in world.log if "no longer part of mhfu_port" in line]
+    assert len(said) == 1 and said[0].startswith(f"[port] '{name}' ") and ": use " in said[0]
 
 
 def mods_lib(world: World, tmp_path: Path) -> Path:
@@ -181,59 +187,17 @@ def prepare(world: World) -> None:
     world.lua.execute(HELPERS)
 
 
-CHAIN = """
+PAINT = """
 local port = require("mhfu_port")
 local zin = port.define{
   name = "zinogre", species = 75, replace = {77},
-  clips = { lunge_forward = 6, stop_walk_forward = 5, other = 7 },
-  moves = {
-    lunge      = { main = 1, sub = 4, clip = "lunge_forward", after = "lunge_stop", hold_max = 8 },
-    lunge_stop = { main = 1, sub = 3, clip = "stop_walk_forward" },
-    held       = { main = 2, sub = 9, clip = "other" },
-  },
+  clips = { lunge_forward = 6 },
+  moves = { lunge = { main = 1, sub = 4, clip = "lunge_forward" } },
 }
 zin.ent = ENT
 ticks(1)
 
--- a re-entry of the running pair is refused, once in the log; forced it goes through
-assert(zin:play("lunge"))
-local m, s = pair()
-assert(m == 1 and s == 4 and zin.scripted == "lunge")
-ticks(3)
-assert(not zin:play("lunge") and not zin:play("lunge"), "re-entry refused")
-ticks(1)
-assert(count("refused: %(1,4%) is already running %(ours%)") == 1 and count("refused") == 1)
-assert(zin:play("lunge", 0, { force = true }) and zin.scripted == "lunge")
-
--- the engine leaves the pair: `after` is walked
-set_pair(0, 3)
-ticks(1)
-m, s = pair()
-assert(m == 1 and s == 3 and zin.scripted == "lunge_stop" and zin.last_move == "lunge")
-assert(count("'lunge' ended %-> after='lunge_stop'") == 1 and zin.clip == 5)
-
--- hold_max ends a standing pair into `after`
-set_pair(0, 1)
-ticks(3)
-assert(zin.scripted == nil and zin:play("lunge"))
-ticks(9)
-m, s = pair()
-assert(m == 1 and s == 3, "hold_max walked to lunge_stop")
-ticks(1)
-assert(count("held %d+ ticks %(hold_max 8%)") == 1)
-assert(count("'lunge' hold_max %-> after='lunge_stop'") == 1)
-
--- a move with neither, its phase never moving, is PARKED once and kept
-set_pair(0, 1)
-ticks(2)
-assert(zin:play("held"))
-set_phase(3)
-ticks(25)
-assert(count("move 'held' PARKED: %(2,9%) phase 3 unchanged") == 1 and count("PARKED") == 1)
-assert(zin.scripted == "held")
-
--- a declared pair the engine enters itself is painted once per entry
-zin:release()
+-- a declared pair the engine enters is painted once per entry
 set_pair(1, 4)
 assert(HOOK({ entity = ENT, action_id = 17 }) == 6)
 assert(HOOK({ entity = ENT, action_id = 17 }) == nil, "latch 1")
@@ -242,27 +206,24 @@ assert(count("engine entered 'lunge' itself") == 1)
 set_pair(0, 3); ticks(1); set_pair(1, 4)
 assert(HOOK({ entity = ENT, action_id = 17 }) == 6, "painted again on the next entry")
 set_pair(0, 4)
-assert(HOOK({ entity = ENT, action_id = 51 }) == nil and zin.scripted == nil)
+assert(HOOK({ entity = ENT, action_id = 51 }) == nil)
 
--- an `after` the engine already reached is adopted, not re-written
-set_pair(0, 1)
-ticks(2)
-assert(zin:play("lunge"))
-set_pair(1, 3)
-ticks(2)
-assert(zin.scripted == "lunge_stop" and count("the engine is already in %(1,3%), adopted") == 1)
+-- a latched clip covers its uses whatever the pair, until released
+assert(zin:latch(9, 2))
+assert(HOOK({ entity = ENT, action_id = 51 }) == 9)
+zin:release()
+assert(HOOK({ entity = ENT, action_id = 51 }) == nil)
 """
 
 
-def test_move_chain(world: World) -> None:
+def test_a_pair_is_painted(world: World) -> None:
     prepare(world)
-    world.lua.execute(CHAIN)
+    world.lua.execute(PAINT)
     assert world.calls("on_bigmonster_action")  # the executor hook was registered
 
 
 NATIVE = """
-local SEAM = { installed = false, subs = {}, rules = {}, req = nil, req_done = 0, land = true,
-               land_as = nil, ring = {} }
+local SEAM = { installed = false, subs = {}, rules = {} }
 function mhfu.em_installed() return SEAM.installed end
 function mhfu.em_substitute(slot, mask, sub, tm, ts, count)
   SEAM.subs[slot] = { mask = mask, sub = sub, to_main = tm, to_sub = ts, count = count }
@@ -270,27 +231,6 @@ function mhfu.em_substitute(slot, mask, sub, tm, ts, count)
 end
 function mhfu.em_rule(slot, r) SEAM.rules[slot] = r; return true end
 function mhfu.em_clear() SEAM.subs, SEAM.rules = {}, {} end
-function mhfu.em_request(m, s, mode)
-  SEAM.req = { m, s, mode }
-  SEAM.req_done = SEAM.req_done + 1
-  if SEAM.land then
-    local lm, ls = SEAM.land_as and SEAM.land_as[1] or m, SEAM.land_as and SEAM.land_as[2] or s
-    set_pair(lm, ls)
-    set_phase(0)
-    SEAM.result = { lm, ls }
-  else
-    SEAM.result = { pair() }
-  end
-  table.insert(SEAM.ring, { main = m, sub = s, mode = mode, subst = 0 })
-  return true
-end
-function mhfu.em_status()
-  local ring = {}
-  for i = math.max(1, #SEAM.ring - 7), #SEAM.ring do ring[#ring + 1] = SEAM.ring[i] end
-  local r = SEAM.result or { 0, 0 }
-  return { installed = SEAM.installed, req_done = SEAM.req_done, req_main = r[1], req_sub = r[2],
-           ring = ring, sub_hits = 0, sub_landed = 0, brain_fires = 0 }
-end
 
 local port = require("mhfu_port")
 local function define()
@@ -298,8 +238,7 @@ local function define()
     name = "zinogre", species = 75, replace = {77},
     clips = { lunge_forward = 6, dash_forward_stop = 21 },
     moves = {
-      lunge      = { main = 1, sub = 4, clip = "lunge_forward", after = "lunge_stop",
-                     hold_max = 8, claim = { main = 1 } },
+      lunge      = { main = 1, sub = 4, clip = "lunge_forward", claim = { main = 1 } },
       lunge_stop = { main = 0, sub = 3, clip = "dash_forward_stop" },
     },
   }
@@ -310,15 +249,9 @@ end
 local zin = define()
 zin.ent = ENT
 
--- the seam down: play() writes the cells, nothing is armed, `after` walks by hand
+-- the seam down: nothing is armed
 ticks(1)
-assert(zin:play("lunge"))
-local m, s = pair()
-assert(m == 1 and s == 4 and SEAM.req == nil and next(SEAM.subs) == nil)
-set_pair(0, 1); ticks(1)
-m, s = pair(); assert(m == 0 and s == 3 and zin.scripted == "lunge_stop")
-set_pair(0, 1); ticks(2)
-assert(zin.scripted == nil)
+assert(next(SEAM.subs) == nil and count("native seam live") == 0)
 
 -- the seam up: the next tick arms claims and rules, the unused slots cleared
 SEAM.installed = true
@@ -334,61 +267,6 @@ assert(r and r.from_mask == 0x02 and r.from_sub == 4 and r.to_main == 0 and r.to
        and r.dist_lo == 250 and r.cooldown == 30)
 assert(count("claim: host enter%-actions with main in 0x02 %-> 'lunge'") == 1)
 assert(count("rule 1: 'lunge' >=15 frames d%[250,inf%) receding %-> 'lunge_stop'") == 1)
-
--- play() requests through the seam and is confirmed by the cells; `after` is adopted
-local t2 = #logs()
-assert(zin:play("lunge"))
-assert(SEAM.req[1] == 1 and SEAM.req[2] == 4 and SEAM.req[3] == 0 and zin.clip == 6)
-ticks(1)
-assert(count("'lunge' entered natively %(1,4%), provisioned") == 1 and zin._req == nil)
-set_pair(0, 3)
-ticks(1)
-assert(count("move 'lunge' %(1,4%) ended after", t2) == 1)
-assert(zin.scripted == "lunge_stop" and count("adopted", t2) == 1 and SEAM.req[1] == 1)
-set_pair(0, 1); ticks(2)
-
--- the translator's other main for the id is tracked, not read as ended
-SEAM.land_as = { 2, 4 }
-assert(zin:play("lunge"))
-ticks(1)
-assert(count("entered natively as %(2,4%) .*the translator's main for id 4") == 1)
-ticks(3)
-assert(zin.scripted == "lunge" and zin._entered[1] == 2)
-set_pair(0, 3); ticks(1)
-assert(count("move 'lunge' %(2,4%) ended after") == 1)
-SEAM.land_as = nil
-set_pair(0, 1); ticks(3)
-assert(zin.scripted == nil)
-
--- landed and over within the tick: not a decline, `after` adopted where he stands
-local t3 = #logs()
-assert(zin:play("lunge"))
-set_pair(0, 3)
-ticks(1)
-assert(count("'lunge' entered natively %(1,4%) and was over within the tick "
-             .. "%(now %(0,3%)%)", t3) == 1)
-assert(count("was requested and issued but", t3) == 0)
-assert(zin.scripted == "lunge_stop" and count("adopted", t3) == 1)
-set_pair(0, 1); ticks(3)
-
--- a declined request is reported with the ring and walks no `after`
-SEAM.land = false
-local t4 = #logs()
-assert(zin:play("lunge"))
-ticks(2)
-assert(count("was requested and issued but the cells read %(0,1%)", t4) == 1)
-assert(count("last enter%-actions: .*%(1,4,m0%)", t4) == 1)
-assert(zin.scripted == nil and zin.clip == nil and count("after='lunge_stop'", t4) == 0)
-SEAM.land = true
-
--- {raw=true} writes the cells with the seam live
-local reqs = SEAM.req_done
-assert(zin:play("lunge", 0, { raw = true }))
-m, s = pair()
-assert(m == 1 and s == 4 and SEAM.req_done == reqs)
-ticks(1)
-assert(zin.scripted == "lunge")
-set_pair(0, 1); ticks(2)
 
 -- a redefine re-arms; the seam-live line is said once
 SEAM.subs, SEAM.rules = {}, {}
@@ -445,7 +323,7 @@ z.clip, z._clip_uses = 99, 1
 assert(z:move("stamp") and SEAM.plays[1][2] == 2 and z.clip == nil and z.own == "stamp")
 assert(SEAM.plays[1][3] == false and z:move("spin", { force = true }) and SEAM.plays[2][3] == true)
 table.remove(SEAM.plays)
-assert(not z:move("lunge") and z:play("dash") and SEAM.plays[2][2] == 0)
+assert(not z:move("lunge") and z:move("dash") and SEAM.plays[2][2] == 0)
 
 -- the executor hook leaves the move player's dispatch alone
 set_pair(1, 4)
@@ -454,12 +332,10 @@ assert(HOOK({ entity = ENT, action_id = 17 }) == nil)
 ticks(1)
 assert(z.own == "stamp")
 
--- an own move ended into its `after` pair move: that move is adopted
-SEAM.playing = 0
-ticks(1)
+-- the move player's end is read from it, and the pair after it is the framework's (`back`)
 SEAM.playing = -1
 ticks(1)
-assert(z.own == nil and z.scripted == "lunge" and count("own move ended into after='lunge'") == 1)
+assert(z.own == nil)
 """
 
 
@@ -473,10 +349,16 @@ def test_own_moves(world: World, tmp_path: Path) -> None:
         "[[moves.stamp.attack]]\nid = 6\nframe = 56\nend = 80\n"
         "[moves.dash]\nclip = 'dash'\nafter = 'lunge'\n[moves.dash.steer]\nturn = 'hunter'\n"
         "[moves.spin]\nanim = 9\n"
-        "[[rule]]\nplay = 'stamp'\nfrom_main = [0]\ncooldown = 300\n"
-        "[[rule]]\nplay = 'lunge'\nfrom = 'dash'\nreceding = true\ncount = 2\n"
-        "[[rule]]\nplay = 'spin'\non = 'flinch'\npart = 0\n"
-        "[[rule]]\nplay = 'lunge'\non = 'noticed'\nforce = true\n"
+        "[behaviour.blocks.b1]\nkind = 'host_state'\nat = [0, 0]\nmains = [0]\nnext = ['b2']\n"
+        "[behaviour.blocks.b2]\nkind = 'cooldown'\nat = [280, 0]\nframes = 300\n"
+        "play = ['stamp']\n"
+        "[behaviour.blocks.b3]\nkind = 'hunter_moving'\nat = [0, 200]\nway = 'away'\n"
+        "next = ['b4']\n"
+        "[behaviour.blocks.b4]\nkind = 'limit'\nat = [280, 200]\ntimes = 2\nplay = ['lunge']\n"
+        "[behaviour.blocks.b5]\nkind = 'on_flinch'\nat = [0, 400]\npart = 0\nplay = ['spin']\n"
+        "[behaviour.blocks.b6]\nkind = 'on_noticed'\nat = [0, 600]\nnext = ['b7']\n"
+        "[behaviour.blocks.b7]\nkind = 'force'\nat = [280, 600]\nplay = ['lunge']\n"
+        "[behaviour.moves.dash]\nat = [0, 800]\nduring = ['b3']\n"
     )
     turn = travel.Turn(4, (0, 0x2000, 0x4000), 0x4000, None)
     lay = layout.Layout({20: 20, 46: 200, 9: 9}, turns={46: turn})

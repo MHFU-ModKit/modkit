@@ -342,8 +342,6 @@ def info_lines(
     for name, move_def in sorted(moves.items()):
         if (move_def.main, move_def.sub) == pair:
             head += f"  {name} -> clip {move_def.clip or '?'}"
-            if move_def.after:
-                head += f"  (after = {move_def.after})"
     lines = [head]
     node = lay.nodes.get(pair)
     if node is not None and node.siblings:

@@ -3,8 +3,7 @@
 """A port's sequences (`mhfu_port.sequence`) as document edits, each as a sentence.
 
 No toolkit: the Moves panel calls these through the workspace, one undo step per edit; a refusal
-is a `ManifestError` saying why. A pair move may be a step but is never edited here: an edit
-that would change its `after` is refused.
+is a `ManifestError` saying why. A pair move may be a step, the last one, and is never edited here.
 """
 
 from __future__ import annotations
@@ -100,7 +99,6 @@ def remove_step(doc: PortDocument, name: str) -> str:
     ]
     if len(users) > len(before) or len(before) > 1:
         raise ManifestError(f"{name} is still used by {', '.join(users)}: change that first")
-    _own(manifest, before)
     then = manifest.moves[name].after
 
     def drop(manifest: Manifest) -> None:

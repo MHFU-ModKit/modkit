@@ -18,11 +18,11 @@ def problems(*args):
 
 
 HEAD = (
-    manifest_head(schema=1)
+    manifest_head()
     + table_text("clips.stamp", source=200)
     + table_text("clips.dash", slot=20)
     + table_text("clips.stop", slot=21)
-    + table_text("moves.lunge", main=1, sub=4, clip="dash", hold_max=12, claim=1)
+    + table_text("moves.lunge", main=1, sub=4, clip="dash", claim=1)
 )
 OWN = """
 [moves.stamp]
@@ -49,18 +49,35 @@ carrier = [0, 1]
 turn = "fixed"
 angle = 90.0
 frames = 50
-[[rule]]
-play = "stamp"
-from_main = [0]
-min_frames = 30
-dist = [0.0, 700.0]
-cooldown = 300
-[[rule]]
-play = "lunge"
-from = "dash"
-receding = true
-count = 2
 """
+
+
+def _chain(first: int, y: int, *blocks: tuple[str, dict], play: str = "") -> str:
+    """One path of the graph: blocks `b<first>` on, wired in order, the last playing `play`."""
+    out = ""
+    for place, (kind, params) in enumerate(blocks):
+        last = place == len(blocks) - 1
+        fields = {"next": [] if last else [f"b{first + place + 1}"], "play": [play] if last else []}
+        out += table_text(
+            f"behaviour.blocks.b{first + place}",
+            kind=kind,
+            at=[280 * place, y],
+            **params,
+            **{key: value for key, value in fields.items() if value},
+        )
+    return out
+
+
+OWN += _chain(
+    1,
+    0,
+    ("host_state", {"mains": [0]}),
+    ("played_for", {"frames": 30}),
+    ("distance", {"hi": 700}),
+    ("cooldown", {"frames": 300}),
+    play="stamp",
+) + _chain(5, 200, ("hunter_moving", {"way": "away"}), ("limit", {"times": 2}), play="lunge")
+OWN += table_text("behaviour.moves.dash", at=[0, 400], during=["b5"])
 TURN = travel.Turn(4, (0, 0x2000, 0x4000), 0x4000, None)
 LAYOUT = layout.Layout(
     {20: 20, 21: 21, 46: 200, 9: 9}, turns={46: TURN}, frames={46: 228, 20: 82, 21: 66, 9: 100}
@@ -98,7 +115,7 @@ def test_lua():
     assert moves.module_name(_manifest_with()) == "z_moves.lua" and "GENERATED" in text
     assert _body(text) == [
         "moves = {",
-        'lunge = { main = 1, sub = 4, clip = "dash", hold_max = 12, claim = { main = { 1 } } },',
+        'lunge = { main = 1, sub = 4, clip = "dash", claim = { main = { 1 } } },',
         'stamp = { entry = 46, slot = 2, after = "dash", '
         'body = "{attacks={{56,6,80}},carrier={0,2},steer={walls=false,curve=@1}}" },',
         'dash = { entry = 20, slot = 0, after = "lunge", body = "{carrier={0,2},length=40,'
@@ -823,7 +840,8 @@ def test_spawner(data):
         ),
         (
             OWN
-            + "[[rule]]\non = 'flinch'\nplay = 'stamp'\n[[rule]]\non = 'flinch'\nplay = 'spin'\n",
+            + _chain(10, 400, ("on_flinch", {}), play="stamp")
+            + _chain(11, 600, ("on_flinch", {}), play="spin"),
             LAYOUT,
             None,
             "ride 2 carriers",
@@ -861,7 +879,8 @@ def test_manifest_limits():
 
 
 def test_mode_is_a_pairs():
-    port_manifest = _manifest_with(OWN + "[[rule]]\nplay = 'spin'\nfrom_main = [1]\nmode = 1\n")
+    path = _chain(10, 400, ("host_state", {"mains": [1]}), ("mode", {"mode": 1}), play="spin")
+    port_manifest = _manifest_with(OWN + path)
     with pytest.raises(ManifestError, match="mode is a pair's"):
         behaviour.compile(port_manifest)
     assert "mode is a pair's" in problems(port_manifest, LAYOUT, {6})[0]
@@ -921,8 +940,8 @@ def test_lua_key():
 
 
 def test_events_and_force_reach_the_module():
-    extra = OWN + "[[rule]]\non = 'flinch'\npart = 0\nplay = 'stamp'\ncount = 3\n"
-    extra += "[[rule]]\non = 'noticed'\nplay = 'stamp'\nforce = true\n"
+    extra = OWN + _chain(10, 400, ("on_flinch", {"part": 0}), ("limit", {"times": 3}), play="stamp")
+    extra += _chain(12, 600, ("on_noticed", {}), ("force", {}), play="stamp")
     body = _body(moves.lua(_manifest_with(extra), LAYOUT))
     assert body[-2:] == [
         '{ play = "stamp", on = "flinch", part = 0, count = 3 },',

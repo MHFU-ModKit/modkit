@@ -116,11 +116,10 @@ FIX = {
     "MOVE_PAIR_NEVER_ENTERED": "Pick another action in Actions, or allow_unentered = true.",
     "MOVE_PAIR_SHORT_DWELL": "Pick another action in Actions.",
     "MOVE_PAIR_BUDGET_GATED": "Keep your clip within the action's timer, or hook the seam.",
-    "MOVE_PAIR_PARKS": MANIFEST + "give the move after or hold_max in [moves].",
+    "MOVE_PAIR_PARKS": MANIFEST + "play an own move in its place.",
     "MOVE_BUDGET_ROOT_MOTION": "In Behaviour: wire the move's while playing to a time block.",
     "BEHAVIOUR_PATH_REFUSED": "Change the blocks on the path in Behaviour.",
     "BEHAVIOUR_OVER_CAP": "Delete a path in Behaviour: the game holds no more.",
-    "MOVE_AFTER_ENGINE": "Nothing to change if you meant it.",
     "HITZONE_STATE_DUPLICATE": MANIFEST + "rename one [[hitzone]] state.",
     "HITZONE_STATE_COUNT": "Copy the base monster's damage grid again (Parts, More).",
     "HITBOX_UNCHECKED": "Nothing to change in your port: the base monster's data has no attacks.",
@@ -692,23 +691,22 @@ def _behaviour(manifest: Manifest) -> list[Finding]:
 
 
 def _chain(manifest: Manifest, name: str, nxt: tuple[Handoff, ...] | None) -> list[Finding]:
-    """A forced pair that never ends by itself, and a declared `after` the engine does not take."""
+    """A pair a rule enters that never ends by itself."""
     move_def = manifest.moves[name]
     location, pair = f"moves.{name}", f"({move_def.main},{move_def.sub})"
     out = []
-    declared = move_def.after is not None or move_def.hold_max is not None
     budget_only = (
         bool(nxt) and any(map(_needs_budget, nxt or ())) and not any(map(_reliable, nxt or ()))
     )
-    if nxt is not None and not declared:
+    if nxt is not None:
         if not nxt:
             out.append(
                 _finding(
                     "warning",
                     "MOVE_PAIR_PARKS",
                     location,
-                    f"action {pair} never ends by itself: forced from a script, the monster "
-                    "stays in it. Give the move `after` or `hold_max`.",
+                    f"action {pair} never ends by itself: entered by a rule, the monster stays "
+                    "in it. Play an own move instead: it ends with its clip.",
                 )
             )
         elif budget_only:
@@ -722,8 +720,9 @@ def _chain(manifest: Manifest, name: str, nxt: tuple[Handoff, ...] | None) -> li
                     "MOVE_PAIR_PARKS",
                     location,
                     f"action {pair} ends when its run timer runs out, which the game sets on the "
-                    "way in and a script does not: forced, it stays in its last step with its hit "
-                    f"spent.{situational} Give the move `after` or `hold_max`.",
+                    "way in and a rule does not: entered that way, it stays in its last step with "
+                    f"its hit spent.{situational} Play an own move instead: it ends with its "
+                    "clip.",
                 )
             )
     if budget_only and move_def.clip is not None:
@@ -746,21 +745,6 @@ def _chain(manifest: Manifest, name: str, nxt: tuple[Handoff, ...] | None) -> li
                     "Wire "
                     f"this move's while playing to a {KINDS['played_for'].title!r} block that "
                     "plays a move, or give the clip travel.",
-                )
-            )
-    if nxt and move_def.after is not None and move_def.after in manifest.moves:
-        previous = manifest.moves[move_def.after]
-        engine = sorted({pair for handoff in nxt for pair in handoff.targets})
-        if (previous.main, previous.sub) not in engine:
-            took = " / ".join(f"({main},{sub})" for main, sub in engine)
-            out.append(
-                _finding(
-                    "info",
-                    "MOVE_AFTER_ENGINE",
-                    location,
-                    f"after = {move_def.after} ({previous.main},{previous.sub}), but the game "
-                    "itself goes from "
-                    f"{pair} to {took}. Fine if meant.",
                 )
             )
     return out

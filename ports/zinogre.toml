@@ -547,14 +547,7 @@ frames = 228
 loop = false
 labelled_build = "zinogre.bin@76e44506"
 
-[moves.lunge]
-main = 1
-sub = 4
-clip = "lunge_forward"
-after = "lunge_stop"
-hold_max = 12
-
-[moves.lunge_stop]
+[moves.skid]
 main = 0
 sub = 3
 clip = "dash_forward_stop"
@@ -833,75 +826,6 @@ offset = [
     150.0,
 ]
 
-[behaviour.blocks.b1]
-kind = "played_for"
-at = [
-    400.0,
-    0.0,
-]
-frames = 15
-next = [
-    "b2",
-]
-label = "just past you -> skid"
-
-[behaviour.blocks.b2]
-kind = "distance"
-at = [
-    680.0,
-    0.0,
-]
-lo = 250.0
-hi = 1000.0
-next = [
-    "b3",
-]
-
-[behaviour.blocks.b3]
-kind = "hunter_moving"
-at = [
-    960.0,
-    0.0,
-]
-way = "away"
-next = [
-    "b4",
-]
-
-[behaviour.blocks.b4]
-kind = "cooldown"
-at = [
-    1240.0,
-    0.0,
-]
-frames = 30
-play = [
-    "lunge_stop",
-]
-
-[behaviour.blocks.b5]
-kind = "played_for"
-at = [
-    400.0,
-    200.0,
-]
-frames = 75
-next = [
-    "b6",
-]
-label = "run budget by time"
-
-[behaviour.blocks.b6]
-kind = "cooldown"
-at = [
-    680.0,
-    200.0,
-]
-frames = 30
-play = [
-    "lunge_stop",
-]
-
 [behaviour.blocks.b12]
 kind = "on_noticed"
 at = [
@@ -1020,22 +944,6 @@ play = [
     "notice_howl",
 ]
 label = "a mod's roar -> howl"
-
-[behaviour.moves.lunge]
-at = [
-    0.0,
-    0.0,
-]
-during = [
-    "b1",
-    "b5",
-]
-
-[behaviour.moves.lunge_stop]
-at = [
-    0.0,
-    400.0,
-]
 
 [behaviour.moves.notice_howl]
 at = [
