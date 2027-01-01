@@ -4,7 +4,7 @@
 
 With a species' brain file open (`workspace.brain_editable`) it is the editor: an outline of the
 script's routines by meaning, a Graph | Code pair linked by node, the gestures of `brain_edit` in
-the code's context menu (`brain_code.py`), and Count, Send and Push in a bar. The graph pane and the
+the code's context menu (`brain_code.py`), and Count in a bar. The graph pane and the
 operand bar are other widgets, put in `graph_slot` and `bar_slot` with `plug`. With a port open it
 only reads: the script's lines beside an outline of its lists, with a find, a history and links from
 a call to the routine it leads to. Follow the game marks where the running monster's script stands
@@ -76,7 +76,6 @@ from mhfu_studio.monster.panels.brain_graph import GraphPane
 from mhfu_studio.monster.panels.brain_table import CombatPage
 from mhfu_studio.monster.panels.move_preview import MovePopup
 from mhfu_studio.monster.panels.operand_bar import OperandBar
-from mhfu_studio.monster.sends import PUSH_BRAIN, PUSH_BRAIN_TIP, SEND_BRAIN, SEND_BRAIN_TIP
 from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:
@@ -95,10 +94,10 @@ PICK = "Pick a monster"
 NO_GAME = "No game files"
 SETUP = "Choose your MHFU extraction under Setup on the start page."
 BUILDING = "building\u2026"
-YOURS = "runs your edits"
+YOURS = "runs this script"
 COUNT_TIP = (
     "Counts how often each line of the followed monster's script runs, for 30 emulated seconds:"
-    " the count shows after each line and on the graph. Follow waits meanwhile"
+    " the count shows in the tables, after each line and on the graph. Follow waits meanwhile"
 )
 #: an outline row: the routine's `OutlineRow`, its group's name
 ROW = Qt.ItemDataRole.UserRole
@@ -548,10 +547,8 @@ class BrainPanel(kit.Panel):
         self.counting = kit.button(
             f"Count {brain_game.SECONDS:g} s", tip=COUNT_TIP, on=self._start_count, name="counting"
         )
-        self.send = kit.button(SEND_BRAIN, tip=SEND_BRAIN_TIP, on=self._send, name="send")
-        self.push = kit.button(PUSH_BRAIN, tip=PUSH_BRAIN_TIP, on=self._push, name="push")
         self.status = kit.Elided("", None, role="muted")
-        self.tools = kit.row(self.counting, self.send, self.push, self.status, grow=self.status)
+        self.tools = kit.row(self.counting, self.status, grow=self.status)
 
         self.model = BrainModel()
         self.tree = kit.named(Code(workspace, studio, self.model), "code")
@@ -700,6 +697,7 @@ class BrainPanel(kit.Panel):
             self._load(species_id)
         elif self._editing:
             self._noticed()
+        self._buttons()
         if self.combat.stale():
             self._pull()
         self._place()
@@ -778,6 +776,8 @@ class BrainPanel(kit.Panel):
         if species_id is not None and self._editing and not workspace.brain_note:
             waiting = self._editor() or waiting
         waiting = self._sheets() or waiting
+        waiting = self._port_tools() or waiting
+        self._say_live()
         if waiting and self.isVisible():
             self.poll.start()
         else:
@@ -803,6 +803,23 @@ class BrainPanel(kit.Panel):
         if not table or view is None:
             return False
         return self.combat.refresh(view.row, view.header)
+
+    def _port_tables(self) -> bool:
+        """The Table page shows the tables of the port that is open."""
+        return self.content.currentWidget() is self.combat and self.combat.port
+
+    def _port_tools(self) -> bool:
+        """Count for the port's tables, whose script takes no edits as code; True while it
+        counts."""
+        shown = self._port_tables()
+        self.tools.setVisible(self._editing or shown)
+        if not shown or self._editing:
+            return False
+        if self.workspace.poll_count(port=True):
+            self._sheets()
+        self._say_status([])
+        self._buttons()
+        return self.workspace.count.busy
 
     def _to_script(self) -> None:
         if self.workspace.brain_page != "script":
@@ -1007,40 +1024,34 @@ class BrainPanel(kit.Panel):
             parts.append(BUILDING)
         elif budget is not None:
             parts.append(f"longest run {budget_text(budget)} instructions")
+        self._say_status(parts, "error" if err else None)
+
+    def _say_status(self, parts: list[str], level: Level | None = None) -> None:
         if said := self.workspace.count.status:
-            parts.append(said)
+            parts = [*parts, said]
         text = f" {brain_game.DOT} ".join(parts)
         self.status.setText(text)
         self.status.setToolTip(text or "The script's longest run, and what building and Count say")
-        self.status.set_level("error" if err else None)
+        self.status.set_level(level)
 
     def _buttons(self) -> None:
-        """Count when a followed monster can be counted, Send and Push when the script can go."""
+        """Count when a followed monster can be counted."""
         workspace, follow = self.workspace, self.workspace.follow
         why = ""
         if workspace.count.busy:
             why = "counting\u2026"
+        elif workspace.errands.busy is not None:
+            why = workspace.errands.busy
         elif not follow.enabled or follow.target is None:
             why = brain_game.NOT_FOLLOWING
         self.counting.setEnabled(not why)
         self.counting.setToolTip(COUNT_TIP if not why else f"{COUNT_TIP}. Not now: {why}")
-        for button, blocker, tip in (
-            (self.send, workspace.brain_send_blocker, SEND_BRAIN_TIP),
-            (self.push, workspace.brain_push_blocker, PUSH_BRAIN_TIP),
-        ):
-            blocked = blocker()
-            button.setEnabled(blocked is None)
-            button.setToolTip(tip if blocked is None else blocked)
 
     def _start_count(self) -> None:
-        self.studio.act("count the script", self.workspace.count_brain)()
+        port = self._port_tables()
+        self.studio.act("count the script", lambda: self.workspace.count_brain(port=port))()
+        self._port_tools()
         self._arm_poll()
-
-    def _send(self) -> None:
-        self.studio.act("send the brain", self.workspace.send_brain)()
-
-    def _push(self) -> None:
-        self.studio.act("push the brain", self.workspace.push_brain)()
 
     def _counted(self) -> None:
         """Count's answer on the lines, while it is of the build shown."""
@@ -1052,14 +1063,12 @@ class BrainPanel(kit.Panel):
             self.tree.viewport().update()
 
     def _noticed(self) -> None:
-        """After a change: a place to show, a new version of the file to wait for a build of, the
-        buttons."""
+        """After a change: a place to show, a new version of the file to wait for a build of."""
         doc = self.workspace.species_doc
         self._focus_check()
         if doc is not None and doc.version != self._version:
             self._version = doc.version
             self._pull()
-        self._buttons()
         self._arm_poll()
 
     def _arm_poll(self) -> None:
@@ -1358,8 +1367,6 @@ class BrainPanel(kit.Panel):
         head.resizeSection(PC, round(width))
 
     def _following(self, enabled: bool) -> None:
-        if enabled:
-            self._to_script()
         self.workspace.follow.set(enabled)
         if not enabled and self.workspace.count.busy:
             self.workspace.count.reset()  # a count in flight ends with Follow; a finished one stays
@@ -1387,6 +1394,8 @@ class BrainPanel(kit.Panel):
             self._marks()
         if self._editing:
             self._editor()
+        else:
+            self._port_tools()
 
     def _marks(self) -> None:
         """Shows what Follow says: its status and marks, and goes where the monster is."""
@@ -1401,13 +1410,7 @@ class BrainPanel(kit.Panel):
             else view.routine_at(follow.next_row)
         )
         self.outline.mark(next_in)
-        text = follow.status
-        if follow.enabled and follow.target is not None and follow.target.runs == brain_game.BUILD:
-            text += f" {brain_game.DOT} {YOURS}"
-        self.live.setVisible(follow.enabled)
-        self.live.setText(text)
-        self.live.setToolTip(text)
-        self.live.set_level(None if follow.next_row is not None else "warning")
+        self._say_live()
         if not follow.enabled or view is None:
             return
         if follow.header is not None and follow.header != view.header:
@@ -1418,3 +1421,18 @@ class BrainPanel(kit.Panel):
                 self.graph.show_scope(view.row, next_in, ROOT)  # the pane then follows inside it
             with self._silent():
                 self.tree.reveal(follow.next_row)
+
+    def _say_live(self) -> None:
+        """What Follow says: of the tables, whether the monster runs them."""
+        follow, view = self.workspace.follow, self._view
+        text, lost = follow.status, follow.next_row is None
+        if self.content.currentWidget() is self.combat and view is not None:
+            text, lost = self.workspace.hunt_line(view.row, port=self.combat.port), False
+        elif (
+            follow.enabled and follow.target is not None and follow.target.runs == brain_game.BUILD
+        ):
+            text += f" {brain_game.DOT} {YOURS}"
+        self.live.setVisible(follow.enabled)
+        self.live.setText(text)
+        self.live.setToolTip(text)
+        self.live.set_level("warning" if lost else None)

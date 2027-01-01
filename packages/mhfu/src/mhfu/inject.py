@@ -33,6 +33,7 @@ __all__ = [
     "MODS_SUBDIR",
     "PORT_MOD_MARK",
     "PortFacts",
+    "beside",
     "brain_filename",
     "brain_module",
     "brain_path",
@@ -242,10 +243,16 @@ def port_brain_path(port: str) -> str:
     return f"{MS0}/{BRAIN_SUBDIR}/{port_brain_filename(port)}"
 
 
+def beside(folder: str | os.PathLike[str], subdir: str) -> Path:
+    """The directory `subdir` (`BRAIN_SUBDIR`, `INJECT_SUBDIR`, `MODS_SUBDIR`) of the stick that
+    `folder` is another of."""
+    return Path(folder).resolve().parent / Path(subdir).name
+
+
 def port_brain_beside(folder: str | os.PathLike[str], port: str) -> Path:
     """The port's container in the brain directory beside `folder`, the stick's `inject/` or
     `mods/`."""
-    return Path(folder).resolve().parent / Path(BRAIN_SUBDIR).name / port_brain_filename(port)
+    return beside(folder, BRAIN_SUBDIR) / port_brain_filename(port)
 
 
 def brain_module(row: int) -> str:

@@ -215,9 +215,7 @@ studio/monster/Brain/lists
 studio/monster/Brain/more
 studio/monster/Brain/names
 studio/monster/Brain/page
-studio/monster/Brain/push
 studio/monster/Brain/routines
-studio/monster/Brain/send
 studio/monster/Brain/species
 studio/monster/Brain/variant
 studio/monster/Clips/anim

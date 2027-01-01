@@ -42,11 +42,26 @@ class Errand(Generic[Made]):
     sent: Callable[[], None] = lambda: None
 
 
+class _Way:
+    """Whether an errand went out or was dropped: the first of the two settles it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._out: bool | None = None
+
+    def settle(self, out: bool) -> bool:
+        """Whether it went out, `out` when nothing was settled before."""
+        with self._lock:
+            if self._out is None:
+                self._out = out
+            return self._out
+
+
 class Errands:
     """The errand under way, if any."""
 
     def __init__(self) -> None:
-        self._now: tuple[Errand[Any], Task[str], threading.Event] | None = None
+        self._now: tuple[Errand[Any], Task[str], _Way] | None = None
 
     @property
     def busy(self) -> str | None:
@@ -55,13 +70,13 @@ class Errands:
 
     def start(self, workers: Workers, errand: Errand[Any]) -> None:
         assert self._now is None, self.busy
-        dropped = threading.Event()
+        way = _Way()
 
         def run() -> str:
             made = errand.make()
-            return "" if dropped.is_set() else errand.send(made)
+            return errand.send(made) if way.settle(True) else ""
 
-        self._now = (errand, workers.submit(POOL, errand.what, run), dropped)
+        self._now = (errand, workers.submit(POOL, errand.what, run), way)
 
     def done(self) -> bool:
         """`take` has something."""
@@ -79,12 +94,14 @@ class Errands:
         errand.sent()
         return said
 
-    def drop(self) -> str | None:
-        """Nobody waits for it any more: what is being worked out goes nowhere. Its `what`."""
+    def drop(self) -> str:
+        """Its document is gone: what is being worked out goes nowhere, and what is on its way out
+        stays the errand under way. What became of it, in words; empty without one."""
         if self._now is None:
-            return None
-        errand, task, dropped = self._now
+            return ""
+        errand, task, way = self._now
+        if way.settle(False):
+            return f"still {errand.what}"
         self._now = None
-        dropped.set()
         task.cancel()
-        return errand.what
+        return f"no longer {errand.what}"

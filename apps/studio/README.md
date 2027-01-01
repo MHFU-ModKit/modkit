@@ -134,8 +134,9 @@ Table shows the script as the combat sheets of `mhfu script EM --table all`
 decides on the left, fights first, and the one picked as a table of combos by where the hunter is,
 with the chance. A row picked shows its steps, its weights, the ways into the sheet and its moves,
 each played in miniature where the mouse rests on it; Show in script, or a double-click on its name,
-opens the Script page at its first line. Asking for a line (find, Follow the game, a finding, the
-graph) opens Script.
+opens the Script page at its first line. Asking for a line (find, a finding, the graph) opens
+Script. With Follow the game on, the page says whether the monster in the hunt runs the tables
+shown, and after Count each chance has how often it was drawn in the 30 seconds.
 
 With a brain file open the chances are typed: a percentage, which becomes the nearest of 32 draws,
 into any cell, an empty one too. What you set is marked and stays; the other cells of the column
@@ -148,6 +149,12 @@ after another edit is told above the table and is not sent; Remove takes it out 
 With a port that has a `[brain]` the page shows the base monster's tables, which only read there.
 "Show the port's" splices and shows the port's own, which takes from seconds to minutes (a Send
 asked meanwhile waits for it); what is typed there goes into the port's manifest.
+
+Send, in the toolbar, puts the script on the memory stick, where every quest from then on loads it,
+and into the hunt under way, whose monsters run it at once. Without a stick it only reaches the
+hunt, until the next quest load; without a hunt, or with another monster in it, only the stick.
+For a port it builds and places the port's modules as `mhfu-port inject` does, but refuses when the
+stick's model is not the one the manifest builds: only inject writes that.
 
 Script: with a port or a monster PAC open it reads, as code: the species of the port's base monster, else of the
 PAC; the species box picks any other of the 42 species the overlays carry a script for. The
@@ -170,10 +177,8 @@ species or version ends Follow.
 
 With a brain file open (`studio open brains/em75.toml`), the tab edits it: an outline of the
 routines by meaning, the script as a graph and as code linked by node, the edits in the code's
-context menu and on a node (the shares of a Pick one, kept as the tables' are), and Count. File > Save writes the brain file.
-Send brain to memory stick puts the script there as a mod, so the next quest runs it; Send brain to
-running game writes it into the game, where its monsters run it until the next quest load.
-`mhfu brain` builds and deploys the same file.
+context menu and on a node (the shares of a Pick one, kept as the tables' are), and Count. File >
+Save writes the brain file; `mhfu brain` builds and deploys the same one.
 
 ## Rating a port
 

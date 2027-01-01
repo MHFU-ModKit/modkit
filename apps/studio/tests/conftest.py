@@ -31,8 +31,9 @@ else:
 
 @pytest.fixture(autouse=True)
 def _places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No saved setting, guess, memory-stick variable, lane or brains folder of the user's reaches
-    a test: a save never lands in the checkout's `brains/`."""
+    """No saved setting, guess, memory-stick variable, lane, running emulator or brains folder of
+    the user's reaches a test: a save never lands in the checkout's `brains/`, a Send never in
+    their game."""
     from mhfu import inject
     from mhfu_studio.shell import places, settings
 
@@ -40,6 +41,7 @@ def _places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(places, "GUESS_FROM", tmp_path / "guess")
     monkeypatch.delenv(inject.MEMSTICK_ENV, raising=False)
     monkeypatch.delenv(inject.LANE_ENV, raising=False)
+    monkeypatch.setattr("ppsspp_debug.emulators", lambda: [])
     for place in places.SAVES:
         monkeypatch.setenv(place.env, str(tmp_path / place.key))
 

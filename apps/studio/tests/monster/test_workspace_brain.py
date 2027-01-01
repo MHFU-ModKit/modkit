@@ -1,32 +1,34 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The workspace over a brain file: opening, builds and the debounce, gestures, findings, Send,
-Push, Follow and Count. Offscreen, with fakes for the game; the em75 tests need MHFU_DATA."""
+Follow and Count. Offscreen, with fakes for the game; the em75 tests need MHFU_DATA."""
 
 from __future__ import annotations
 
 import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import Future
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu import files, inject
+from mhfu import addresses, files, inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
 from mhfu.findings import worst
 from mhfu.testing import write_game
 from mhfu.writes import Plan, Pushed
-from mhfu_ai_script import brainfile, build, ir
+from mhfu_ai_script import brainfile, build, container, ir
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.testing import first_enter
 from mhfu_live.script import Step, Trace
 from mhfu_port.data import Data
 from mhfu_studio.monster import brain as brain_module
-from mhfu_studio.monster import brain_edit, brain_game, brain_graph
+from mhfu_studio.monster import brain_edit, brain_game, brain_graph, errands, hunt
 from mhfu_studio.monster import workspace as monster_workspace
 from mhfu_studio.monster.brain import BrainView
 from mhfu_studio.monster.core.scene import Scene
@@ -36,28 +38,33 @@ from mhfu_studio.shell import places
 from mhfu_studio.shell.document import Document
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.testing import Clock, Inline
-from ppsspp_debug import DebuggerError
+from mhfu_studio.shell.workers import Task
 
-from .conftest import end, enter, header, routine, warm_up
+from .conftest import await_errand, end, enter, header, routine, warm_up
+from .test_brain_game import STAGE, Attached, Space, monster, with_block, world
 
 PAC = f"file_{files.monster_pac(75):05d}.bin"
+
+
+BASE = addresses.USER_RAM + 0x200000
+HEADER = BASE + 0x1000
 
 
 def lift(row: int = 75) -> ir.Program:
     """One routine, `enter 3 0`, as a game's row; its nodes lie inside the program's region."""
     items: list[ir.Item] = [
-        routine("r_a", enter(3, 0), end(), address=0x2000),
-        ir.Table("base_l", ["r_a"], 0x2100),
-        header("h0", tuple(range(17)), base="base_l"),
+        routine("r_a", enter(3, 0), end(), address=BASE),
+        ir.Table("base_l", ["r_a"], BASE + 0x100),
+        replace(header("h0", tuple(range(17)), base="base_l"), address=HEADER),
     ]
-    program = ir.Program(row, 0x2000, items, 0x2100)
+    program = ir.Program(row, BASE, items, BASE + 0x100)
     program.sha1 = "ab" * 20
     for index, node in enumerate(program.nodes()):
-        node.id, node.pc = f"{row}:{0x2000 + 4 * index:08X}", 0x2000 + 4 * index
+        node.id, node.pc = f"{row}:{BASE + 4 * index:08X}", BASE + 4 * index
     return program
 
 
-HUB = "75:00002000"
+HUB = f"75:{BASE:08X}"
 
 
 @pytest.fixture
@@ -643,17 +650,19 @@ def test_send_writes_both_files(
     assert "still building" in (brain_workspace.send_blocker() or "")
     built = settle(brain_workspace, clock)
     assert brain_workspace.send_blocker() is None
-    assert not brain_workspace.next_steps()[4].done
+    assert not brain_workspace.next_steps()[3].done
     assert brain_workspace.steps_on("Brain") and not brain_workspace.steps_on("Behaviour")
     brain_workspace.send()
+    await_errand(brain_workspace)
     box = stick / inject.BRAIN_SUBDIR / inject.brain_filename(75)
     mod = stick / inject.MODS_SUBDIR / inject.brain_module(75)
-    assert brain_workspace.message == monster_workspace.SENT and box.read_bytes() == built.container
+    assert brain_workspace.message == "On the memory stick: the next quest runs it"
+    assert box.read_bytes() == built.container
     assert f"{built.id:08X}" in mod.read_text()
-    assert [step.done for step in brain_workspace.next_steps()] == [True, True, False, False, True]
+    assert [step.done for step in brain_workspace.next_steps()] == [True, True, False, True]
     assert pair(brain_workspace, 1, 5)
     settle(brain_workspace, clock)
-    assert not brain_workspace.next_steps()[4].done  # a later build is not the sent one
+    assert not brain_workspace.next_steps()[3].done  # a later build is not the sent one
 
 
 def test_nothing_goes_while_the_build_has_errors(
@@ -665,14 +674,9 @@ def test_nothing_goes_while_the_build_has_errors(
     assert not built.ok
     why = brain_workspace.send_blocker()
     assert why is not None and why.startswith("the script has errors") and "main 9" in why
-    assert brain_workspace.brain_push_blocker() == why
     brain_workspace.send()
     assert brain_workspace.message.startswith("not sent: the script has errors")
     assert not (stick / inject.BRAIN_SUBDIR).exists()
-    pushes: list[Any] = []
-    brain_workspace.push_script = lambda *args: pushes.append(args)
-    brain_workspace.push_brain()
-    assert brain_workspace.message.startswith("not pushed: the script has errors") and pushes == []
     assert [finding.level for finding in brain_workspace.document.findings()][0] == "error"
 
 
@@ -688,44 +692,205 @@ def test_send_needs_a_stick(
     assert brain_workspace.message.startswith("not sent:")
 
 
-def test_push_runs_the_build_in_the_game(brain_workspace: MonsterWorkspace, clock: Clock) -> None:
+def test_send_reaches_a_hunt_without_a_stick(
+    brain_workspace: MonsterWorkspace, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
     settle(brain_workspace, clock)
     assert pair(brain_workspace, 1, 4)
     built = settle(brain_workspace, clock)
-    sessions: list[object] = []
-    calls: list[Any] = []
-    brain_workspace.game_session = lambda: nullcontext(sessions.append(1) or "session")
-
-    def push(session: Any, program: ir.Program, img: Any) -> Pushed:
-        calls.append((session, program, img))
-        return Pushed(Plan((), ()), 0.01, where="the game")
-
-    brain_workspace.push_script = push
-    assert brain_workspace.brain_push_blocker() is None
-    brain_workspace.push_brain()
-    assert brain_workspace.message == monster_workspace.PUSHED and sessions == [1]
-    assert calls == [("session", built.program, built.image)]
-    assert [step.done for step in brain_workspace.next_steps()] == [True, True, False, True, False]
-    brain_workspace.push_script = lambda *args: Pushed(Plan((), ()), 0.01, ["the container"])
-    brain_workspace.push_brain()
-    assert "read back DIFFERS at the container" in brain_workspace.message
-
-    def fail(*args: Any) -> Pushed:
-        raise DebuggerError("script", "not attached")
-
-    brain_workspace.push_script = fail
-    brain_workspace.push_brain()
-    assert brain_workspace.message == "push failed: script: not attached"
+    answer = hunt.Told(True, "Tigrex runs it now")
+    asked: list[Any] = []
+    monkeypatch.setattr(hunt, "put", lambda *args: asked.append(args) or answer)
+    brain_workspace.game_running = lambda: True
+    assert brain_workspace.send_blocker() is None
+    brain_workspace.send()
+    assert brain_workspace.message.startswith("sending the brain") and not asked[1:]
+    await_errand(brain_workspace)
+    assert asked == [(brain_workspace.game_session, brain_workspace.push_script, built, "")]
+    assert brain_workspace.message.startswith("In the hunt: Tigrex runs it now")
+    assert brain_workspace.next_steps()[3].done
+    assert pair(brain_workspace, 1, 5)
+    settle(brain_workspace, clock)
+    answer = hunt.Told(False, "no Tigrex in the running game")
+    brain_workspace.send()
+    await_errand(brain_workspace)
+    assert brain_workspace.message.startswith("send failed: no memory stick")
+    assert brain_workspace.message.endswith("no Tigrex in the running game")
+    assert not brain_workspace.next_steps()[3].done
 
 
-def test_send_and_push_wait_for_the_first_build(brain_workspace: MonsterWorkspace) -> None:
-    assert (
-        brain_workspace.brain_push_blocker()
-        == "the script is still building; try again in a moment"
-    )
+def test_send_waits_for_a_count(brain_workspace: MonsterWorkspace, clock: Clock) -> None:
+    settle(brain_workspace, clock)
+    brain_workspace.game_running = lambda: True
+    assert brain_workspace.send_blocker() is None
+    brain_workspace.count._job = Task(Future())
+    assert brain_workspace.send_blocker() == monster_workspace.COUNTING
+
+
+class Hunt:
+    """A game with a Tigrex in it; its push waits for `gate`. What went in, by species number."""
+
+    def __init__(self, workspace: MonsterWorkspace) -> None:
+        self.gate, self.inside = threading.Event(), threading.Event()
+        self.pushed: list[int] = []
+        workspace.game_running = lambda: True
+        workspace.game_session = Attached(world(monster(75)))  # type: ignore[assignment]
+        workspace.push_script = self
+
+    def __call__(self, session: Any, program: Any, image: Any, *, onto: int) -> Pushed:
+        self.inside.set()
+        assert self.gate.wait(20)
+        self.pushed.append(onto)
+        return Pushed(Plan(()), 0.0)
+
+
+@pytest.fixture
+def hunting(brain_workspace: MonsterWorkspace, clock: Clock, stick: Path) -> Iterator[Hunt]:
+    settle(brain_workspace, clock)
+    assert pair(brain_workspace, 1, 4)
+    settle(brain_workspace, clock)
+    game = Hunt(brain_workspace)
+    yield game
+    game.gate.set()
+
+
+SENT = "On the memory stick, for every quest from now on; in the hunt Tigrex runs it now"
+
+
+def test_the_stick_goes_before_the_hunt(
+    brain_workspace: MonsterWorkspace, hunting: Hunt, stick: Path
+) -> None:
+    brain_workspace.send()
+    assert hunting.inside.wait(20)
+    built = brain_workspace.brain_built(75)
+    box = stick / inject.BRAIN_SUBDIR / inject.brain_filename(75)
+    assert built is not None and box.read_bytes() == built.container and hunting.pushed == []
+    hunting.gate.set()
+    await_errand(brain_workspace)
+    assert brain_workspace.message == SENT and hunting.pushed == [75]
+
+
+def test_a_stick_that_refuses_keeps_it_from_the_hunt(
+    brain_workspace: MonsterWorkspace, hunting: Hunt, stick: Path
+) -> None:
+    (stick / inject.MODS_SUBDIR / f"{inject.brain_module(75)}.tmp").mkdir()
+    brain_workspace.send()
+    await_errand(brain_workspace)
+    assert brain_workspace.message.startswith("send failed: ")
+    assert not any((stick / inject.BRAIN_SUBDIR).iterdir()) and not hunting.inside.is_set()
+
+
+def test_what_is_on_its_way_out_is_not_taken_back(
+    brain_workspace: MonsterWorkspace, hunting: Hunt, tmp_path: Path, synthetic_pac: bytes
+) -> None:
+    brain_workspace.send()
+    assert hunting.inside.wait(20)
+    other = tmp_path / "other.pac"
+    other.write_bytes(synthetic_pac)
+    brain_workspace.open(other)
+    assert brain_workspace.message == "opened other.pac; still sending the brain"
+    hunting.gate.set()
+    await_errand(brain_workspace)
+    assert brain_workspace.message == SENT and hunting.pushed == [75]
+
+
+def test_a_game_started_meanwhile_gets_it(brain_workspace: MonsterWorkspace, hunting: Hunt) -> None:
+    hunting.gate.set()
+    running = [False]
+    brain_workspace.game_running = lambda: running[0]
+    first = threading.Event()
+    brain_workspace.workers.submit(errands.POOL, "a splice", first.wait)
+    brain_workspace.send()
+    running[0] = True
+    first.set()
+    await_errand(brain_workspace)
+    assert brain_workspace.message == SENT
+
+
+def test_a_count_waits_for_a_send(brain_workspace: MonsterWorkspace, hunting: Hunt) -> None:
+    brain_workspace.follow.target = brain_game.Target(0x1234, brain_game.NATIVE, None, None)
+    brain_workspace.send()
+    assert not brain_workspace.count_brain()
+    assert brain_workspace.message == "not counted: busy: sending the brain"
+    hunting.gate.set()
+    await_errand(brain_workspace)
+    assert brain_workspace.count_brain()
 
 
 # ---- Follow and Count
+
+
+def staged(built: build.Built) -> bytes:
+    """`built` as the stick's container, which the framework put at STAGE."""
+    assert built.image is not None
+    load = STAGE + container.HEAD
+    return container.container(built.program, built.image, load, origin=False)
+
+
+def runs(built: build.Built | None, port: str = "") -> Space:
+    """A game whose Tigrex runs `built`, None for the game's own script; `port` stands in for
+    it."""
+    if built is None:
+        mem = world(monster(75, SCRIPT_HEADER=HEADER))
+    else:
+        raw = staged(built)
+        head = next(iter(container.Container.read(raw).headers.values()))
+        at = STAGE + container.HEAD
+        mem = world(monster(75, SCRIPT_HEADER=head, SCRIPT_PCS=(at,) * 4), staged=(STAGE, raw))
+    return with_block(mem, port, 75) if port else mem
+
+
+def hunt_line(workspace: MonsterWorkspace, clock: Clock, mem: Space) -> str:
+    """What the table's page says once Follow has read that game."""
+    workspace.workers.pools[READS] = Inline()
+    workspace.game_running = lambda: True
+    workspace.game_session = Attached(mem)  # type: ignore[assignment]
+    workspace.follow.clock = clock
+    workspace.follow.set(False)
+    workspace.follow.set(True)
+    view = workspace.brain_view(75)
+    for _ in range(2):
+        clock.time += 20
+        workspace.poll_follow(view)
+    return workspace.hunt_line(75)
+
+
+TABLES = "The Tigrex in the hunt runs these tables"
+YET = "The Tigrex in the hunt does not run these tables yet: Send puts them in"
+
+
+def test_the_hunt_line_is_of_what_the_monster_runs(
+    brain_workspace: MonsterWorkspace, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def line(mem: Space) -> str:
+        return hunt_line(brain_workspace, clock, mem)
+
+    unedited = settle(brain_workspace, clock)
+    native = runs(None)
+    assert line(native) == line(runs(unedited)) == TABLES, "a sent file without edits too"
+    job: Future[Trace] = Future()
+    brain_workspace._run_trace = lambda *_: Task(job)
+    assert brain_workspace.count_brain(), brain_workspace.message
+    job.set_result(Trace(1, 30.0, (Step(0, STAGE + container.HEAD, 5),), 0))
+    assert brain_workspace.poll_count() and brain_workspace.table_counts(75) is not None
+    assert pair(brain_workspace, 1, 4)
+    edited = settle(brain_workspace, clock)
+    assert line(native) == line(runs(unedited)) == YET and line(runs(edited)) == TABLES
+    monkeypatch.setattr(addresses, "OWN_SPECIES_FAMILY", 5)  # as for a port on another base
+    other = "The espinas in the hunt runs a script of its own, not these tables"
+    assert line(runs(unedited, "espinas")) == line(runs(None, "espinas")) == other
+
+
+def test_a_build_with_errors_is_nobody_s(brain_workspace: MonsterWorkspace, clock: Clock) -> None:
+    settle(brain_workspace, clock)
+    got = brain_game.Counted(1, 1.0, None, 0, 0, 0, {}, {}, {}, frozenset())
+    brain_workspace.count.result = got
+    assert brain_workspace.table_counts(75) is got
+    assert pair(brain_workspace, 9, 0)  # main past 0..7
+    assert settle(brain_workspace, clock).id is None
+    assert brain_workspace.table_counts(75) is None
+    why = "The Tigrex in the hunt does not run these tables: your edits do not build yet"
+    assert hunt_line(brain_workspace, clock, runs(None)) == why
 
 
 def test_follow_reads_through_seen_and_marks_the_edited_build(
@@ -761,9 +926,10 @@ def test_follow_reads_through_seen_and_marks_the_edited_build(
         asked == [(75, None, brain_workspace.follow.seen, False)]  # no port is open
         and asked[0][2] is brain_workspace.follow.seen
     )
-    assert seen_by[-1] == ("poll", None)  # nothing edited: the game's own script
+    unedited = brain_workspace.brain_built(75)
+    assert unedited is not None and seen_by[-1] == ("poll", unedited)
     brain_workspace.place_follow(view)
-    assert seen_by[-1] == ("place", None)
+    assert seen_by[-1] == ("place", unedited)
     assert pair(brain_workspace, 1, 4)
     edited = settle(brain_workspace, clock)
     edited_view = brain_workspace.brain_view(75)
@@ -773,8 +939,8 @@ def test_follow_reads_through_seen_and_marks_the_edited_build(
     assert seen_by[-1][0] == "poll" and seen_by[-1][1] is edited
     brain_workspace.place_follow(edited_view)
     assert seen_by[-1][1] is edited
-    brain_workspace.place_follow(view)  # a view of an older build marks as the game's own
-    assert seen_by[-1] == ("place", None)
+    brain_workspace.place_follow(view)  # the view before marks by its own build
+    assert seen_by[-1] == ("place", unedited)
     brain_workspace.place_follow(None)
     assert seen_by[-1] == ("place", None)
 
@@ -991,7 +1157,8 @@ def test_em75_opens_edits_finds_and_sends(
         assert proj is not None and proj is workspace.brain_projection(75)
         assert workspace.send_blocker() is None
         workspace.send()
-        assert workspace.message == monster_workspace.SENT
+        await_errand(workspace)
+        assert workspace.message == "On the memory stick: the next quest runs it"
         assert (
             stick / inject.BRAIN_SUBDIR / inject.brain_filename(75)
         ).read_bytes() == built.container
@@ -1017,7 +1184,7 @@ def test_em75_opens_edits_finds_and_sends(
 def test_a_move_node_names_its_pair(brain_workspace: MonsterWorkspace, clock: Clock) -> None:
     settle(brain_workspace, clock)
     assert brain_workspace.brain_move(75, HUB) == (3, 0)
-    assert brain_workspace.brain_move(75, "75:00002004") is None, "the end"
+    assert brain_workspace.brain_move(75, f"75:{BASE + 4:08X}") is None, "the end"
     assert (
         brain_workspace.brain_move(75, "nowhere") is None
         and brain_workspace.brain_move(5, HUB) is None

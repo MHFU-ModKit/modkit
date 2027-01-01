@@ -95,14 +95,18 @@ def compile_brain(report: SpliceReport, port_manifest: Manifest, mhfu: Extracted
     return built
 
 
-def ship_brain(built: Built, port_manifest: Manifest, folder: Path) -> Path:
-    """The port's container in the brain directory `folder`. Says a mod beside it that still
-    installs a script on the host's row, as a deploy of the port once did."""
-    species = port_manifest.port.host_species
-    stale = folder.resolve().parent / Path(inject.MODS_SUBDIR).name / inject.brain_module(species)
+def ship_brain(built: Built, port_manifest: Manifest, folder: Path) -> Path | None:
+    """The port's container in the brain directory `folder`; None when it is there already. Says a
+    mod beside it that still installs a script on the host's row, as a deploy of the port once
+    did."""
+    species, name = port_manifest.port.host_species, port_manifest.port.name
+    stale = inject.beside(folder, inject.MODS_SUBDIR) / inject.brain_module(species)
     if stale.is_file():
         print(f"{stale} still changes {em_label(species)}'s script: remove it unless it is yours")
-    return stick.ship_port(built, port_manifest.port.name, folder)
+    there = folder / inject.port_brain_filename(name)
+    if there.is_file() and there.read_bytes() == built.container:
+        return None
+    return stick.ship_port(built, name, folder)
 
 
 def place_port(
@@ -114,8 +118,8 @@ def place_port(
     """The brain's container into its directory, then the modules `made` into `lib`, which name its
     id: a game that reloads a module finds that brain. What was written."""
     written = []
-    if brain is not None:
-        written.append(ship_brain(brain[0], port_manifest, brain[1]))
+    if brain is not None and (path := ship_brain(brain[0], port_manifest, brain[1])) is not None:
+        written.append(path)
     if made:
         written += lua_modules.place(made, lib)
     return written

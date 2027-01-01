@@ -15,7 +15,7 @@ file = "{session}/brains/em75.toml"
 holds = "len(doc['row']['75']['cells']) > 0"
 
 [[success]]
-node = "studio/monster/Brain/push"
+node = "studio/send"
 state = { enabled = true }
 
 [[step]]
@@ -44,4 +44,4 @@ params = { target = "studio/menu_file/save" }
 
 [[step]]
 method = "wait"
-params = { for = { target = "studio/monster/Brain/push", state = { enabled = true } }, timeout = 60 }
+params = { for = { target = "studio/send", state = { enabled = true } }, timeout = 60 }

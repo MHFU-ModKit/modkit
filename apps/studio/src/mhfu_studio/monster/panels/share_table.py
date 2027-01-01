@@ -50,6 +50,13 @@ class ShareCell(NamedTuple):
     """Why it cannot be set; empty when it can."""
     most: int = draw.DRAW
     """The draws that what is set beside it leaves."""
+    seen: str = ""
+    """How often a count saw it drawn."""
+
+    @property
+    def below(self) -> str:
+        """The small line under the chance."""
+        return ", ".join(filter(None, (self.was, self.seen)))
 
 
 def steps_of(percent: int) -> int:
@@ -126,13 +133,13 @@ class _Shares(QStyledItemDelegate):
         font.setBold(cell.state == "set")
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         top = room.adjusted(PAD, 0, -PAD, 0)
-        if cell.was:
+        if cell.below:
             below = QFontMetrics(small).height()
             top.adjust(0, 2, 0, -below - 2)
             painter.setFont(small)
             painter.setPen(ink if picked else theme.text(muted=True))
             under = QRect(top.left(), top.bottom() + 1, top.width(), below)
-            painter.drawText(under, int(right), cell.was)
+            painter.drawText(under, int(right), cell.below)
         painter.setFont(font)
         painter.setPen(ink)
         painter.drawText(top, int(right), text)
@@ -146,8 +153,8 @@ class _Shares(QStyledItemDelegate):
         bold.setBold(True)
         upper, lower = QFontMetrics(bold), QFontMetrics(self._small(option.font))
         text = str(index.data())
-        wide = max(upper.horizontalAdvance(text), lower.horizontalAdvance(cell.was))
-        high = upper.height() + (lower.height() + 4 if cell.was else 6)
+        wide = max(upper.horizontalAdvance(text), lower.horizontalAdvance(cell.below))
+        high = upper.height() + (lower.height() + 4 if cell.below else 6)
         return QSize(wide + 2 * PAD + BAR, high)
 
     def createEditor(  # noqa: N802

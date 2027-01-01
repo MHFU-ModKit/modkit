@@ -5,6 +5,7 @@ nowhere once its document is gone."""
 
 import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,15 +15,17 @@ import pytest
 from mhfu.findings import Finding
 from mhfu.writes import Plan, Pushed
 from mhfu_ai_script.check import finding_at
+from mhfu_ai_script.combat_edit import FULL
 from mhfu_port.brain import hurt, own
 from mhfu_port.donors import Prepared
 from mhfu_port.manifest import Brain, Manifest, ManifestError, Move
-from mhfu_studio.monster import errands, move_game, push, runtime
-from mhfu_studio.monster import workspace as monster_workspace
+from mhfu_studio.monster import errands, hunt, move_game, port_build, push, runtime
 from mhfu_studio.monster.core.scene import Scene
-from mhfu_studio.monster.workspace import FIRST, MonsterWorkspace, PortBrain
+from mhfu_studio.monster.port_build import Made
+from mhfu_studio.monster.workspace import COUNTING, FIRST, MonsterWorkspace, PortBrain
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.testing import FakeWorkspace, wait_until
+from mhfu_studio.shell.workers import Task
 from ppsspp_debug import DebuggerError
 
 from .conftest import await_errand, until_done
@@ -78,6 +81,8 @@ def port(
         return lambda *_args, **_kwargs: sent.append(what) or answer
 
     workspace = loaded_workspace
+    script: Any = None if workspace.manifest is None else SimpleNamespace(id=1)
+    workspace.make_port = lambda manifest, games: Made(maker(manifest), script, script)
     for name in ("derives", "walks"):
         monkeypatch.setattr(runtime, name, lambda manifest: True)
     monkeypatch.setattr(
@@ -85,8 +90,9 @@ def port(
         "expanded",
         lambda manifest, host, games, source: runtime.HitModule(maker(manifest).manifest, host),
     )
-    monkeypatch.setattr(move_game, "make", lambda manifest, games: (maker(manifest), None))
     monkeypatch.setattr(move_game, "deploy", takes("modules", ([], 1)))
+    monkeypatch.setattr(move_game, "other_model", lambda *_: None)
+    monkeypatch.setattr(hunt, "put", takes("hunt", hunt.Told(True, "t runs it now")))
     module = tmp_path / "t_hit.lua"
     monkeypatch.setattr(runtime, "ship", takes("stick", runtime.Deployment(module, None)))
     monkeypatch.setattr(runtime, "export", takes("file", module))
@@ -231,7 +237,7 @@ def spliced(monkeypatch: pytest.MonkeyPatch) -> None:
     """A splice that came as far as the derived manifest."""
     said = finding_at("error", "TEST", "spliced")
     report = SimpleNamespace(findings=[said])
-    monkeypatch.setattr(monster_workspace, "splice_report", lambda *_: report)
+    monkeypatch.setattr(port_build, "splice_report", lambda *_: report)
 
 
 @pytest.mark.parametrize("splice_first", [True, False])
@@ -244,13 +250,13 @@ def test_a_splice_and_a_send_derive_one_after_the_other(
 ) -> None:
     monkeypatch.setattr(own, "expand", OneWalk())
     monkeypatch.setattr(hurt, "expand", lambda manifest, _: (manifest, []))
-    monkeypatch.setattr(runtime, "cache_dir", lambda: tmp_path / "cache")
+    monkeypatch.setattr(port_build.build, "build", lambda *_: None)
     monkeypatch.setattr(bare_brain, "games", lambda _: None)
     monkeypatch.setattr(bare_brain, "mods_dir", lambda: tmp_path)
     for start in (bare_brain.splice_port, bare_brain.send)[:: 1 if splice_first else -1]:
         start()
     await_errand(bare_brain)
-    assert bare_brain.message.startswith("sent t_hit.lua"), bare_brain.message
+    assert bare_brain.message == "send failed: error spliced [TEST]"
     wait_until(lambda: not bare_brain.splicing())
     made = bare_brain.port_brain()
     assert made is not None and made.errors == ("error spliced [TEST]",)
@@ -260,35 +266,54 @@ def test_a_splice_and_a_send_derive_one_after_the_other(
 def test_what_a_port_derives_stays_while_its_tables_change(
     bare_brain: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    derived: list[Brain] = []
-    spliced: list[dict[str, dict[str, int | str]]] = []
+    derived: list[tuple[Brain, object]] = []
+    spliced: list[tuple[object, object]] = []
 
-    def expand(manifest: Manifest, _: object) -> tuple[Prepared, list[Finding]]:
+    def expand(manifest: Manifest, games: object) -> tuple[Prepared, list[Finding]]:
         assert manifest.brain is not None
-        derived.append(manifest.brain)
+        derived.append((manifest.brain, games))
         return Prepared(manifest), []
 
     def report(manifest: Manifest, *_: object) -> SimpleNamespace:
         assert manifest.brain is not None
-        spliced.append(manifest.brain.cells)
+        spliced.append((manifest.brain.cells, manifest.brain.combo))
         return SimpleNamespace(findings=[finding_at("error", "TEST", "spliced")])
 
     monkeypatch.setattr(own, "expand", expand)
-    monkeypatch.setattr(monster_workspace, "splice_report", report)
-    monkeypatch.setattr(bare_brain, "games", lambda _: None)
+    monkeypatch.setattr(port_build, "splice_report", report)
+    games = ["one"]
+    monkeypatch.setattr(bare_brain, "games", lambda _: games[0])
     doc = bare_brain.doc
     assert doc is not None
     cells: dict[str, dict[str, int | str]] = {"23:00000001": {"23:00000002": 4}}
+    combo = {"mine": ["1,1"]}
     for change in (
         lambda manifest: None,
         lambda manifest: setattr(manifest.brain, "cells", cells),
+        lambda manifest: setattr(manifest.brain, "combo", combo),
         lambda manifest: setattr(manifest.brain, "fatigue", True),
+        lambda manifest: games.__setitem__(0, "two") or setattr(manifest.brain, "cells", {}),
     ):
         doc.edit(change)
         bare_brain.splice_port()
         wait_until(lambda: not bare_brain.splicing())
-    assert [brain.fatigue for brain in derived] == [False, True]
-    assert all(not brain.cells for brain in derived) and spliced == [{}, cells, cells]
+    used = [(brain.fatigue, which) for brain, which in derived]
+    assert used == [(False, "one"), (True, "one"), (True, "two")]
+    assert not any(brain.cells or brain.combo for brain, _ in derived)
+    assert spliced == [({}, {}), (cells, {}), (cells, combo), (cells, combo), ({}, combo)]
+
+
+def test_a_splice_says_what_does_not_fit(
+    bare_brain: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = [finding_at("warning", FULL, "no room", "x"), finding_at("warning", "TEST", "other")]
+    monkeypatch.setattr(own, "expand", lambda manifest, _: (Prepared(manifest), []))
+    report = SimpleNamespace(findings=found, built=None)
+    monkeypatch.setattr(port_build, "splice_report", lambda *_: report)
+    monkeypatch.setattr(port_build, "spliced_file", lambda *_: None)
+    manifest = bare_brain.manifest
+    assert manifest is not None
+    assert port_build.PortMaker().splice(manifest, None).misfits == ("no room",)
 
 
 @pytest.fixture
@@ -302,7 +327,9 @@ def splicing(port: MonsterWorkspace) -> list[Manifest]:
     return started
 
 
-def test_a_send_says_what_it_waits_for(port: MonsterWorkspace, maker: Maker, splicing: Any) -> None:
+def test_a_send_says_what_it_waits_for(
+    port: MonsterWorkspace, maker: Maker, sent: list[str], splicing: Any
+) -> None:
     port.splice_brain = lambda manifest, _: maker(manifest) and PortBrain()
     port.splice_port()
     wait_until(lambda: bool(maker.made))
@@ -310,8 +337,26 @@ def test_a_send_says_what_it_waits_for(port: MonsterWorkspace, maker: Maker, spl
     assert port.message.endswith(" (waits until this ends: splice the brain of t)")
     maker.gate.set()
     await_errand(port)
-    assert port.message.startswith("sent ") and maker.most == 1
+    assert port.message.endswith("in the hunt t runs it now") and maker.most == 1
+    assert sent == ["modules", "hunt"]
     assert port.port_brain() == PortBrain() and not port.workers.running(errands.POOL)
+
+
+def test_a_port_s_send_waits_for_a_count(port: MonsterWorkspace, splicing: Any) -> None:
+    assert port.send_blocker() is None
+    port.count._job = Task(Future())
+    assert port.send_blocker() == COUNTING
+
+
+def test_play_says_what_went_where(
+    port: MonsterWorkspace, maker: Maker, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = [tmp_path / "brain" / "t.mhai", tmp_path / "mods" / "lib" / "t_moves.lua"]
+    monkeypatch.setattr(move_game, "deploy", lambda *_: (sent, 1))
+    maker.gate.set()
+    port.play_move_in_game()
+    await_errand(port)
+    assert port.message.endswith("; saved, t.mhai, t_moves.lua sent to the memory stick")
 
 
 def test_an_edit_takes_a_waiting_splice_out_of_the_way(
