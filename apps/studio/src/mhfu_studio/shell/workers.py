@@ -100,6 +100,7 @@ class Workers:
         #: the pools started so far, by name
         self.pools: dict[str, Pool] = {}
         self._tasks: list[Task[Any]] = []
+        self._running: dict[str, str] = {}
         self._lock = threading.Lock()
 
     def submit(
@@ -115,10 +116,22 @@ class Workers:
         runner = self.pools.get(pool)
         if runner is None:
             runner = self.pools[pool] = self.make_pool(pool)
-        task: Task[Result] = Task(runner.submit(func, *args), label, pool, periodic, self)
+
+        def call() -> Result:
+            self._running[pool] = label
+            try:
+                return func(*args)
+            finally:
+                self._running.pop(pool, None)
+
+        task: Task[Result] = Task(runner.submit(call), label, pool, periodic, self)
         with self._lock:
             self._tasks.append(task)
         return task
+
+    def running(self, pool: str) -> str:
+        """The label of the call `pool` is at, one nobody takes any more too; empty when idle."""
+        return self._running.get(pool, "")
 
     def pending(self) -> list[Task[Any]]:
         """What keeps the studio busy: one-shot calls waiting or running, and finished ones

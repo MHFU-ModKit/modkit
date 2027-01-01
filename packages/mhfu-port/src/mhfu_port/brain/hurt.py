@@ -29,7 +29,7 @@ from mhfu.memory import Memory
 from mhfu.overlay import Overlay
 from mhfu_ai_script.check import finding_at
 
-from .. import build, fk
+from .. import build, fk, p3monster
 from ..data import Data
 from ..manifest import JOINER, ROWS, HitzoneState, Hurtbox, Manifest
 from ..p3hits import DESCRIPTOR_HITS, END_OF_SET, SHAPES
@@ -130,9 +130,9 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
     if host is None:
         say("warning", "P3_HURT_HOST", f"{em_label(species)}'s hurt volumes are unknown: kept")
         return port_manifest, found
-    donor_source, host_source = build.donor(port_manifest, data), build.host(port_manifest, data)
-    record_of = build.record_map(donor_source, port_manifest.build)
-    rig = build.rigged(port_manifest.build, donor_source, host_source, record_of)
+    donor, frame = p3monster.read(port_manifest.source, data), build.host(port_manifest, data)
+    record_of = p3monster.record_map(donor, port_manifest.build)
+    rig = p3monster.rigged(port_manifest.build, donor, frame, record_of)
     bind = fk.Rig.from_skeleton(rig.skeleton).bind_joints
     part_of = {part: named.index for named in port_manifest.parts.values() for part in named.source}
     if not part_of:

@@ -108,6 +108,14 @@ def ids(panel: ClipsPanel) -> list[str]:
     return [panel.table.item(row, 0).text() for row in range(panel.table.rowCount())]
 
 
+def test_a_port_from_frontier(espinas: MonsterWorkspace, mhfu_data: Path, qtbot: Any) -> None:
+    panel = show_panel(qtbot, espinas, ClipsPanel)
+    assert "streams" not in panel.count.text()
+    assert panel.table.item(0, 0).toolTip().startswith(f"Frontier clip {ids(panel)[0]}\n")
+    panel.filter.setText("stream")
+    assert panel.table.rowCount() == 0
+
+
 def test_every_clip(zinogre: ClipsPanel) -> None:
     panel = zinogre
     assert panel.table.rowCount() == 102 and not panel.table.isColumnHidden(0)
@@ -115,6 +123,7 @@ def test_every_clip(zinogre: ClipsPanel) -> None:
     assert panel.count.text() == f"102 clips in 3 streams, {named} named"
     assert kit.audit(panel) == []
     assert ids(panel)[:3] == ["1", "2", "4"] and panel.table.item(101, 1).text() == "56"
+    assert panel.table.item(0, 0).toolTip().startswith("MHP3rd clip 1: stream 0, slot 1\n")
     panel.filter.setText("stream 2")
     assert panel.table.rowCount() == 39
     panel.filter.setText("unnamed")

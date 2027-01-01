@@ -81,14 +81,14 @@ All at addresses known for that one build (`mhfu_port.brain.frontier_hits`). A v
 
 ## Porting
 
-`mhfu-port frontier` puts the model, textures and clips, their keys thinned (`mhfu_port.thinning`),
-into a host's PAC (`mhfu_port.frontier`).
+A port from Frontier is a manifest with `[source] game = "frontier"`
+([ports/README.md](../../ports/README.md)), built like any other. `mhfu_port.games.frontier` fits the
+model, textures and clips, their keys thinned (`mhfu_port.thinning`), to a host's PAC.
 It refuses a model that breaks an engine rule, whose tail tip fits no tail joint, or that draws an
-untextured material: 28 of the 303. A mesh drawn as a glow is named by hand (`--glow`); section
+untextured material: 28 of the 303. A mesh drawn as a glow is named by hand (`[build] glow`); section
 0xF0000 marks many of them, but whole bodies too. A slot it leaves empty takes the host's clip when
 both rigs have the same joint tree and body parts: a host's move that plays an empty slot never ends.
 
-`mhfu-port splice` puts the combat part of a monster's script into the host's, from a manifest with
-`[source] game = "frontier"` ([ports/README.md](../../ports/README.md)). `[brain.pairs]` names a host
-move, or an own move of the port, for each of its own. How near "near" is stays the host's: the
+The combat part of a monster's script goes into the host's. `[brain.pairs]` names a host move, or an
+own move of the port, for each of its own. How near "near" is stays the host's: the
 limits of `switch_range` are species data, not script.

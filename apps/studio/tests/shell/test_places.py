@@ -53,7 +53,7 @@ def test_bad_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_missing_words(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(Missing) as error:
-        places.games()
+        places.games().ready("mhp3rd")
     assert "set MHFU_DATA" in str(error.value) and isinstance(error.value, FileNotFoundError)
     assert "MHFU_DATA" not in error.value.words and "start page" in error.value.words
     assert places.find(MHFU).says() == "No MHFU extraction found"

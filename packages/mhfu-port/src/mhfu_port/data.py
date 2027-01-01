@@ -1,33 +1,94 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The two extracted games a port reads: MHFU EU, the host, and MHP3rd, the donor."""
+"""The extracted games a port reads: MHFU EU, the host, and what its donor's game needs."""
 
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+import os
+from collections.abc import Callable, Mapping
+from functools import cached_property
 from pathlib import Path
 
 from mhfu.files import Extracted
 
-__all__ = ["Data", "add_arguments", "from_arguments"]
+from . import donors
+from .folders import MHFU, Folder
+from .p3files import MHP3RD
+
+__all__ = ["Data", "add_arguments", "from_arguments", "given"]
 
 
-@dataclass(frozen=True)
+def _environment(folder: Folder) -> Path:
+    path = os.environ.get(folder.env)
+    if not path:
+        raise FileNotFoundError(
+            f"no {folder.name}: pass its folder with {folder.option} or set {folder.env}"
+        )
+    return folder.usable(Path(path).expanduser())
+
+
 class Data:
-    mhfu: Extracted
-    p3rd: Extracted
+    """The games' folders, each found when it is asked for: a port needs MHFU's and its own donor's
+    only, a donor alone not even MHFU's."""
+
+    def __init__(
+        self,
+        mhfu: Extracted | None = None,
+        p3rd: Extracted | None = None,
+        find: Callable[[Folder], Path] = _environment,
+    ) -> None:
+        self._known = {MHFU.env: mhfu, MHP3RD.env: p3rd}
+        self._find = find
+
+    def folder(self, folder: Folder) -> Path:
+        """The path to read; FileNotFoundError says what to set."""
+        known = self._known.get(folder.env)
+        return self._find(folder) if known is None else known.root
+
+    @cached_property
+    def mhfu(self) -> Extracted:
+        return Extracted(self.folder(MHFU))
+
+    @cached_property
+    def p3rd(self) -> Extracted:
+        return Extracted(self.folder(MHP3RD))
 
     @classmethod
-    def find(cls, fu_dir: str | Path | None = None, p3rd: str | Path | None = None) -> Data:
-        """From those directories; by default from MHFU_DATA and MHP3RD_DATA."""
-        return cls(Extracted.find(fu_dir), Extracted.find(p3rd, env="MHP3RD_DATA"))
+    def find(
+        cls,
+        given: Mapping[str, Path] | None = None,
+        otherwise: Callable[[Folder], Path] = _environment,
+    ) -> Data:
+        """From the folders `given` by variable, any other from `otherwise`."""
+        chosen = given or {}
+
+        def find(folder: Folder) -> Path:
+            path = chosen.get(folder.env)
+            return otherwise(folder) if path is None else folder.usable(path.expanduser())
+
+        return cls(find=find)
+
+    def ready(self, game: str) -> None:
+        """Raises for a folder a port with a donor from `game` needs and that is not there."""
+        for folder in (MHFU, *donors.game(game).folders):
+            self.folder(folder)
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--data", type=Path, help="extracted MHFU (default: $MHFU_DATA)")
-    parser.add_argument("--p3rd-data", type=Path, help="extracted MHP3rd (default: $MHP3RD_DATA)")
+    for folder in (MHFU, *donors.folders()):
+        text = f"{folder.name} (default: ${folder.env})"
+        parser.add_argument(folder.option, type=Path, help=text)
+
+
+def given(args: argparse.Namespace) -> dict[str, Path]:
+    """The folders `args` name, by variable."""
+    named = {
+        folder.env: getattr(args, folder.option.lstrip("-").replace("-", "_"))
+        for folder in (MHFU, *donors.folders())
+    }
+    return {env: path for env, path in named.items() if path is not None}
 
 
 def from_arguments(args: argparse.Namespace) -> Data:
-    return Data.find(args.data, args.p3rd_data)
+    return Data.find(given(args))

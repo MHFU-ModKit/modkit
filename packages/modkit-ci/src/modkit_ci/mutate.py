@@ -19,10 +19,10 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Final
 
+from mhfu.data_folders import VARIABLES
+
 from modkit_ci.registry import Registry, load
 
-# real game data would make a run depend on the machine
-DATA_ENV: Final = ("MHFU_DATA", "MHP3RD_DATA")
 STATUSES: Final = ("killed", "survived", "timeout", "suspicious", "skipped")
 _RESULT: Final = re.compile(r"^\s+(\S+): (.+?)\s*$")
 _HUNK: Final = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
@@ -50,7 +50,9 @@ def _table(pyproject: Path) -> dict[str, Any]:
 
 
 def _env() -> dict[str, str]:
-    return {key: value for key, value in os.environ.items() if key not in DATA_ENV}
+    """Without the game data, which would make a run depend on the machine."""
+    data = set(VARIABLES.values())
+    return {key: value for key, value in os.environ.items() if key not in data}
 
 
 def run_mutmut(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:

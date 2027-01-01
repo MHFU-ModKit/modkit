@@ -165,7 +165,7 @@ def test_play_in_game_waits_for_what_is_on_its_way(
     studio, gate = Studio([workspace]), threading.Event()
     panel = make(qtbot, workspace, studio=studio)
     panel.new.click()
-    monkeypatch.setattr(workspace, "games", lambda: None)
+    monkeypatch.setattr(workspace, "games", lambda manifest: None)
     monkeypatch.setattr(workspace, "mods_dir", lambda: tmp_path)
     workspace.game_running = lambda: True
     panel.sync()

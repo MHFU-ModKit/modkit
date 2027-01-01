@@ -21,7 +21,7 @@ import numpy as np
 from mhp_formats.anim import Clip
 from mhp_formats.skeleton import Skeleton
 
-from . import build, fk, travel
+from . import donors, fk, travel
 from .data import Data
 from .manifest import Manifest
 from .motion import SOURCE_BANK
@@ -122,7 +122,7 @@ def ends(
     record_of: Mapping[int, int] | None = None,
 ) -> Ends:
     """The end poses of `clips` (by id) on `skeleton`. `record_of` maps a donor's bones to its
-    clips' tracks (`build.record_map`); without it, track i drives joint i."""
+    clips' tracks (`donors.Moveset.record_of`); without it, track i drives joint i."""
     return _ends(Poses(clips, skeleton, record_of))
 
 
@@ -159,8 +159,8 @@ def _unturned(body: fk.Floats) -> fk.Floats:
 
 def donor_poses(port_manifest: Manifest, data: Data) -> Poses:
     """The poses of the manifest's donor moveset, on the donor's own skeleton."""
-    donor = build.donor(port_manifest, data)
-    return Poses(donor.clips, donor.skeleton, build.record_map(donor, port_manifest.build))
+    monster = donors.of_port(port_manifest).read(port_manifest.source, data)
+    return Poses(*monster.moveset(port_manifest.build))
 
 
 def donor_ends(port_manifest: Manifest, data: Data) -> Ends:

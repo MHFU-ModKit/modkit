@@ -3,7 +3,7 @@
 
 import pytest
 from mhfu import checkout
-from mhfu_port import build, layout, manifest, travel
+from mhfu_port import build, layout, manifest, p3monster, travel
 from mhfu_port.manifest import Clip as Named
 from mhfu_port.motion import frames
 from mhp_formats import fu
@@ -308,8 +308,11 @@ def test_ports(data, name, clips, odd):
     says, the rest packed."""
     port_manifest = manifest.load(PORTS / f"{name}.toml")
     pins = {clip.slot for clip in port_manifest.clips.values() if clip.slot is not None}
-    donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
-    got = build.layout(port_manifest, donor_info, host_info)
+    donor_info, host_info = (
+        p3monster.read(port_manifest.source, data),
+        build.host(port_manifest, data),
+    )
+    got = donor_info.layout(port_manifest, host_info)
     assert got.frames.keys() == got.entries.keys()
     held = list(got.entries.values())
     cut = len(held) - len(set(held))
@@ -338,8 +341,11 @@ def test_naming_moves_nothing(data, name):
     """Naming each clip, one after another, pins none and changes no entry; neither does
     pinning each where the layout has it."""
     port_manifest = manifest.load(PORTS / f"{name}.toml")
-    donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
-    base = build.layout(port_manifest, donor_info, host_info)
+    donor_info, host_info = (
+        p3monster.read(port_manifest.source, data),
+        build.host(port_manifest, data),
+    )
+    base = donor_info.layout(port_manifest, host_info)
     for cid in sorted(base.ids):
         layout.name_clip(port_manifest, f"c{cid}", cid)
         assert (

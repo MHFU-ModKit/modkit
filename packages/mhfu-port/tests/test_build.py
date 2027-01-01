@@ -18,9 +18,11 @@ from mhfu_port import (
     manifest,
     mesh,
     moves,
+    p3monster,
     verify,
 )
-from mhfu_port.cli import main, splice
+from mhfu_port.brain import report
+from mhfu_port.cli import main
 from mhfu_port.manifest import Build
 from mhfu_port.mesh import Part
 from mhfu_port.model import SKELETON, TEXTURES
@@ -38,21 +40,21 @@ def clip(tracks: int) -> Clip:
     return Clip([Track() for _ in range(tracks)])
 
 
-def donor(bones: int, *tracks: int) -> build.Donor:
+def donor(bones: int, *tracks: int) -> p3monster.Monster:
     skeleton = Skeleton([Bone(parent=index - 1) for index in range(bones)])
     clips = {index + 1: clip(track_count) for index, track_count in enumerate(tracks)}
-    return build.Donor(p3rd.Pmo(), skeleton, None, clips)
+    return p3monster.Monster(p3rd.Pmo(), skeleton, None, clips)
 
 
 def test_record_map():
     donor_info = donor(3, 3, 3)
-    assert build.record_map(donor_info, Build()) == {0: 0, 1: 1, 2: 2}
-    assert build.record_map(donor_info, Build(bone_offset=1)) == {1: 0, 2: 1}
+    assert p3monster.record_map(donor_info, Build()) == {0: 0, 1: 1, 2: 2}
+    assert p3monster.record_map(donor_info, Build(bone_offset=1)) == {1: 0, 2: 1}
 
 
 def test_record_map_disagrees():
     with pytest.raises(ValueError, match="record count"):
-        build.record_map(donor(6, 3, 4), Build())
+        p3monster.record_map(donor(6, 3, 4), Build())
 
 
 @pytest.mark.parametrize(
@@ -60,7 +62,7 @@ def test_record_map_disagrees():
     [(None, {1: 0, 5: 3}, 6), (None, {}, 10), (4, {1: 0}, 4), (0, {}, 10), (12, {}, 10)],
 )
 def test_animated(given, records, want):
-    assert build.animated(Build(animated=given), records, 10) == want
+    assert p3monster.animated(Build(animated=given), records, 10) == want
 
 
 def anim(*widths: int) -> fu.Anim:
@@ -85,24 +87,24 @@ def host() -> build.Host:
 def test_a_layout_knows_how_long_its_clips_are():
     donor_info = donor(1, 1, 1)
     donor_info.clips[2].tracks[0].channels.append(Channel(0x008, [Keyframe(0, 0), Keyframe(9, 9)]))
-    got = build.layout(manifest.loads(HEAD), donor_info, host())
+    got = donor_info.layout(manifest.loads(HEAD), host())
     assert got.frames == {entry: {1: 0, 2: 9}[clip_id] for entry, clip_id in got.entries.items()}
 
 
 def test_pac():
     host_info, new = host(), anim(2, 1)
-    out = Pac.from_bytes(build.pac(host_info, rig([2, 1]), pmo.Pmo(), b"textures", new))
+    out = Pac.from_bytes(build.pac(host_info.pac, rig([2, 1]), pmo.Pmo(), b"textures", new))
     assert out.entries[TEXTURES:] == [b"textures", new.to_bytes(), b"rest"]
     assert out.tail == b"tail"
     assert Skeleton.from_bytes(out.entries[SKELETON]).params == [0]
-    keep = Pac.from_bytes(build.pac(host_info, rig([2, 1]), pmo.Pmo(), None, new))
+    keep = Pac.from_bytes(build.pac(host_info.pac, rig([2, 1]), pmo.Pmo(), None, new))
     assert keep.entries[TEXTURES] == b"tmh"
 
 
 @pytest.mark.parametrize(("streams", "roots"), [([2, 1], [0, 4]), ([2, 2], [0])])
 def test_pac_disagrees(streams, roots):
     with pytest.raises(constraints.ConstraintError):
-        build.pac(host(), rig(streams, roots), pmo.Pmo(), None, anim(2, 1))
+        build.pac(host().pac, rig(streams, roots), pmo.Pmo(), None, anim(2, 1))
 
 
 def weighted_part(positions, influences) -> Part:
@@ -114,7 +116,7 @@ def test_skin():
         [(0.0, 0.0, 0.0)] * 4,
         [[(4, 0.5), (7, 0.5)], [(7, 1.0)], [(4, 0.0), (5, 1.0)], [(4, 0.25), (6, 0.25), (5, 0.5)]],
     )
-    (out,) = build.skin([part], {4: 1, 5: 3, 6: 1})
+    (out,) = p3monster.skin([part], {4: 1, 5: 3, 6: 1})
     assert out.part is part
     assert out.influences == [[(1, 1.0)], [(0, 1.0)], [(3, 1.0)], [(1, 0.5), (3, 0.5)]]
 
@@ -123,7 +125,7 @@ def test_skin_cap():
     out_of = mesh.PALETTE
     kept = [[(joint, 1.0)] for joint in range(out_of)]
     rows = [*kept, *kept, [(out_of, 1.0)], [(0, 0.5), (out_of, 0.5)], [(0, 1.0), (1, 3.0)]]
-    (out,) = build.skin(
+    (out,) = p3monster.skin(
         [weighted_part([(0.0, 0.0, 0.0)] * len(rows), rows)], {bone: bone for bone in range(9)}
     )
     assert len(mesh.palette(out)) == mesh.PALETTE and out.influences[:out_of] == kept
@@ -135,7 +137,7 @@ def test_rigged():
     bones = [Bone(parent=index - 1) for index in range(4)] + [Bone(parent=-1)]
     source = dataclasses.replace(donor(5), skeleton=Skeleton(bones, [0, 4]))
     records = {bone: bone for bone in range(4)}
-    whole = build.rigged(Build(), source, host(), records)
+    whole = p3monster.rigged(Build(), source, host(), records)
     assert whole.animated == 4 + whole.lead_pad and len(whole.joint_of) == 5
 
 
@@ -143,10 +145,10 @@ def test_a_donor_without_weights_is_refused(monkeypatch):
     skeleton = Pac([Skeleton([Bone()]).to_bytes()]).to_bytes()
     data = SimpleNamespace(p3rd=SimpleNamespace(read=lambda file: skeleton))
     bare = weighted_part([(0.0, 0.0, 0.0)], [[]])
-    monkeypatch.setattr(build.mesh, "donor", lambda raw, geo: p3rd.Pmo())
-    monkeypatch.setattr(build.mesh, "parts", lambda model: [bare])
+    monkeypatch.setattr(p3monster.mesh, "donor", lambda raw, geo: p3rd.Pmo())
+    monkeypatch.setattr(p3monster.mesh, "parts", lambda model: [bare])
     with pytest.raises(ValueError, match="file 5249 carries no skin weights"):
-        build.donor(manifest.loads(HEAD), data)
+        p3monster.read(manifest.loads(HEAD).source, data)
 
 
 def test_animation(monkeypatch):
@@ -155,11 +157,13 @@ def test_animation(monkeypatch):
     donor_info = donor(3, 2)
     donor_info.clips[1] = lifted
     seen = {}
-    monkeypatch.setattr(build.motion, "build", lambda *args: seen.update(args=args) or fu.Anim())
+    monkeypatch.setattr(
+        p3monster.motion, "build", lambda *args: seen.update(args=args) or fu.Anim()
+    )
     moved = dataclasses.replace(rig([2, 1]), joint_of={1: 0, 2: 2})
     moved.skeleton.bones[0].child = 1  # the root travel is carried on
     placed = layout.Layout({4: 1, 5: 1}, cuts={5: (1, 2)})
-    build.animation(donor_info, host(), moved, {1: 0, 2: 1}, placed, 2.0)
+    p3monster.animation(donor_info, host(), moved, {1: 0, 2: 1}, placed, 2.0)
     clips, entries, _, streams, track_of = seen["args"]
     assert (entries, streams, track_of) == ({4: 4, 5: 5}, [2, 1], {0: 0, 2: 1})
     keys = clips[5].tracks[0].channels[0].keyframes
@@ -262,11 +266,11 @@ def test_inject_says_a_leftover_brain_mod_of_the_host(data, tmp_path, capsys):
 def test_inject_reports_the_manifests_facts(data, tmp_path):
     toml = PORTS / "brute_tigrex.toml"
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
-    report = tmp_path / "port.json"
+    path = tmp_path / "port.json"
     args = ["inject", str(toml), "--dir", str(tmp_path / "inject"), "--lib", str(tmp_path / "lib")]
-    assert main([*args, "--report", str(report), *games]) == 0
+    assert main([*args, "--report", str(path), *games]) == 0
     problems: list[str] = []
-    facts = codec.decode(inject.PortFacts, json.loads(report.read_text()), "report", problems)
+    facts = codec.decode(inject.PortFacts, json.loads(path.read_text()), "report", problems)
     port = manifest.load(toml).port
     assert not problems
     assert facts == inject.PortFacts(port.name, port.pac, port.host_species, moves=True)
@@ -322,9 +326,9 @@ def test_an_unknown_monster_name_lists_the_close_ones(capsys):
 
 def test_the_container_is_written_before_the_modules(monkeypatch, tmp_path):
     order = []
-    monkeypatch.setattr(splice, "ship_brain", lambda *args: order.append("container") or tmp_path)
+    monkeypatch.setattr(report, "ship_brain", lambda *args: order.append("container") or tmp_path)
     monkeypatch.setattr(lua_modules, "place", lambda *args: order.append("modules") or [])
-    splice.place_port((object(), tmp_path), object(), {"t_hit.lua": ""}, tmp_path)
+    report.place_port((object(), tmp_path), object(), {"t_hit.lua": ""}, tmp_path)
     assert order == ["container", "modules"]
 
 
@@ -388,6 +392,6 @@ def test_the_mod_is_written_before_the_report(data, tmp_path):
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     mods = tmp_path / "mods"
     args = ["--dir", str(tmp_path / "inject"), "--lib", str(mods / "lib"), *games]
-    report = tmp_path / "none" / "port.json"
-    assert main(["inject", str(PORTS / "brute_tigrex.toml"), *args, "--report", str(report)]) == 1
+    path = tmp_path / "none" / "port.json"
+    assert main(["inject", str(PORTS / "brute_tigrex.toml"), *args, "--report", str(path)]) == 1
     assert (mods / "brute_tigrex.lua").is_file()

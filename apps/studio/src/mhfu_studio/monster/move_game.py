@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu import inject
-from mhfu_port import build, hit_tables, layout, lua_modules, moves
-from mhfu_port.brain import own
+from mhfu_port import build, donors, hit_tables, layout, lua_modules, moves
 from mhfu_port.build import Built
 from mhfu_port.data import Data
+from mhfu_port.donors import Prepared
 from mhfu_port.manifest import Manifest
 
 from mhfu_studio.monster import runtime
@@ -23,19 +23,20 @@ if TYPE_CHECKING:
     from mhfu_live.session import Session
 
 
-def make(manifest: Manifest, games: Data) -> tuple[Manifest, Built]:
-    """`manifest` with its own moves derived, the lifted copies of its jumps being clips of the
+def make(manifest: Manifest, games: Data) -> tuple[Prepared, Built]:
+    """`manifest` with what its donor gives it, the lifted copies of its jumps being clips of the
     build, and that build."""
-    full = own.expanded(manifest, games)
-    return full, build.build(full, games)
+    prepared = donors.of_port(manifest).prepared(manifest, games)
+    return prepared, build.build(prepared.manifest, games)
 
 
-def deploy(full: Manifest, built: Built, games: Data, mods: Path) -> tuple[list[Path], int]:
+def deploy(prepared: Prepared, built: Built, games: Data, mods: Path) -> tuple[list[Path], int]:
     """What `make` made, its modules written into `mods/lib` where they changed, and
     `mhfu_port.lua` kept in step: what was written, and the build of the moves module now on the
     stick, the one the port must run. The game re-runs a changed module."""
+    full = prepared.manifest
     container = hit_tables.shipped(mods, full.port.name)  # as `inject` left it
-    out = lua_modules.write(full, built, mods / layout.LIB, games, container=container)
+    out = lua_modules.write(prepared, built, mods / layout.LIB, games, container=container)
     lib = runtime.sync_library(mods, runtime.library())
     runtime.refresh_mod(full, mods)
     text = (mods / layout.LIB / moves.module_name(full)).read_text(encoding="utf-8")

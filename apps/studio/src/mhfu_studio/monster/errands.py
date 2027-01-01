@@ -21,7 +21,7 @@ from mhfu_studio.shell.workers import Task, Workers
 Made = TypeVar("Made")
 
 POOL = "derive"
-"""The one thread that derives."""
+"""The one thread that derives, for the splice of the Brain tab too."""
 REFUSED = (LookupError, OSError, ValueError, DebuggerError)
 """What a build or a game refuses with: a message, not a failure of the studio."""
 

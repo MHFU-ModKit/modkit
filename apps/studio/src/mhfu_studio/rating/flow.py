@@ -21,7 +21,7 @@ from typing import Any, NamedTuple
 from mhfu.entries import PART_STREAMS
 from mhfu_live import hits
 from mhfu_live.hits import Place
-from mhfu_port import build, moves, verify
+from mhfu_port import build, donors, moves, verify
 from mhfu_port.continuity import Poses
 from mhfu_port.data import Data
 from mhfu_port.fk import entry_of
@@ -182,7 +182,8 @@ class Fight(NamedTuple):
 
 def fighters(manifest: Manifest, games: Data, pac: bytes) -> tuple[Monster, Monster]:
     """The port `pac` of `manifest`, already expanded, and its native host."""
-    placed = build.layout(manifest, build.donor(manifest, games), build.host(manifest, games))
+    donor = donors.of_port(manifest).read(manifest.source, games)
+    placed = donor.layout(manifest, build.host(manifest, games))
     host = games.mhfu.read(manifest.port.host_frame)
     port = Monster.read(pac, own_plays(manifest, placed), chains(manifest, placed), placed)
     return port, Monster.read(host)

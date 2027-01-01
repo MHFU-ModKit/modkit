@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from mhp_formats import pmo
 from mhp_formats.pmo import Influence
 
-from . import build, mesh
+from . import build, mesh, p3monster
 from .data import Data
 from .fk import WEIGHT_EPS
 from .manifest import Manifest
@@ -91,11 +91,11 @@ def compare(want: Sequence[Weights], got: Sequence[Sequence[Influence]]) -> Fide
 def of_build(port_manifest: Manifest, data: Data) -> Fidelity:
     """The porter's own steps up to the PMO, read back, against the donor's weights through the
     rig's joint map."""
-    donor, host = build.donor(port_manifest, data), build.host(port_manifest, data)
-    record_of = build.record_map(donor, port_manifest.build)
-    rig = build.rigged(port_manifest.build, donor, host, record_of)
-    parts = build.parts(donor, port_manifest.build)
-    skinned = build.skin(parts, rig.joint_of)
+    donor, host = p3monster.read(port_manifest.source, data), build.host(port_manifest, data)
+    record_of = p3monster.record_map(donor, port_manifest.build)
+    rig = p3monster.rigged(port_manifest.build, donor, host, record_of)
+    parts = p3monster.parts(donor, port_manifest.build)
+    skinned = p3monster.skin(parts, rig.joint_of)
     model = pmo.Pmo.from_bytes(mesh.build(skinned, donor.model.scale, tip=rig.tip).to_bytes())
     kept, ends = mesh.split([skin.influences for skin in skinned], rig.tip)
     want = expected(

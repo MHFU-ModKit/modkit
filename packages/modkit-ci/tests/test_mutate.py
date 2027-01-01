@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from mhfu.data_folders import VARIABLES
 from modkit_ci import mutate, registry
 from modkit_ci.cli import main
 
@@ -207,11 +208,10 @@ def test_stale_mutants_removed(
 
 
 def test_data_env_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MHFU_DATA", "/x")
-    monkeypatch.setenv("MHP3RD_DATA", "/y")
-    monkeypatch.setenv("KEEP_ME", "1")
+    for name in (*VARIABLES.values(), "KEEP_ME"):
+        monkeypatch.setenv(name, "1")
     env = mutate._env()
-    assert "MHFU_DATA" not in env and "MHP3RD_DATA" not in env and env["KEEP_ME"] == "1"
+    assert not env.keys() & set(VARIABLES.values()) and env["KEEP_ME"] == "1"
 
 
 def test_cli(

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Toolkit-free test doubles: a document, a workspace, a clock and an inline executor."""
+"""Toolkit-free test doubles: a document, a workspace, a clock, an inline executor and a wait."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Hashable, Sequence
 from concurrent.futures import Future
 from pathlib import Path
@@ -45,6 +46,14 @@ class Clock:
 
     def __call__(self) -> float:
         return self.time
+
+
+def wait_until(check: Callable[[], bool], seconds: float = 10.0) -> None:
+    """Returns once `check` holds; fails after `seconds`."""
+    end = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.005)
 
 
 def resolved(func: Callable[..., Result], *args: Any) -> Future[Result]:

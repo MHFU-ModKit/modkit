@@ -9,7 +9,7 @@ from mhfu import addresses, checkout
 from mhfu_ai_script.source import render_nodes
 from mhfu_port import behaviour, manifest, moves
 from mhfu_port.brain import own
-from mhfu_port.cli.splice import splice_report
+from mhfu_port.brain.report import splice_report
 from mhfu_port.data import Data
 
 PORT = checkout.ports() / "lagombi.toml"

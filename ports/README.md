@@ -1,6 +1,6 @@
 # Ports
 
-A manifest, `<name>.toml`, describes one monster ported from MHP3rd: the donor's files
+A manifest, `<name>.toml`, describes one monster ported from MHP3rd or Frontier: the donor's files
 (`[source]`), the MHFU monster it rides (`[port]`), how it is built (`[build]`), and what the
 studio and the Lua runtime read: its clips, moves, behaviour, hurtboxes, parts, hitboxes, attacks
 and effects. The schema is `mhfu_port.manifest`; a key left out takes its default. The files are
@@ -15,8 +15,8 @@ uv run mhfu-port inject ports/brute_tigrex.toml   # built and placed on the memo
 ```
 
 `build` writes the model PAC that `[port] pac` names, from the extracted games in `MHFU_DATA`
-and `MHP3RD_DATA`, and `<name>_clips.lua`, `<name>_turns.lua`, `<name>_moves.lua` and
-`<name>_hit.lua` (the hurtboxes, the damage grid, the attacks and their volumes) beside it;
+and `MHP3RD_DATA`, and `<name>_clips.lua`, `<name>_moves.lua`, `<name>_hit.lua` (the hurtboxes, the
+damage grid, the attacks and their volumes) and, where a clip turns, `<name>_turns.lua` beside it;
 `inject` puts those modules in the memory stick's `mods/lib/` (`--lib` elsewhere) and, for a port
 with a `[brain]`, its script as `brain/<name>.mhai`. The built files are game data: never commit
 them. A port on any host but the Tigrex has no species number of its own: a real monster of the
@@ -40,8 +40,7 @@ of two ports on one host only one works.
 Each install writes that mod anew and brings `mhfu_port.lua` into `mods/lib/`. A mod of your own
 goes under another name and is installed with `--no-mod`, as the examples in
 `framework/lua/examples` are: a second mod that defines the port stops an install, and so does a
-`mods/<name>.lua` that `inject` did not write. `mhfu-port frontier --port` takes the same options
-and writes the mod and the library beside `-o`, for `mods/` and `mods/lib/`.
+`mods/<name>.lua` that `inject` did not write.
 
 ## Clips
 
@@ -466,25 +465,27 @@ reason = "why this cannot be as in the original"
 
 ## From Monster Hunter Frontier
 
-`ports/frontier/` holds what is known of a Frontier monster: `[source] game = "frontier"` with its
-`emNNN` number as `model`, and a `[brain]` whose `donor` is that number. `mhfu-port splice` reads the
-script from the PC client (`--frontier-data`, or `MHFZ_DATA`: the directory of `mhfo-hd.dll`) and
-puts it into the host's; every pair it enters needs a host pair or an own move of `[moves]`, none can
-be `"own"`. `mhfu-port frontier` makes the model and the modules; `build` and `inject` refuse such a
-file, so it sits apart from the ports the scenario suite builds.
+`ports/frontier/` holds these: `[source] game = "frontier"` with the monster's `emNNN` number as
+`model`, and a `[brain]` whose `donor` is that number. Every command and the studio take such a file
+like any other; what reads MHP3rd's files only (`verify`, `pose`, `fidelity`, `bench`) refuses it.
+It is built from two folders, by option, variable or the studio's Setup:
 
-- `[build] glow` lists the meshes drawn additively; with `glow_enraged` only while he is enraged.
+| Folder | Option | Variable |
+|---|---|---|
+| The PC client, which holds `mhfo-hd.dll` | `--frontier-data` | `MHFZ_DATA` |
+| What [ReFrontier](https://github.com/Houmgaor/ReFrontier) unpacked of `emNNN.pac` and `mhfemd.bin` | `--frontier-unpacked` | `MHFZ_UNPACKED` |
+
+- Every pair the script enters needs a host pair or an own move of `[moves]`; none can be `"own"`.
+- `[build] glow` lists the meshes drawn additively (`mhfu-port meshes 80 --game frontier` numbers
+  them); with `glow_enraged` only while he is enraged.
 - A move's `anim` is the monster's own clip number, an attack's `id` his own attack id. The build
   reads that attack's record and volumes, his hurt volumes and his damage grids from the client and
-  its `mhfemd.bin` (unpacked by ReFrontier), so none of them is in the file. A second grid is the
+  `mhfemd.bin`, so none of them is in the file. A second grid is the
   enraged one.
 - A clip number past the host's list of actions works too: the build brings his rows for it.
 
 ```bash
-uv run mhfu-port frontier em080.pac.unpacked --port ports/frontier/espinas.toml \
-    --enemies mhfemd.bin -o out/espinas.bin
-    # and out/espinas.lua (the stick's mods/), out/espinas_{clips,moves,hit}.lua and
-    # out/mhfu_port.lua (mods/lib/), out/espinas.mhai (brain/)
+uv run mhfu-port inject ports/frontier/espinas.toml --replace Rathian
 ```
 
 ## Example

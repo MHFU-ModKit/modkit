@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from mhfu import checkout, monster_frames
-from mhfu_port import build, fk, manifest, motion, travel
+from mhfu_port import build, fk, manifest, motion, p3monster, travel
 from mhfu_port.cli import main
 from mhfu_port.cli import travel as travel_cli
 from mhfu_port.model import ANIMATION, SKELETON
@@ -228,17 +228,20 @@ def test_port_carries_its_turns_exactly(data, monkeypatch, name, between):
     the keys (the engine's cursor at speed 2), `between` off them (a tumble's sudden twist);
     the travel within 0.2 on the keys; a clip that does not turn is left as it was."""
     port_manifest = manifest.load(PORTS / f"{name}.toml")
-    donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
-    rec = build.record_map(donor_info, port_manifest.build)
-    built_rig = build.rigged(port_manifest.build, donor_info, host_info, rec)
+    donor_info, host_info = (
+        p3monster.read(port_manifest.source, data),
+        build.host(port_manifest, data),
+    )
+    rec = p3monster.record_map(donor_info, port_manifest.build)
+    built_rig = p3monster.rigged(port_manifest.build, donor_info, host_info, rec)
     with monkeypatch.context() as patch:
         patch.setattr(travel, "carry", lambda anim, _: anim)
-        raw = build.animation(
+        raw = p3monster.animation(
             donor_info,
             host_info,
             built_rig,
             rec,
-            build.layout(port_manifest, donor_info, host_info),
+            donor_info.layout(port_manifest, host_info),
             port_manifest.build.ground_lift,
         )
     skeleton = built_rig.skeleton
@@ -339,11 +342,14 @@ def test_the_zinogres_somersault_keeps_its_facing_through_the_flip(data):
     then +171, which landed the monster facing backwards. Now it turns 16 degrees a key at most
     and ends within 30 of where it began."""
     port_manifest = manifest.load(PORTS / "zinogre.toml")
-    donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
-    rec = build.record_map(donor_info, port_manifest.build)
-    built_rig = build.rigged(port_manifest.build, donor_info, host_info, rec)
-    placed = build.layout(port_manifest, donor_info, host_info)
-    anim = build.animation(
+    donor_info, host_info = (
+        p3monster.read(port_manifest.source, data),
+        build.host(port_manifest, data),
+    )
+    rec = p3monster.record_map(donor_info, port_manifest.build)
+    built_rig = p3monster.rigged(port_manifest.build, donor_info, host_info, rec)
+    placed = donor_info.layout(port_manifest, host_info)
+    anim = p3monster.animation(
         donor_info, host_info, built_rig, rec, placed, port_manifest.build.ground_lift
     )
     roll = next(

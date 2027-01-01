@@ -4,7 +4,7 @@ import hashlib
 from dataclasses import replace
 
 import pytest
-from mhfu_port import build, mesh
+from mhfu_port import mesh, p3monster
 from mhfu_port.data import Data
 from mhfu_port.mesh import Part, Skinned
 from mhfu_port.rig import Tip
@@ -137,7 +137,7 @@ def test_overflow():
 def test_build():
     parts = mesh.parts(_donor())
     joint_of = {4: 1, 7: 2, 9: 3}
-    built = mesh.build(build.skin(parts, joint_of), SCALE, tip=None)
+    built = mesh.build(p3monster.skin(parts, joint_of), SCALE, tip=None)
     back = pmo.Pmo.from_bytes(built.to_bytes())
     assert back == built and back.clip == max(SCALE) and back.scale == SCALE
     assert [material.texture for material in back.materials] == [2, 6]
@@ -268,7 +268,7 @@ def test_palette_limit():
     assert (
         len(
             mesh.build(
-                build.skin([part], {joint: joint for joint in range(9)}), SCALE, tip=None
+                p3monster.skin([part], {joint: joint for joint in range(9)}), SCALE, tip=None
             ).groups()
         )
         == 1
@@ -291,7 +291,7 @@ def test_game(data: Data, name: str):
     assert not mesh.overflow(parts, donor.scale)
     bones = {bone for part in parts for row in part.influences for bone, _ in row}
     built = mesh.build(
-        build.skin(parts, {bone: bone for bone in bones}), donor.scale, tip=None
+        p3monster.skin(parts, {bone: bone for bone in bones}), donor.scale, tip=None
     ).to_bytes()
     back = pmo.Pmo.from_bytes(built)
     assert [back.positions(group_index) for group_index in range(groups)] == [

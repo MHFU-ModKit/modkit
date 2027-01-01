@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from mhfu.files import monster_pac
 
-from .. import build, constraints, data, fidelity, layout, manifest, pose, verify
+from .. import build, constraints, data, fidelity, layout, manifest, p3monster, pose, verify
 from ..motion import frames
 
 if TYPE_CHECKING:
@@ -77,8 +77,9 @@ def run_verify(args: argparse.Namespace) -> int:
     games = None if frame is None else data.from_arguments(args)
     host = None if games is None or frame is None else verify.Port(games.mhfu.read(frame))
     if port_manifest is not None and games is not None:
-        donor = build.donor(port_manifest, games)
-        checks = verify.audit(port, donor.skeleton, build.parts(donor, port_manifest.build), host)
+        donor = p3monster.read(port_manifest.source, games)
+        parts = p3monster.parts(donor, port_manifest.build)
+        checks = verify.audit(port, donor.skeleton, parts, host)
     else:
         checks = verify.audit(port, host=host)
     width = max(len(check.name) for check in checks)
@@ -106,12 +107,12 @@ def run_validate(args: argparse.Namespace) -> int:
 def run_pose(args: argparse.Namespace) -> int:
     port_manifest = manifest.load(args.manifest)
     games = data.from_arguments(args)
-    donor = build.donor(port_manifest, games)
-    placed = build.layout(port_manifest, donor, build.host(port_manifest, games))
+    donor = p3monster.read(port_manifest.source, games)
+    placed = donor.layout(port_manifest, build.host(port_manifest, games))
     port = verify.Port(args.port.read_bytes())
     clips = layout.clips(placed, donor.clips)
     comparison = pose.compare(
-        port, donor.skeleton, clips, build.record_map(donor, port_manifest.build)
+        port, donor.skeleton, clips, p3monster.record_map(donor, port_manifest.build)
     )
     print(
         f"{comparison.matched} of {comparison.bones} donor bones placed (pad {comparison.pad}), "

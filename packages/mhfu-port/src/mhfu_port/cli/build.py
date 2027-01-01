@@ -12,11 +12,10 @@ from typing import TYPE_CHECKING
 from mhfu import codec, inject
 from mhfu_ai_script import brainfile
 
-from .. import data, install, layout, lua_modules, manifest
-from ..brain import own
-from ..build import build
+from .. import data, donors, install, layout, lua_modules, manifest
+from ..brain.report import brain_file, compile_brain, place_port, splice_report
+from ..build import Built, build
 from .own import say
-from .splice import brain_file, compile_brain, place_port, splice_report
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -61,14 +60,13 @@ def register(sub: Subparsers) -> None:
 
 def run_build(args: argparse.Namespace) -> int:
     games = data.from_arguments(args)
-    port_manifest = own.expanded(
-        manifest.load(args.manifest), games, say
-    )  # its jumps' lifted clips are built
-    built = build(port_manifest, games)
+    port_manifest = manifest.load(args.manifest)
+    prepared = donors.of_port(port_manifest).prepared(port_manifest, games, say)
+    built = build(prepared.manifest, games)
     out: Path = args.out or Path(port_manifest.port.pac)
-    written = lua_modules.write(port_manifest, built, out.parent, games, say)
+    written = lua_modules.write(prepared, built, out.parent, games, say)
     out.write_bytes(built.pac)
-    print(f"wrote {out}, {_listed(written)}\n{built.summary.text()}")
+    print(_said(out, written, built))
     return 0
 
 
@@ -77,22 +75,24 @@ def run_inject(args: argparse.Namespace) -> int:
     port_manifest = manifest.load(args.manifest)
     lib = args.lib or inject.memstick() / inject.MODS_SUBDIR / layout.LIB
     again = f"mhfu-port inject {args.manifest} --replace NAME"
+    games.ready(port_manifest.source.game)
     choice = install.choice(args, port_manifest.port, lib.parent, again, games.mhfu)
-    port_manifest = own.expanded(port_manifest, games, say)
+    prepared = donors.of_port(port_manifest).prepared(port_manifest, games, say)
+    port_manifest = prepared.manifest
     built = build(port_manifest, games)
     report, brain = None, None
     if port_manifest.brain is not None:
         report = splice_report(port_manifest, games)
         brain = compile_brain(report, port_manifest, games.mhfu)
     container = None if brain is None else brain.container
-    made = lua_modules.texts(port_manifest, built, games, say, container)
+    made = lua_modules.texts(prepared, built, games, say, container)
     # everything is made: nothing above writes, so a failure leaves the stick as it was
     shipped = None if brain is None else (brain, _brain_dir(args.dir))
     written = place_port(shipped, port_manifest, made, lib)
     path = inject.write_inject_bytes(
         built.pac, port_manifest.port.host_frame, args.dir, name=port_manifest.port.pac
     )
-    print(f"wrote {path}, {_listed(written)}\n{built.summary.text()}")
+    print(_said(Path(path), written, built))
     install.place(choice, lib)  # before the two files nobody plays
     if args.report is not None:
         port = port_manifest.port
@@ -115,5 +115,6 @@ def _brain_dir(inject_dir: Path | None) -> Path:
     return inject_dir.resolve().parent / Path(inject.BRAIN_SUBDIR).name
 
 
-def _listed(written: list[Path]) -> str:
-    return ", ".join(map(str, written)) or "the modules unchanged"
+def _said(pac: Path, written: list[Path], built: Built) -> str:
+    modules = ", ".join(map(str, written)) or "the modules unchanged"
+    return "\n".join([f"wrote {pac}, {modules}", *built.notes, built.summary.text()])

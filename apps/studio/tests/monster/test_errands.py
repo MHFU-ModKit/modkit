@@ -7,15 +7,23 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mhfu.findings import Finding
 from mhfu.writes import Plan, Pushed
-from mhfu_port.manifest import Manifest, ManifestError, Move
+from mhfu_ai_script.check import finding_at
+from mhfu_port.brain import hurt, own
+from mhfu_port.donors import Prepared
+from mhfu_port.manifest import Brain, Manifest, ManifestError, Move
 from mhfu_studio.monster import errands, move_game, push, runtime
-from mhfu_studio.monster.workspace import FIRST, MonsterWorkspace
+from mhfu_studio.monster import workspace as monster_workspace
+from mhfu_studio.monster.core.scene import Scene
+from mhfu_studio.monster.workspace import FIRST, MonsterWorkspace, PortBrain
 from mhfu_studio.shell.studio import Studio
-from mhfu_studio.shell.testing import FakeWorkspace
+from mhfu_studio.shell.testing import FakeWorkspace, wait_until
+from ppsspp_debug import DebuggerError
 
 from .conftest import await_errand, until_done
 
@@ -31,7 +39,7 @@ class Maker:
         self.running = self.most = 0
         self.error: Exception | None = None
 
-    def __call__(self, manifest: Manifest) -> Manifest:
+    def __call__(self, manifest: Manifest) -> Prepared:
         self.running += 1
         self.most = max(self.most, self.running)
         self.threads.append(threading.current_thread().name)
@@ -40,7 +48,7 @@ class Maker:
         self.running -= 1
         if self.error is not None:
             raise self.error
-        return manifest
+        return Prepared(manifest)
 
 
 @pytest.fixture
@@ -70,9 +78,12 @@ def port(
         return lambda *_args, **_kwargs: sent.append(what) or answer
 
     workspace = loaded_workspace
-    monkeypatch.setattr(runtime, "derives", lambda manifest: True)
+    for name in ("derives", "walks"):
+        monkeypatch.setattr(runtime, name, lambda manifest: True)
     monkeypatch.setattr(
-        runtime, "expanded", lambda manifest, games, source: (maker(manifest), source)
+        runtime,
+        "expanded",
+        lambda manifest, host, games, source: runtime.HitModule(maker(manifest).manifest, host),
     )
     monkeypatch.setattr(move_game, "make", lambda manifest, games: (maker(manifest), None))
     monkeypatch.setattr(move_game, "deploy", takes("modules", ([], 1)))
@@ -80,7 +91,7 @@ def port(
     monkeypatch.setattr(runtime, "ship", takes("stick", runtime.Deployment(module, None)))
     monkeypatch.setattr(runtime, "export", takes("file", module))
     monkeypatch.setattr(push, "to_game", takes("push", Pushed(Plan(()), 0.0)))
-    monkeypatch.setattr(workspace, "games", lambda: None)
+    monkeypatch.setattr(workspace, "games", lambda manifest: None)
     monkeypatch.setattr(workspace, "mods_dir", lambda: tmp_path)
     monkeypatch.setattr(workspace, "entry_in_game", lambda clip: 0)
     workspace.game_session = lambda: nullcontext("session")  # type: ignore[assignment,arg-type,return-value]
@@ -195,3 +206,132 @@ def test_a_bug_is_the_studios_to_say(port: MonsterWorkspace, maker: Maker) -> No
     studio.poll()
     assert studio.message == "monster: RuntimeError: a bug" and studio.failures == 1
     assert port.errands.busy is None and port.send_blocker() is None
+
+
+class OneWalk:
+    """`own.expand`, whose walk is one thread's: a second one while it is at it is refused."""
+
+    def __init__(self) -> None:
+        self.walk = threading.Lock()
+        self.second = threading.Event()
+
+    def __call__(self, manifest: Manifest, _: object) -> tuple[Manifest, list[Finding]]:
+        if not self.walk.acquire(blocking=False):
+            self.second.set()
+            raise ValueError("two threads are at one walk")
+        try:
+            self.second.wait(0.3)
+            return manifest, []
+        finally:
+            self.walk.release()
+
+
+@pytest.fixture
+def spliced(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A splice that came as far as the derived manifest."""
+    said = finding_at("error", "TEST", "spliced")
+    report = SimpleNamespace(findings=[said])
+    monkeypatch.setattr(monster_workspace, "splice_report", lambda *_: report)
+
+
+@pytest.mark.parametrize("splice_first", [True, False])
+def test_a_splice_and_a_send_derive_one_after_the_other(
+    bare_brain: MonsterWorkspace,
+    spliced: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    splice_first: bool,
+) -> None:
+    monkeypatch.setattr(own, "expand", OneWalk())
+    monkeypatch.setattr(hurt, "expand", lambda manifest, _: (manifest, []))
+    monkeypatch.setattr(runtime, "cache_dir", lambda: tmp_path / "cache")
+    monkeypatch.setattr(bare_brain, "games", lambda _: None)
+    monkeypatch.setattr(bare_brain, "mods_dir", lambda: tmp_path)
+    for start in (bare_brain.splice_port, bare_brain.send)[:: 1 if splice_first else -1]:
+        start()
+    await_errand(bare_brain)
+    assert bare_brain.message.startswith("sent t_hit.lua"), bare_brain.message
+    wait_until(lambda: not bare_brain.splicing())
+    made = bare_brain.port_brain()
+    assert made is not None and made.errors == ("error spliced [TEST]",)
+    assert set(bare_brain.workers.pools) == {errands.POOL}
+
+
+@pytest.fixture
+def splicing(port: MonsterWorkspace) -> list[Manifest]:
+    """`port` with a `[brain]`; the manifests a splice of it started with."""
+    started: list[Manifest] = []
+    port.splice_brain = lambda manifest, _: started.append(manifest) or PortBrain()
+    assert port.doc is not None
+    port.doc.edit(lambda manifest: setattr(manifest, "brain", Brain(donor=23)))
+    port.sync()
+    return started
+
+
+def test_a_send_says_what_it_waits_for(port: MonsterWorkspace, maker: Maker, splicing: Any) -> None:
+    port.splice_brain = lambda manifest, _: maker(manifest) and PortBrain()
+    port.splice_port()
+    wait_until(lambda: bool(maker.made))
+    port.send()
+    assert port.message.endswith(" (waits until this ends: splice the brain of t)")
+    maker.gate.set()
+    await_errand(port)
+    assert port.message.startswith("sent ") and maker.most == 1
+    assert port.port_brain() == PortBrain() and not port.workers.running(errands.POOL)
+
+
+def test_an_edit_takes_a_waiting_splice_out_of_the_way(
+    port: MonsterWorkspace, maker: Maker, splicing: list[Manifest]
+) -> None:
+    port.send()
+    port.splice_port()
+    assert port.doc is not None and port.splicing()
+    port.edit("", lambda: port.doc.edit(lambda manifest: setattr(manifest.port, "name", "other")))
+    assert not port.workers.pending()[1:], "the Brain tab need not be looked at"
+    maker.gate.set()
+    await_errand(port)
+    port.send()
+    await_errand(port)
+    assert splicing == [] and len(maker.made) == 2 and port.port_brain() is None
+
+
+@pytest.mark.parametrize("leave", ["load", "close"])
+def test_a_waiting_splice_goes_with_its_document(
+    port: MonsterWorkspace,
+    maker: Maker,
+    sent: list[str],
+    splicing: list[Manifest],
+    synthetic_pac: bytes,
+    leave: str,
+) -> None:
+    port.send()
+    port.splice_port()
+    worker = port.workers.pools[errands.POOL]
+    if leave == "load":
+        port.load(Scene.from_bytes(synthetic_pac, "other"))
+        port.errands.drop()
+    else:
+        port.close()
+    maker.gate.set()
+    worker.shutdown(wait=True)
+    assert splicing == [] and sent == [] and port.workers.pending() == []
+
+
+def test_what_a_splice_refuses_with_is_words_and_a_bug_is_raised_once(
+    port: MonsterWorkspace, splicing: Any
+) -> None:
+    def fails(error: Exception) -> None:
+        port.splice_brain = lambda *_: (_ for _ in ()).throw(error)
+        port._splice = None
+        port.splice_port()
+        assert port._splice is not None
+        wait_until(port._splice[1].done)
+
+    for error in (DebuggerError("memory", "refused"), KeyError("refused")):
+        fails(error)
+        made = port.port_brain()
+        assert made is not None and "refused" in made.errors[0]
+    fails(RuntimeError("a bug"))
+    with pytest.raises(RuntimeError, match="a bug"):
+        port.splicing()
+    assert port.port_brain() is None and not port.splicing()

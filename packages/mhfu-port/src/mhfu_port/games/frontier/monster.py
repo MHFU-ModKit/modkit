@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""A Monster Hunter Frontier monster as an MHFU model PAC: its own skeleton, mesh, textures and
-clips. No attacks, AI or manifest: what the host's overlay does with it is not looked at.
+"""A Monster Hunter Frontier monster fitted to its host: its own skeleton, mesh, textures and clips.
 
 `read` takes a monster PAC as ReFrontier unpacks it; modkit neither decrypts nor decompresses
 Frontier's files.
@@ -10,7 +9,7 @@ Frontier's files.
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,22 +18,22 @@ from mhp_formats import Vec3, fu
 from mhp_formats.anim import Clip
 from mhp_formats.frontier import Anim, Fmod, fmod
 from mhp_formats.frontier.anim import narrow
-from mhp_formats.pac import Pac
 from mhp_formats.pmo import Triangle
 from mhp_formats.skeleton import Skeleton
 from mhp_formats.tmh import Clut, Tmh, TmhImage
 from PIL import Image
 
-from . import constraints, effects, mesh, thinning
-from .manifest import EffectMesh
-from .mesh import Part, Skinned
-from .rig import Tip, tip_of
+from ... import constraints, donors, effects, fk, mesh, motion, thinning
+from ... import layout as layouts
+from ... import rig as rigs
+from ...build import Fitted, Host
+from ...layout import Layout
+from ...manifest import Build, Manifest
+from ...mesh import Part, Skinned
 
 __all__ = [
-    "Converted",
     "Monster",
     "animation",
-    "convert",
     "effect_parts",
     "parts",
     "read",
@@ -48,8 +47,8 @@ _CLUT8, _RGBA8888 = 5, 3
 
 
 @dataclass
-class Monster:
-    """What a port takes from one Frontier monster."""
+class Monster(donors.Monster):
+    """A Frontier monster's parts, as its files hold them."""
 
     model: Fmod
     skeleton: Skeleton
@@ -59,25 +58,67 @@ class Monster:
     """The model its projectiles and bursts are drawn from."""
     effect_textures: list[Image.Image] = field(default_factory=list)
 
+    def moveset(self, build_spec: Build) -> donors.Moveset:
+        """By the entry a clip has in its pack; bone and animation record share a number."""
+        anim, _ = animation(self)
+        found = {entry: fk.rig_clip(anim, entry, self.skeleton) for entry in motion.filled(anim)}
+        clips = {entry: clip for entry, clip in found.items() if clip is not None}
+        bones = range(constraints.animated(self.skeleton))
+        return donors.Moveset(clips, self.skeleton, {bone: bone for bone in bones})
 
-@dataclass
-class Converted:
-    """A finished model PAC and what became of the clips."""
+    def meshes(self) -> list[tuple[int, list[int]]]:
+        """A mesh wears a texture for each of its materials that has one."""
+        materials, images = self.model.materials(), self.model.textures()
+        out = []
+        for source in self.model.meshes():
+            slots = {materials[material] for material in source.triangles}
+            worn = sorted({images[slot] for slot in slots if slot is not None})
+            out.append((sum(map(len, source.triangles.values())), worn))
+        return out
 
-    pac: Pac
-    clips: int
-    left_out: list[str] = field(default_factory=list)
-    """The clips MHFU cannot play, and why."""
-    filled: list[str] = field(default_factory=list)
-    """The slots per stream that play the host's clip."""
-    parks: bool = False
-    """The host's own clips do not fit the rig, so its moves wait forever on an empty slot."""
-    glow_mesh: int | None = None
-    """The model's mesh that is drawn additively."""
-    tip: Tip | None = None
-    """How the tail's tip rides the tail."""
-    effect_slots: dict[str, int] = field(default_factory=dict)
-    """`effects.Placed.slots`."""
+    def layout(self, port_manifest: Manifest, host: Host) -> Layout:
+        """Each clip in the entry of its own number."""
+        anim, _ = self._on_host(host, animation(self)[0])
+        return _placed(anim, port_manifest.port.host_species)
+
+    def fitted(self, port_manifest: Manifest, host: Host) -> Fitted:
+        """On its own rig; the host's clips fill the empty entries when that is the host's too."""
+        drawn = parts(self, port_manifest.build.glow or [])
+        farthest = np.abs(np.concatenate([part.positions for part in drawn])).max(axis=0)
+        scale = [float(reach) for reach in farthest * mesh.HEADROOM]
+        own, left_out = animation(self)
+        anim, notes = self._on_host(host, thinning.thin(own))
+        wanted = {each.source for each in port_manifest.effect_meshes.values()}
+        return Fitted(
+            rig=rigs.as_it_is(
+                self.skeleton, [count for _, count in constraints.runs(self.skeleton)]
+            ),
+            skinned=[Skinned(part, part.influences) for part in drawn],
+            scale=(scale[0], scale[1], scale[2]),
+            textures=Tmh([texture(image) for image in self.textures]).to_bytes(),
+            anim=anim,
+            layout=_placed(anim, port_manifest.port.host_species),
+            clips=len({id(clip) for stream in own.streams for clip in stream if clip is not None}),
+            effects=_effects(self, wanted),
+            notes=(*(f"left out: {clip}" for clip in left_out), *notes),
+        )
+
+    def clip(self, port_manifest: Manifest, host: Host, number: int) -> Clip:
+        """`number` is an entry, so a clip the port has of its host is there too."""
+        anim, _ = self._on_host(host, animation(self)[0])
+        clip = fk.rig_clip(anim, number, self.skeleton)
+        if clip is None:
+            raise KeyError(f"the port has no clip {number}")
+        return clip
+
+    def _on_host(self, host: Host, anim: fu.Anim) -> tuple[fu.Anim, list[str]]:
+        """The pack the port ships of `anim`, and what of the host's it plays."""
+        if _same_rig(host.skeleton, self.skeleton):
+            return _filled(anim, host.anim)
+        return anim, [
+            "another rig than the host's: its empty slots stay empty, and a move of the host\n"
+            "that plays one never ends"
+        ]
 
 
 def read(folder: Path) -> Monster:
@@ -112,43 +153,18 @@ def _unpacked(path: Path) -> Path:
     return path.with_name(f"{path.name}.unpacked")
 
 
-def convert(
-    monster: Monster,
-    frame: Pac,
-    glow: Collection[int] = (),
-    effect_meshes: Mapping[str, EffectMesh] | None = None,
-    mesh_sizes: Mapping[str, effects.Size] | None = None,
-    flying: Mapping[str, bool] | None = None,
-) -> Converted:
-    """`frame`, a host's model PAC, with the monster's model in it, and the host's clip in a slot
-    the monster leaves empty where both share a rig. `glow` lists the meshes drawn additively,
-    `effect_meshes` the ones its projectiles take, `mesh_sizes` and `flying` how the game draws
-    them (`effects.put`); raises where the engine's rules (`constraints`) do not hold."""
-    drawn = parts(monster, glow)
-    farthest = (
-        np.abs(np.concatenate([part.positions for part in drawn])).max(axis=0) * mesh.HEADROOM
-    )
-    scale = (float(farthest[0]), float(farthest[1]), float(farthest[2]))
-    tip = tip_of(monster.skeleton)
-    model = mesh.build([Skinned(part, part.influences) for part in drawn], scale, tip=tip)
-    anim, left_out = animation(monster)
-    clip_count = len({id(clip) for stream in anim.streams for clip in stream if clip is not None})
-    fits = _same_rig(Skeleton.from_bytes(frame.entries[0]), monster.skeleton)
-    filled = _fill(anim, fu.Anim.from_bytes(frame.entries[3])) if fits else []
-    constraints.check(model, monster.skeleton, anim)
-    bank = Tmh([texture(image) for image in monster.textures])
-    encoded = [monster.skeleton.to_bytes(), model.to_bytes(), bank.to_bytes(), anim.to_bytes()]
-    wanted = effect_meshes or {}
-    placed = effects.put(
-        frame,
-        wanted,
-        _effects(monster, {each.source for each in wanted.values()}),
-        mesh_sizes,
-        flying,
-    )
-    pac = Pac([*encoded, *placed.pac.entries[len(encoded) :]])
-    glow_mesh = len(model.meshes) - 1 if any(part.glow for part in drawn) else None
-    return Converted(pac, clip_count, left_out, filled, not fits, glow_mesh, tip, placed.slots)
+def _joints(skeleton: Skeleton) -> list[int]:
+    """The joints of each animation stream."""
+    return [count for _, count in constraints.runs(skeleton)]
+
+
+def _placed(anim: fu.Anim, species: int) -> Layout:
+    """Each clip of `anim` in the entry of its own number; the port brings the action rows its host
+    has none for."""
+    capacity = layouts.capacity(anim, species, max(motion.filled(anim), default=-1) + 1)
+    clips = {entry: fk.part_clip(anim, 0, entry) for entry in range(capacity)}
+    frames = {entry: motion.frames(clip) for entry, clip in clips.items() if clip is not None}
+    return Layout({entry: entry for entry in frames}, capacity=capacity, frames=frames)
 
 
 def _same_rig(first: Skeleton, second: Skeleton) -> bool:
@@ -158,20 +174,24 @@ def _same_rig(first: Skeleton, second: Skeleton) -> bool:
     ] and constraints.runs(first) == constraints.runs(second)
 
 
-def _fill(anim: fu.Anim, host: fu.Anim) -> list[str]:
-    """Puts the host's clip in each slot only the host fills: the engine leaves the old clip
-    running on an empty slot, and a move that waits for its own clip's end never ends."""
-    out = []
+def _filled(anim: fu.Anim, host: fu.Anim) -> tuple[fu.Anim, list[str]]:
+    """`anim` with the host's clip in each slot only the host fills, and those slots: the engine
+    leaves the old clip running on an empty slot, and a move that waits for its own clip's end never
+    ends."""
+    streams, said = [], []
     for stream_index, (slots, theirs) in enumerate(zip(anim.streams, host.streams, strict=False)):
-        slots.extend([None] * (len(theirs) - len(slots)))
+        slots = [*slots, *[None] * (len(theirs) - len(slots))]
         taken = [
             slot for slot, clip in enumerate(theirs) if clip is not None and slots[slot] is None
         ]
         for slot in taken:
             slots[slot] = theirs[slot]
         if taken:
-            out.append(f"stream {stream_index}: slots {', '.join(map(str, taken))}")
-    return out
+            said.append(
+                f"the host's clip: stream {stream_index}: slots {', '.join(map(str, taken))}"
+            )
+        streams.append(slots)
+    return fu.Anim([*streams, *anim.streams[len(streams) :]]), said
 
 
 def parts(monster: Monster, glow: Collection[int] = ()) -> list[Part]:
@@ -276,10 +296,10 @@ def texture(image: Image.Image) -> TmhImage:
 
 
 def animation(monster: Monster) -> tuple[fu.Anim, list[str]]:
-    """The clips in MHFU's keys (thinned, `thinning.thin`), slot for slot, and the ones left out:
+    """The clips in MHFU's keys, slot for slot, and the ones left out:
     a clip whose keys have no known meaning or start before frame 0, or that has other tracks than
     its body part joints."""
-    joints = [count for _, count in constraints.runs(monster.skeleton)]
+    joints = _joints(monster.skeleton)
     done: dict[int, Clip | None] = {}
     left_out = []
     streams = []
@@ -310,4 +330,4 @@ def animation(monster: Monster) -> tuple[fu.Anim, list[str]]:
                 left_out.append(f"stream {stream_index} slot {slot}: {why}")
             slots.append(None if why else narrowed)
         streams.append(slots)
-    return thinning.thin(fu.Anim(streams)), left_out
+    return fu.Anim(streams), left_out

@@ -39,7 +39,8 @@ def entries(workspace: MonsterWorkspace) -> dict[int, int]:
 def test_rows(zinogre):
     rows = zinogre.source_rows()
     assert len(rows) == 102 and all(row.id is not None and row.entry is not None for row in rows)
-    by_stream = {stream: sum(row.stream == stream for row in rows) for stream in (0, 1, 2)}
+    assert all(row.place == divmod(row.id, 100) for row in rows)
+    by_stream = {stream: sum(row.place[0] == stream for row in rows) for stream in (0, 1, 2)}
     assert by_stream == {0: 42, 1: 21, 2: 39}
     assert {row.entry for row in rows if row.id in (248, 253, 257, 258)} == {50, 53, 55, 56}
     named = {row.name: row.id for row in rows if row.name}
@@ -67,7 +68,7 @@ def test_name_every_clip(zinogre):
         entries(workspace) == before and len(port_manifest.clips) == 102 and pins(workspace) == []
     )
     workspace.save()
-    again = open_port(workspace.games(), workspace.doc.path)
+    again = open_port(workspace.games(workspace.doc.manifest), workspace.doc.path)
     assert entries(again) == before and again.doc.manifest == port_manifest
     assert {row.name for row in again.source_rows()} == {f"c{cid}" for cid in before.values()}
     assert "slot" not in again.doc.path.read_text(encoding="utf-8").split("[clips.")[1]
@@ -76,7 +77,9 @@ def test_name_every_clip(zinogre):
     assert workspace.message == "clip 2 anim 2 -> anim 50; clip 248 anim 50 -> anim 2"
     assert pins(workspace) == ["c248"] and entries(workspace) == {**before, 2: 248, 50: 2}
     workspace.save()
-    assert entries(open_port(workspace.games(), workspace.doc.path)) == entries(workspace)
+    assert entries(
+        open_port(workspace.games(workspace.doc.manifest), workspace.doc.path)
+    ) == entries(workspace)
 
 
 def test_place(zinogre):
@@ -104,7 +107,7 @@ def test_place(zinogre):
     ) == workspace.browser().prints[248]
     assert workspace.source_clip(248).slot == 2, "the rebuilt port plays it"
     workspace.save()
-    assert entries(open_port(workspace.games(), workspace.doc.path)) == now
+    assert entries(open_port(workspace.games(workspace.doc.manifest), workspace.doc.path)) == now
     workspace.doc.undo()
     workspace.refresh()
     assert (
@@ -174,7 +177,9 @@ def test_preview_matches_the_build(zinogre):
     workspace = zinogre
     for cid in (2, 24, 209, 248):
         built = workspace.source_clip(cid)
-        preview = clip_browser.preview(workspace.doc.manifest, workspace.games(), cid)
+        preview = clip_browser.preview(
+            workspace.doc.manifest, workspace.games(workspace.doc.manifest), cid
+        )
         assert (preview.frames, preview.loop) == (built.frames, built.loop)
         for frame in (0.0, built.frames / 2, float(built.frames)):
             assert np.array_equal(
@@ -188,7 +193,10 @@ def test_browser_place_alone(doc):
     document = doc("[clips.run]\nslot = 1\n")
     filled = [None, _clip(5), _clip(5), _clip(5), *[None] * 6]
     host = fu.Anim([list(filled), [], list(filled), [], list(filled)])
-    browser = clip_browser.ClipBrowser(document, {1: _clip(10), 2: _clip(20), 205: _clip(30)}, host)
+    donor = {1: _clip(10), 2: _clip(20), 205: _clip(30)}
+    browser = clip_browser.ClipBrowser(
+        document, donor, lambda port: layout.for_manifest(port, donor, host)
+    )
     assert browser.layout().entries == {1: 1, 2: 2, 3: 205}
     assert browser.place(205, 1, "dash") == "clip 1 anim 1 -> anim 3; clip 205 anim 3 -> anim 1"
     assert (
@@ -206,14 +214,15 @@ def _clip(frames: int) -> Clip:
 def test_place_every_clip(games, ports, tmp_path, zinogre_toml):
     """All 102 placed into a shuffled layout, one after another: each lands where it was put
     and stays, the saved manifest loads on that layout, and the port builds on it."""
-    from mhfu_port import build, manifest
+    from mhfu_port import build, manifest, p3monster
     from mhfu_studio.monster.clips import pac_clip_table
     from mhfu_studio.monster.document import PortDocument
 
     path = zinogre_toml
     doc = PortDocument.open(path)
-    donor, host = build.donor(doc.manifest, games), build.host(doc.manifest, games)
-    browser = clip_browser.ClipBrowser(doc, donor.clips, host.anim)
+    host = build.host(doc.manifest, games)
+    donor = p3monster.read(doc.manifest.source, games)
+    browser = clip_browser.ClipBrowser(doc, donor.clips, lambda port: donor.layout(port, host))
     base = browser.layout().entries
     spots = sorted(base)
     random.Random(97).shuffle(spots)

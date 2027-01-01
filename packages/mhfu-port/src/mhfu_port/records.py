@@ -19,6 +19,7 @@ __all__ = [
     "ANIM",
     "GEO",
     "LOOSE",
+    "SOURCE_BANK",
     "Unmapped",
     "body_fork",
     "bone_to_record",
@@ -33,6 +34,8 @@ LOOSE = b"OP-"
 
 GEO, ANIM = 1, 2
 """A donor's geometry and moveset (`emNNN`) files follow its model PAC file by these."""
+SOURCE_BANK = 100
+"""MHP3rd motion ids per stream: a clip's id is `stream * SOURCE_BANK + slot`."""
 
 
 class Unmapped(ValueError):

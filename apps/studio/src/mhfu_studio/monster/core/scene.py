@@ -10,7 +10,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Self
 
-from mhfu_port import fk, layout, mesh, rig
+from mhfu_port import fk, layout, mesh, p3files, rig
 from mhfu_port.data import Data
 from mhfu_port.manifest import Clip as ManifestClip
 from mhfu_port.manifest import Manifest
@@ -28,8 +28,8 @@ class Scene(Model):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.manifest: Manifest | None = None
-        self.placed: dict[int, int] = {}
-        """MHP3rd clip id -> the anim the build plays it in; empty: the manifest's pins."""
+        self.layout: layout.Layout | None = None
+        """Where the build put each clip; None: the manifest's pins."""
         self.build_id = (
             None if self.path is None or self.pac is None else build_id(self.path.name, self.pac)
         )
@@ -64,14 +64,14 @@ class Scene(Model):
         data: Data | None = None,
     ) -> Scene:
         """The port: its built PAC at `pac`, else built in memory from the extracted games; or
-        its donor (`side="source"`) through the porter's own reading."""
+        its MHP3rd donor (`side="source"`) through the porter's own reading."""
         if side == "source":
-            games = data or places.games()
+            games, files = data or places.games(), p3files.files(manifest.source)
             return cls.from_bytes(
-                games.p3rd.read(manifest.source.file),
+                games.p3rd.read(files.model),
                 f"{manifest.port.name} (source)",
-                games.p3rd.read(manifest.source.geo),
-                games.p3rd.read(manifest.source.anim),
+                games.p3rd.read(files.geo),
+                games.p3rd.read(files.anim),
                 manifest.build.bone_offset,
                 manifest.build.skip_bones,
                 manifest=manifest,
@@ -81,11 +81,16 @@ class Scene(Model):
         built_port = built(manifest, pac, data)
         scene = cls.from_bytes(built_port.pac, manifest.port.name, path=pac)
         scene.build_id = built_port.id
-        scene.placed = (built_port.layout or placed(manifest, data)).ids
+        scene.layout = built_port.layout or placed(manifest, data)
         scene.attach_manifest(manifest)
         return scene
 
     # names
+
+    @property
+    def placed(self) -> dict[int, int]:
+        """Donor clip id -> the anim the build plays it in."""
+        return {} if self.layout is None else self.layout.ids
 
     def attach_manifest(self, manifest: Manifest) -> None:
         """Bind the clip names to a manifest, after an edit renamed them: by executor entry on a

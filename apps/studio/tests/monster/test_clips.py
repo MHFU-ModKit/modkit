@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
-from mhfu_port import layout, manifest, slots
+from mhfu_port import build, layout, manifest, p3monster, slots
 from mhfu_port.manifest import ManifestError
 from mhfu_studio.monster import clips
-from mhfu_studio.monster.inputs import donor_clips, host_anim
 from mhp_formats import fu
 
 LABELS = """
@@ -248,7 +247,8 @@ def test_report(make, packs):
 def test_zinogre(games, built, ports):
     port_manifest = manifest.load(ports / "zinogre.toml")
     port = slots.anim_of(built("zinogre"))
-    host, donor = host_anim(port_manifest, games), donor_clips(port_manifest, games)
+    host = build.host(port_manifest, games).anim
+    donor = p3monster.read(port_manifest.source, games).clips
     cov = clips.coverage(port, host, donor, layout.for_manifest(port_manifest, donor, host))
     count = cov.counts()
     assert (

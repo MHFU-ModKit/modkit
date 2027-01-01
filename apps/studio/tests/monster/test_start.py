@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 from mhfu import checkout, inject
 from mhfu.em.intel import SpeciesIntel
+from mhfu_port import donors
 from mhfu_port.data import Data
 from mhfu_studio.monster.core.scene import Scene
-from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.monster.workspace import MonsterWorkspace, port_choice, port_game
 from mhfu_studio.shell import places
 from mhfu_studio.shell.workspace import SEND_KEY
 
@@ -62,6 +63,13 @@ def test_shown_and_steps(
     assert loaded_workspace.next_steps()[3].done, loaded_workspace.message
     sess.edit_volume(0, radius=56.0)
     assert not loaded_workspace.next_steps()[3].done
+
+
+@pytest.mark.parametrize("text", ["", "[source", "source = 5\nport = 5\n", "[source]\ngame = 5\n"])
+def test_a_port_file_that_says_nothing_is_still_listed(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "odd_one.toml"
+    path.write_text(text)
+    assert port_game(path) == donors.DEFAULT and port_choice(path).label == "Odd One"
 
 
 def test_no_warmup_for_a_pac(tmp_path: Path) -> None:

@@ -7,69 +7,78 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from mhp_formats.pac import Pac
 
-from . import data, hit_tables, layout, manifest, model, moves, projectiles
-from .brain import charge, fatigue, look, own
+from . import data, donors, hit_tables, layout, model, moves, projectiles
 from .build import Built
+from .donors import Prepared
+
+if TYPE_CHECKING:
+    from .brain.own import Report
 
 __all__ = ["place", "texts", "write"]
 
 
 def texts(
-    port_manifest: manifest.Manifest,
+    prepared: Prepared,
     built: Built,
     games: data.Data,
-    report: own.Report | None = None,
+    report: Report | None = None,
     container: bytes | None = None,
 ) -> dict[str, str]:
-    """The port's clips, turns, moves and hit table modules by file name. `built` is of
-    `port_manifest` as `own.expanded` leaves it: a build of the manifest before it lacks the lifted
-    copies of jumps the moves play. The moves module carries the own moves `[brain.pairs]` derive (a
-    no-op on an expanded `port_manifest`), the look (`look.table`) and, with `[brain] fatigue` and
-    `charge`, the stamina and charge tables (`fatigue.table`, `charge.table`), each finding of which
-    goes to `report`; `container` is the brain's (`hit_tables.lua`). Raises
-    `ManifestError` for a move or a hit table the game cannot carry."""
-    port_manifest = own.expanded(port_manifest, games, report)
-    stamina = fatigue.expanded(port_manifest, games, report)
-    charging = charge.expanded(port_manifest, games, report)
-    looking = look.expanded(port_manifest, games, built, report)
+    """The port's clips, turns, moves and hit table modules by file name, of the port `built` is a
+    build of. Each finding of its donor's tables goes to `report`; `container` is the brain's
+    (`hit_tables.lua`). Raises `ManifestError` for a move or a hit table the game cannot carry."""
+    port_manifest, brought = prepared.manifest, prepared.brought
     species = port_manifest.port.host_species
-    known = moves.records(games.mhfu, species)
-    return {
-        layout.module_name(port_manifest): layout.lua(port_manifest, built.layout),
-        layout.turns_module_name(port_manifest): layout.turns_lua(port_manifest, built.layout),
-        moves.module_name(port_manifest): moves.lua(
-            port_manifest,
-            built.layout,
-            known,
-            built.rig.tip,
-            None if stamina is None else stamina.module(),
-            None if charging is None else charging.module(),
-            None if looking is None else looking.module(),
-            moves.spawner(games.mhfu, species),
-            effect_meshes=model.effect_meshes(Pac.from_bytes(built.pac)),
-            effect_slots=built.effect_slots,
-            own_projectiles=projectiles.module(port_manifest, built.effect_slots, games.mhfu),
-        ),
-        hit_tables.module_name(port_manifest): hit_tables.lua(
-            port_manifest, hit_tables.host_in(games.mhfu, species), container=container
-        ),
-    }
+    host = hit_tables.host_in(games.mhfu, species)
+    tables = donors.of_port(port_manifest).tables(port_manifest, games, built, report)
+    known = set(moves.records(games.mhfu, species))
+    enraged: dict[str, Any] = {}
+    if brought is not None:
+        first = 0 if host is None or host.attacks is None else host.attacks.record_count
+        known |= set(range(first, first + len(brought.records)))
+        if len(brought.grids) > 1:
+            enraged["hitzones"] = True
+    if port_manifest.build.glow_enraged and built.glow_mesh is not None:
+        enraged["meshes"] = [built.glow_mesh]
+    made = {layout.module_name(port_manifest): layout.lua(port_manifest, built.layout)}
+    if built.layout.turns:
+        turns = layout.turns_lua(port_manifest, built.layout)
+        made[layout.turns_module_name(port_manifest)] = turns
+    made[moves.module_name(port_manifest)] = moves.lua(
+        port_manifest,
+        built.layout,
+        known,
+        built.rig.tip,
+        tables.fatigue,
+        tables.charge,
+        tables.look,
+        moves.spawner(games.mhfu, species),
+        enraged=enraged or None,
+        effect_meshes=model.effect_meshes(Pac.from_bytes(built.pac)),
+        effect_slots=built.effect_slots,
+        own_projectiles=projectiles.module(port_manifest, built.effect_slots, games.mhfu),
+    )
+    made[hit_tables.module_name(port_manifest)] = hit_tables.lua(
+        port_manifest, host, brought=brought, container=container
+    )
+    return made
 
 
 def write(
-    port_manifest: manifest.Manifest,
+    prepared: Prepared,
     built: Built,
     where: Path,
     games: data.Data,
-    report: own.Report | None = None,
+    report: Report | None = None,
     container: bytes | None = None,
 ) -> list[Path]:
     """Write `texts` into `where`, each whole and only when it changed, since the game re-runs a
     module that changed on disk; those written. None is where one cannot be made."""
-    return place(texts(port_manifest, built, games, report, container), where)
+    return place(texts(prepared, built, games, report, container), where)
 
 
 def place(made: Mapping[str, str], where: Path) -> list[Path]:

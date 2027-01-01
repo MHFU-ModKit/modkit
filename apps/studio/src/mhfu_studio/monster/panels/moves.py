@@ -599,7 +599,7 @@ class MovesPanel(kit.Panel):
         if self._checked[0] is not manifest:
             self._checked = (
                 manifest,
-                validate.own_moves(manifest, doc.pac, doc.intel, doc.sources),
+                validate.own_moves(manifest, doc.pac, doc.intel, doc.placed),
             )
         return self._checked[1]
 

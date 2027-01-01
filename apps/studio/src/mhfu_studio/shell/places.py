@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Where the studio finds the two extracted games, PPSSPP's memory stick and the brain files.
+"""Where the studio finds the games' files, PPSSPP's memory stick and the brain files.
 
 Every lookup goes through `find`: the lane's own (`MHFU_LANE`, for the memory stick), else the
 place's environment variable, else its saved setting (`shell.settings`), else a guess. A job the
@@ -12,7 +12,7 @@ what the window found. The brains and documents folders are no checklist item (`
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -21,8 +21,8 @@ import platformdirs
 from mhfu import checkout, inject
 from mhfu.files import Extracted
 from mhfu_ai_script import brainfile
+from mhfu_port import donors, folders, p3files
 from mhfu_port.data import Data
-from mhp_formats.databin import Game
 from ppsspp_debug import Lane
 
 from mhfu_studio.shell import settings
@@ -35,26 +35,12 @@ GUESS_UP = 4
 CHECKOUT: Path | None = checkout.root()
 
 
-def _game(game: Game) -> Callable[[Path], Path]:
-    """The extraction at a path, refused when its UMD_DATA.BIN names another game."""
-
-    def check(path: Path) -> Path:
-        root = Extracted.find(path).root
-        umd = root / "UMD_DATA.BIN"
-        code = (
-            umd.read_bytes().partition(b"|")[0].decode("ascii", "replace") if umd.exists() else ""
-        )
-        if code and code != game.value:
-            raise ValueError(f"{root} is {code}, not {game.name} ({game.value})")
-        return root
-
-    return check
-
-
 def _guess(rel: str) -> Callable[[], Path | None]:
-    """The first `<folder>/rel` holding `data_files`, from `GUESS_FROM` up."""
+    """The first `<folder>/rel` holding `data_files`, from `GUESS_FROM` up; none without `rel`."""
 
     def guess() -> Path | None:
+        if not rel:
+            return None
         start = (GUESS_FROM or Path.cwd()).resolve()
         for base in [start, *start.parents][: GUESS_UP + 1]:
             if (base / rel / "data_files").is_dir():
@@ -99,24 +85,23 @@ class Place:
     in_lane: Callable[[Lane], Path] | None = None
 
 
-MHFU = Place(
-    "mhfu",
-    "MHFU extraction",
-    "MHFU_DATA",
-    "Maps and monsters need the MHFU extraction",
-    "The folder `mhp-formats extract` wrote for MHFU (EU): it holds data_files",
-    _game(Game.MHFU),
-    _guess("workspace/extracted"),
-)
-MHP3RD = Place(
-    "mhp3rd",
-    "MHP3rd extraction",
-    "MHP3RD_DATA",
-    "Monsters need the MHP3rd extraction: a port is built from it",
-    "The folder `mhp-formats extract` wrote for MHP3rd: it holds data_files",
-    _game(Game.MHP3RD),
-    _guess("workspace/extracted_mhp3"),
-)
+def _place(folder: folders.Folder) -> Place:
+    return Place(
+        folder.key,
+        folder.name,
+        folder.env,
+        folder.needs,
+        folder.what,
+        folder.usable,
+        _guess(folder.guess),
+    )
+
+
+MHFU = _place(folders.MHFU)
+DONORS = {folder.env: _place(folder) for folder in donors.folders()}
+"""What the ports' donors are read from, by variable."""
+GAMES = {MHFU.env: MHFU, **DONORS}
+MHP3RD = DONORS[p3files.MHP3RD.env]
 MEMSTICK = Place(
     "memstick",
     "PPSSPP memory stick",
@@ -152,7 +137,7 @@ DOCUMENTS = Place(
     _folder,
     _documents,
 )
-PLACES = (MHFU, MHP3RD, MEMSTICK)
+PLACES = (*GAMES.values(), MEMSTICK)
 SAVES = (BRAINS, DOCUMENTS)
 """Where a save lands by default: an agent session and the tests point them into their folder."""
 
@@ -255,9 +240,14 @@ def extracted(place: Place = MHFU, given: str | Path | None = None) -> Extracted
     return Extracted.find(given) if given is not None else Extracted(path(place))
 
 
-def games(freedom_unite: str | Path | None = None, p3rd: str | Path | None = None) -> Data:
-    """Both extractions a port reads, `freedom_unite` and `p3rd` over the places."""
-    return Data(extracted(MHFU, freedom_unite), extracted(MHP3RD, p3rd))
+def games(given: Mapping[str, Path] | None = None) -> Data:
+    """What a port reads: the folders `given` by variable, any other from its place."""
+    return Data.find(given, lambda folder: path(GAMES[folder.env]))
+
+
+def of_port(game: str) -> tuple[Place, ...]:
+    """What a port with a donor from `game` is built from."""
+    return (MHFU, *(DONORS[folder.env] for folder in donors.game(game).folders))
 
 
 def brains_dir(given: str | Path | None = None) -> Path:

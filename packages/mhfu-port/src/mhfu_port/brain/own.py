@@ -63,6 +63,7 @@ from .. import (
     p3charge,
     p3effects,
     p3hits,
+    p3monster,
     p3motion,
     p3projectiles,
     sequence,
@@ -70,7 +71,6 @@ from .. import (
 from ..behaviour import Block
 from ..data import Data
 from ..manifest import (
-    FRONTIER,
     MOST_BLEND,
     MOVE_ATTACKS,
     OWN_MOVES,
@@ -92,6 +92,7 @@ from ..manifest import (
     pair_of,
     ways_of,
 )
+from ..p3files import files
 from ..p3hits import Arm, Launch, Length, Plan, Step, Turn, Walk
 from ..p3motion import Spread
 from ..p3moveset import RESTS
@@ -189,14 +190,11 @@ class Matcher:
         self.manifest = port_manifest
         species = port_manifest.port.host_species
         self.table = hitbox.primary_table(attacks.tables(data.mhfu, species))
-        donor_source, host_source = (
-            build.donor(port_manifest, data),
-            build.host(port_manifest, data),
-        )
-        self.effects = donor_source.effects
-        self.package = donor_source.effect_package
-        rec = build.record_map(donor_source, port_manifest.build)
-        self.rig = build.rigged(port_manifest.build, donor_source, host_source, rec)
+        donor, frame = p3monster.read(port_manifest.source, data), build.host(port_manifest, data)
+        self.effects = donor.effects
+        self.package = donor.effect_package
+        rec = p3monster.record_map(donor, port_manifest.build)
+        self.rig = p3monster.rigged(port_manifest.build, donor, frame, rec)
         self.bind = fk.Rig.from_skeleton(self.rig.skeleton).bind_joints
         self._host = {
             record: prims
@@ -1493,16 +1491,16 @@ def _walk(p3rd: Extracted, monster: int, anim: bytes, slot: int, charge: bool) -
 
 def donor_walk(port_manifest: Manifest, data: Data) -> Walk:
     """The donor's moves as a port with a `[brain]` reads them; one walk for every caller."""
-    brain, anim = port_manifest.brain, port_manifest.source.anim
+    brain, anim = port_manifest.brain, files(port_manifest.source).anim
     assert brain is not None
     return _walk(data.p3rd, brain.donor, data.p3rd.read(anim), brain.slot, brain.charge)
 
 
 def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
     """`port_manifest` with the own moves its `[brain.pairs]` derive and the clips they play;
-    `port_manifest` itself without an MHP3rd donor's `[brain]`. A move already in
-    `port_manifest.moves` under a derived name is kept."""
-    if port_manifest.brain is None or port_manifest.source.game == FRONTIER:
+    `port_manifest` itself without a `[brain]`. A move already in `port_manifest.moves` under a
+    derived name is kept."""
+    if port_manifest.brain is None:
         return port_manifest, []
     walk = donor_walk(port_manifest, data).again()
     out = defaults.filled(port_manifest, walk.moveset, data)

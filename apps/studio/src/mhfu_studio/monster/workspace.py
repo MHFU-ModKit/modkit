@@ -47,13 +47,13 @@ from mhfu_ai_script.edit import EditError
 from mhfu_live import script as live_script
 from mhfu_live import script_push
 from mhfu_live.script import Trace
-from mhfu_port import continuity, hit_tables, layout, sequence, slots
+from mhfu_port import build, continuity, donors, hit_tables, layout, sequence, slots
 from mhfu_port.behaviour import Trigger
-from mhfu_port.brain import own
+from mhfu_port.brain.report import brain_file as spliced_file
+from mhfu_port.brain.report import splice_report
 from mhfu_port.build import Built as PortBuilt
-from mhfu_port.cli.splice import brain_file as spliced_file
-from mhfu_port.cli.splice import splice_report
 from mhfu_port.data import Data
+from mhfu_port.donors import Prepared
 from mhfu_port.manifest import MOVE_ATTACKS, AttackWindow, Manifest, ManifestError, Move
 from mhfu_port.manifest import Clip as ManifestClip
 from mhfu_port.model import MHFU, clip_key
@@ -93,6 +93,7 @@ from mhfu_studio.monster.panels import viewport
 from mhfu_studio.monster.panels.graph import MoveGraph
 from mhfu_studio.monster.parts import PartSession
 from mhfu_studio.monster.render.preview import MovePreview
+from mhfu_studio.monster.runtime import HitModule
 from mhfu_studio.monster.sends import (
     PUSH_BRAIN,
     SEND_BRAIN,
@@ -128,7 +129,6 @@ if TYPE_CHECKING:
     from mhfu.writes import Pushed
     from mhfu_ai_script import asm
     from mhfu_live.session import Session
-    from mhfu_port.hit_tables import Host
     from mhfu_port.model import Clip as SceneClip
 
     from mhfu_studio.monster.render.hitboxes import HitboxOverlay
@@ -155,12 +155,10 @@ PUSHED = (
     " keep it."
 )
 DEBOUNCE = 0.15
+"""Seconds after the last change before the script builds again."""
 #: the pools: the host survey and the game reads (Follow, Watch, Count) share one; decodes, scans
 #: and builds have their own, so a decode never queues behind the survey
 READS, BRAIN = "reads", "brain"
-#: a port's splice has a pool of its own: minutes long, and no decode waits for it
-SPLICE = "splice"
-"""Seconds after the last change before the script builds again."""
 NOT_PLAYED = "not played in the game"
 FIRST = " (the first time works out the port's own moves: a minute or two)"
 BRAIN_HINT = (
@@ -187,23 +185,36 @@ FIXES = {
 
 
 def port_files() -> list[Path]:
-    """modkit's `ports/*.toml`, beside the working directory or the studio's own source."""
+    """modkit's `ports/*.toml` and those a folder further down, beside the working directory or the
+    studio's own source."""
     roots = [Path.cwd() / "ports", Path.cwd() / "modkit" / "ports"]
     if checkout.root() is not None:
         roots.append(checkout.ports())
     found: dict[Path, None] = {}
     for root in roots:
-        for toml_path in sorted(root.glob("*.toml")) if root.is_dir() else []:
+        for toml_path in [*sorted(root.glob("*.toml")), *sorted(root.glob("*/*.toml"))]:
             found.setdefault(toml_path.resolve())
     return list(found)
 
 
+def _port_table(path: Path, name: str) -> dict[str, Any]:
+    """A manifest's table `name`, unchecked; empty for one that does not read or has none."""
+    try:
+        table = tomllib.loads(path.read_text(encoding="utf-8")).get(name)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    return table if isinstance(table, dict) else {}
+
+
+def port_game(path: Path) -> str:
+    """The game a manifest's donor is from; the usual one where it says none there is."""
+    game = _port_table(path, "source").get("game")
+    return game if game in donors.GAMES else donors.GAMES[0]
+
+
 def port_choice(path: Path) -> Choice:
     """A port manifest as the start page lists it: its name, on its base monster."""
-    try:
-        port = tomllib.loads(path.read_text(encoding="utf-8")).get("port", {})
-    except (OSError, tomllib.TOMLDecodeError):
-        port = {}
+    port = _port_table(path, "port")
     name = " ".join(word.capitalize() for word in str(port.get("name", path.stem)).split("_"))
     host = port.get("host_species")
     base = species.label(host if isinstance(host, int) else None)
@@ -344,13 +355,16 @@ def _sheets_of(program: ir.Program, header: str) -> CombatSheets:
 
 
 def _splice(manifest: Manifest, games: Data) -> PortBrain:
-    """On the splice worker: what `mhfu-port splice` builds of `manifest`."""
-    manifest, derived = own.expand(manifest, games)
+    """On the thread that derives: what `mhfu-port splice` builds of `manifest`."""
+    manifest, derived = donors.of_port(manifest).derived(manifest, games)
     report = splice_report(manifest, games, derived)
     errors = tuple(str(finding) for finding in report.findings if finding.level == "error")
     if errors:
         return PortBrain(errors=errors)
     return PortBrain(report.built.program, spliced_file(report, manifest))
+
+
+"""What `runtime.export` and `push.to_game` take."""
 
 
 class MonsterWorkspace(Workspace):
@@ -530,8 +544,9 @@ class MonsterWorkspace(Workspace):
         self._built: dict[int, int] = {}
 
     def _drop_builds(self) -> None:
-        """Nobody takes the builds under way or a shown build's budget: their file or game is
-        going."""
+        """Nobody takes the builds under way, the splice or a shown build's budget: their file or
+        game is going."""
+        self._drop_splice()
         for _, job in self._making.values():
             job.cancel()
         for held in self._shown.values():
@@ -615,7 +630,8 @@ class MonsterWorkspace(Workspace):
             self.load(scene, brain=doc)
         elif path.suffix == ".toml":
             port = PortDocument.open(path)
-            self.load(Scene.from_manifest(port.manifest, None, "port", self.games()), port)
+            games = self.games(port.manifest)
+            self.load(Scene.from_manifest(port.manifest, None, "port", games), port)
         else:
             got = self._attach(path)
             note = self._take(got)
@@ -672,7 +688,7 @@ class MonsterWorkspace(Workspace):
         self._sent = None
         self.undriven = undriven_geometry(scene)
         if doc is not None:
-            doc.pac, doc.sources = scene.pac, self.sources()
+            doc.pac, doc.placed = scene.pac, scene.layout
             doc.intel = self.host_intel()
         if self._viewport is not None:
             self._viewport.set_scene(scene)
@@ -693,11 +709,24 @@ class MonsterWorkspace(Workspace):
         return None if scene is None else (None if doc is None else doc.path, scene.name)
 
     def start(self) -> Sequence[Shelf]:
-        ports = tuple(port_choice(port_path) for port_path in port_files())
-        note = "" if ports else "No ports next to the studio (modkit's ports folder)."
-        needs = (places.MHFU, places.MHP3RD)
+        found = port_files()
+        note = "" if found else "No ports next to the studio (modkit's ports folder)."
+        by_game: dict[str, list[Choice]] = {game: [] for game in donors.GAMES}
+        for port_path in found:
+            by_game[port_game(port_path)].append(port_choice(port_path))
+        first, *others = donors.GAMES
+        needs = places.of_port(first)
         return (
-            Shelf("Ports", ports, note, ("Open\u2026", OPEN_TIP), needs),
+            Shelf("Ports", tuple(by_game[first]), note, ("Open\u2026", OPEN_TIP), needs),
+            *(
+                Shelf(
+                    f"Ports from {donors.game(game).name}",
+                    tuple(by_game[game]),
+                    needs=places.of_port(game),
+                )
+                for game in others
+                if by_game[game]
+            ),
             self._monsters(),
         )
 
@@ -729,13 +758,13 @@ class MonsterWorkspace(Workspace):
                 self._warmed,
             )
         try:
-            games = self.games()
-        except places.Missing:
-            return None  # `open` says what is missing
+            doc = PortDocument.open(path)
+            games = self.games(doc.manifest)
+        except (OSError, ValueError):
+            return None  # `open` says what is wrong or missing
         intel_root, known = self.intel_root, set(self.intel_cache)
 
         def run() -> _Warm:
-            doc = PortDocument.open(path)
             scene = Scene.from_manifest(doc.manifest, None, "port", games)
             species_id = doc.manifest.port.host_species
             root = None if intel_root is not None else games.mhfu.root
@@ -1046,7 +1075,7 @@ class MonsterWorkspace(Workspace):
             self._viewport.release()
             self._viewport = None
         self.errands.drop()
-        self.workers.shutdown(READS, BRAIN, SPLICE, errands.POOL)
+        self.workers.shutdown(READS, BRAIN, errands.POOL)
 
     # what the document says
 
@@ -1059,6 +1088,8 @@ class MonsterWorkspace(Workspace):
         self._relayout()
         manifest = self.manifest
         self._seen = manifest
+        if self._splice is not None and self._splice[0] is not manifest:
+            self._drop_splice()
         if self.scene is not None and manifest is not None:
             self.scene.attach_manifest(manifest)
         self._vocab = None
@@ -1117,30 +1148,22 @@ class MonsterWorkspace(Workspace):
     # the runtime module: the manifest as it is now, saved or not (its header says which)
 
     def exportable(self) -> bool:
-        """The manifest has tables the runtime module carries, or its `[brain]` derives some."""
+        """The manifest has tables the runtime module carries, or its donor can give it some."""
         return self.manifest is not None and self._tables(self.manifest)
 
     @staticmethod
     def _tables(manifest: Manifest) -> bool:
         return hit_tables.has_tables(manifest) or runtime.derives(manifest)
 
-    def _module(self) -> Callable[[], tuple[Manifest, Host | None, str]]:
-        """Takes the document as it is now. Called, it returns what `runtime.export` takes: with a
-        `[brain]`, the spare attack records its own moves play are derived from the games, so
-        only an errand's `make` calls it."""
+    def _module(self) -> Callable[[], HitModule]:
+        """Takes the document as it is now. Called, it derives what the port's donor adds from the
+        games, so only an errand's `make` calls it."""
         if self.doc is None:
             raise ValueError("no port manifest open")
         manifest, host = self.doc.manifest, hit_tables.host(self.host_intel())
         source = f"{layout.source_of(manifest)}, unsaved edits" if self.doc.dirty else ""
-        if not runtime.derives(manifest):
-            return lambda: (manifest, host, source)
-        games = self.games()
-
-        def derive() -> tuple[Manifest, Host | None, str]:
-            full, said = runtime.expanded(manifest, lambda: games, source)
-            return full, host, said
-
-        return derive
+        games = self.games(manifest) if runtime.derives(manifest) else Data()
+        return lambda: runtime.expanded(manifest, host, games, source)
 
     def _start(self, errand: Errand[Any]) -> None:
         """Runs `errand` on its worker unless one is under way; `finished` takes what came of
@@ -1148,9 +1171,11 @@ class MonsterWorkspace(Workspace):
         if self.errands.busy is not None:
             self.message = f"{errand.failed}: {self.errands.busy}"
             return
+        ahead = self.workers.running(errands.POOL)
         self.errands.start(self.workers, errand)
-        first = self.manifest is not None and runtime.derives(self.manifest)
-        self.message = f"{errand.what}\u2026{FIRST if first else ''}"
+        first = self.manifest is not None and runtime.walks(self.manifest)
+        why = f" (waits until this ends: {ahead})" if ahead else FIRST if first else ""
+        self.message = f"{errand.what}\u2026{why}"
 
     def finished(self) -> Callable[[], object] | None:
         return self._take_errand if self.errands.done() else None
@@ -1161,27 +1186,31 @@ class MonsterWorkspace(Workspace):
     def export_hit(self) -> None:
         """`<name>_hit.lua` in the working directory."""
 
-        def send(module: tuple[Manifest, Host | None, str]) -> str:
-            manifest, host, source = module
-            path = runtime.export(manifest, None, host, source).resolve()
-            return f"wrote {path} (id {hit_tables.content_id(manifest)})"
+        def send(module: HitModule) -> str:
+            path = runtime.export(module).resolve()
+            return f"wrote {path} (id {hit_tables.content_id(module.manifest, module.brought)})"
 
-        self._start(Errand("writing the hitboxes to a file", "not written", self._module(), send))
+        try:
+            make = self._module()
+        except (OSError, ValueError) as error:
+            self.message = f"not written: {error}"
+            return
+        self._start(Errand("writing the hitboxes to a file", "not written", make, send))
 
     def deploy_hit(self) -> None:
         """Exported fresh into the studio's cache, then copied with a stale `mhfu_port.lua`
         to the memory stick's mods folder."""
         mods, shown = self.mods_dir(), self.manifest
 
-        def send(module: tuple[Manifest, Host | None, str]) -> str:
-            manifest, host, source = module
+        def send(module: HitModule) -> str:
+            manifest = module.manifest
             out = runtime.cache_dir() / hit_tables.module_name(manifest)
-            dep = runtime.ship(manifest, out, host, mods_dir=mods, source=source)
+            dep = runtime.ship(module, out, mods_dir=mods)
             lib = "" if dep.library is None else f" and {runtime.LIB_SUBDIR}/{runtime.LIBRARY}"
             return (
                 f"sent {dep.module.name}{lib} to {_home(dep.module.parent)}; it applies when a mod"
                 f" defines the port '{manifest.port.name}' and the monster is in the area (id"
-                f" {hit_tables.content_id(manifest)})"
+                f" {hit_tables.content_id(manifest, module.brought)})"
             )
 
         def sent() -> None:
@@ -1209,6 +1238,8 @@ class MonsterWorkspace(Workspace):
                 "nothing to send yet: your port has no hitboxes, hurtboxes or damage grid. Copy"
                 " the base monster's in Hitboxes or Parts first."
             )
+        if gap := self._games_gap(manifest):
+            return f"cannot send: {gap}"
         try:
             if hit_tables.has_tables(manifest):  # a derived table is checked when it is made
                 hit_tables.check(manifest, hit_tables.host(self.host_intel()))
@@ -1233,6 +1264,18 @@ class MonsterWorkspace(Workspace):
         except (OSError, ValueError) as error:
             self.message = f"send failed: {error}"
 
+    def _games_gap(self, manifest: Manifest) -> str | None:
+        """What is missing of the games `_module` reads, None for a port it needs none for."""
+        if not runtime.derives(manifest):
+            return None
+        try:
+            self.games(manifest)
+        except places.Missing as error:
+            return error.words
+        except (OSError, ValueError) as error:
+            return str(error)
+        return None
+
     def _cannot(self, verb: str, manifest: Manifest, error: ManifestError) -> str:
         """Why the tables cannot go: the missing intel when that is it, else `error`."""
         attacks = bool(manifest.hitboxes or manifest.attacks)
@@ -1245,6 +1288,8 @@ class MonsterWorkspace(Workspace):
         manifest = self.manifest
         if self.errands.busy is not None or manifest is None or not self._tables(manifest):
             return self.send_blocker()
+        if gap := self._games_gap(manifest):
+            return f"cannot push: {gap}"
         try:
             if hit_tables.has_tables(manifest):
                 hit_tables.check(manifest, hit_tables.host(self.host_intel()))
@@ -1260,17 +1305,18 @@ class MonsterWorkspace(Workspace):
             self.message = f"push failed: {error}"
             return
 
-        def send(module: tuple[Manifest, Host | None, str]) -> str:
-            return push.to_game(*module).describe()
+        def send(module: HitModule) -> str:
+            return push.to_game(module).describe()
 
         self._start(Errand("pushing the hitboxes into the game", "push failed", make, send))
 
     # the games and the intel
 
-    def games(self) -> Data:
-        """Both extracted games; `places.Missing` says which is not there."""
+    def games(self, manifest: Manifest) -> Data:
+        """What the port reads; `places.Missing` says which folder of its donor's is not there."""
         if self._data is None:
             self._data = places.games()
+        self._data.ready(manifest.source.game)
         return self._data
 
     def extracted(self) -> Extracted:
@@ -1747,13 +1793,18 @@ class MonsterWorkspace(Workspace):
             return
         if self._splice is not None and self._splice[0] is manifest:
             return
-        label = f"splice the brain of {manifest.port.name}"
-        try:
-            task = self.workers.submit(SPLICE, label, self.splice_brain, manifest, self.games())
-        except places.Missing as error:
-            self._splice = (manifest, PortBrain(errors=(error.words,)))
-        else:
-            self._splice = (manifest, task)
+        if gap := self._games_gap(manifest):
+            self._splice = (manifest, PortBrain(errors=(gap,)))
+            return
+        label, games = f"splice the brain of {manifest.port.name}", self.games(manifest)
+        task = self.workers.submit(errands.POOL, label, self.splice_brain, manifest, games)
+        self._splice = (manifest, task)
+
+    def _drop_splice(self) -> None:
+        """Nobody takes the splice; one not started yet no longer holds up a Send."""
+        if self._splice is not None and isinstance(self._splice[1], Task):
+            self._splice[1].cancel()
+        self._splice = None
 
     def splicing(self) -> bool:
         """`splice_port` is under way."""
@@ -1766,17 +1817,16 @@ class MonsterWorkspace(Workspace):
             return None
         manifest, made = self._splice
         if manifest is not self.manifest:
-            if isinstance(made, Task):
-                made.cancel()
-            self._splice = None
+            self._drop_splice()
             return None
         if isinstance(made, PortBrain):
             return made
         if not made.done():
             return None
+        self._splice = None  # what is no refusal is raised once, not at every look
         try:
             got = made.result()
-        except (OSError, ValueError, LookupError) as error:
+        except errands.REFUSED as error:
             got = PortBrain(errors=(str(error),))
         self._splice = (manifest, got)
         return got
@@ -2292,25 +2342,30 @@ class MonsterWorkspace(Workspace):
             )
             return clips.coverage(port), notes
         try:
-            games = self.games()
+            games = self.games(manifest)
         except FileNotFoundError as error:
             notes.append(f"no base monster's pack and no original moveset: {error}")
             return clips.coverage(port), notes
         host = donor = placed = None
         try:
-            host = inputs.host_anim(manifest, games)
+            host = build.host(manifest, games)
         except (OSError, ValueError) as error:
             notes.append(f"base monster's pack unreadable ({error})")
         try:
-            donor = inputs.donor_clips(manifest, games)
+            donor = inputs.donor(manifest, games)
         except (OSError, ValueError) as error:
             notes.append(f"original moveset unreadable ({error})")
         if host is not None and donor is not None:
             try:
-                placed = layout.for_manifest(manifest, donor, host)
+                placed = donor.layout(manifest, host)
             except ValueError as error:
                 notes.append(f"no clip layout ({error}): each anim read as its own clip id")
-        return clips.coverage(port, host, donor, placed), notes
+        return clips.coverage(
+            port,
+            None if host is None else host.anim,
+            None if donor is None else donor.moveset(manifest.build).clips,
+            placed,
+        ), notes
 
     def vocabulary(self) -> clips.Vocabulary:
         if self._vocab is None:
@@ -2320,9 +2375,9 @@ class MonsterWorkspace(Workspace):
         return self._vocab
 
     def sources(self) -> dict[int, int]:
-        """The open build's layout, entry -> MHP3rd id; empty without one (the pins say)."""
-        scene = self.scene
-        return {} if scene is None else {entry: cid for cid, entry in scene.placed.items()}
+        """The open build's layout, entry -> donor id; empty without one (the pins say)."""
+        placed = None if self.scene is None else self.scene.layout
+        return {} if placed is None else placed.entries
 
     def manifest_clip(self, slot: int) -> tuple[str, ManifestClip] | None:
         manifest = self.manifest
@@ -2708,7 +2763,7 @@ class MonsterWorkspace(Workspace):
         if self._ends is None or self._ends[0] != key:
             found, note = None, ""
             try:
-                found = continuity.donor_ends(manifest, self.games())
+                found = continuity.donor_ends(manifest, self.games(manifest))
             except (OSError, ValueError) as error:
                 note = f"no original moveset to rate the clips ({error})"
             self._ends, self.ends_note = (key, found), note
@@ -3193,14 +3248,17 @@ class MonsterWorkspace(Workspace):
         if self._browser is None and not self.browser_note and self.doc is not None:
             manifest = self.doc.manifest
             try:
-                games = self.games()
-                donor, host = inputs.donor_clips(manifest, games), inputs.host_anim(manifest, games)
+                games = self.games(manifest)
+                donor, host = inputs.donor(manifest, games), build.host(manifest, games)
+                moveset = donor.moveset(manifest.build).clips
             except (OSError, ValueError) as error:
                 self.browser_note = (
                     f"no original moveset to list ({error}): the anims of this build"
                 )
                 return None
-            self._browser = ClipBrowser(self.doc, donor, host)
+            self._browser = ClipBrowser(
+                self.doc, moveset, lambda manifest: donor.layout(manifest, host)
+            )
         return self._browser
 
     def source_rows(self) -> list[SourceClip]:
@@ -3213,10 +3271,11 @@ class MonsterWorkspace(Workspace):
         if browser is None:
             return own
         try:
-            placed = browser.layout().entries
+            held = browser.layout().entries
         except ManifestError as error:
             self.browser_note = f"no layout ({error}): the anims of this build"
             return own
+        placed = {entry for entry, cid in held.items() if cid in browser.donor}
         return browser.rows(row for row in own if row.entry not in placed)
 
     def _anim_row(self, slot: int) -> SourceClip:
@@ -3237,7 +3296,9 @@ class MonsterWorkspace(Workspace):
             if clip is not None and (clip.frames, clip.loop) == browser.prints[cid]:
                 return clip
         if cid not in self._previews:
-            self._previews[cid] = clip_browser.preview(self.doc.manifest, self.games(), cid)
+            self._previews[cid] = clip_browser.preview(
+                self.doc.manifest, self.games(self.doc.manifest), cid
+            )
         return self._previews[cid]
 
     def play_source(self, cid: int) -> None:
@@ -3325,14 +3386,14 @@ class MonsterWorkspace(Workspace):
             return
         self._built = now
         try:
-            scene = Scene.from_manifest(manifest, None, "port", self.games())
+            scene = Scene.from_manifest(manifest, None, "port", self.games(manifest))
         except (OSError, ValueError) as error:
             self.message = f"not built again ({error}): the view shows the last build"
             return
         cid = self.playing_clip()
         self.scene = self._built_for = scene
         if self.doc is not None:
-            self.doc.pac, self.doc.sources = scene.pac, self.sources()
+            self.doc.pac, self.doc.placed = scene.pac, scene.layout
         self.undriven = undriven_geometry(scene)
         self._coverage = self._vocab = self._labels = self._rows = self._counts = None
         self._travel, self._previews = {}, {}
@@ -3365,7 +3426,7 @@ class MonsterWorkspace(Workspace):
         if browser is None or doc is None:
             raise LookupError(self.browser_note or "no layout: open a port manifest")
         now = browser.layout().ids.get(cid)
-        saved = layout.for_manifest(doc.saved_manifest, browser.donor, browser.host).ids.get(cid)
+        saved = browser.lay_out(doc.saved_manifest).ids.get(cid)
         if now is None:
             raise LookupError(f"clip {cid} has no anim in this layout: place it first")
         if now != saved:
@@ -3447,7 +3508,7 @@ class MonsterWorkspace(Workspace):
         answer is found by the play."""
         manifest, name = self.manifest, name or self.move
         move_def = None if manifest is None or name is None else manifest.moves.get(name)
-        if move_def is None:
+        if manifest is None or move_def is None:
             return "pick a move first"
         if not move_def.own:
             return (
@@ -3456,7 +3517,7 @@ class MonsterWorkspace(Workspace):
                 " its brain enters that action. Play in game in Clips holds its clip."
             )
         try:
-            self.games()
+            self.games(manifest)
             self.mods_dir()
         except places.Missing as error:
             return f"nothing to build or send the moves module with: {error.words}"
@@ -3480,13 +3541,13 @@ class MonsterWorkspace(Workspace):
             if clip is not None:
                 self.entry_in_game(doc.manifest.clips[clip].id)
             doc.save()
-            manifest, games, mods = doc.manifest, self.games(), self.mods_dir()
+            manifest, games, mods = doc.manifest, self.games(doc.manifest), self.mods_dir()
         except (LookupError, OSError, ValueError) as error:
             self.message = f"{NOT_PLAYED}: {error}"
             return
         attach, play_own = self.game_session, self.play_own
 
-        def send(made: tuple[Manifest, PortBuilt]) -> str:
+        def send(made: tuple[Prepared, PortBuilt]) -> str:
             sent, module = move_game.deploy(*made, games, mods)
             with attach() as session:
                 took = play_own(session, name, force, module)
@@ -3513,8 +3574,8 @@ class MonsterWorkspace(Workspace):
 
 
 def _roots() -> tuple[Path | None, ...]:
-    """Where the two games are now."""
-    return tuple(places.find(place).path for place in (places.MHFU, places.MHP3RD))
+    """Where the games are now."""
+    return tuple(places.find(place).path for place in places.GAMES.values())
 
 
 def _home(path: Path) -> str:

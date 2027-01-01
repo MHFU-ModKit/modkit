@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from mhfu import addresses, checkout, hitbox, steering
 from mhfu.files import em_overlay
-from mhfu_port import manifest, moves, p3hits, p3motion, sequence
+from mhfu_port import manifest, moves, p3files, p3hits, p3motion, sequence
 from mhfu_port.behaviour import Block, MoveNode
 from mhfu_port.brain import own, spare
 from mhfu_port.effects import Effects
@@ -210,7 +210,7 @@ def test_a_charge_ups_repeats_are_counted_where_the_port_charges(monkeypatch, ch
     monkeypatch.setattr(own.Walk, "from_monster", lambda *_: "plain")
     own._walk.cache_clear()
     port_manifest = SimpleNamespace(
-        brain=SimpleNamespace(donor=40, slot=0, charge=charge), source=SimpleNamespace(anim=1)
+        brain=SimpleNamespace(donor=40, slot=0, charge=charge), source=manifest.Source(1)
     )
     assert own.donor_walk(port_manifest, Mock()) == ("counting" if charge else "plain")
     own._walk.cache_clear()
@@ -1735,7 +1735,9 @@ def test_brute_windows_lie_inside_their_spans(derived, data):
 
 def test_brute_records_match_by_volume(data):
     port_manifest = brute()
-    hits = p3hits.Walk.from_monster(data.p3rd, 23, data.p3rd.read(port_manifest.source.anim)).hits
+    hits = p3hits.Walk.from_monster(
+        data.p3rd, 23, data.p3rd.read(p3files.files(port_manifest.source).anim)
+    ).hits
     matcher = own.Matcher(port_manifest, data, hits)
     got = {record: matcher.match(record) for record in (21, 28, 20, 27, 22, 19, 26)}
     assert {record: x.host for record, x in got.items()} == {
@@ -1893,7 +1895,8 @@ def zinogre(pairs: list[tuple[int, int]]) -> manifest.Manifest:
 
 
 def test_zinogre_derives_without_an_error(data):
-    walk = p3hits.Walk.from_monster(data.p3rd, 40, data.p3rd.read(manifest.Source(model=5339).anim))
+    clips = data.p3rd.read(p3files.files(manifest.Source(5339)).anim)
+    walk = p3hits.Walk.from_monster(data.p3rd, 40, clips)
     keys = [key for key, pair_plan in walk.moveset.pairs.items() if pair_plan.attacks][:8]
     port_manifest, found = own.expand(zinogre(keys), data)
     assert not [finding for finding in found if finding.level == "error"]

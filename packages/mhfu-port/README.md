@@ -12,8 +12,9 @@ studio edits its hit volumes and attacks.
 ## Install
 
 In a clone of modkit, `uv sync`, then `uv run mhfu-port --help`. For a wheel, see the root
-README's [Wheels](../../README.md#wheels). Building reads both extracted games
-(`mhp-formats extract`) from `--data` / `--p3rd-data`, or `MHFU_DATA` / `MHP3RD_DATA`.
+README's [Wheels](../../README.md#wheels). Building reads MHFU and the
+donor's game, extracted (`mhp-formats extract`), from `--data` / `--p3rd-data`, or `MHFU_DATA` /
+`MHP3RD_DATA`; a port from Frontier has [its own two folders](../../ports/README.md#from-monster-hunter-frontier).
 
 ## Example
 
@@ -33,14 +34,17 @@ port = build.build(manifest.load("ports/zinogre.toml"), Data.find())
 port.pac, port.summary.text()
 ```
 
-`build` runs as steps (`donor`, `host`, `record_map`, `rigged`, `parts`, `skin`, `layout`,
-`animation`, `pac`), each a function a tool can stop at:
+The donor's game (`[source] game`) is a package in `games`, found by `donors`: it reads the monster
+and fits it to the host, the rest is the same for all. A game more is a package more, with a `GAME`
+(`donors.Game`) and, in its module `donor`, a `DONOR` (`donors.Donor`). MHP3rd's fitting runs as
+steps (`p3monster`: `read`, `record_map`, `rigged`, `parts`, `skin`, `animation`), each a function a
+tool can stop at:
 
 | Module | Does |
 |---|---|
 | `records` | Which donor bone each MHP3rd animation record drives; the records are not positional |
 | `rig` | The skeleton the port ships: the donor's, reordered so each animation stream is one run of joints |
-| `mesh` | The donor's geometry; `build.skin` binds it to the rig by the donor's own weights |
+| `mesh` | The donor's geometry; `p3monster.skin` binds it to the rig by the donor's own weights |
 | `layout` | Which executor entry each donor clip goes to: the manifest's, else the packer's; and the Lua module that carries it to the game |
 | `motion` | The donor's moveset, every stream, as MHFU's in-game animation in those entries; `put` writes an edited clip back into an entry |
 | `fk` | The engine's forward kinematics: joint matrices and skinned positions for any clip and frame |
@@ -48,14 +52,10 @@ port.pac, port.summary.text()
 
 ## From Monster Hunter Frontier
 
-`mhfu-port frontier FOLDER --host SPECIES -o OUT.bin` puts a Frontier monster's model, textures and
-clips into that species' model PAC (`mhfu_port.frontier`), with the host's own clip in a slot the
-monster leaves empty where both share a rig. FOLDER is one
-`emNNN.pac` as [ReFrontier](https://github.com/Houmgaor/ReFrontier) unpacks it. Without `-o` it
-lists the meshes, and `--glow MESH` draws one additively, for glowing veins on black. With
-`--port FILE.toml --enemies mhfemd.bin` in place of `--host` it also writes the port's clips, moves
-and hit modules and its mod beside the PAC: his own attacks, hurt volumes and damage grids
-([ports/README.md](../../ports/README.md)). What it reads and refuses: [docs/formats/frontier.md](../../docs/formats/frontier.md).
+`build`, `inject` and `splice` take a port from Frontier like any other; its two folders are in
+[ports/README.md](../../ports/README.md#from-monster-hunter-frontier). `mhfu-port meshes MODEL --game
+frontier` lists the meshes of a monster without a port file, for `[build] glow`. What is read and
+refused: [docs/formats/frontier.md](../../docs/formats/frontier.md).
 
 ## Checking a build
 

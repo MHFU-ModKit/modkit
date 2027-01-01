@@ -32,7 +32,7 @@ a second `then` for the target to the right where the first is a picker's left h
 `mhfu_port.lua` registers it (`mhfu.em_combo`) and the splice enters it as
 `enter OWN_COMBO_MAIN k 0`. A picker (`Move.pick`) has no slot and is not in the module: the splice
 picks its variants by the target's bearing (`picks`, `combo_ids`). The manifest it is given has the
-own moves `[brain.pairs]` derive from the donor (`brain.own.expand`), which `lua_modules.write`
+own moves `[brain.pairs]` derive from the donor (`brain.own.expand`), which `donors.Donor.derived`
 adds.
 """
 

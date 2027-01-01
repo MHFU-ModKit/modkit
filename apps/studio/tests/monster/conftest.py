@@ -19,15 +19,16 @@ from mhfu_ai_script import edit, ir
 from mhfu_ai_script.opcodes import BY_NAME
 from mhfu_ai_script.testing import shared_list_program
 from mhfu_live.brain import UNLIMITED, Slot
-from mhfu_port import behaviour, build, manifest
+from mhfu_port import behaviour, build, donors, hit_tables, lua_modules, manifest
 from mhfu_port import fixtures as port_fixtures
 from mhfu_port.data import Data
-from mhfu_port.manifest import Manifest
+from mhfu_port.manifest import Brain, Manifest
 from mhfu_port.testing import manifest_head, model_pac
 from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.shell import places
 from mhfu_studio.shell.testing import Clock
 from mhp_formats import Channel, Clip, Keyframe, Track
 
@@ -37,6 +38,7 @@ games = port_fixtures.data
 #: the `[port]` and `[source]` tables every synthetic port starts with
 HEAD = manifest_head(name="t", model=5248)
 BASE = HEAD
+ESPINAS = Path("frontier") / "espinas.toml"
 
 
 @pytest.fixture
@@ -389,6 +391,28 @@ def warm_up(workspace: MonsterWorkspace, path: Path) -> None:
     warm.done(warm.run())
 
 
+@pytest.fixture(scope="module")
+def espinas(mhfu_data: Path, mhfz_data: Path, mhfz_unpacked: Path, ports: Path) -> MonsterWorkspace:
+    """A workspace with the port from Frontier open, over its games."""
+    given = {"MHFU_DATA": mhfu_data, "MHFZ_DATA": mhfz_data, "MHFZ_UNPACKED": mhfz_unpacked}
+    workspace = MonsterWorkspace(places.games(given))
+    warm_up(workspace, ports / ESPINAS)
+    workspace.open(ports / ESPINAS)
+    return workspace
+
+
+def built_hit(port_manifest: manifest.Manifest, games: Data) -> str:
+    """The hit table module `mhfu-port build` writes."""
+    prepared = donors.of_port(port_manifest).prepared(port_manifest, games)
+    made = lua_modules.texts(prepared, build.build(prepared.manifest, games), games)
+    return made[hit_tables.module_name(port_manifest)]
+
+
+def hit_lines(module: str) -> list[str]:
+    """A hit table module without its header, which says who wrote it."""
+    return [line for line in module.splitlines() if not line.startswith("--")]
+
+
 def until_done(workspace: MonsterWorkspace) -> None:
     """Waits for what is on its way to the game, and leaves taking it to the caller."""
     while workspace.errands.busy is not None and not workspace.errands.done():
@@ -421,6 +445,20 @@ def loaded_workspace(
 ) -> MonsterWorkspace:
     """The workspace with the port loaded and no viewport."""
     return load_port(port_doc, synthetic_pac, intel75, tmp_path / "t.bin")
+
+
+@pytest.fixture
+def bare_brain(loaded_workspace: MonsterWorkspace) -> MonsterWorkspace:
+    """A port with a `[brain]` and no table of its own."""
+
+    def change(port_manifest: Manifest) -> None:
+        for field_name in ("hurtboxes", "hitzones", "hitboxes", "attacks", "effects"):
+            setattr(port_manifest, field_name, [])
+        port_manifest.brain = Brain(donor=23)
+
+    assert loaded_workspace.doc is not None
+    loaded_workspace.doc.edit(change)
+    return loaded_workspace
 
 
 @pytest.fixture

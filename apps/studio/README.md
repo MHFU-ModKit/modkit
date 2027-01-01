@@ -21,7 +21,8 @@ wheel, see the root README's [Wheels](../../README.md#wheels).
 The studio needs the extracted games. It takes each from its variable (`MHFU_DATA`,
 `MHP3RD_DATA`), else from the folder chosen under Setup on its start page, else it looks for
 `workspace/extracted` and `workspace/extracted_mhp3` in the working directory and up to four
-folders above it. Extract there
+folders above it. A port from Frontier needs that game's two folders instead of MHP3rd's
+([ports](../../ports/README.md#from-monster-hunter-frontier)). Extract there
 ([`mhp-formats`](../../packages/mhp-formats/README.md#extracting-a-game)) and nothing needs
 setting. Sending to the game also needs PPSSPP's memory stick (`MHFU_MEMSTICK`, else PPSSPP's
 default).
@@ -135,8 +136,8 @@ with the chance. It only reads. A row picked shows its steps, its weights, the w
 and its moves, each played in miniature where the mouse rests on it; Show in script, or a double-click,
 opens the Script page at its first line. Without a brain file the sheets are the game's own; with
 one open, of the build shown. With a port that has a `[brain]` the page shows the base monster's,
-and "Show the port's" splices and shows the port's own, which takes from seconds to minutes and is
-kept until the manifest changes. Asking for a line (find, Follow the game, a finding, the graph)
+and "Show the port's" splices and shows the port's own, which takes from seconds to minutes (a Send
+asked meanwhile waits for it) and is kept until the manifest changes. Asking for a line (find, Follow the game, a finding, the graph)
 opens Script.
 
 Script: with a port or a monster PAC open it reads, as code: the species of the port's base monster, else of the

@@ -18,6 +18,7 @@ from mhfu_studio.shell.document import Document, History
 
 if TYPE_CHECKING:
     from mhfu.em.intel import SpeciesIntel
+    from mhfu_port.layout import Layout
 
 
 class PortDocument:
@@ -31,8 +32,8 @@ class PortDocument:
         self._saved = copy.deepcopy(port_manifest)
         self.pac: bytes | None = None
         """The built model PAC the clips and bones are checked against."""
-        self.sources: dict[int, int] = {}
-        """Its layout: entry -> MHP3rd clip id; empty: the manifest's pins."""
+        self.placed: Layout | None = None
+        """Its layout; None: the manifest's pins."""
         self.intel: SpeciesIntel | None = None
         """The host species' intel."""
 
@@ -83,7 +84,7 @@ class PortDocument:
             self._history.saved()
 
     def findings(self) -> list[Finding]:
-        return validate(self.manifest, pac=self.pac, intel=self.intel, sources=self.sources)
+        return validate(self.manifest, pac=self.pac, intel=self.intel, placed=self.placed)
 
     def can_undo(self) -> bool:
         return self._history.can_undo()

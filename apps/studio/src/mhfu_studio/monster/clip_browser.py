@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Every donor clip by MHP3rd id (`stream * 100 + slot`): the executor entry the document's
+"""Every donor clip by its id (what `[clips] source` says): the executor entry the document's
 layout gives it, its name and what it shows; placing one is a document edit.
 
 A name pins nothing, so it moves no clip (`name`, `clips.LabelSession`); placing pins and swaps
@@ -10,18 +10,17 @@ A name pins nothing, so it moves no clip (`name`, `clips.LabelSession`); placing
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
-from mhfu_port import build, fk, layout, motion
+from mhfu_port import build, donors, layout, motion
 from mhfu_port.data import Data
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import Manifest, ManifestError
 from mhfu_port.model import Clip as SceneClip
 from mhp_formats import anim
-from mhp_formats.anim import AnimPack
 
-from mhfu_studio.monster import clips, sequences
+from mhfu_studio.monster import clips, inputs, sequences
 from mhfu_studio.monster.document import PortDocument
 
 
@@ -38,10 +37,8 @@ class SourceClip:
     label: str = ""
     used: tuple[str, ...] = ()
     """The moves that play it."""
-
-    @property
-    def stream(self) -> int | None:
-        return None if self.id is None else self.id // motion.SOURCE_BANK
+    place: tuple[int, int] | None = None
+    """`Game.place`: its stream and slot."""
 
     @property
     def key(self) -> tuple[str, int]:
@@ -58,12 +55,18 @@ def preview_slot(cid: int) -> int:
 
 
 class ClipBrowser:
-    """The donor's clips (`donor`, by MHP3rd id) on `host` against the document's layout."""
+    """The donor's clips (`donor`, by its own id) against the document's layout, which `lay_out`
+    makes."""
 
-    def __init__(self, doc: PortDocument, donor: Mapping[int, anim.Clip], host: AnimPack) -> None:
+    def __init__(
+        self,
+        doc: PortDocument,
+        donor: Mapping[int, anim.Clip],
+        lay_out: Callable[[Manifest], Layout],
+    ) -> None:
         self.doc = doc
         self.donor = dict(donor)
-        self.host = host
+        self.lay_out = lay_out
         self.prints = {cid: clips.fingerprint(clip) for cid, clip in self.donor.items()}
         self._layout: tuple[Manifest, Layout] | None = None
 
@@ -71,19 +74,20 @@ class ClipBrowser:
         """The document's, once per manifest; `LayoutError` for one the host cannot take."""
         manifest = self.doc.manifest
         if self._layout is None or self._layout[0] is not manifest:
-            self._layout = (manifest, layout.for_manifest(manifest, self.donor, self.host))
+            self._layout = (manifest, self.lay_out(manifest))
         return self._layout[1]
 
     def rows(self, others: Iterable[SourceClip] = ()) -> list[SourceClip]:
         """Every donor clip by id, then `others`."""
         ids, manifest = self.layout().ids, self.doc.manifest
+        place = donors.game(manifest.source.game).place
         named = {clip.id: (name, clip.label) for name, clip in manifest.clips.items()}
         out = []
         for cid in sorted(self.donor):
             frames, loop = self.prints[cid]
             name, label = named.get(cid, ("", ""))
             used = tuple(sequences.used_in(manifest, name)) if name else ()
-            out.append(SourceClip(cid, ids.get(cid), frames, loop, name, label, used))
+            out.append(SourceClip(cid, ids.get(cid), frames, loop, name, label, used, place(cid)))
         return [*out, *others]
 
     def name(self, cid: int, name: str, label: str, build: str | None = None) -> str:
@@ -119,7 +123,7 @@ class ClipBrowser:
             clip = manifest.clips[target_name]
             if clip.frames is None:
                 clip.frames, clip.loop = fingerprint
-            layout.for_manifest(manifest, self.donor, self.host)
+            self.lay_out(manifest)
 
         self.doc.edit(change)
         return moves_text(layout.moved(before, self.layout()))
@@ -140,17 +144,7 @@ def moves_text(moved: Mapping[int, tuple[int | None, int | None]]) -> str:
 def preview(manifest: Manifest, data: Data, cid: int) -> SceneClip:
     """Donor clip `cid` as a build puts it in an entry, on the port's rig, under
     `preview_slot(cid)`."""
-    donor, host = build.donor(manifest, data), build.host(manifest, data)
-    if cid not in donor.clips:
-        raise KeyError(f"the original has no clip {cid}")
-    record_of = build.record_map(donor, manifest.build)
-    rig = build.rigged(manifest.build, donor, host, record_of)
-    pack = build.animation(
-        donor, host, rig, record_of, Layout({0: cid}), manifest.build.ground_lift
-    )
-    clip = fk.rig_clip(pack, 0, rig.skeleton)
-    if clip is None:
-        raise ValueError(f"clip {cid} builds to no motion")
+    clip = inputs.donor(manifest, data).clip(manifest, build.host(manifest, data), cid)
     keyed = tuple(
         track_index
         for track_index, track in enumerate(clip.tracks)

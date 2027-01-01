@@ -5,7 +5,7 @@ import typing
 
 import pytest
 from mhfu import addresses, checkout, steering
-from mhfu_port import behaviour, manifest
+from mhfu_port import behaviour, manifest, p3files
 from mhfu_port.manifest import ManifestError, Swing
 from mhfu_port.testing import manifest_head
 
@@ -462,11 +462,7 @@ def test_brain_pair_lists_are_checked(pairs, why):
 def test_minimal():
     port_manifest = manifest.loads(MINIMAL)
     assert port_manifest.build == manifest.Build()
-    assert (port_manifest.source.game, port_manifest.source.geo, port_manifest.source.anim) == (
-        "mhp3rd",
-        101,
-        102,
-    )
+    assert p3files.files(port_manifest.source) == (100, 101, 102)
     assert manifest.dumps(port_manifest).startswith(
         "schema = 2\n"
     ) and "behaviour" not in manifest.dumps(port_manifest)
@@ -479,9 +475,9 @@ def test_derived():
 
 def test_source_override():
     source = manifest.loads(FULL).source
-    assert (source.geo, source.anim) == (7, 102)
+    assert p3files.files(source) == (100, 7, 102)
     source.model = 200
-    assert (source.geo, source.anim) == (7, 202)
+    assert p3files.files(source) == (200, 7, 202)
 
 
 def test_round_trip():
@@ -572,6 +568,11 @@ def test_derived_key_refused(key):
 def test_bad_type(extra):
     with pytest.raises(ManifestError, match="expected|is none of"):
         manifest.loads(_with(MOVE + extra))
+
+
+def test_only_a_frontier_model_glows():
+    with pytest.raises(ManifestError, match=r"build\.glow: is for a Frontier model"):
+        manifest.loads(_with(MOVE + "[build]\nglow = [1]\n"))
 
 
 def test_every_problem_names_its_key_path():

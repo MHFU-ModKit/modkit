@@ -5,7 +5,7 @@ from collections import Counter
 from mhfu import addresses, checkout
 from mhfu_ai_script import build, ir
 from mhfu_ai_script import vars as script_vars
-from mhfu_port import layout, manifest, motion, moves, slots
+from mhfu_port import layout, manifest, motion, moves, p3files, slots
 from mhfu_port.brain import own, p3, splice
 
 PORT = checkout.ports() / "brute_tigrex.toml"
@@ -55,7 +55,7 @@ def spliced(data):
 
 def test_pins_land(data):
     port_manifest = manifest.load(PORT)
-    donor = motion.moveset(data.p3rd.read(port_manifest.source.anim))
+    donor = motion.moveset(data.p3rd.read(p3files.files(port_manifest.source).anim))
     host = slots.anim_of(data.mhfu.read(port_manifest.port.host_frame))
     got = layout.for_manifest(port_manifest, donor, host)
     pinned = [clip for clip in port_manifest.clips.values() if clip.slot is not None]
