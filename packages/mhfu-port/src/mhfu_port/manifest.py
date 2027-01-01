@@ -187,6 +187,12 @@ class Source:
     anim_override: int | None = field(default=None, metadata=keyed("anim"))
 
     @property
+    def brings_records(self) -> bool:
+        """Whether the build adds attack records of the donor's to the host's
+        (`frontier_hits.carry`), so only it knows every attack id."""
+        return self.game == FRONTIER
+
+    @property
     def file(self) -> int:
         """The MHP3rd file `model`; ManifestError for a donor of another game."""
         _need(self.game != FRONTIER, "source.game", "`mhfu-port frontier` builds a Frontier model")
