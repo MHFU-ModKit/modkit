@@ -8,7 +8,7 @@ from mhfu import addresses
 from mhfu_ai_script import brainfile, budget, build, edit, ir, opcodes, source, walk
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.editset import Anchor
-from mhfu_port import manifest
+from mhfu_port import hosts, manifest
 from mhfu_port.brain import defaults, p3, p3ops, splice
 from mhfu_port.cli import main
 from mhfu_port.data import Data
@@ -1458,6 +1458,15 @@ def test_splice_needs_both_routines(spec_kwargs, text):
         ("P3_ROUTINE", True)
     ]
     assert splice_result.edits.is_empty()
+
+
+@pytest.mark.parametrize(("row", "told"), [(76, True), (1, False)])
+def test_splice_names_a_host_without_a_row(row, told):
+    program = host()
+    program.row = row
+    [found] = splice.splice(donor(base_0=enter(2, 3)), program, spec(splice="", pairs=TWO)).findings
+    assert (found.level, found.code) == ("error", "P3_ROUTINE")
+    assert (hosts.missing(row) in found.message) is told
 
 
 def test_splice_keeps_an_end():

@@ -173,15 +173,16 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Charge | None, list[Find
     except ValueError as error:
         return None, [finding_at("error", "P3_CHARGE_DONOR", str(error), None, "charge")]
     species = port_manifest.port.host_species
-    hosts = fatigue.host_reactions(data.mhfu, species)
+    reactions = fatigue.host_reactions(data.mhfu, species)
     found: list[Finding] = []
-    if not hosts:
-        text = (
-            f"no reaction table is known for host species {species}: a knockout does not discharge"
-        )
+    if not reactions:
+        text = f"{fatigue.no_reactions(species)}: a knockout does not discharge"
         found.append(finding_at("warning", "P3_CHARGE_REACTIONS", text, None, "charge"))
     charging, more = derive(
-        donor, hosts, brain_spec, {name: move.played for name, move in port_manifest.moves.items()}
+        donor,
+        reactions,
+        brain_spec,
+        {name: move.played for name, move in port_manifest.moves.items()},
     )
     if charging and len(port_manifest.hitzones) > 1 and donor.second_grid:
         charging = replace(charging, grid=1)

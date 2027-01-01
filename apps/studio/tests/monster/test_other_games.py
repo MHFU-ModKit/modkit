@@ -5,7 +5,7 @@
 from pathlib import Path
 
 import pytest
-from mhfu_port import hit_tables, layout
+from mhfu_port import hit_tables, hosts
 from mhfu_studio.cli import main
 from mhfu_studio.monster import move_game
 from mhfu_studio.monster.workspace import FIRST, MonsterWorkspace
@@ -46,7 +46,7 @@ def test_it_opens_and_is_checked(espinas: MonsterWorkspace, mhfu_data: Path) -> 
     assert espinas.scene is not None and espinas.doc is not None
     placed = espinas.scene.layout
     assert placed is not None
-    assert max(placed.entries) >= layout.ENTRIES[1]  # his rows go behind the host's
+    assert max(placed.entries) >= hosts.HOSTS[1].entries  # his rows go behind the host's
     assert max(placed.entries) < placed.capacity
     errors = [finding.message for finding in espinas.doc.findings() if finding.level == "error"]
     assert not [message for message in errors if "is past the host's" in message]

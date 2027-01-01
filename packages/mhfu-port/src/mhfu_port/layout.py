@@ -27,15 +27,13 @@ from mhfu import inject
 from mhfu.entries import ENTRY_BANK, PART_STREAMS
 from mhp_formats.anim import AnimPack, Clip
 
-from . import donors, manifest
+from . import donors, hosts, manifest
 from .fk import entry_slot, part_clip
 from .model import clip_key
 from .motion import cut, filled
 from .travel import KEY_STEP, Turn
 
 __all__ = [
-    "ACTIONS",
-    "ENTRIES",
     "LIB",
     "Layout",
     "LayoutError",
@@ -63,12 +61,6 @@ __all__ = [
     "where",
 ]
 
-ENTRIES = {1: 101, 75: 123}
-"""Executor entries per host species: the rows of its overlay's descriptor table, found live. An
-unknown host gets one bank, or up to the last entry its own pack fills."""
-ACTIONS = {1: {5: 6, 6: 5}}
-"""Host species -> the entries another action id plays: em01's descriptor rows 5 and 6 name each
-other's clip, so action 5 plays entry 6."""
 LIB = inject.LIB
 
 
@@ -108,16 +100,22 @@ class Layout:
 
 
 def capacity(host: AnimPack, species: int, rows: int | None = None) -> int:
-    """The executor entries the host plays: `rows` (default `ENTRIES`), within its pack's slots."""
+    """The executor entries the host plays: `rows` (default its row's `entries`; without a row one
+    bank, or up to the last entry its pack fills), within its pack's slots."""
     if rows is None:
-        rows = ENTRIES.get(species, max(ENTRY_BANK, max(filled(host), default=-1) + 1))
+        known = hosts.HOSTS.get(species)
+        if known is None:
+            rows = max(ENTRY_BANK, max(filled(host), default=-1) + 1)
+        else:
+            rows = known.entries
     return min(rows, _addressable(host))
 
 
 def action(species: int, entry: int) -> int:
     """The action id the executor takes to play `entry` on the host, and the entry it plays: the
     rows that differ are swapped in pairs."""
-    return ACTIONS.get(species, {}).get(entry, entry)
+    known = hosts.HOSTS.get(species)
+    return entry if known is None else known.plays.get(entry, entry)
 
 
 def _addressable(host: AnimPack) -> int:
@@ -288,7 +286,8 @@ def pinned(port_manifest: manifest.Manifest) -> Layout:
     pins = {clip.slot: clip for clip in port_manifest.clips.values() if clip.slot is not None}
     cuts = {entry: clip.cut for entry, clip in pins.items() if clip.cut is not None}
     lifts = {entry: tuple(clip.lift) for entry, clip in pins.items() if clip.lift is not None}
-    most = ENTRIES.get(port_manifest.port.host_species, PART_STREAMS * ENTRY_BANK)
+    known = hosts.HOSTS.get(port_manifest.port.host_species)
+    most = PART_STREAMS * ENTRY_BANK if known is None else known.entries
     entries = {entry: clip.id for entry, clip in pins.items()}
     return Layout(entries, capacity=most, cuts=cuts, lifts=lifts)
 

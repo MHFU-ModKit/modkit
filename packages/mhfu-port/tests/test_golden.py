@@ -16,7 +16,7 @@ from mhfu.hitbox import CODE_SETS, own_ids
 from mhfu.memory import Image, Memory, Space
 from mhfu_ai_script import brainfile
 from mhfu_ai_script import build as script_build
-from mhfu_port import donors, folders, layout, manifest
+from mhfu_port import donors, folders, hosts, manifest
 from mhfu_port.cli import main
 
 PORTS = checkout.ports()
@@ -53,7 +53,7 @@ class Disc:
         self.sets = table.volume_table_va
         self.set_count = len(table.sets)
         self.actions = memory.u32(addresses.ACTION_LISTS + 4 * species)
-        self.action_count = layout.ENTRIES.get(species, 0)
+        self.action_count = hosts.HOSTS[species].entries
 
 
 def walk(memory: Memory, address: int) -> bytes:

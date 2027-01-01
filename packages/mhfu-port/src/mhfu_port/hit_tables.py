@@ -42,7 +42,8 @@ from mhfu.hitbox import CODE_SETS, MAX_SET
 from mhfu.writes import Plan, Write
 from mhfu_ai_script.container import Head
 
-from .layout import ENTRIES, source_of
+from . import hosts
+from .layout import source_of
 from .manifest import Hitbox, Hurtbox, Manifest, ManifestError
 from .problem import Problem
 
@@ -283,7 +284,7 @@ def _walked(spheres: Sequence[intel.HitSphere]) -> bytes:
 
 def host_in(game: Extracted, species: int) -> Host | None:
     """`host` of `species` in the extracted game, with its hurtboxes as the game has them and its
-    action rows where their number is known (`layout.ENTRIES`)."""
+    action rows where their number is known (`hosts`)."""
     found_intel = SpeciesIntel(intel.hits(intel.Game(game), species))
     found = host(found_intel)
     if found is None:
@@ -294,11 +295,12 @@ def host_in(game: Extracted, species: int) -> Host | None:
         overlay = game.species_overlay(species)
         count = len(found.hurtboxes) // step
         found = replace(found, hurtboxes=overlay.read(set_at, count * step))
-    if species not in ENTRIES:
+    known = hosts.HOSTS.get(species)
+    if known is None:
         return found
     address = game.overlay(GAME_TASK).u32(addresses.ACTION_LISTS + WORD * species)
     row, overlay = addresses.ACTION_ROW.step, game.species_overlay(species)
-    rows = tuple(overlay.read(address + row * index, row) for index in range(ENTRIES[species]))
+    rows = tuple(overlay.read(address + row * index, row) for index in range(known.entries))
     return replace(found, actions=rows, actions_va=address)
 
 

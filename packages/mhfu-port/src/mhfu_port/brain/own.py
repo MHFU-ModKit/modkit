@@ -58,6 +58,7 @@ from .. import (
     build,
     effects,
     fk,
+    hosts,
     layout,
     moves,
     p3charge,
@@ -1557,11 +1558,10 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
     species = port_manifest.port.host_species
     if (
         any(move.played and move.carrier is None for move in out.moves.values())
-        and moves.hub(species) is None
+        and species not in hosts.HOSTS
     ):
-        found.append(
-            finding_at("error", "P3_OWN_CARRIER", f"no carrier is known for host species {species}")
-        )
+        text = f"no carrier is known: {hosts.missing(species)}"
+        found.append(finding_at("error", "P3_OWN_CARRIER", text))
     if (name := sum(move.played for move in out.moves.values())) > OWN_MOVES:
         found.append(
             finding_at(
