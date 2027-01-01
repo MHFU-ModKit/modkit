@@ -47,6 +47,7 @@ from itertools import zip_longest
 from typing import Any, Literal, NamedTuple, cast
 
 import rabbitizer
+from mhfu import hitbox
 from mhfu.em.moveset import Cell, Decide, Place, Site, Walker, cell_value, known, seed_of
 from mhfu.files import Extracted
 from mhfu.memory import Memory, Unmapped
@@ -63,12 +64,15 @@ from .travel import KEY_STEP
 
 __all__ = [
     "ANGLE",
+    "ANY_SIDE",
+    "AWAY",
     "Arm",
     "BLEND_IN",
     "CARRIED",
     "CLIP_ENDED",
     "CURSOR_GATES",
     "DESCRIPTOR_HITS",
+    "ELEMENTS",
     "FLAG_JOINS",
     "FLAG_OPENS",
     "FLAG_REFRESH",
@@ -79,13 +83,15 @@ __all__ = [
     "LOOK",
     "Launch",
     "Length",
+    "NO_BLIGHT",
     "Note",
     "PHASE",
+    "PIERCES",
     "Plan",
-    "RECORD_SET",
-    "RECORD_TAG",
+    "RESISTANCES_DOWN",
     "Record",
     "SIDE",
+    "STATUSES",
     "STEP_FRAMES",
     "STORES",
     "Step",
@@ -113,10 +119,32 @@ HIT_BANDS = 0x24
 """Its pointer to `BAND`, the distances, ascending, by which the species' code tells near from
 far."""
 BAND = struct.Struct("<4f")
-RECORD = struct.Struct("<hhhB")
-"""A record's START, LEN, POWER and KIND."""
-RECORD_SIZE = 0x1C
-RECORD_TAG, RECORD_SET = 0x09, 0x11
+RECORD = struct.Struct("<3h4BHI2B2xB7x")
+"""A record: start, length, power, kind, flags, angle, tag, element, status, amount, volume set and
+stun. The byte at +0x12 is the spark it shows."""
+RECORD_SIZE = RECORD.size
+AWAY, PIERCES, ANY_SIDE = 0x10, 0x20, 0x40
+"""Of a record's flags: it pushes away from the hit, not by the angle; only Guard Inc. holds it; a
+guard holds it whichever way the hunter faces."""
+ELEMENTS: dict[int, hitbox.Element] = {
+    0x0204: "fire",
+    0x0410: "water",
+    0x1040: "thunder",
+    0x0020: "dragon",
+    0x0880: "ice",
+}
+"""By a strong hit's bit and a weak one's. All but the dragon's leave their blight on the hunter."""
+NO_BLIGHT = 0x4000
+STATUSES: dict[int, hitbox.Status] = {
+    0x000001: "sleep",
+    0x010000: "deadly_poison",
+    0x000002: "poison",
+    0x000004: "paralysis",
+    0x000400: "stench",
+    0x800800: "defence_down",
+}
+RESISTANCES_DOWN = 0x408000
+"""The status bits MHFU has nothing like. What its other bits do is not known."""
 VOLUME = struct.Struct("<HhHxxI4f3f")
 """A volume: bone, second bone, shape, flags, radius, then its offset and far end (x, y, z)."""
 VOLUME_SIZE = 0x28
@@ -330,8 +358,37 @@ class Record(NamedTuple):
     power: int
     kind: int
     tag: int
+    """Its weight on a guard, as in MHFU."""
     volumes: int
     """Its volume set's index."""
+    flags: int = 0
+    angle: int = 0
+    """Where it pushes the hunter, off the monster's yaw: 256 a turn."""
+    element: int = 0
+    status: int = 0
+    amount: int = 0
+    stun: int = 0
+
+    @classmethod
+    def read(cls, index: int, raw: bytes) -> Record:
+        """The record of `RECORD_SIZE` bytes at `raw`, the `index`th of its array."""
+        start, length, power, kind, flags, angle, tag, element, status, *last = RECORD.unpack(raw)
+        amount, volumes, stun = last
+        return cls(
+            index,
+            start,
+            length,
+            power,
+            kind,
+            tag,
+            volumes,
+            flags,
+            angle,
+            element,
+            status,
+            amount,
+            stun,
+        )
 
 
 class Volume(NamedTuple):
@@ -367,13 +424,10 @@ class Hits:
         sets_at, records_at = ovl.u32(hits + HIT_SETS), ovl.u32(hits + HIT_RECORDS)
         if not (records_at in ovl.initialised and records_at <= sets_at):
             raise ValueError(f"the hit block at 0x{hits:08X} has no record array")
-        records = []
-        for record_index in range((sets_at - records_at) // RECORD_SIZE):
-            raw = ovl.read(records_at + record_index * RECORD_SIZE, RECORD_SIZE)
-            start, length, power, kind = RECORD.unpack_from(raw)
-            records.append(
-                Record(record_index, start, length, power, kind, raw[RECORD_TAG], raw[RECORD_SET])
-            )
+        records = [
+            Record.read(index, ovl.read(records_at + index * RECORD_SIZE, RECORD_SIZE))
+            for index in range((sets_at - records_at) // RECORD_SIZE)
+        ]
         needed = max((record.volumes for record in records), default=-1) + 1
         sets: list[tuple[Volume, ...]] = []
         for candidate in range(sets_at, sets_at + 4 * needed, 4):

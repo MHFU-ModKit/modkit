@@ -11,6 +11,7 @@ from typing import Literal, NamedTuple, get_args
 
 from hypothesis import strategies as st
 from mhfu import hitzone, steering
+from mhfu.hitbox import ELEMENTS, STATUSES
 from mhfu.steering import Hold
 from mhfu_ai_script import vars as script_vars
 
@@ -29,6 +30,7 @@ from .manifest import (
     TURNS,
     Attack,
     AttackWindow,
+    Blow,
     Brain,
     Build,
     Claim,
@@ -87,6 +89,16 @@ _SHOT = st.builds(
     st.integers(-179, 179),
 ) | st.builds(Shot, bone=_BONE, look=_LOOK, impact=_IMPACT, trail=st.none() | _TRAIL)
 _FLIGHT_FRAMES = st.integers(0, 0x7FFF)
+_BLOW = st.builds(
+    Blow,
+    st.none() | st.sampled_from([*ELEMENTS]),
+    st.none() | st.sampled_from([*STATUSES]),
+    st.integers(0, 0x7F),
+    _BYTE,
+    _BYTE,
+    st.none() | st.integers(-0x80, 0x7F),
+    st.booleans(),
+)
 _PROJECTILE_KIND = st.builds(
     ProjectileKind,
     st.integers(1, 400).map(float),
@@ -103,6 +115,7 @@ _PROJECTILE_KIND = st.builds(
     hover=st.integers(0, 400).map(float),
     swing_frames=_FLIGHT_FRAMES,
     trail=st.none() | _TRAIL,
+    blow=_BLOW,
 )
 _BREAK = 3
 

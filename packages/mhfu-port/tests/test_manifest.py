@@ -261,6 +261,7 @@ FLYING = "[projectile_kinds.ball]\nspeed = 90.0\nmesh = 'snow'\n"
 SNOW = "[effect_meshes.snow]\nsource = 1\n"
 SPLASH = "[[projectile_kinds.ball.splash]]\nmesh = 'snow'\n"
 TRAIL = "[projectile_kinds.ball.trail]\n"
+BLOW = "[projectile_kinds.ball.blow]\n"
 THROW = (
     "[clips.a]\nslot = 7\n[moves.throw]\nclip = 'a'\n"
     "[[moves.throw.projectile]]\nframe = 5\nbone = 3\nkind = 'ball'\n"
@@ -296,6 +297,11 @@ def test_own_projectile_kinds():
         (SNOW + "tint = ''\n", "tint is RRGGBB"),
         (SNOW + "shift = [0.5]\n", "shift is u, v"),
         (FLYING + "hits = 'tremor'\n", "tremor has no power"),
+        (FLYING + BLOW + "stun = 256\n", "amount, stun and guard are 0..255"),
+        (FLYING + BLOW + "angle = 180\n", "angle is -128..127"),
+        (FLYING + BLOW + "angle = -129\n", "angle is -128..127"),
+        (FLYING + BLOW + "status = 'paralysis'\n", "the status needs an amount"),
+        (FLYING + BLOW + "status = 'deadly_poison'\namount = 128\n", "amount is 0..127"),
         (FLYING + SNOW + TRAIL + "mesh = 'none'\n", "no effect_meshes.none"),
         (FLYING + SNOW + TRAIL + "mesh = 153\n", "mesh is 0..152"),
         (FLYING + SNOW + TRAIL + "every = 0\n", "every and life are 1..255"),
@@ -318,6 +324,11 @@ def test_own_projectile_kinds():
 def test_own_projectile_kind_refused(text, why):
     with pytest.raises(manifest.ManifestError, match=why):
         manifest.loads(_with(text))
+
+
+def test_a_stench_needs_no_amount():
+    port_manifest = manifest.loads(_with(FLYING + SNOW + BLOW + "status = 'stench'\n"))
+    assert port_manifest.projectile_kinds["ball"].blow == manifest.Blow(status="stench")
 
 
 def test_a_life_of_none_is_no_trail():

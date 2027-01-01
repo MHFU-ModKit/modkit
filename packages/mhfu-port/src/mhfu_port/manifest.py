@@ -25,6 +25,7 @@ from typing import Any, Generic, Literal, NamedTuple, TypeVar
 import tomli_w
 from mhfu import addresses, files, hitzone, steering
 from mhfu.codec import Codec, key_of, keyed
+from mhfu.hitbox import Element, Status
 from mhfu.species import species_label
 from mhfu_ai_script import vars as script_vars
 
@@ -33,6 +34,7 @@ from .behaviour import Behaviour, Block, validate
 
 __all__ = [
     "Attack",
+    "Blow",
     "AttackWindow",
     "BYTE",
     "Brain",
@@ -144,6 +146,8 @@ LIFT_RANGE = 2048
 """World units a clip's lift stays under: a joint's location is a 16-bit count of sixteenths."""
 ROWS = range(hitzone.MAX_ROW + 1)
 BYTE = range(0x100)
+UNCOUNTED = (None, "stench", "fatigue")
+"""The statuses of a blow that one hit gives whole, whatever its amount."""
 JOINER, NODE_CAPSULE, NODE_SPHERE = hitzone.MARKER_BONES
 """Volume bones that are coordinate spaces, not joints; see `mhfu.hitbox`."""
 
@@ -352,6 +356,26 @@ class Trail:
 
 
 @dataclass
+class Blow:
+    """What a hit does to a hunter beside its damage."""
+
+    element: Element | None = None
+    """Whose resistance takes from the damage."""
+    status: Status | None = None
+    amount: int = 0
+    """How much of `status` a hit adds; stench and fatigue come at once."""
+    stun: int = 10
+    """What it adds to the hunter's count, which stuns from 50."""
+    guard: int = 50
+    """Its weight on a guard: from 15 a medium recoil, from 40 a heavy one."""
+    angle: int | None = None
+    """Where it pushes the hunter, in degrees to the left of the monster's facing; None: away from
+    the hit."""
+    pierces: bool = False
+    """Only Guard Inc. holds it."""
+
+
+@dataclass
 class ProjectileKind:
     """A kind of the port's own beside the game's, which stay as they are (`projectiles`)."""
 
@@ -391,6 +415,7 @@ class ProjectileKind:
     turns: bool = False
     """The angles of its `Projectile.strikes` go with the yaw it is launched at."""
     trail: Trail | None = None
+    blow: Blow = field(default_factory=Blow)
 
 
 @dataclass
@@ -1322,6 +1347,14 @@ def _deviations(port_manifest: Manifest) -> None:
         seen.add(deviation.pair)
 
 
+def _blow(blow: Blow, where: str) -> None:
+    counts = (blow.amount, blow.stun, blow.guard)
+    _need(all(count in BYTE for count in counts), where, "amount, stun and guard are 0..255")
+    _need(blow.amount < 0x80 or blow.status != "deadly_poison", where, "amount is 0..127 of it")
+    _need(blow.amount > 0 or blow.status in UNCOUNTED, where, "the status needs an amount")
+    _need(blow.angle is None or -0x80 <= blow.angle < 0x80, where, "angle is -128..127 degrees")
+
+
 def _projectile_kind(kind: ProjectileKind, where: str) -> None:
     _need(kind.speed > 0 or kind.fuse > 0, where, "speed is over 0")
     _need(0 <= kind.fuse <= 0xFF and kind.waits in FRAMES, where, "fuse is 0..255, waits 0 on")
@@ -1339,6 +1372,7 @@ def _projectile_kind(kind: ProjectileKind, where: str) -> None:
         kind.life in FRAMES and kind.swing_frames in FRAMES, where, "life and swing_frames are 0 on"
     )
     _need(kind.height >= 0 and kind.hover >= 0, where, "height and hover are 0 or more")
+    _blow(kind.blow, f"{where}.blow")
 
 
 def _splashes(splashes: list[Splash], port_manifest: Manifest, where: str) -> None:

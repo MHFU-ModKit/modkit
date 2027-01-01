@@ -20,6 +20,7 @@ from mhfu_port.donors import Prepared
 from mhfu_port.effects import Effects
 from mhfu_port.manifest import (
     AttackWindow,
+    Blow,
     Effect,
     EffectMesh,
     Projectile,
@@ -763,8 +764,9 @@ def test_a_launch_waits_an_ai_frame(speeds, frame):
 SPHERE = p3hits.Volume(1001, 0, "sphere", 0, 130.0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
 
 
-def flight(power: int = 40, kind: int = 2, status: int = 0) -> Flight:
-    return Flight(90.0, 20.0, -2.0, p3hits.Record(49, 0, 99, power, kind, 0, 31), (SPHERE,), status)
+def flight(power: int = 40, kind: int = 2, **held: int) -> Flight:
+    record = p3hits.Record(49, 0, 99, power, kind, 0, 31, **held)
+    return Flight(90.0, 20.0, -2.0, record, (SPHERE,))
 
 
 def flown(flight: Flight, **kinds):
@@ -795,7 +797,7 @@ def struck(*launches, power=80, kind=2, mesh="bolt"):
     derivation, said = fresh()
     derivation.manifest.brain.projectiles = {"40,15": Shot(mesh=mesh)}
     record = p3hits.Record(5, 50, 10, power, kind, 0, 31)
-    derivation.flights = lambda: {"40,15": Flight(0.0, 0.0, 0.0, record, (SPHERE,), 0, fuse=20)}
+    derivation.flights = lambda: {"40,15": Flight(0.0, 0.0, 0.0, record, (SPHERE,), fuse=20)}
     launching = dataclasses.replace(step(61), launches=launches)
     fired = derivation._projectiles(launching, 0, (0, 100), 4)
     return fired, derivation.manifest.projectile_kinds, said()
@@ -956,9 +958,10 @@ def test_a_trail_takes_no_mesh_that_flies():
     assert [derivation._effect_mesh(source) for source in (3, 5)] == ["p3_effect_3", "spare"]
 
 
-def test_a_status_is_left_out_and_said():
-    _, _, ((level, code, text),) = flown(flight(status=4))
-    assert (level, code) == ("info", "P3_OWN_LAUNCH") and "status" in text
+def test_a_launch_does_to_a_hunter_what_the_donors_does():
+    _, kinds, ((level, code, text),) = flown(flight(element=0x80, status=4, amount=3, stun=15))
+    assert kinds["p3_5_49"].blow == Blow("ice", "paralysis", 3, 15, 0, 0)
+    assert (level, code) == ("info", "P3_OWN_LAUNCH") and text.endswith("its ice leaves no blight")
 
 
 @pytest.mark.parametrize(

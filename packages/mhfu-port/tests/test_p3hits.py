@@ -194,6 +194,13 @@ def test_window():
     assert window(now, 24.0) == (24.0, 34.0)
 
 
+def test_a_record():
+    raw = bytes.fromhex("1400 1e00 2800 02 50 c0 07 4010 04000100 5a 03 ff ff 14") + bytes(7)
+    assert Record.read(4, raw) == Record(
+        4, 20, 30, 40, 2, 7, 3, 0x50, 0xC0, 0x1040, 0x10004, 90, 20
+    )
+
+
 def test_hit_block():
     load, blob_address = 0x0030_0000, 0x0030_0050
     descriptor, hits, records, sets, volumes = (
@@ -211,9 +218,7 @@ def test_hit_block():
     struct.pack_into("<II", blob, hits - blob_address + p3hits.HIT_SETS, sets_table, records)
     struct.pack_into("<I", blob, hits - blob_address + p3hits.HIT_BANDS, volumes)
     struct.pack_into("<hhhB", blob, records - blob_address, 20, 30, 40, 2)
-    blob[records - blob_address + p3hits.RECORD_TAG] = 7
     struct.pack_into("<hhhB", blob, records - blob_address + 28, -1, 10, 20, 1)
-    blob[records - blob_address + 28 + p3hits.RECORD_SET] = 0
     struct.pack_into("<I", blob, sets_table - blob_address, volumes)
     one = struct.pack("<HhHxxI4f3f", 9, -1, 1, 0, 150.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
     blob[volumes - blob_address : volumes - blob_address + len(one)] = one
@@ -221,7 +226,7 @@ def test_hit_block():
     ovl = overlay_image("em000.ovl", bytes(0x10), bytes(blob), load=load)
     got = Hits.read(ovl, descriptor)
     assert got.records[:2] == (
-        Record(0, 20, 30, 40, 2, 7, 0),
+        Record(0, 20, 30, 40, 2, 0, 0),
         Record(1, -1, 10, 20, 1, 0, 0),
     )
     assert got.volumes(0)[0] == p3hits.Volume(9, -1, "capsule", 0, 150.0, (1, 2, 3), (4, 5, 6))
