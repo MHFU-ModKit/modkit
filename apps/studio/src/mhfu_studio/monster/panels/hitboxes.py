@@ -787,8 +787,8 @@ class HitboxesPanel(VolumePanel):
             )
             tips.append(
                 f"attack 0x{record.address:08X}: kind {record.kind}, angle {record.angle}, tag "
-                f"0x{record.tag:02X};"
-                " the rest is not decoded"
+                f"0x{record.tag:02X}, "
+                f"status 0x{record.status:04X} by {record.amount}, stun {record.stun}"
             )
         editable = [False, True, True, True, False] if sess is not None else False
         self.records.set_cells(cells, editable=editable, tips=tips)
