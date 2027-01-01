@@ -28,6 +28,7 @@ from .manifest import (
     SHARED_MESHES,
     TRAIL_HOLDS,
     TURNS,
+    UNCOUNTED,
     Attack,
     AttackWindow,
     Blow,
@@ -98,7 +99,7 @@ _BLOW = st.builds(
     _BYTE,
     st.none() | st.integers(-0x80, 0x7F),
     st.booleans(),
-)
+).filter(lambda blow: blow.amount > 0 or blow.status in UNCOUNTED)
 _PROJECTILE_KIND = st.builds(
     ProjectileKind,
     st.integers(1, 400).map(float),
