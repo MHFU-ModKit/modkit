@@ -18,13 +18,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mhfu.memory import Image, Space
-from mhfu_ai_script import disasm, edit, ir
+from mhfu_ai_script import disasm, draw, edit, ir
 from mhfu_ai_script import lift as lifting
 from mhfu_ai_script.opcodes import FRONTIER, OPCODES, Ref, Shape, slot
 
 from .. import manifest
 from ..manifest import Move
-from .splice import TOTAL, Graft, pair_in
+from .splice import Graft, pair_in
 
 __all__ = ["Client", "PORTABLE", "Script", "Translator", "lift"]
 
@@ -195,7 +195,7 @@ class Translator(Graft):
         live = [arm for arm, weight in zip(node.arms, weights, strict=True) if weight]
         return self._weighted(
             [weight for weight in weights if weight],
-            TOTAL,
+            draw.DRAW,
             lambda index: self._nodes(live[index].body, item),
             item,
         )
