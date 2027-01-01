@@ -208,6 +208,14 @@ def _share_out(pick: ir.Block, arms: Sequence[str], total: int) -> dict[str, int
     return dict(zip(arms, taken, strict=True))
 
 
+def _left(shares: Mapping[str, int]) -> int:
+    """The draws that what is set leaves for the others; Misfit when it is more than there are."""
+    left = draw.DRAW - sum(shares.values())
+    if left < 0:
+        raise Misfit(FULL, f"what is set adds up to {draw.DRAW - left} of {draw.DRAW}")
+    return left
+
+
 def set_share(
     program: ir.Program,
     cells: MutableMapping[str, ColumnEdit],
@@ -220,14 +228,15 @@ def set_share(
 ) -> None:
     """Have the branches `arms` of the random `column` take `share` draws of 32 together (None:
     what the game gives them), there and where other maps run the same block `table`. `called` is
-    what `cells` calls an id of `program`; KeyError for one it has not."""
-    index = ir.Index(program)
+    what `cells` calls an id of `program`; KeyError for one it has not, Misfit when more is set than
+    there are draws."""
+    index, changed = ir.Index(program), {}
     for names in ({}, *on_other_maps(program, table)):
         pick = index.node(names.get(column, column))
         if not isinstance(pick, ir.Block):
             raise KeyError(column)
         here = [names.get(arm, arm) for arm in arms]
-        edited = cells.setdefault(called(pick.id), ColumnEdit())
+        edited = cells.get(called(pick.id), ColumnEdit()).copy()
         edited.said = said or edited.said
         if share is None:
             for arm in here:
@@ -236,8 +245,13 @@ def set_share(
             edited.shares |= {
                 called(arm): part for arm, part in _share_out(pick, here, share).items()
             }
-        if not edited.shares:
-            del cells[called(pick.id)]
+            _left(edited.shares)
+        changed[called(pick.id)] = edited
+    for key, edited in changed.items():
+        if edited.shares:
+            cells[key] = edited
+        else:
+            cells.pop(key, None)
 
 
 def drop_shares(
@@ -418,9 +432,7 @@ def _change(
         raise Misfit(FULL, why)
     if added and _shifted(pick):
         raise Misfit(FULL, "it draws by other bits, so it takes no more combos")
-    left = draw.DRAW - sum(shares.values())
-    if left < 0:
-        raise Misfit(FULL, f"what is set adds up to {draw.DRAW - left} of {draw.DRAW}")
+    left = _left(shares)
     free = {arm: share for arm, share in was.items() if arm not in shares}
     if left and not any(free.values()):
         raise Misfit(FULL, f"no combo is left to take the other {left} of {draw.DRAW}")

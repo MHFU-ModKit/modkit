@@ -355,6 +355,8 @@ def test_what_fits_no_more_is_told_and_removed(qtbot: Any, typing: BrainPanel) -
     typing.sync()
     qtbot.waitUntil(page.misfit_bar.isVisible)
     assert "calm > far: the choice is gone" in page.misfits.text()
+    page.table.setCurrentCell(0, CLOSE)
+    assert kit.audit(typing) == []
     page.drop_misfits.click()
     qtbot.waitUntil(lambda: not page.misfit_bar.isVisible())
     assert saved(typing) == {}
@@ -441,7 +443,7 @@ def spliced(manifest: Any, games: Any) -> PortBrain:
     program = native(fighting())
     nodes = {node.id: f"43:{number:08X}" for number, node in enumerate(program.nodes())}
     for node in program.nodes():
-        node.origin = nodes[node.id]
+        node.origin, node.pc = nodes[node.id], None  # pasted code is at no address
     ids = {origin: node for node, origin in nodes.items()}
     edit_set = EditSet.from_lift(program)
     for pick, changed in combat_edit.columns(manifest.brain.cells).items():
@@ -471,6 +473,12 @@ def test_a_port_keeps_its_shares_by_the_donors_addresses(
     page.table.setCurrentCell(0, CLOSE)
     qtbot.keyClicks(page.table, "+")
     qtbot.waitUntil(lambda: column(page, CLOSE) == ["28%", "72%"])
+    enter_share(qtbot, page, 0, CLOSE, "97")
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["97%", "3%"])
+    page.table.setCurrentCell(1, CLOSE)
+    qtbot.keyClicks(page.table, "++")
+    qtbot.waitUntil(lambda: "adds up to 33 of 32" in page.cell.text())
+    assert column(page, CLOSE) == ["97%", "3%"]
     page.undo_all.click()
     qtbot.waitUntil(lambda: column(page, CLOSE) == ["50%", "50%"])
     assert port_ws.manifest.brain.cells == {}

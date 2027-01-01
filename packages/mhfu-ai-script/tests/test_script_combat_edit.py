@@ -599,6 +599,19 @@ def test_a_combos_branches_share_its_part(weights, total, want):
     assert cells == {}
 
 
+def test_more_than_there_is_sets_nothing():
+    program = maps((pick(16, 16), end()), (enter(5, 5), pick(16, 16), end()))
+    here, there = randoms(program, "base_0")[0], randoms(program, "h1_base_0")[0]
+    first, second = (arm.id for arm in here.arms)
+    was = {there.id: ColumnEdit({there.arms[0].id: 30})}
+    cells = {name: column.copy() for name, column in was.items()}
+    with pytest.raises(combat_edit.Misfit, match="adds up to 33 of 32") as error:
+        combat_edit.set_share(program, cells, here.id, here.id, [second], 3)
+    assert error.value.code == combat_edit.FULL and cells == was, "on no map"
+    combat_edit.set_share(program, cells, here.id, here.id, [second], 2)
+    assert cells[here.id].shares == {second: 2} and first not in cells[here.id].shares
+
+
 def test_a_share_counts_on_every_map_by_the_names_of_the_document():
     program = maps((pick(16, 16), end()), (enter(5, 5), pick(16, 16), end()), (pick(1, 31), end()))
     here, there = randoms(program, "base_0")[0], randoms(program, "h1_base_0")[0]
