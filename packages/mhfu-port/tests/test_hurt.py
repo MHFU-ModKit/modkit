@@ -131,11 +131,13 @@ def test_both_games_grids_hold_the_same_columns(data):
 def test_a_port_is_hit_on_its_own_rig(data, name, joints, parts):
     port_manifest = manifest.load(checkout.ports() / f"{name}.toml")
     port = own.expanded(port_manifest, data)
-    boxes = [box for box in port.hurtboxes if box.bone != JOINER]
+    hurtboxes = port.manifest.hurtboxes
+    boxes = [box for box in hurtboxes if box.bone != JOINER]
     assert max(box.bone for box in boxes) < joints and {box.part for box in boxes} == parts
     host = hit_tables.host_in(data.mhfu, port_manifest.port.host_species)
-    assert host is not None and len(port.hurtboxes) <= MAX_SET
-    assert not port_manifest.hurtboxes and not hit_tables.plan(port, host).notes
+    assert host is not None and len(hurtboxes) <= MAX_SET
+    block = hit_tables.plan(port.manifest, host, brought=port.brought)
+    assert not port_manifest.hurtboxes and not block.notes
 
 
 @pytest.mark.parametrize(

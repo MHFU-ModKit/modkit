@@ -159,7 +159,7 @@ def test_own_listing(tmp_path, capsys, monkeypatch):
     path.write_text(pairs + "[moves.p3_7_0]\nclip = 'charge'\n")
     found = [Finding("warning", "W1", "careful"), Finding("error", "E1", "bad")]
     expanded = manifest.loads(pairs + DERIVED)
-    monkeypatch.setattr(own, "expand", lambda port, games: (expanded, found))
+    monkeypatch.setattr(own, "expand", lambda port, games: (donors.Prepared(expanded), found))
     monkeypatch.setattr(game_data, "from_arguments", lambda args: None)
     assert main(["own", str(path)]) == 1
     assert capsys.readouterr().out.splitlines() == [
@@ -182,19 +182,18 @@ def test_own_listing(tmp_path, capsys, monkeypatch):
     ]
     assert main(["own", str(path)]) == 1
     capsys.readouterr()
-    monkeypatch.setattr(own, "expand", lambda port, games: (expanded, found[:1]))
+    monkeypatch.setattr(own, "expand", lambda port, games: (donors.Prepared(expanded), found[:1]))
     assert main(["own", str(path)]) == 0
 
 
-def test_describe_spare_and_no_slot():
+def test_describe_an_own_record_and_no_slot():
     port_manifest = manifest.loads(TEXT + "[moves.p3_7_13]\nclip = 'charge'\n")
     move = port_manifest.moves["p3_7_13"]
-    move.attacks = [manifest.AttackWindow(6, 56, 80, "a"), manifest.AttackWindow(34, 10, 12, "b")]
-    port_manifest.attacks = [manifest.Attack(34)]
-    assert describe(port_manifest, "p3_7_13", None).splitlines() == [
+    move.attacks = [manifest.AttackWindow(6, 56, 80, "a"), manifest.AttackWindow(107, 10, 12, "b")]
+    assert describe(port_manifest, "p3_7_13", None, records=["b"]).splitlines() == [
         "  p3_7_13 (slot None)  clip 61 charge",
         "      a -> host record 6, frames 56-80",
-        "      b -> host record 34 (spare), frames 10-12",
+        "      b -> own record 107, frames 10-12",
     ]
 
 
@@ -235,8 +234,8 @@ def test_the_cli_lists_the_moves(data, capsys):
     assert code == 0 and "  clip 61 charge" in out
     assert "  p3_2_19: picks by the target's bearing" in out
     assert "0-63 p3_2_19_a0, 64-127 p3_2_19_a1" in out
-    assert "donor 21 -> host record 34 (spare), frames 135-165" in out
-    assert "donor 28 -> host record 43 (spare), frames 138-148" in out
+    assert "donor 21 -> own record 107, frames 135-165" in out
+    assert "donor 28 -> own record 108, frames 138-148" in out
 
 
 def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
@@ -256,10 +255,10 @@ def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
     entry = placed.ids[59]
     assert f"p3_7_14_a0 = {{ entry = {entry}, slot = " in text
     assert "p3_7_14 = " not in text, "a picker has no slot, and no cost: its variants do"
-    assert "attacks={{135,34,165},{138,43,148}}" in text
+    assert "attacks={{135,107,165},{138,108,148}}" in text
     assert "turn=hunter,rate=546,window={8,40}" in text
     assert 'after = "p3_7_14_a0_2"' in text and any(
-        finding.code == "P3_OWN_SPARE" for finding in seen
+        finding.code == "P3_OWN_RECORD" for finding in seen
     )
 
 

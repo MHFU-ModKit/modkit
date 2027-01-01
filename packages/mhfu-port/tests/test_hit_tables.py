@@ -236,6 +236,56 @@ def test_brought(make):
         hit_tables.plan(make(), HOST, brought=brought)
 
 
+def test_a_lever_of_0_is_set():
+    assert hit_tables.levered(RECORDS[9], Attack(9, power=0)) == levered(9, POWER=0)
+
+
+def donated(number):
+    """One record on set `number` and the two volumes of that set."""
+    record = bytearray(b"r" * RECORD)
+    record[addresses.ATTACK_RECORD.VOLUME_SET] = number
+    return hit_tables.Brought((bytes(record),), ((b"\1" * REC, b"\2" * REC),), labels=("claw",))
+
+
+def test_brought_beside_the_ports_own(make):
+    port_manifest, brought = with_attacks(with_hurtboxes(make())), donated(hit_tables.SETS)
+    port_manifest.attacks[1].volume = 2
+    block = hit_tables.plan(port_manifest, HOST, brought=brought)
+    held = records(block, 108)
+    assert hit_tables.brought_ids(HOST, brought) == range(107, 108)
+    assert held[107] == brought.records[0] and held[6] == levered(6, POWER=40)
+    assert held[31] == levered(31, VOLUME_SET=hit_tables.SETS + 1), "its set is behind the donor's"
+    assert walked(block, hit_tables.SETS) == [*brought.sets[0]]
+    assert walked(block, hit_tables.SETS + 1) == [
+        hit_tables.attack_volume(box) for box in port_manifest.hitboxes
+    ]
+    text = hit_tables.lua(port_manifest, HOST, brought=brought)
+    assert text.count("-- claw\n") == 3 and "-- softer\n" in text, "a record and its volumes"
+
+
+def test_brought_beside_the_ports_own_on_another_host():
+    port_manifest = with_attacks(manifest.loads(manifest_head(name="t", species=1, model=5248)))
+    assert LINKED.attacks is not None
+    records_at = LINKED.attacks.records_va
+    short = replace(LINKED.attacks, records=RECORDS[:1])
+    host = replace(LINKED, attacks=replace(LINKED.attacks, records_va=records_at))
+    port_manifest.attacks = [Attack(6, power=40)]
+    block = hit_tables.plan(port_manifest, host, brought=donated(8))
+    held = records(block, 108)
+    assert held[6] == levered(6, POWER=40)
+    assert held[107][addresses.ATTACK_RECORD.VOLUME_SET] == 8
+    links = {link.what: link for link in block.links}
+    assert links["attack set 2"].address == LINKED.attacks.volumes_va + 8, "the host's number"
+    assert links["attack set 8"].address == records_at, "the word behind the table"
+    port_manifest.attacks = []
+    boxes = [Hitbox(9, 1.0, number) for number in range(6)]
+    port_manifest.hitboxes = boxes
+    hit_tables.plan(port_manifest, replace(LINKED, attacks=short), brought=donated(8))
+    seven = replace(donated(8), sets=((b"\1" * REC,),) * 7)
+    with pytest.raises(ManifestError, match="no room behind its table"):
+        hit_tables.plan(port_manifest, replace(LINKED, attacks=short), brought=seven)
+
+
 def test_module(make):
     port_manifest = with_attacks(with_hurtboxes(make()))
     text = hit_tables.lua(port_manifest, HOST, source="ports/t.toml")
@@ -365,8 +415,10 @@ def test_refused(make):
         hit_tables.plan(with_hurtboxes(make()), hit_tables.Host(75))
     with pytest.raises(ManifestError, match="intel"):
         hit_tables.plan(with_hurtboxes(make()), None)
-    with pytest.raises(ManifestError, match="an attack id is a byte"):
-        hit_tables.plan(make(), HOST, brought=hit_tables.Brought((b"r" * RECORD,) * 150))
+    free = 256 - len(RECORDS)
+    hit_tables.plan(make(), HOST, brought=hit_tables.Brought((b"r" * RECORD,) * free))
+    with pytest.raises(ManifestError, match="257 attack records, an attack id is a byte"):
+        hit_tables.plan(make(), HOST, brought=hit_tables.Brought((b"r" * RECORD,) * (free + 1)))
 
 
 def test_problems_lists_every_one(make):
@@ -499,6 +551,16 @@ def test_content_id(make):
     assert len({ids[2], second_manifest, hit_tables.content_id(port_manifest)}) == 3
 
 
-def test_block_or_tables(make):
-    with pytest.raises(ManifestError, match="replace its own"):
-        hit_tables.lua(with_attacks(make()), HOST, brought=hit_tables.Brought())
+def test_what_a_record_is_called_is_not_in_the_id(make):
+    brought = donated(56)
+    named = [
+        hit_tables.content_id(make(), replace(brought, labels=labels)) for labels in ((), ("a",))
+    ]
+    assert named[0] == named[1] != hit_tables.content_id(make(), donated(57))
+
+
+def test_the_donors_grids_or_the_ports(make):
+    port_manifest = with_hurtboxes(make())
+    hit_tables.plan(port_manifest, HOST, brought=donated(56))
+    with pytest.raises(ManifestError, match="the donor's damage grids replace its own"):
+        hit_tables.plan(port_manifest, HOST, brought=hit_tables.Brought(grids=(b"g" * 70,)))

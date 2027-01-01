@@ -33,6 +33,7 @@ from mhfu_port import (
 from mhfu_port import pose as port_pose
 from mhfu_port.brain import own
 from mhfu_port.brain.report import splice_report
+from mhfu_port.donors import Prepared
 from mhfu_port.manifest import Manifest
 from mhfu_port.rating.model import Metric, MetricVerdict
 from mhfu_port.rating.rubric import MetricRule, Rubric
@@ -120,14 +121,15 @@ def gather(
     games: data.Data,
     pac: bytes,
     intel: SpeciesIntel | None,
-    expanded: tuple[Manifest, list[Finding]] | None = None,
+    expanded: tuple[Prepared, list[Finding]] | None = None,
 ) -> Facts:
     """Every static check of the build `pac` of `manifest` (as it is, own moves not yet derived)
     against `games`; `expanded` is `Donor.derived` of the manifest when the caller has it."""
     host = games.mhfu.read(manifest.port.host_frame)
     facts = pac_facts(pac, host)
     port = verify.Port(pac)
-    full, derived = expanded or donors.of_port(manifest).derived(manifest, games)
+    prepared, derived = expanded or donors.of_port(manifest).derived(manifest, games)
+    full, brought = prepared.manifest, prepared.brought
     donor = donors.of_port(full).read(full.source, games)
     placed, moveset = donor.layout(full, build.host(full, games)), donor.moveset(full.build)
     try:
@@ -142,7 +144,7 @@ def gather(
         worst = None
     wanted = set(moveset.clips)
     placed_ids = set(placed.entries.values()) & wanted
-    found = [*derived, *validate.validate(full, pac, intel, placed)]
+    found = [*derived, *validate.validate(full, pac, intel, placed, brought)]
     found += _behaviour(full)
     has_brain = full.brain is not None
     brain = _splice(full, games) if has_brain else []
@@ -162,10 +164,10 @@ def gather(
         findings=found,
         has_behaviour=bool(full.behaviour.blocks),
         has_brain=has_brain,
-        unsynced=not (full.attacks or full.hitzones),
+        unsynced=not (brought or full.attacks or full.hitzones),
         aligned=_aligned(full, intel, pac, placed.entries),
         brain=brain,
-        volumes=own.volume_shares(full, games),
+        volumes=own.volume_shares(prepared, games),
     )
 
 

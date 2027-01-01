@@ -30,6 +30,8 @@ class HostRow:
     """Its script's routine for combat, which the donor's takes the place of."""
     reactions: Address | None = None
     """Its AI step's jump table over REACTION_CHECK codes."""
+    code_sets: frozenset[int] = frozenset()
+    """The volume sets its attack nodes' code names itself, so no record does."""
 
 
 HOSTS: Mapping[int, HostRow] = {
@@ -39,6 +41,7 @@ HOSTS: Mapping[int, HostRow] = {
         entries=123,
         combat="base_3",
         reactions=addresses.EM75_REACTIONS,
+        code_sets=frozenset({12, 13}),  # the second phase of attacks 0x15 and 0x16
     ),
 }
 

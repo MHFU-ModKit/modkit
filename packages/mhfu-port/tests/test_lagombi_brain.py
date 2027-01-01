@@ -17,7 +17,8 @@ PORT = checkout.ports() / "lagombi.toml"
 
 @pytest.fixture(scope="module")
 def lagombi(data: Data) -> SimpleNamespace:
-    port_manifest, derived = own.expand(manifest.load(PORT), data)
+    prepared, derived = own.expand(manifest.load(PORT), data)
+    port_manifest = prepared.manifest
     report = splice_report(port_manifest, data, derived)
     text = [
         line.text

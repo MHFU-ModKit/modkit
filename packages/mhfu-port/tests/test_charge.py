@@ -322,9 +322,9 @@ def zinogre(**pairs: manifest.Plays) -> manifest.Manifest:
 
 def test_zinogres_table(data):
     pairs = {"1,15": "p3_1_16", "1,16": "own", "1,6": "own", "1,17": "own", "1,4": "own"}
-    port_manifest, derived = own.expand(zinogre(**pairs), data)
+    prepared, derived = own.expand(zinogre(**pairs), data)
     assert not [finding for finding in derived if finding.level == "error"]
-    charge_table, found = charge.table(port_manifest, data)
+    charge_table, found = charge.table(prepared.manifest, data)
     assert charge_table is not None
     assert [(finding.level, finding.code) for finding in found] == [
         ("warning", "P3_CHARGE_UNMAPPED"),

@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 from mhfu.hitbox import MAX_SET
-from mhfu_port import behaviour, manifest, moves
+from mhfu_port import behaviour, hit_tables, manifest, moves
 from mhfu_port.layout import Layout
 from mhfu_port.manifest import SEAM_RULES
 from mhfu_port.testing import manifest_head
@@ -340,6 +340,17 @@ def test_attack_ids_of_a_port_that_brings_records_are_the_builds(make, species, 
     assert not [
         finding for finding in out if "attack record" in finding.message and finding.level != "info"
     ]
+
+
+def test_a_brought_records_id_is_known(make, species, synthetic_pac):
+    intel, port_manifest = species([], attacks=ATTACKS), make(OWN)
+    first = hit_tables.host(intel).attacks.record_count
+    port_manifest.moves["o"].attacks = [manifest.AttackWindow(first, 1, 2)]
+    for records, unknown in ((0, 1), (1, 0)):
+        brought = hit_tables.Brought((bytes(24),) * records)
+        out = validate.validate(port_manifest, synthetic_pac, intel, None, brought)
+        refused = [one for one in out if one.where == "moves.o.attack[0]"]
+        assert len(refused) == unknown, [str(one) for one in refused]
 
 
 GRID = [[1] * 10] * 7

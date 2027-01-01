@@ -31,8 +31,8 @@ class _Frontier(Donor):
     def derives(self, port_manifest: Manifest) -> bool:
         return True
 
-    def derived(self, port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
-        return port_manifest, []
+    def derived(self, port_manifest: Manifest, data: Data) -> tuple[Prepared, list[Finding]]:
+        return Prepared(port_manifest), []
 
     def prepared(
         self, port_manifest: Manifest, data: Data, report: Report | None = None

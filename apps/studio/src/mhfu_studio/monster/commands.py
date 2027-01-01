@@ -562,7 +562,7 @@ def _hit_module(args: argparse.Namespace) -> HitModule:
     from mhfu_studio.monster import runtime
 
     def say(finding: Finding) -> None:
-        if finding.level != "info" or finding.code == "P3_OWN_SPARE":
+        if finding.level != "info" or finding.code == "P3_OWN_RECORD":
             print(finding, file=sys.stderr)
 
     manifest = _manifest(args.manifest)
@@ -579,14 +579,16 @@ def run_hit(args: argparse.Namespace) -> int:
         print(hit_tables.lua(*module), end="")
         return 0
     manifest, brought = module.manifest, module.brought
+    sets, records = len(hit_tables.sets_of(manifest)), len(manifest.attacks)
+    if brought is not None:
+        sets, records = sets + len(brought.sets), records + len(brought.records)
     path = args.out or Path(hit_tables.module_name(manifest))
     dep = runtime.ship(module, path, library_path=args.library) if args.deploy else None
     if dep is None:
         runtime.export(module, path)
     print(
         f"wrote {path} ({len(manifest.hurtboxes)} volume(s), {len(manifest.hitzones)} state(s), "
-        f"{len(hit_tables.sets_of(manifest))} attack set(s), {len(manifest.attacks)} attack "
-        "record(s), "
+        f"{sets} attack set(s), {records} attack record(s), "
         f"id {hit_tables.content_id(manifest, brought)})"
     )
     if brought is not None or hit_tables.has_tables(manifest):

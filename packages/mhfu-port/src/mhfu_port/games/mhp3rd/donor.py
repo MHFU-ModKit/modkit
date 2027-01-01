@@ -27,13 +27,13 @@ class _Mhp3rd(Donor):
         """The pairs a `[brain]` does not list are filled in from the donor's script."""
         return port_manifest.brain is not None
 
-    def derived(self, port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
+    def derived(self, port_manifest: Manifest, data: Data) -> tuple[Prepared, list[Finding]]:
         return own.expand(port_manifest, data)
 
     def prepared(
         self, port_manifest: Manifest, data: Data, report: Report | None = None
     ) -> Prepared:
-        return Prepared(own.expanded(port_manifest, data, report))
+        return own.expanded(port_manifest, data, report)
 
     def graft(self, port_manifest: Manifest, data: Data, host: ir.Program) -> Grafted:
         brain = port_manifest.brain

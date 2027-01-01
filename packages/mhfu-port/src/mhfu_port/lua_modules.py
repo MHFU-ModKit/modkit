@@ -37,11 +37,9 @@ def texts(
     tables = donors.of_port(port_manifest).tables(port_manifest, games, built, report)
     known = set(moves.records(games.mhfu, species))
     enraged: dict[str, Any] = {}
-    if brought is not None:
-        first = 0 if host is None or host.attacks is None else host.attacks.record_count
-        known |= set(range(first, first + len(brought.records)))
-        if len(brought.grids) > 1:
-            enraged["hitzones"] = True
+    known |= set(hit_tables.brought_ids(host, brought))
+    if brought is not None and len(brought.grids) > 1:
+        enraged["hitzones"] = True
     if port_manifest.build.glow_enraged and built.glow_mesh is not None:
         enraged["meshes"] = [built.glow_mesh]
     made = {layout.module_name(port_manifest): layout.lua(port_manifest, built.layout)}

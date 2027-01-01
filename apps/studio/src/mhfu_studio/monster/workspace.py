@@ -356,7 +356,8 @@ def _sheets_of(program: ir.Program, header: str) -> CombatSheets:
 
 def _splice(manifest: Manifest, games: Data) -> PortBrain:
     """On the thread that derives: what `mhfu-port splice` builds of `manifest`."""
-    manifest, derived = donors.of_port(manifest).derived(manifest, games)
+    prepared, derived = donors.of_port(manifest).derived(manifest, games)
+    manifest = prepared.manifest
     report = splice_report(manifest, games, derived)
     errors = tuple(str(finding) for finding in report.findings if finding.level == "error")
     if errors:

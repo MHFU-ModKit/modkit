@@ -45,7 +45,8 @@ def run(args: argparse.Namespace) -> int:
     if port_manifest.brain is None:
         raise ValueError(f"{args.manifest} has no [brain] table")
     games = data.from_arguments(args)
-    port_manifest, derived = donors.of_port(port_manifest).derived(port_manifest, games)
+    prepared, derived = donors.of_port(port_manifest).derived(port_manifest, games)
+    port_manifest = prepared.manifest
     report = splice_report(port_manifest, games, derived)
     spliced, built, findings = report.spliced, report.built, report.findings
     brain_spec = report.brain

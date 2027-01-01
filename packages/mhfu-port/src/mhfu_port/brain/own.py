@@ -6,7 +6,7 @@ at to the one it ends them at, the attacks it spawns with their frames, matched 
 species' attack records, how it turns, and the motion it makes by code (`Move.travel`,
 `Move.lunge`, a fixed turn, and a jump's height as a lifted copy of the clip in a free entry).
 
-    m, findings = own.expand(manifest, data)    # the manifest with `p3_7_13` and its clips
+    port, findings = own.expand(manifest, data)    # its manifest has `p3_7_13` and its clips
 
 `expand` is the one place derived moves enter a port. Every reader of a port's moves takes its
 result: the moves module (`mhfu-port build`, `inject`, the studio's deploy) and `mhfu-port splice`
@@ -25,11 +25,10 @@ over one chain per arm, `p3_2_26_a0`, ... (its variants). A picker whose variant
 and hand over alike has the `after` itself, so that pairs which turn alike share the variants. A
 pair that is handed over to can pick between left and right alone.
 
-A donor record that hurts plays its own volumes: a spare host record (`brain.spare`), added to the
-returned manifest as `[[attack]]` and `[[hitbox]]`, which the studio's hit tables write into the
-game. `[brain.attacks]` names a host record instead. One that hurts nobody, and one the host has no
-spare left for, becomes the host record whose volumes overlap it most on the port's rig and plays
-with that record's volumes, power and life; the matches also give the scale of the spares' power.
+A donor record that hurts is a record of the port's own with the donor's volumes (`brain.records`),
+brought beside the manifest. `[brain.attacks]` names a host record instead. One that hurts nobody
+plays as the host record that reaches as far on the port's rig (`WHOLE`), where there is one, with
+that record's life; the matches also give the scale of the own records' power.
 
 An object the donor launches (a snowball) is a projectile of the game where `[brain.projectiles]`
 says which, and is left out, with a warning, where it does not (`P3_OWN_LAUNCH`).
@@ -50,6 +49,7 @@ from mhfu import addresses, hitbox, hitzone
 from mhfu.em import attacks
 from mhfu.files import Extracted
 from mhfu.findings import Finding, Level
+from mhfu.memory import Image
 from mhfu.steering import MOST_EXTRAS, MOST_SPEEDS, Lunge
 from mhfu_ai_script.check import finding_at
 from mhp_formats import fu
@@ -71,6 +71,8 @@ from .. import (
 )
 from ..behaviour import Block
 from ..data import Data
+from ..donors import Prepared
+from ..hit_tables import Brought, attack_volume
 from ..manifest import (
     MOST_BLEND,
     MOVE_ATTACKS,
@@ -102,12 +104,12 @@ from ..travel import KEY_STEP
 from ..volumes import Point, Prim, distance, rows
 from . import defaults, hurt
 from ._report import hand_over
-from .spare import (
+from .records import (
     HOST_NO_DAMAGE,
     NO_DAMAGE,
     POWER_SCALE,
-    Spare,
-    Spares,
+    Own,
+    Records,
     family,
     labelled_record,
     record_label,
@@ -177,7 +179,7 @@ class Share(NamedTuple):
     move: str
     record: int
     host: int
-    """The host record the window spawns."""
+    """The attack record the window spawns."""
     overlap: float
     """0 to 1, `overlap` of the two volume sets in the bind pose."""
 
@@ -270,34 +272,33 @@ class Matcher:
 
     def _host_prims(self, host: int) -> tuple[Prim, ...]:
         found = None if self.table is None else self.table.volume_for(host)
+        return self._prims([] if found is None else found.volumes)
+
+    def share(self, record: int, attack: int, brought: Brought | None = None) -> float:
+        """The overlap of donor `record` with what record `attack` hits with in this port: the set
+        of a `brought` one, the manifest's own volumes where it points the record at a set of them,
+        else the host's."""
+        levers = self.manifest.attacks
+        volume = next((lever.volume for lever in levers if lever.id == attack), None)
+        held = [attack_volume(box) for box in self.manifest.hitboxes if box.set == volume]
+        if brought is not None and self.table is not None and attack >= len(self.table.attacks):
+            raw = brought.records[attack - len(self.table.attacks)]
+            number = raw[addresses.ATTACK_RECORD.VOLUME_SET]
+            held = [*brought.sets[number - len(self.table.volumes)]]
+        own = self._prims(hitzone.HitVolume(Image(one, 0)) for one in held)
+        return overlap(self._donor_prims(record), own or self._host_prims(attack))
+
+    def _prims(self, volumes: Iterable[hitzone.HitVolume]) -> tuple[Prim, ...]:
+        """The volumes in bind pose, but for markers, empty ones and any off the rig."""
         out = []
-        for volume in [] if found is None else found.volumes:
-            if (
-                volume.bone in hitzone.MARKER_BONES
-                or volume.radius <= 0
-                or volume.bone >= len(self.bind)
-            ):
+        for volume in volumes:
+            joint = volume.bone
+            if joint in hitzone.MARKER_BONES or volume.radius <= 0 or joint >= len(self.bind):
                 continue
-            far = volume.far if volume.capsule else None
-            out.append(self._volume(volume.bone, volume.offset, far, volume.radius))
+            start = self._at(joint, volume.offset)
+            end = self._at(joint, volume.far) if volume.capsule else start
+            out.append((start, end, volume.radius))
         return tuple(out)
-
-    def share(self, record: int, host: int) -> float:
-        """The overlap of donor `record` with what host record `host` hits with in this port: the
-        manifest's own volumes where it points the record at a set of them, else the host's."""
-        volume = next((lever.volume for lever in self.manifest.attacks if lever.id == host), None)
-        own = tuple(
-            self._volume(box.bone, box.offset, box.far if box.is_capsule else None, box.radius)
-            for box in self.manifest.hitboxes
-            if box.set == volume and box.bone < len(self.bind)
-        )
-        return overlap(self._donor_prims(record), own or self._host_prims(host))
-
-    def _volume(
-        self, joint: int, offset: Sequence[float] | None, far: Sequence[float] | None, radius: float
-    ) -> Prim:
-        start = self._at(joint, offset or (0.0, 0.0, 0.0))
-        return start, start if far is None else self._at(joint, far), radius
 
     def _at(self, joint: int, offset: Sequence[float]) -> Point:
         x, y, z = (self.bind[joint] + np.asarray(offset)).tolist()
@@ -394,7 +395,7 @@ class Derivation:
         monster that does, for each of `Posture.answers`."""
         self.entries = [Entry(pair) for pair in pairs]
         """What is being derived; the pairs they hand over to are derived too, and with them
-        feed the spare records' power scale, which reads all their matches."""
+        feed the own records' power scale, which reads all their matches."""
         self.entry = Entry((0, 0))
         self.item = ""
         """The move findings are about."""
@@ -407,11 +408,11 @@ class Derivation:
         self._into: set[Entry] | None = None
         self._followers: dict[Entry, list[Entry]] = {}
         """The followers that go by the clip they come out of, by the one out of whichever."""
-        self._spares: Spares | None = None
+        self._records: Records | None = None
         self._tints: dict[str, str] = {}
         """What `_tint` gave each effect mesh."""
         self._near: dict[int, tuple[str, str]] = {}
-        """Spare donor record -> what it came closest to, and the move that first needed it."""
+        """Donor record the port brings -> the host's closest, and the move that first plays it."""
 
     def find(self, level: Level, code: str, text: str) -> None:
         self.say(finding_at(level, code, text, None, self.item))
@@ -702,22 +703,23 @@ class Derivation:
             self._into = self._links(self.entries)[1]
         return self._into
 
-    def finish(self) -> None:
-        """One `P3_OWN_SPARE` per spare record taken, once every pair has had its say: the
-        record's final active frames are known only then."""
+    def finish(self) -> Brought | None:
+        """The attack records the moves bring, once every pair has had its say: only then are their
+        active frames known. One `P3_OWN_RECORD` for each."""
         for record, (near, item) in self._near.items():
-            got = self._spares.take(record) if self._spares is not None else None
-            if isinstance(got, Spare):
+            got = self._own_records().take(record)
+            if isinstance(got, Own):
                 attack = got.attack
                 joints = ", ".join(map(str, sorted(set(got.joints))))
                 self.item = item
                 self.find(
                     "info",
-                    "P3_OWN_SPARE",
-                    f"donor record {record} plays its own volumes{near}: spare record {got.id} on "
-                    f"set {got.set} ({got.volumes} volume(s) on joint(s) {joints}), power "
+                    "P3_OWN_RECORD",
+                    f"donor record {record} plays its own volumes{near}: attack {got.id} on set "
+                    f"{got.set} ({len(got.joints)} volume(s) on joint(s) {joints}), power "
                     f"{attack.power}, {got.family}, active {attack.active} frames",
                 )
+        return None if self._records is None else self._records.brought()
 
     def _notes(self, plan: Plan) -> None:
         codes: dict[str, tuple[Level, str]] = {
@@ -1193,8 +1195,8 @@ class Derivation:
         hurts = 0 <= record < len(records) and family(records[record]) != "roar"
         if match.host is None or (not match.given and (hurts or match.overlap < WHOLE)):
             like = None if hurts or match.host is None else matcher.attack(match.host)
-            got = self._pool().take(record, frames, like, stands)
-            if isinstance(got, Spare):
+            got = self._own_records().take(record, frames, like, stands)
+            if isinstance(got, Own):
                 near = "" if match.best is None else f" (host {match.best}: {match.overlap:.2f})"
                 self._near.setdefault(record, (near, self.item))
                 return got.id, got.attack.active
@@ -1202,29 +1204,29 @@ class Derivation:
             self.find(
                 "warning",
                 "P3_OWN_ATTACK",
-                f"donor record {record} has no spare ({got}), closest host record {match.best}, "
-                f"overlap {match.overlap:.2f}: {fallback}",
+                f"donor record {record} gets none of its own ({got}), closest host record "
+                f"{match.best}, overlap {match.overlap:.2f}: {fallback}",
             )
             if match.host is None:
                 return None
         active = matcher.attack(match.host)
         return match.host, None if active is None else active.unknown_01
 
-    def _pool(self) -> Spares:
-        if self._spares is None:
+    def _own_records(self) -> Records:
+        if self._records is None:
             matcher = self.matcher()
-            self._spares = Spares(
-                self.manifest,
+            self._records = Records(
+                self.manifest.port.host_species,
                 matcher.hits,
                 matcher.table,
                 matcher.rig.joint_of,
                 matcher.bind,
                 self._scale(),
             )
-        return self._spares
+        return self._records
 
     def _scale(self) -> float:
-        """Host power over donor power for a spare record: the median over the records of this
+        """Host power over donor power for an own record: the median over the records of this
         port's pairs that matched (the ones `[brain.attacks]` chose left out)."""
         matcher = self.matcher()
         arms = (arm for entry in self._links(self.entries)[0] for arm in self._arms(entry))
@@ -1497,12 +1499,12 @@ def donor_walk(port_manifest: Manifest, data: Data) -> Walk:
     return _walk(data.p3rd, brain.donor, data.p3rd.read(anim), brain.slot, brain.charge)
 
 
-def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
-    """`port_manifest` with the own moves its `[brain.pairs]` derive and the clips they play;
-    `port_manifest` itself without a `[brain]`. A move already in `port_manifest.moves` under a
-    derived name is kept."""
+def expand(port_manifest: Manifest, data: Data) -> tuple[Prepared, list[Finding]]:
+    """`port_manifest` with the own moves its `[brain.pairs]` derive, the clips they play and the
+    attack records they bring; `port_manifest` itself without a `[brain]`. A move already in
+    `port_manifest.moves` under a derived name is kept."""
     if port_manifest.brain is None:
-        return port_manifest, []
+        return Prepared(port_manifest), []
     walk = donor_walk(port_manifest, data).again()
     out = defaults.filled(port_manifest, walk.moveset, data)
     brain = out.brain
@@ -1538,7 +1540,7 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
         derive.run(entry)
     if brain.flinch:
         derive.flinch()
-    derive.finish()
+    brought = derive.finish()
     dropped = share(out, derive.made)
     if posture is not None:
         posture.instead = {
@@ -1568,12 +1570,13 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
                 "error", "P3_OWN_SLOTS", f"{name} own moves, the framework holds {OWN_MOVES}"
             )
         )
-    return out, found
+    return Prepared(out, brought), found
 
 
-def volume_shares(port_manifest: Manifest, data: Data) -> list[Share]:
-    """A `Share` for every damaging window the own moves of `port_manifest`, already expanded,
-    took from the donor; none without a `[brain]`."""
+def volume_shares(prepared: Prepared, data: Data) -> list[Share]:
+    """A `Share` for every damaging window the own moves of a port, already expanded, took from the
+    donor; none without a `[brain]`."""
+    port_manifest = prepared.manifest
     windows = [
         (name, window.id, record)
         for name, move in port_manifest.moves.items()
@@ -1585,16 +1588,16 @@ def volume_shares(port_manifest: Manifest, data: Data) -> list[Share]:
     walk = donor_walk(port_manifest, data)
     matcher = Matcher(port_manifest, data, walk.hits)
     return [
-        Share(name, record, host, matcher.share(record, host))
+        Share(name, record, host, matcher.share(record, host, prepared.brought))
         for name, host, record in windows
         if family(walk.hits.records[record]) != "roar"
     ]
 
 
-def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Manifest:
+def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Prepared:
     """`expand` and `hurt.expand`, each finding handed to `report`; `ManifestError` for the first
     error."""
-    out, found = expand(port_manifest, data)
-    out, more = hurt.expand(out, data)
+    prepared, found = expand(port_manifest, data)
+    out, more = hurt.expand(prepared.manifest, data)
     hand_over([*found, *more], report)
-    return out
+    return dataclasses.replace(prepared, manifest=out)

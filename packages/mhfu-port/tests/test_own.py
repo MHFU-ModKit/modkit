@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import copy
 import dataclasses
 import math
 import struct
@@ -9,11 +10,13 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
-from mhfu import addresses, checkout, hitbox, steering
-from mhfu.files import em_overlay
-from mhfu_port import manifest, moves, p3files, p3hits, p3motion, sequence
+from mhfu import addresses, checkout, steering
+from mhfu.hitzone import HitVolume
+from mhfu.memory import Image
+from mhfu_port import hit_tables, manifest, moves, p3files, p3hits, p3motion, sequence
 from mhfu_port.behaviour import Block, MoveNode
-from mhfu_port.brain import own, spare
+from mhfu_port.brain import own, records
+from mhfu_port.donors import Prepared
 from mhfu_port.effects import Effects
 from mhfu_port.manifest import (
     AttackWindow,
@@ -81,7 +84,7 @@ class Fake:
         self.moveset = SimpleNamespace(pairs={pair: pair for pair in self.plans})
         self.hosts, self.active = hosts, active
         self.hits = SimpleNamespace(records=[])
-        self.table = None  # no spare records to hand out
+        self.table = None  # no record can go behind it
         self.rig = SimpleNamespace(joint_of={})
         self.effects, self.package = None, b""
         self.bind = np.zeros((0, 3))
@@ -246,7 +249,7 @@ def test_an_attack_with_no_host_record_is_left_out():
     assert [attack.id for attack in port_manifest.moves["p3_7_13"].attacks] == [7]
     (finding,) = [finding for finding in found if finding.code == "P3_OWN_ATTACK"]
     assert finding.level == "warning" and "26" in finding.message and finding.where == "p3_7_13"
-    assert "no spare (the host has no attack table)" in finding.message
+    assert "none of its own (the host has no attack table)" in finding.message
 
 
 def test_the_move_player_holds_four_attacks():
@@ -1646,8 +1649,13 @@ def brute() -> manifest.Manifest:
 
 
 @pytest.fixture(scope="module")
-def derived(data):
+def expanded(data):
     return own.expand(brute(), data)
+
+
+@pytest.fixture(scope="module")
+def derived(expanded):
+    return expanded[0].manifest, expanded[1]
 
 
 def test_a_brain_needs_its_donor_alone(derived, data):
@@ -1657,7 +1665,8 @@ def test_a_brain_needs_its_donor_alone(derived, data):
     port_manifest.deviations = [
         manifest.Deviation(pair, ["turn"], "why") for pair in ((7, 13), (9, 9))
     ]
-    out, found = own.expand(port_manifest, data)
+    prepared, found = own.expand(port_manifest, data)
+    out = prepared.manifest
     assert out.brain is not None and derived[0].brain is not None
     assert (out.brain.splice, out.brain.entry) == ("base_3", derived[0].brain.entry)
     mapped = set(map(manifest.pair_of, derived[0].brain.pairs))
@@ -1753,41 +1762,43 @@ def test_brute_records_match_by_volume(data):
     assert got[21].overlap == pytest.approx(0.49, abs=0.03) and not got[21].given
 
 
-def spare_of(port_manifest: manifest.Manifest, record: int) -> int:
-    """The spare host record donor `record` plays."""
-    (found,) = [
-        attack.id
-        for attack in port_manifest.attacks
-        if spare.labelled_record(attack.label) == record
-    ]
-    return found
+HOST_RECORDS = 107
 
 
-def test_every_attack_hits_with_the_donors_volumes(derived, data):
-    port_manifest, _ = derived
-    shares = own.volume_shares(port_manifest, data)
+def own_record(prepared: Prepared, record: int) -> int:
+    """The attack id of donor `record`, one the port brings."""
+    return HOST_RECORDS + prepared.brought.labels.index(records.record_label(record))
+
+
+def test_every_attack_hits_with_the_donors_volumes(expanded, data):
+    prepared, _ = expanded
+    shares = own.volume_shares(prepared, data)
     assert len(shares) == 15 and min(share.overlap for share in shares) == pytest.approx(1.0)
-    hosts = dataclasses.replace(port_manifest, attacks=[], hitboxes=[])
-    assert max(share.overlap for share in own.volume_shares(hosts, data)) < 0.5
+    hosts = copy.deepcopy(prepared)
+    for move in hosts.manifest.moves.values():
+        for attack in move.attacks:
+            attack.id = 7
+    most = max(share.overlap for share in own.volume_shares(hosts, data))
+    assert most == pytest.approx(0.53, abs=0.005), "the host's record 7, the closest to donor 20"
 
 
-def test_brute_charge(derived):
-    port_manifest, _ = derived
+def test_brute_charge(expanded):
+    port, _ = expanded
+    port_manifest = port.manifest
     charge = port_manifest.moves["p3_7_13"]
     assert charge.clip == "charge" and windows(port_manifest, "p3_7_13") == [
-        (spare_of(port_manifest, 21), 135, 165),
-        (spare_of(port_manifest, 28), 138, 148),
+        (own_record(port, 21), 135, 165),
+        (own_record(port, 28), 138, 148),
     ]
     assert charge.steer == Steer(
         turn="hunter", rate=546, walls=False, window=(8, 40), hold="stands"
     )
 
 
-def test_brute_rush_and_leap(derived):
-    port_manifest, found = derived
-    claw, feet, slam, shock, stamp = (
-        spare_of(port_manifest, record) for record in (19, 26, 20, 27, 22)
-    )
+def test_brute_rush_and_leap(expanded):
+    port, found = expanded
+    port_manifest = port.manifest
+    claw, feet, slam, shock, stamp = (own_record(port, record) for record in (19, 26, 20, 27, 22))
     assert [port_manifest.moves[name].clip for name in ("p3_7_14_a0", "p3_7_14_a0_2")] == [
         "p3_59",
         "p3_60",
@@ -1814,36 +1825,28 @@ def test_brute_rush_and_leap(derived):
     assert not [finding for finding in found if finding.code == "P3_OWN_ATTACK"]
 
 
-def host_table(data):
-    return hitbox.primary_table(hitbox.tables(data.mhfu.overlay(em_overlay(75))))
-
-
-def test_brute_hind_feet_get_a_spare_record(derived, data):
-    port_manifest, found = derived
-    (attack,) = [attack for attack in port_manifest.attacks if attack.label == "donor 26"]
-    assert attack.id in range(34, 107) and attack.id != 70 and attack.id not in spare.RULED[75]
-    assert (
-        (attack.kind, attack.label) == (2, "donor 26")
-        and attack.volume is not None
-        and attack.volume >= 18
+def test_brute_hind_feet_get_a_record_of_their_own(expanded):
+    prepared, found = expanded
+    brought, attack = prepared.brought, own_record(prepared, 26)
+    assert not prepared.manifest.attacks and not prepared.manifest.hitboxes
+    record, fields = brought.records[attack - HOST_RECORDS], addresses.ATTACK_RECORD
+    number = record[fields.VOLUME_SET]
+    feet = [HitVolume(Image(raw, 0)) for raw in brought.sets[number - hit_tables.SETS]]
+    assert sorted((box.bone, box.radius, box.capsule) for box in feet) == [
+        (24, 130.0, False),
+        (29, 130.0, False),
+    ], "the donor's two volumes, on the port's joints"
+    # power 25 scaled by the median of 1.0, 0.8, 0.67 and 0.42, the matched records' ratios; its
+    # node is held from frame 76 to the clip's end
+    levers = (fields.POWER, fields.KIND, fields.UNKNOWN_01)
+    assert [record[offset] for offset in levers] == [18, 2, 70]
+    notes = [finding.message for finding in found if finding.code == "P3_OWN_RECORD"]
+    assert len(notes) == len(brought.records) == 7, "every record that hurts"
+    assert any(
+        f"donor record 26 plays its own volumes (host 25: 0.12): attack {attack} on set "
+        f"{number} (2 volume(s) on joint(s) 24, 29), power 18" in note
+        for note in notes
     )
-    feet = [box for box in port_manifest.hitboxes if box.set == attack.volume]
-    assert sorted(box.bone for box in feet) == [24, 29], (
-        "the donor's two volumes, on the port's joints"
-    )
-    assert {(box.radius, box.shape) for box in feet} == {(130.0, "sphere")}
-    # power 25 scaled by the median of 1.0, 0.8, 0.67 and 0.42, the matched records' ratios
-    assert attack.power == 18 and attack.active == 70, (
-        "its node is held from frame 76 to the clip's end"
-    )
-    notes = [finding.message for finding in found if finding.code == "P3_OWN_SPARE"]
-    assert len(notes) == len(port_manifest.attacks) == 7, "every record that hurts"
-    assert any("donor record 26" in note and f"record {attack.id} on" in note for note in notes)
-    table = host_table(data)
-    assert len(table.volumes[attack.volume].volumes) >= len(feet) and any(
-        table.attacks[attack.id].raw
-    )
-    manifest.check(port_manifest)
 
 
 def test_brute_pairs_without_attacks(derived):
@@ -1870,11 +1873,15 @@ def test_an_attacks_override_beats_the_match(data):
     port_manifest = brute()
     assert port_manifest.brain is not None
     port_manifest.brain.attacks["26"] = 25
-    out, found = own.expand(port_manifest, data)
-    assert [attack.id for attack in out.moves["p3_7_14_a0"].attacks] == [spare_of(out, 19), 25]
+    prepared, found = own.expand(port_manifest, data)
+    out = prepared.manifest
+    assert [attack.id for attack in out.moves["p3_7_14_a0"].attacks] == [
+        own_record(prepared, 19),
+        25,
+    ]
     codes = {finding.code for finding in found if "record 26 " in finding.message}
-    assert not codes & {"P3_OWN_ATTACK", "P3_OWN_SPARE"}
-    assert "donor 26" not in {attack.label for attack in out.attacks}, "it needs no spare"
+    assert not codes & {"P3_OWN_ATTACK", "P3_OWN_RECORD"}
+    assert prepared.brought is not None and "donor 26" not in prepared.brought.labels
 
 
 def test_slots_follow_the_expanded_manifest(derived):
@@ -1898,7 +1905,8 @@ def test_zinogre_derives_without_an_error(data):
     clips = data.p3rd.read(p3files.files(manifest.Source(5339)).anim)
     walk = p3hits.Walk.from_monster(data.p3rd, 40, clips)
     keys = [key for key, pair_plan in walk.moveset.pairs.items() if pair_plan.attacks][:8]
-    port_manifest, found = own.expand(zinogre(keys), data)
+    prepared, found = own.expand(zinogre(keys), data)
+    port_manifest = prepared.manifest
     assert not [finding for finding in found if finding.level == "error"]
     manifest.check(port_manifest)
     made = [move for name, move in port_manifest.moves.items() if name.startswith("p3_")]
@@ -1911,28 +1919,20 @@ RECORDS = [4, 7, 17, 18, 22, 23, 35, 36, 37]
 """Donor records no Tigrex record matches, or a third of one at most."""
 
 
-def test_zinogre_records_get_spares(data):
-    port_manifest, found = own.expand(zinogre(HURTING), data)
+def test_zinogre_records_are_the_ports(data):
+    prepared, found = own.expand(zinogre(HURTING), data)
+    port_manifest, brought = prepared.manifest, prepared.brought
     assert not [
         finding for finding in found if finding.level == "error" or finding.code == "P3_OWN_ATTACK"
     ]
-    made = [attack for attack in port_manifest.attacks if attack.label.startswith("donor ")]
-    assert sorted(int(attack.label.split()[1]) for attack in made) == RECORDS
-    assert len([finding for finding in found if finding.code == "P3_OWN_SPARE"]) == len(RECORDS)
-    ids = [attack.id for attack in made]
-    authored = {6, 31}  # its own [[attack]] levers
-    assert len(set(ids)) == len(RECORDS) and not set(ids) & {*spare.RULED[75], 70, *authored}
-    table = host_table(data)
-    tigrex = {attack.volume_set for attack in table.attacks[:34]}
-    for attack in made:
-        assert (
-            attack.volume is not None
-            and attack.volume not in tigrex
-            and any(table.attacks[attack.id].raw)
-        )
-        boxes = [box for box in port_manifest.hitboxes if box.set == attack.volume]
-        assert 1 <= len(boxes) <= len(table.volumes[attack.volume].volumes), f"set {attack.volume}"
-    assert {attack.kind for attack in made} == {1, 2}, "record 18 is the one weak hit"
+    assert brought is not None
+    assert sorted(records.labelled_record(label) or 0 for label in brought.labels) == RECORDS
+    assert len([finding for finding in found if finding.code == "P3_OWN_RECORD"]) == len(RECORDS)
+    assert [attack.id for attack in port_manifest.attacks] == [6, 31], "its own [[attack]] levers"
+    played = {attack.id for move in port_manifest.moves.values() for attack in move.attacks}
+    assert {*range(HOST_RECORDS, HOST_RECORDS + len(RECORDS))} <= played
+    kinds = [record[addresses.ATTACK_RECORD.KIND] for record in brought.records]
+    assert sorted(kinds) == [1] + [2] * 8, "record 18 is the one weak hit"
     manifest.check(port_manifest)
 
 
@@ -1940,7 +1940,8 @@ def test_a_pair_the_donor_lacks_stops_the_build(data):
     port_manifest = brute()
     assert port_manifest.brain is not None
     port_manifest.brain.pairs["9,99"] = manifest.OWN
-    out, found = own.expand(port_manifest, data)
+    prepared, found = own.expand(port_manifest, data)
+    out = prepared.manifest
     assert [finding.code for finding in found if finding.level == "error"] == ["P3_OWN_NOCLIPS"]
     with pytest.raises(manifest.ManifestError, match="P3_OWN_NOCLIPS"):
         own.expanded(port_manifest, data)

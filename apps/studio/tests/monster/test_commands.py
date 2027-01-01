@@ -6,6 +6,7 @@ import pytest
 from mhfu import inject
 from mhfu_port import manifest
 from mhfu_port.brain import own
+from mhfu_port.donors import Prepared
 from mhfu_studio.cli import main
 
 from .conftest import HEAD
@@ -92,21 +93,23 @@ def test_hit(offline, games, tmp_path, capsys, monkeypatch):
     assert "80 B  hurtboxes\n" in shown and shown.endswith("B  the block\n")
 
 
-def test_hit_of_a_port_with_a_brain(games, ports, capsys):
+def test_hit_of_a_port_with_a_brain(games, ports, tmp_path, capsys):
     data = ["--data", str(games.mhfu.root), "--p3rd-data", str(games.p3rd.root)]
     path = str(ports / "brute_tigrex.toml")
     assert main(["port", "hit", path, "--print", *data]) == 0
     got = capsys.readouterr()
     assert "brute_tigrex_hit.lua, GENERATED" in got.out and "-- donor 26" in got.out
-    assert "+ the donor's spare attack records" in got.out
-    assert "P3_OWN_SPARE" in got.err and "P3_OWN_BRANCH" not in got.err, "warnings and spares"
+    assert "+ the attack records of its donor" in got.out
+    assert "P3_OWN_RECORD" in got.err and "P3_OWN_BRANCH" not in got.err, "warnings and records"
+    assert main(["port", "hit", path, "-o", str(tmp_path / "b_hit.lua"), *data]) == 0
+    assert "7 attack set(s), 7 attack record(s)" in capsys.readouterr().out
     assert main(["port", "push", path, "--dry", *data]) == 0
     whats = capsys.readouterr().out
     assert "  attacks\n" in whats and "  attack sets\n" in whats
 
 
 def test_hit_of_a_brain_that_derives_nothing(games, tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(own, "expanded", lambda port_manifest, *_: port_manifest)
+    monkeypatch.setattr(own, "expanded", lambda port_manifest, *_: Prepared(port_manifest))
     port, out = tmp_path / "t.toml", tmp_path / "t_hit.lua"
     port.write_text(HEAD + "\n[brain]\ndonor = 23\n")
     data = ["--data", str(games.mhfu.root), "--p3rd-data", str(games.p3rd.root)]
