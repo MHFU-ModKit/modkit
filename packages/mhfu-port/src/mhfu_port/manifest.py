@@ -27,6 +27,7 @@ from mhfu import addresses, files, hitzone, steering
 from mhfu.codec import Codec, key_of, keyed
 from mhfu.hitbox import Element, Status
 from mhfu.species import species_label
+from mhfu_ai_script import combat_edit
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour, donors
@@ -849,6 +850,13 @@ class Brain:
     `"class,kind"` by the donor's bytes for it (`p3hits.Launch`); one that is not here is left out,
     and the build says so."""
 
+    combo: dict[str, list[str]] = field(default_factory=dict)
+    """Combos for `cells`, by name. A step is a host pair `"main,sub"`, an own move's name or a
+    plain line of script."""
+    cells: dict[str, dict[str, int | str]] = field(default_factory=dict)
+    """What is set in the combat tables (`mhfu_ai_script.combat_edit`), by the donor's addresses of
+    a column's choice and of its branches (`brain.cells`)."""
+
     def variants(self, name: str) -> list[str]:
         """The own move `name` and what plays instead of it as the donor stands otherwise."""
         return [name, *(self.posture.instead.get(name, []) if self.posture else [])]
@@ -1321,6 +1329,11 @@ def _brain(brain: Brain) -> None:
                     where,
                     "a host pair is a main state and a sub",
                 )
+    try:
+        combat_edit.combo_lines(brain.combo)
+        combat_edit.columns(brain.cells)
+    except ValueError as error:
+        raise ManifestError(f"brain.{error}") from None
     for key, record in brain.attacks.items():
         _need(key.isdecimal(), f"brain.attacks.{key}", "is a donor record id")
         _need(record >= 0, f"brain.attacks.{key}", "a host record id is 0 or more")

@@ -136,6 +136,25 @@ What `[brain]` does not say, the build reads (`mhfu_port.brain.defaults`):
 - `[brain.queries]`: what the donor's own function answers a `switch_query arg` in a plain fight
   (`Moveset.usual`), where that is one answer.
 
+### Changes to the combat tables
+
+`[brain.cells]` and `[brain.combo]` change how often the spliced brain plays a combo, with the keys
+of a [brain file](brain_file.md#an-edit-set)'s `cells` and `combo`. A choice and its branches go by
+the donor's own addresses, `{donor}:{pc:08X}` (`mhfu-port brain ID --raw` lists them), which hold
+whatever else the splice makes of the script; a choice that is pasted twice changes in both places.
+What the script keeps of the host goes by the host's ids, as in a brain file. A combo names an own
+move by its name. A branch the donor never takes (weight 0) is not in the script.
+
+```toml
+[brain.combo]
+"slam twice" = ["p3_7_13", "p3_7_13"]
+
+[brain.cells."58:09C70000"]
+said = "near"                    # for messages
+"58:09C70003" = 13               # of 32
+"slam twice" = 4
+```
+
 ### Posture
 
 A donor that stands in more than one way (on all fours, upright) keeps which one in a byte of its

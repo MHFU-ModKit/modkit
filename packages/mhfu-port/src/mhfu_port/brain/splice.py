@@ -47,7 +47,7 @@ from enum import Enum
 from mhfu import addresses
 from mhfu.findings import Finding, Level
 from mhfu.overlay import Overlay
-from mhfu_ai_script import budget, draw, edit, editset, ir, walk
+from mhfu_ai_script import budget, combat_edit, draw, edit, editset, ir, walk
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
@@ -56,7 +56,7 @@ from mhfu_ai_script.opcodes import Shape
 from .. import hosts, manifest
 from ..manifest import Move
 from ..p3species import GLOBAL_540
-from . import p3, p3ops
+from . import cells, p3, p3ops
 
 __all__ = [
     "BUCKETS",
@@ -291,9 +291,16 @@ class Graft(ABC):
                 self.add(where, "error", "P3_OWN_MISSING", text)
                 return []
             self.uses[pair, target] += 1
-            return [*self._stood(target), edit.insn("enter", addresses.OWN_MOVE_MAIN, slot, 0)]
+            return self.enter(target) or []
         self.uses[pair, target] += 1
         return [edit.insn("enter", *target, 0)]
+
+    def enter(self, own_name: str) -> list[ir.Node] | None:
+        """What plays the own move; None when no slot has it."""
+        slot = self.slots.get(own_name)
+        if slot is None:
+            return None
+        return [*self._stood(own_name), edit.insn("enter", addresses.OWN_MOVE_MAIN, slot, 0)]
 
     def _stood(self, own_name: str) -> list[ir.Node]:
         """The note of the stance the own move ends in, for the script to ask later."""
@@ -346,17 +353,26 @@ class Graft(ABC):
         whole: int,
         body: Callable[[int], list[ir.Node]],
         where: Where | str,
+        origins: Sequence[int | None],
     ) -> list[ir.Node]:
-        """A random whose weights `values` add up to `whole` or less; `body` translates an arm."""
+        """A random whose weights `values` add up to `whole` or less; `body` translates an arm.
+        `origins` are the donor's addresses of it and of each arm."""
         weights, raised = draw.shares(values, whole)
         if len(values) + (sum(weights) < draw.DRAW) > draw.ARMS:
-            return self._split(values, weights, raised, body, where)
+            return self._split(values, weights, raised, body, where, origins)
         self._raised(where, values, raised, "random")
         bodies = [body(index) for index in range(len(values))]
         if not any(bodies):
             self.add(where, "info", "P3_DROPPED", "random: every arm is empty")
             return []
-        return [edit.random(list(zip(weights, bodies, strict=True)))]
+        return [self._noted(edit.random(list(zip(weights, bodies, strict=True))), origins)]
+
+    def _noted(self, made: ir.Block, origins: Sequence[int | None]) -> ir.Block:
+        """Notes on `made` and its first arms where the donor has them."""
+        located: list[ir.Located] = [made, *made.arms]
+        for node, pc in zip(located, origins, strict=False):
+            node.origin = cells.address(self.spec.donor, pc)
+        return made
 
     def _split(
         self,
@@ -365,6 +381,7 @@ class Graft(ABC):
         raised: Sequence[int],
         body: Callable[[int], list[ir.Node]],
         where: Where | str,
+        origins: Sequence[int | None],
     ) -> list[ir.Node]:
         """A random with more live arms than MHFU's takes: an outer random over groups of at most
         `GROUP`, each group an inner random, every one reading the same draw. `weights` are the
@@ -382,21 +399,26 @@ class Graft(ABC):
             return []
         self._raised(where, values, raised, "random")
         placed = draw.layout([weights[start : start + size] for start in cuts])
+        pick_origin, *arm_origins = origins
+        outer: list[int | None] = [pick_origin]
         branches: list[tuple[int, list[ir.Node]]] = []
         for start, (weight, inner) in zip(cuts, placed, strict=True):
             bodies = [body(index) for index in range(len(values))[start : start + size]]
+            within = arm_origins[start : start + size]
+            outer.append(within[0] if len(bodies) == 1 else None)
             pick: list[ir.Node] = []
             if len(bodies) == 1:
                 pick = bodies[0]
             elif any(bodies):
-                pick.append(edit.random(list(zip(inner, bodies, strict=True))))
+                made = edit.random(list(zip(inner, bodies, strict=True)))
+                pick.append(self._noted(made, [None, *within]))
             branches.append((weight, pick))
         if not any(pick for _, pick in branches):
             self.add(where, "info", "P3_DROPPED", "random: every arm is empty")
             return []
         text = f"random with {len(values)} live arms is split into {len(cuts)} inner randoms"
         self.add(where, "info", "P3_SPLIT", text)
-        return [edit.random(branches)]
+        return [self._noted(edit.random(branches), outer)]
 
 
 class Translator(Graft):
@@ -704,7 +726,10 @@ class Translator(Graft):
     def _random(self, node: p3.Block, where: Where) -> list[ir.Node]:
         live = [arm for arm in node.arms if arm.value]
         values = [arm.value or 0 for arm in live]
-        return self._weighted(values, 100, lambda index: self.sub(live[index].body, where), where)
+        origins = [node.pc, *(arm.pc for arm in live)]
+        return self._weighted(
+            values, 100, lambda index: self.sub(live[index].body, where), where, origins
+        )
 
     def _clone(self, nodes: list[ir.Node]) -> list[ir.Node]:
         """Copies of translated `nodes`, the history reads among them still noted."""
@@ -1171,13 +1196,19 @@ def graft(
             edits.inserts[key] = Insert(where, edit.clone(nodes) if position else nodes)
             edits.notes[key] = origin
     _steps(host, edits)
+    edits.combos, misfits = cells.steps(spec.combo, translator.enter)
+    edits.cells = cells.placed(host, edits, combat_edit.columns(spec.cells))
     own = {
-        own_name: translator.slots[own_name]
-        for _, own_name in translator.uses
-        if isinstance(own_name, str)
+        name: translator.slots[name]
+        for name in (
+            *(target for _, target in translator.uses if isinstance(target, str)),
+            *(line for lines in spec.combo.values() for line in lines),
+        )
+        if name in translator.slots
     }
     found = [
         *translator.findings,
+        *misfits,
         *_unused(spec, translator, named),
         *_gauge_a(host, spec, overlay),
     ]

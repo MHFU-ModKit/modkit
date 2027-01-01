@@ -1412,3 +1412,30 @@ def test_the_old_replace_key_is_refused_with_the_flag(old, how):
     with pytest.raises(ManifestError) as caught:
         manifest.loads(text)
     assert str(caught.value) == f"port.replace is chosen at the install now{how}; delete the key"
+
+
+def test_brain_table_edits():
+    text = (
+        BRAIN + "[brain.combo]\nmine = ['slam', '1,2']\n"
+        "[brain.cells.'58:09C70000']\nsaid = 'near'\n'58:09C70003' = 4\nmine = 0\n"
+    )
+    port_manifest = manifest.loads(_with(text))
+    assert port_manifest.brain.combo == {"mine": ["slam", "1,2"]}
+    assert port_manifest.brain.cells == {
+        "58:09C70000": {"said": "near", "58:09C70003": 4, "mine": 0}
+    }
+    assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("[brain.cells.'58:09C70000']\n'58:09C70003' = 33\n", "not 0 to 32"),
+        ("[brain.cells.'58:09C70000']\n'58:09C70003' = 'four'\n", "58:09C70003"),
+        ("[brain.combo]\n'58:09C70000' = ['1,1']\n", "no name"),
+        ("[brain.combo]\nmine = []\n", "no steps"),
+    ],
+)
+def test_brain_table_edits_refused(text, why):
+    with pytest.raises(manifest.ManifestError, match=why):
+        manifest.loads(_with(BRAIN + text))

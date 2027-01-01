@@ -234,7 +234,7 @@ def build(
 
 def _ident(node: ir.Located, clone: bool) -> dict[str, Any]:
     if clone:
-        return {"id": "", "pc": None, "origin": node.id or None}
+        return {"id": "", "pc": None, "origin": node.id or node.origin}
     return {"id": node.id, "pc": node.pc, "origin": node.origin}
 
 

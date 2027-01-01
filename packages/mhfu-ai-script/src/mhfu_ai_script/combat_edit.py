@@ -30,6 +30,7 @@ __all__ = [
     "Share",
     "code",
     "combo_data",
+    "combo_lines",
     "combos",
     "columns",
     "column_data",
@@ -90,18 +91,27 @@ def combo_data(combos: Mapping[str, Sequence[str]]) -> doc.Plain:
     return {name: list(lines) for name, lines in sorted(combos.items())}
 
 
-def combos(data: object) -> dict[str, tuple[str, ...]]:
-    """The combos of a document: by name, a line for each step (`code`)."""
+def combo_lines(data: object) -> dict[str, tuple[str, ...]]:
+    """The combos of a document by name, their steps not read."""
     out = {}
     for name, value in doc.table("combo", data).items():
-        if name == _SAID or _ID.fullmatch(name) or not name.strip():
-            raise doc.DocError(f"{name!r} is no name for a combo")
         what = f"combo {name!r}"
+        if name == _SAID or _ID.fullmatch(name) or not name.strip():
+            raise doc.DocError(f"{what}: that is no name for one")
         out[name] = tuple(doc.text(f"a step of {what}", line) for line in doc.items(what, value))
+        if not out[name]:
+            raise doc.DocError(f"{what} has no steps")
+    return out
+
+
+def combos(data: object) -> dict[str, tuple[str, ...]]:
+    """The combos of a document: by name, a line for each step (`code`)."""
+    out = combo_lines(data)
+    for name, lines in out.items():
         try:
-            code(out[name])
+            code(lines)
         except (edit.EditError, parse.ParseError) as error:
-            raise doc.DocError(f"{what}: {error}") from None
+            raise doc.DocError(f"combo {name!r}: {error}") from None
     return out
 
 
