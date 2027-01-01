@@ -206,7 +206,7 @@ class ShareTable(kit.Table):
                     takes = cell is not None and not cell.why and not self.closed
                     editable = Qt.ItemFlag.ItemIsEditable
                     item.setFlags(item.flags() | editable if takes else item.flags() & ~editable)
-        self.resizeColumnsToContents()
+        self.horizontalHeader().resizeSections()
         self.resizeRowsToContents()
         self.viewport().update()
 

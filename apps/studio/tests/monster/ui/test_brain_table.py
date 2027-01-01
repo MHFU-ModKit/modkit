@@ -303,6 +303,8 @@ def test_a_typed_share_moves_the_others(qtbot: Any, typing: BrainPanel) -> None:
     assert list(edited.shares.values()) == [8]
     assert edited.said == f"{page.title.text()} > {heads(page)[CLOSE]}"
     assert page.table.currentColumn() == CLOSE and "set by you" in page.cell.text()
+    widths = sum(map(page.table.columnWidth, range(page.table.columnCount())))
+    assert widths == page.table.viewport().width()
     assert page.sheets.currentItem().text(1) == "1"
     assert typing.workspace.species_doc is not None
     typing.workspace.species_doc.undo()
