@@ -707,6 +707,7 @@ static bool goes_on(int slot)
 static uint32_t successor(int slot, uint32_t ent)
 {
     const mhfu_em_then_t then = get(goes_on(slot) ? &g_moves->moves[slot].next.after : &g_moves->tag_then);
+    if (then.slot == MHFU_EM_NO_MOVE) return then.slot;
     const int32_t angle = mhfu_move_angle(ent), within = then.within * (MHFU_STEER_TURN / 256);
     if (then.ahead != MHFU_EM_NO_MOVE && angle >= -within && angle < within) return then.ahead;
     return then.right != MHFU_EM_NO_MOVE && angle < 0 ? then.right : then.slot;

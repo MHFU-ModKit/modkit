@@ -608,6 +608,23 @@ def test_only_the_play_of_a_combo_is_followed(game: Game) -> None:
     assert [call[2] for call in flat if call[0] == "X"] == [46] and game.moves("CHAINED") == 0
 
 
+@pytest.mark.parametrize("side", [-300.0, 300.0])
+def test_a_near_end_of_the_pair_is_followed_by_none(game: Game, side: float) -> None:
+    """Wherever the target is, and after a combo that picked by its side."""
+    near = dict(near_frames=(10, 0, 0), near=2000, near_how=1)
+    game.own(0, 46)
+    game.own(1, 53, after=2, **near)  # type: ignore[arg-type]
+    game.own(2, 59)
+    aim_at(game, side, 0.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    frames = 2 + 3 * clip_steps(CLIP_END, SPEED)
+    assert game.combo(PAIRING, 1, 2, right=0)
+    for asked, plays in ((1, [53]), (COMBO, [53, 46 if side < 0 else 59]), (1, [53])):
+        assert game.lib.mhfu_em_play(ENT, asked, 1)
+        flat = [call for frame in game.frames_calls(frames) for call in frame]
+        assert [call[2] for call in flat if call[0] == "X"] == plays
+
+
 def test_a_combos_then_follows_the_firsts_after_chain(game: Game) -> None:
     game.own(0, 46, after=2)
     game.own(1, 53)
