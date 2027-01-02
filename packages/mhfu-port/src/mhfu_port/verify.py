@@ -22,7 +22,7 @@ from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
 from numpy.typing import NDArray
 
-from . import constraints, fk, mesh, motion, records
+from . import constraints, fk, hosts, mesh, motion, records, travel
 from .fidelity import Fidelity, Weights, compare, expected
 from .mesh import Part
 from .model import ANIMATION, MODEL, SKELETON
@@ -41,6 +41,7 @@ __all__ = [
     "swell",
     "tear",
     "tip_check",
+    "walk_check",
     "worst",
 ]
 
@@ -407,11 +408,12 @@ def audit(
     donor: Skeleton | None = None,
     parts: Sequence[Part] = (),
     host: Port | None = None,
+    species: int | None = None,
 ) -> list[Check]:
     """The engine's rules (`constraints`), then the port's own checks; `donor` adds whether its
     rig survived, `parts` (its groups as the port was built from them) whether every vertex
-    kept its weights, and `host` (the species' own PAC) whether its dropped tail finds a tip. A
-    warning passes and says why."""
+    kept its weights, `host` (the species' own PAC) whether its dropped tail finds a tip, and
+    `species` (the host's) whether its walk gets anywhere. A warning passes and says why."""
     results = constraints.validate(port.model, port.skeleton, port.anim)
     out = []
     for code, (level, holds, _) in constraints.RULES.items():
@@ -473,6 +475,8 @@ def audit(
     )
     if host is not None:
         out.append(tip_check(port, host))
+    if species is not None and (known := hosts.HOSTS.get(species)) and known.walk is not None:
+        out.append(walk_check(port, known.walk))
     if donor is not None:
         out += _against(port, donor, parts)
     return out
@@ -536,6 +540,22 @@ def tip_check(port: Port, host: Port) -> Check:
         name,
         True,
         f"chain {_few(tip.joints)}, carriers {_few([carrier for _, carrier in tip.pairs])}",
+    )
+
+
+def walk_check(port: Port, walk: int) -> Check:
+    """Whether the clip in the entry the host walks with (`hosts.HostRow.walk`) goes forward, round
+    after round."""
+    name = "the host's walk gets there"
+    if walk not in port.slots():
+        return Check(name, False, f"entry {walk} is empty")
+    (found,) = travel.measure(port.anim, port.skeleton, [walk])
+    forward = round(found.carried[1])
+    return Check(
+        name,
+        found.loop and forward > 0,
+        f"entry {walk} goes {forward} forward in {found.frames} frames"
+        + ("" if found.loop else " and plays once"),
     )
 
 

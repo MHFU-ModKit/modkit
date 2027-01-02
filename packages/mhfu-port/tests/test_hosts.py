@@ -5,9 +5,9 @@
 import pytest
 from mhfu import addresses, checkout
 from mhfu.em.moveset import Moveset
-from mhfu.files import GAME_TASK
+from mhfu.files import GAME_TASK, monster_pac
 from mhfu_ai_script import build as script_build
-from mhfu_port import hosts, manifest, moves
+from mhfu_port import hosts, manifest, moves, verify
 from mhfu_port.brain import charge, defaults, fatigue, own
 from mhfu_port.cli import main
 from mhfu_port.data import Data
@@ -104,6 +104,8 @@ def test_the_hub_and_combat_are_the_species_own(data: Data, species):
     row, game = hosts.HOSTS[species], data.mhfu
     moveset = Moveset(game.species_overlay(species))
     assert len(moveset.animations(moveset.pairs[row.hub]).ids) == 1
+    assert row.walk in moveset.animations(moveset.pairs[1, 0]).ids
+    assert verify.walk_check(verify.Port(game.read(monster_pac(species))), row.walk).ok
     if row.combat is not None:
         program = script_build.lift_row(game, species, species)
         assert row.combat in {routine.name for routine in program.routines()}

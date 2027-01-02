@@ -68,6 +68,14 @@ def pac(tmp_path, anim: fu.Anim):
     return path
 
 
+def test_pace():
+    there = [Track([loc(2, (0, 0), (40, 300))]), Track([loc(2, (0, 20), (40, 120)), HIP])]
+    assert travel.pace(Clip(there, loop=True)) == pytest.approx(10.0)
+    assert travel.pace(Clip(there)) == 0.0, "plays once"
+    assert travel.pace(Clip([Track(), Track([HIP])], loop=True)) == 0.0
+    assert travel.pace(Clip(loop=True)) == 0.0
+
+
 def test_root():
     assert travel.root(rig()) == 1
 

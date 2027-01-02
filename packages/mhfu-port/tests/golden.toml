@@ -3,12 +3,12 @@
 # sha256 of what each port's commands write, by file name; an intended change is copied from the failing test.
 
 [arzuros]
-"arzuros.bin" = "da0ba25597d2b8f3010c8feb096b6263e8c04421688a6b9684e9d88e43633cc1"
+"arzuros.bin" = "44fc10c11cbe9a755471d7dc4a8fd354401f7f92e8c5bf101c2f558a7c50638b"
 "arzuros.mhai" = "9ed36bd9204b4b269a7bc7ee5d92110888e88302a4bf96ef8c53bb8da38f95e5"
-"arzuros_clips.lua" = "ed22ab54f05843c39c3c59d74543720cb14e76114dce370e40d42b265cc949ca"
+"arzuros_clips.lua" = "2ce2370b765e7d66ba4bd66262d7506c874d433d00047c27ac9cd5bf08318e14"
 "arzuros_hit.lua" = "b63b8665205f0b5e76d4cdc5fb64b31dfeadb87d28cf2c502a130053c7d54861"
-"arzuros_moves.lua" = "54bfe14be59d13be6b274914a0d36e783ad2d99fe1adf06296d2935cf88841ad"
-"arzuros_turns.lua" = "d14ce6652f6fdc4827b261d4ac48b1172fd48ab696909128829ae0e6b6077d18"
+"arzuros_moves.lua" = "224510386e58c7d64720c9d78269a6890e67d5db5d19acd386dcef8f26b29c41"
+"arzuros_turns.lua" = "82b58251f9dca54004f43716222e8a1986d0ef28b1d8dcd1f76198b19a52fe71"
 "brain.toml" = "24cdcc6ea721d4912991768ba3e99c8bb1b56cd3f17f04e8dc757d6cc81a1756"
 "view" = "6aeef431bb30b3295cb01543db877cbbb883d334ba400866bce0ae1eee861020"
 
@@ -33,30 +33,30 @@
 
 [lagombi]
 "brain.toml" = "fc15ac6e89fed070c879e2dd81f90d2969f8cd3226e685b6367192ffad4cff25"
-"lagombi.bin" = "8542f6d2199a347fb72eb98f92c05a3db3f9c7214e3b378c0d84e5d991573603"
+"lagombi.bin" = "e656c34044fc3c164d2c35d6b9610e0a9afdbcde93e5858e33f5222315f9d8f3"
 "lagombi.mhai" = "e914ad8957d57f6d33e4ae00460d638a6c7b6b10a74d7670c75fa2c4c620c5f5"
-"lagombi_clips.lua" = "6352777fb911275873e861f64b41f9f6892c0989feae783812aaae7618f9a44f"
+"lagombi_clips.lua" = "b5c7d2e60c529684592fbaae2abc0640e5e1a8bd46ed7ec1bd15582a8d1c1b3e"
 "lagombi_hit.lua" = "c44535008ba2aa859eb0311b1d77c216d54890ab46e3376591382c220bf56540"
-"lagombi_moves.lua" = "e75d8e75e8b07823948deae80d57db285619c8d282b21858c51224e0307d458c"
-"lagombi_turns.lua" = "e6e88449a1c4c84c9e2bf5e089f241dce227505595a99deb92b3545f12ebe6f9"
+"lagombi_moves.lua" = "a4ded92b9c8c893c03c09ae6bb02e15478d14bd224697edf42e5f589c4092a76"
+"lagombi_turns.lua" = "9f5ab27cf97d4c9161f10bce39ae13bf2a71acd085c7dd5feec19c256776596f"
 "view" = "6376aa59eab1d98604d5683f5b40cce050745cc4e1ecd23afaa0463e4b3487b1"
 
 [volvidon]
 "brain.toml" = "cee9cde77fd19c93768d48fac07416042a5e7348519ff8c4f33367d75ba6204f"
 "view" = "285ca406ed28a6a84d411ea79a052c57ed509b4f6afc938bd7782a95b1f9bcb4"
-"volvidon.bin" = "940e3296ac4c8514f1ed2c9052f93042eae9dde815f4469a5be1e3262640d84a"
+"volvidon.bin" = "c9c721cc254ebf29de52d680b41399c9a554ac0b4ba9a37c4b223c50c63acbae"
 "volvidon.mhai" = "0d9a50426f3a7e62e69f124d151aff34907bd59b6736f15fa72a68684a8d5b2d"
-"volvidon_clips.lua" = "63e032452890b6cc5df905adf0fd774dfc4ac330d26d41996b18bd9cf435464f"
+"volvidon_clips.lua" = "c46caa8a4ec54d5ea5b961214664685a243a1fc3cb2bc429233e61444e9b1efa"
 "volvidon_hit.lua" = "6d12faba65118c3774e3a019127544a337786a34a6322510f537a1b19348a9e8"
-"volvidon_moves.lua" = "fbd9a72f77eb4e5bcdd67662288c758ed3f30a80d5474996dec08463b09a0252"
-"volvidon_turns.lua" = "5844ab029c048abe575204fa7e388f8eb950d0f2dda9d8d5b3e292de2a95957c"
+"volvidon_moves.lua" = "70e2a7a3e5c3b43f227ac0db96e166a11753b2ab08e3e69a041ba94d5ce885d8"
+"volvidon_turns.lua" = "362d11a5edfc18ff626a566ed6a16c607b6cded95d3a38507bb5ebd13c8ef4a0"
 
 [zinogre]
 "brain.toml" = "682ebb579c7bd41ffe56e922e9af92c264abe4c686238d3517c9a1ba12f256b5"
 "view" = "d3290fdcaafa1451310a11138511fd22defe266b839fa9e260820cfebabb63c9"
-"zinogre.bin" = "8278d1fed77f98bb657ea3ba7a0fbd475d43fcf8381fe3d792250a95af018a92"
+"zinogre.bin" = "0c176866b4f7b2f88956da71b235f6839f0cb4e40d10eb00b5be2ac80d43312a"
 "zinogre.mhai" = "33a49074c4c32f39d4a6f3a919d01ec751d605002b72a5210f113fac4d0f1f1c"
-"zinogre_clips.lua" = "6dce3fe76325be323304baefe253a394efd0485dce8ca62e7e9f04c78172ea85"
+"zinogre_clips.lua" = "c8bfe758cf85e301525e6ad6731b35ed4302dd859098d4ab1cfc54cdce3d934c"
 "zinogre_hit.lua" = "dbbe8ad228e824962e4dde4c8c6e318e182f1f45d9c3c43a76586143fa0b2b70"
-"zinogre_moves.lua" = "241e517777ed5501d97bab7fd5e4b869dab0d30aff4c134a9bdfcf00ef3c15ce"
-"zinogre_turns.lua" = "773924db099d3ce5dedfedc9636ac71d3c6d308ab2e4f951ebabacfa960f3724"
+"zinogre_moves.lua" = "f1e9e14bcd6b43b9eb7f37ffd3389cf6570772a66f5a08a7f9a7cd3fe11d7f32"
+"zinogre_turns.lua" = "7f623f5fde5c3ce89a3dfe49bc767bbbade0f269882dfbbf3b369ca8910dc128"

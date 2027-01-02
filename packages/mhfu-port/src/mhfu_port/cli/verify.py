@@ -67,6 +67,8 @@ def register(sub: Subparsers) -> None:
 def run_verify(args: argparse.Namespace) -> int:
     port = verify.Port(args.port.read_bytes())
     port_manifest = manifest.load(args.manifest) if args.manifest else None
+    species = port_manifest.port.host_species if port_manifest else None
+    species = species if args.host is None else args.host
     frame = (
         monster_pac(args.host)
         if args.host is not None
@@ -79,9 +81,9 @@ def run_verify(args: argparse.Namespace) -> int:
     if port_manifest is not None and games is not None:
         donor = p3monster.read(port_manifest.source, games)
         parts = p3monster.parts(donor, port_manifest.build)
-        checks = verify.audit(port, donor.skeleton, parts, host)
+        checks = verify.audit(port, donor.skeleton, parts, host, species)
     else:
-        checks = verify.audit(port, host=host)
+        checks = verify.audit(port, host=host, species=species)
     width = max(len(check.name) for check in checks)
     for check in checks:
         print(f"{'PASS' if check.ok else 'FAIL'}  {check.name:<{width}}  {check.detail}")

@@ -180,6 +180,10 @@ destination is set (`set_target kind=2`, a `walk_next` step) and, mostly, a turn
 donor pair to a host pair only where the host enters that pair the same way (`mhfu script <row>`
 shows each site); a donor walk is derived (`"own"`).
 
+The host's own script still enters (1, 0) in a port, after a change of area for one. The pair ends
+once its clip has carried the monster the way asked, so the entry it plays (`HostRow.walk`) holds a
+clip of the donor's that walks: the packer sees to it, and `mhfu-port verify` fails a port without.
+
 ### Own moves
 
 A `[brain.pairs]` value may name an own move of the port's `[moves]` (`"7,13" = "slam"`) instead of

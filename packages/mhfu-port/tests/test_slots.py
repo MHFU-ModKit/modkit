@@ -7,6 +7,7 @@ import pytest
 from mhfu import checkout, files
 from mhfu.em.moveset import Moveset
 from mhfu.files import monster_pac
+from mhfu_port import build as builds
 from mhfu_port import manifest, motion, slots
 from mhfu_port.cli import main, parser
 from mhfu_port.cli import slots as slots_cli
@@ -187,6 +188,15 @@ def test_cli(data, tmp_path, capsys):
     }
     got = {row["clip"]: row["slot"] for row in csv.DictReader(named.open()) if row["clip"]}
     assert got == pinned | {"charge": "101"}
+
+
+def test_the_host_s_walk_has_the_clip_the_build_gave_it(data, tmp_path):
+    path, port, out = PORTS / "lagombi.toml", tmp_path / "port.bin", tmp_path / "slots.csv"
+    port.write_bytes(builds.build(manifest.load(path), data).pac)
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    assert main(["slots", str(port), "--manifest", str(path), *games, "-o", str(out)]) == 0
+    sources = {row["slot"]: row["source"] for row in csv.DictReader(out.open())}
+    assert (sources["3"], sources["7"]) == ("same 7", "same 3")
 
 
 DRIVEN = {1: ((7, 13),), 2: ((7, 1), (7, 14)), 3: ((2, 2),), 9: ((2, 3),), 5000: ((2, 9),)}
