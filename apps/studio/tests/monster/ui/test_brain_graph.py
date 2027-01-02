@@ -25,7 +25,6 @@ from mhfu_studio.monster import brain_edit, brain_game
 from mhfu_studio.monster.brain_graph import Box, Scene
 from mhfu_studio.monster.node_size import NODE_W
 from mhfu_studio.monster.panels import brain_graph as pane_mod
-from mhfu_studio.monster.panels import brain_names
 from mhfu_studio.monster.panels.brain_graph import GraphPane
 from mhfu_studio.monster.panels.node_graph import (
     PROXY_PX,
@@ -407,8 +406,6 @@ def test_a_pick_does_not_outlive_its_scope(rig: Rig) -> None:
     assert rig.pane._picked == hub_id(program)
     rig.show("call_0")
     assert rig.pane._picked is None
-    rig.pane._shift(brain_edit.earlier)  # nothing picked: nothing moves
-    assert rig.workspace.species_doc is not None and not rig.workspace.species_doc.dirty
 
 
 def test_the_entry_and_a_join_are_not_picks(rig: Rig) -> None:
@@ -424,224 +421,30 @@ def test_an_arm_is_a_pick(rig: Rig) -> None:
     assert rig.view.selected_frames() == [arm]
 
 
-# ---- gestures ------------------------------------------------------------------------------ #
+# ---- it only shows ------------------------------------------------------------------------- #
 
 
-def undone(rig: Rig) -> None:
-    """One undo takes back the one gesture: the file is as it was opened."""
-    doc = rig.workspace.species_doc
-    assert doc is not None and doc.dirty
-    rig.studio.undo()
-    assert not doc.dirty and not doc.can_undo()
-    settle(rig.workspace, rig.clock)
-    rig.pane.sync()
-
-
-def test_a_menu_gesture_is_one_undo_step(rig: Rig) -> None:
+def test_a_node_s_menu_only_goes_places(rig: Rig) -> None:
     program = rig.program
     rig.show()
-    was = rig.ids()
-    menu = QMenu()
-    rig.pane._menu(hub_id(program), menu)
-    action(menu, "Insert after", "Moves", "Move").trigger()
-    assert rig.studio.message == "Insert Move"
-    settle(rig.workspace, rig.clock)
-    rig.pane.sync()
-    assert len(rig.ids()) == len(was) + 1 and (new := rig.ids() - was)
-    assert rig.spec(next(iter(new))).flag == "new"
-    undone(rig)
-    assert rig.ids() == was
-
-
-def test_each_gesture_of_the_menu_does_its_one_thing(rig: Rig) -> None:
-    program = rig.program
-    rig.show()
-    pick = pick_id(program)
-
-    def run(node: str, *path: str) -> None:
-        menu = QMenu()
-        rig.pane._menu(node, menu)
-        action(menu, *path).trigger()
-        settle(rig.workspace, rig.clock)
-        rig.pane.sync()
-
-    run(pick, "Add arm")
-    assert len(rig.box(pick).ports) == 4
-    undone(rig)
-    run(pick, "Remove", "16/32 (1 node)")
-    assert [port.name for port in rig.box(pick).ports] == ["24/32", "8/32"]
-    undone(rig)
-    run(call_id(program), "Delete")
-    assert call_id(program) not in rig.ids()
-    undone(rig)
-    run(hub_id(program), "Move down (Alt+Down)")
-    assert rig.scene.plan.routine_graph.scopes[ROOT].body[:2] == (pick, hub_id(program))
-    undone(rig)
-    run(hub_id(program), "Wrap in", "a pick")
-    assert len([node for node in rig.scene.nodes if node.kind == "pick"]) == 2
-    undone(rig)
-    run(call_id(program), "Replace with…", "Flow", "Call (with return)")
-    assert (
-        rig.spec(call_id(program)).title == "Call (with return)"
-    )  # the same node, as another opcode
-    undone(rig)
-    run(big_id(program), "Add else")
-    assert "else" in [opening.name for opening in rig.box(big_id(program)).opens]
-    undone(rig)
-
-
-def test_back_to_the_games_undoes_one_nodes_edits(rig: Rig) -> None:
-    program = rig.program
-    assert rig.edit(brain_edit.set_pair(hub_id(program), 7, 7))
-    rig.show()
-    assert rig.spec(hub_id(program)).flag == "edited"
-    menu = QMenu()
-    rig.pane._menu(hub_id(program), menu)
-    action(menu, "Back to the game's").trigger()
-    settle(rig.workspace, rig.clock)
-    rig.pane.sync()
-    assert rig.spec(hub_id(program)).flag == ""
-    menu = QMenu()
-    rig.pane._menu(hub_id(program), menu)
-    assert "Back to the game's" not in [action.text() for action in menu.actions()]
-
-
-def test_a_note_is_a_gesture_and_shows_in_the_tip(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    program = rig.program
-    asked: list[str] = []
-    monkeypatch.setattr(pane_mod, "ask_note", lambda parent, cur: asked.append(cur) or "hub move")
-    rig.show()
-    menu = QMenu()
-    rig.pane._menu(hub_id(program), menu)
-    action(menu, "Note…").trigger()
-    settle(rig.workspace, rig.clock)
-    rig.pane.sync()
-    assert asked == [""] and "Note: hub move" in rig.spec(hub_id(program)).tip
-    undone(rig)
-    assert "Note:" not in rig.spec(hub_id(program)).tip
-
-
-def test_the_menu_names_the_routine_and_where_a_call_leads(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    program = rig.program
-    asked: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        brain_names, "ask_name", lambda parent, what, cur: asked.append((what, cur)) or "Roar"
-    )
-    rig.show()
-    menu = QMenu()
-    rig.pane._menu(call_id(program), menu)
-    action(menu, "Rename call_0…").trigger()
-    assert asked == [("routine call_0", "")] and rig.workspace.brain_names(ROW) == {
-        "call_0": "Roar"
-    }
-    rig.pane.sync()
-    assert rig.box(call_id(program)).badge == "\u2192 Roar"
-    menu = QMenu()
-    rig.pane._menu(ENTRY, menu)
-    assert "Rename routine…" in [action.text() for action in menu.actions()]
-
-
-def test_the_end_of_the_scope_takes_a_new_node(rig: Rig) -> None:
-    program = rig.program
-    rig.show()
-    was = rig.ids()
-    rig.pane._create("enter", 0.0, 0.0)  # the empty canvas's menu
-    settle(rig.workspace, rig.clock)
-    rig.pane.sync()
-    (new,) = rig.ids() - was
-    order = [node.id for node in rig.scene.nodes]
-    assert order.index(new) == len(order) - 2  # before the End, which stays last
-    assert call_id(program) in order
-
-
-def test_the_empty_canvas_offers_the_palette(rig: Rig) -> None:
-    rig.show()
-    menu = rig.view.viewer.context_menus()["graph"]
-    titles = [action.text() for action in menu.actions()]
-    assert "Add at the end: Moves" in titles and "Add at the end: Conditions · State" in titles
-
-
-def test_a_gesture_that_changes_nothing_is_refused_and_says_why(rig: Rig) -> None:
-    program = rig.program
-    rig.show()
-    doc = rig.workspace.species_doc
-    assert doc is not None
-    menu = QMenu()
-    rig.pane._menu(hub_id(program), menu)
-    action(menu, "Move up (Alt+Up)").trigger()  # the hub's list starts with it already
-    assert not doc.dirty and not doc.can_undo()
-    assert rig.workspace.message and rig.pane.status.text() == rig.workspace.message
-    assert rig.studio.message == rig.workspace.message
-    menu = QMenu()
-    rig.pane._menu(hub_id(program), menu)
-    action(menu, "Wrap in", "a pick").trigger()  # fine: one node
-    assert doc.dirty
-    rig.workspace.message = ""
-    rig.pane._run(brain_edit.earlier("not-a-node"))
-    assert rig.pane.status.text() == rig.workspace.message != ""
-
-
-def test_a_menu_without_a_file_that_takes_edits_only_goes_places(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    program = rig.program
-    rig.show()
-    monkeypatch.setattr(rig.workspace, "brain_editable", lambda row: False)
+    assert rig.workspace.brain_editable(ROW)
     menu = QMenu()
     rig.pane._menu(call_id(program), menu)
     assert [action.text() for action in menu.actions()] == ["Follow: call to call_0"]
     action(menu, "Follow: call to call_0").trigger()
     assert rig.followed == ["call_0"]
-    rig.pane._create("enter", 0.0, 0.0)
-    rig.pane._delete([call_id(program)])
-    rig.pane._shift(brain_edit.earlier)
-    assert rig.workspace.species_doc is not None and not rig.workspace.species_doc.dirty
 
 
-def test_keys_delete_and_move(rig: Rig, press: Any) -> None:
+def test_no_key_changes_the_script(rig: Rig, press: Any) -> None:
     program = rig.program
     rig.show()
-    pick, hub = pick_id(program), hub_id(program)
-    rig.click(pick)
+    rig.click(pick_id(program))
     press(rig.view.viewer, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
-    rig.qtbot.wait(30)
-    settle(rig.workspace, rig.clock)
-    rig.pane.sync()
-    assert rig.scene.plan.routine_graph.scopes[ROOT].body[:2] == (pick, hub)
-    undone(rig)
-    rig.click(call_id(program))
     QTest.keyClick(rig.view.viewer, Qt.Key.Key_Delete)
     rig.qtbot.wait(30)
-    settle(rig.workspace, rig.clock)
-    rig.pane.sync()
-    assert call_id(program) not in rig.ids()
-    undone(rig)
-
-
-def test_the_delete_key_takes_an_arm_and_refuses_a_crowd(rig: Rig) -> None:
-    program = rig.program
-    rig.show()
-    pick = rig.box(pick_id(program))
-    assert pick is not None
-    arm = pick.ports[1].arm
-    rig.pane.select(arm)
-    rig.pane._delete(
-        [
-            arm,
-            *[node for finding in rig.scene.frames if finding.id == arm for node in finding.nodes],
-        ]
-    )
-    settle(rig.workspace, rig.clock)
-    rig.pane.sync()
-    assert len(rig.box(pick.id).ports) == 2
-    undone(rig)
-    rig.pane._delete([call_id(program), hub_id(program)])
-    assert rig.pane.status.text() == "Select one node to delete"
+    assert pick_id(program) in rig.ids()
     assert rig.workspace.species_doc is not None and not rig.workspace.species_doc.dirty
+    assert rig.view.viewer.context_menus()["graph"].actions() == []
 
 
 # ---- the tree canvas ----------------------------------------------------------------------- #
@@ -877,11 +680,7 @@ def test_edits_findings_and_new_code_show_on_the_nodes(rig: Rig) -> None:
     (new,) = [node for node in rig.view._nodes if node.flag == "new"]
     assert new.id.startswith("u")
     assert rig.spec(ENTRY).flag == "edited"  # an edited routine says so at its start
-    menu = QMenu()
-    rig.pane._menu(ENTRY, menu)
-    action(menu, "Back to the game's").trigger()  # the whole routine as the game has it
-    settle(rig.workspace, rig.clock)
-    rig.pane.sync()
+    assert rig.edit(brain_edit.back_to_game("base_0"))
     assert rig.spec(ENTRY).flag == "" and not [node for node in rig.view._nodes if node.flag]
     rig.show("call_0")
     assert rig.spec(ENTRY).flag == ""

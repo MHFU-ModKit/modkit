@@ -92,6 +92,7 @@ __all__ = [
     "set_pair",
     "set_share",
     "step_share",
+    "takes_default",
     "take_over",
     "wrap_if",
     "wrap_pick",
@@ -944,6 +945,11 @@ def _fit(block: ir.Block, arms: Sequence[ir.Arm]) -> None:
     edit.build(block.opcode.name, block.args, head=block.head, arms=arms)
 
 
+def takes_default(block: ir.Block) -> bool:
+    """A switch that has no default yet."""
+    return block.opcode.shape is Shape.SWITCH and all(arm.sub != 2 for arm in block.arms)
+
+
 def _share(context: _Context, block: ir.Block, position: int) -> int:
     """The weight of a new branch at `position` of a pick, and the others made to give it room: half
     of the largest, or an even split where they do not add up to a draw."""
@@ -1020,7 +1026,7 @@ class _AddArm(Gesture):
             case Shape.SWITCH:
                 dflt = next((position for position, arm in enumerate(arms) if arm.sub == 2), None)
                 if self.default:
-                    if dflt is not None:
+                    if not takes_default(block):
                         raise EditError(f"{cat.title(block)} has a default already")
                     return ir.Arm(2, {}, []), end
                 last = [arm for arm in arms if arm.sub == 1 and arm.args]

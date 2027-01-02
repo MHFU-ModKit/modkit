@@ -183,9 +183,9 @@ tab switches to the version it runs. Following a link, find, Back and Forward, o
 species or version ends Follow.
 
 With a brain file open (`studio open brains/em75.toml`), the tab edits it: an outline of the
-routines by meaning, the script as a graph and as code linked by node, the edits in the code's
-context menu and on a node (the shares of a Pick one, kept as the tables' are), and Count. File >
-Save writes the brain file; `mhfu brain` builds and deploys the same one.
+routines by meaning, the script as code with the edits in its context menu and below it (the shares
+of a Pick one, kept as the tables' are), the graph beside it, which shows the same and where it
+leads, and Count. File > Save writes the brain file; `mhfu brain` builds and deploys the same one.
 
 ## Rating a port
 
