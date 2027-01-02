@@ -146,6 +146,13 @@ cannot be set, and the line under the table says why. A table that runs on sever
 changes on all of them. The list on the left counts what is set in each table. What no longer fits
 after another edit is told above the table and is not sent; Remove takes it out of the file.
 
+New combo makes one of your own: a name and the moves in order, out of every move the script plays
+or the intel names. It is a row of every table of the monster, where typing a chance puts it in.
+Edit steps, beside a combo's detail, changes one of your own wherever it plays; one of the game's
+becomes your own first, with its chances in that table. A routine of the script that draws or asks
+for itself is one step; a combo that asks without one stays the game's, and the page says so. Remove
+combo takes it out of every table, and what it took over comes back.
+
 With a port that has a `[brain]` the page shows the base monster's tables, which only read there.
 "Show the port's" splices and shows the port's own, which takes from seconds to minutes (a Send
 asked meanwhile waits for it); what is typed there goes into the port's manifest.

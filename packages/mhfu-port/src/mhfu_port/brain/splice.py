@@ -1051,6 +1051,8 @@ class Spliced:
     often."""
     slots: dict[str, int] = field(default_factory=dict)
     """The slot of each own move the enters name."""
+    moves: cells.Moves = field(default_factory=dict)
+    """What a combo can play of the port's own."""
 
 
 def _steps_over(nodes: Sequence[ir.Node]) -> int:
@@ -1196,7 +1198,12 @@ def graft(
             edits.inserts[key] = Insert(where, edit.clone(nodes) if position else nodes)
             edits.notes[key] = origin
     _steps(host, edits)
-    edits.combos, misfits = cells.steps(spec.combo, translator.enter)
+    entered = {
+        name: combat_edit.lines(entering)
+        for name in translator.slots
+        if (entering := translator.enter(name)) is not None
+    }
+    edits.combos, misfits = cells.steps(spec.combo, entered)
     edits.cells = cells.placed(host, edits, combat_edit.columns(spec.cells))
     own = {
         name: translator.slots[name]
@@ -1212,7 +1219,7 @@ def graft(
         *_unused(spec, translator, named),
         *_gauge_a(host, spec, overlay),
     ]
-    return Spliced(edits, found, dict(translator.sources), dict(translator.uses), own)
+    return Spliced(edits, found, dict(translator.sources), dict(translator.uses), own, entered)
 
 
 def _failed(edits: EditSet, spec: manifest.Brain, text: str) -> Spliced:

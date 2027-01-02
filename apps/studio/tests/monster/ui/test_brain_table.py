@@ -250,7 +250,7 @@ def typing_on(qtbot: Any, edit_ws: MonsterWorkspace) -> Typing:
     """The page on a brain file for a program, with the first table shown."""
 
     def show(program: ir.Program) -> BrainPanel:
-        edit_ws.decode_brain = lambda game, row: native(program)
+        edit_ws.decode_brain = lambda game, row: native(program, pc_ids=True)
         edit_ws.clock = time.monotonic
         panel = opened(qtbot, edit_ws)
         qtbot.waitUntil(lambda: panel.combat._closed == "")
@@ -682,8 +682,12 @@ def test_a_changed_manifest_drops_the_splice(qtbot: Any, port_ws: MonsterWorkspa
     qtbot.waitUntil(lambda: panel.combat.whose.text().endswith("own brain"))
 
 
+OWN = {"spin": ("enter 16 4 0",)}
+"""The move of its own that the fake port has."""
+
+
 def spliced(manifest: Any, games: Any) -> PortBrain:
-    """As the porter does: the donor's addresses on the choices, and the manifest's cells in it.
+    """As the porter does: the donor's addresses on the choices, and the manifest's tables in it.
     It pasted the fight for an enraged monster twice."""
     program = native(fighting())
     for number, node in enumerate(program.nodes()):
@@ -696,8 +700,24 @@ def spliced(manifest: Any, games: Any) -> PortBrain:
         other.origin = one.origin
     edit_set = EditSet.from_lift(program)
     cells = combat_edit.columns(manifest.brain.cells)
+    combos = combat_edit.combo_lines(manifest.brain.combo)
+    edit_set.combos, faults = port_cells.steps(combos, OWN)
     edit_set.cells = port_cells.placed(program, edit_set, cells)
-    return brain_of(program, edit_set)
+    made = brain_of(program, edit_set)
+    misfits = (*(fault.message for fault in faults), *made.misfits)
+    return dataclasses.replace(made, misfits=misfits, moves=OWN)
+
+
+def held_splice() -> tuple[threading.Event, Any]:
+    """`spliced`, which waits while the event is clear."""
+    ready = threading.Event()
+    ready.set()
+
+    def held(manifest: Any, games: Any) -> PortBrain:
+        assert ready.wait(10)
+        return spliced(manifest, games)
+
+    return ready, held
 
 
 def port_page(qtbot: Any, port_ws: MonsterWorkspace, splice: Any = spliced) -> BrainPanel:
@@ -757,13 +777,7 @@ def test_a_port_refuses_what_does_not_fit(qtbot: Any, port_ws: MonsterWorkspace)
 
 
 def test_every_step_counts_while_a_port_is_spliced(qtbot: Any, port_ws: MonsterWorkspace) -> None:
-    ready = threading.Event()
-    ready.set()
-
-    def held(manifest: Any, games: Any) -> PortBrain:
-        assert ready.wait(10)
-        return spliced(manifest, games)
-
+    ready, held = held_splice()
     page = port_page(qtbot, port_ws, held).combat
     ready.clear()
     page.table.setCurrentCell(0, CLOSE)
@@ -774,13 +788,7 @@ def test_every_step_counts_while_a_port_is_spliced(qtbot: Any, port_ws: MonsterW
 
 
 def test_remove_takes_only_what_does_not_fit(qtbot: Any, port_ws: MonsterWorkspace) -> None:
-    ready = threading.Event()
-    ready.set()
-
-    def held(manifest: Any, games: Any) -> PortBrain:
-        assert ready.wait(10)
-        return spliced(manifest, games)
-
+    ready, held = held_splice()
     gone = {"43:00FFFFFF": {"said": "calm > far", "43:00FFFFFE": 4}}
     assert isinstance(port_ws.doc, PortDocument)
     port_ws.doc.edit(lambda manifest: setattr(manifest.brain, "cells", gone))

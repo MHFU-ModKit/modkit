@@ -975,6 +975,17 @@ def test_what_did_not_fit_before_stops_no_other_change(maps: Rig) -> None:
     assert len(maps.edit_set.cells) == 2
 
 
+def test_a_combo_that_cannot_be_played_goes_with_the_misfits(maps: Rig) -> None:
+    _, pick = picked(maps)
+    edit_set = EditSet.from_lift(maps.lift)
+    edit_set.combos = {"good": ("1,2",), "bad": ("bite",)}
+    edit_set.cells[pick.id] = ColumnEdit({"good": 4, "bad": 4})
+    maps.brain_file.put(edit_set)
+    maps.run(brain_edit.drop_misfits())
+    assert maps.edit_set is not None and maps.edit_set.combos == {"good": ("1,2",)}
+    assert maps.edit_set.cells[pick.id].shares == {"good": 4}
+
+
 def test_a_column_with_what_does_not_fit_takes_no_more(maps: Rig) -> None:
     block, pick = picked(maps)
     first, second, _ = (arm.id for arm in pick.arms)
@@ -1027,6 +1038,132 @@ def test_a_step_adds_to_what_a_combo_has_now(maps: Rig) -> None:
     maps.run(brain_edit.step_share(block.id, pick.id, arms, 1))
     maps.run(brain_edit.step_share(block.id, pick.id, ["75:00000002"], -1))
     assert maps.edit_set == before, "no step where there is none"
+
+
+def plays(rig: Rig) -> dict[tuple[tuple[object, object], ...], int]:
+    """The draws of the first map's column by the moves of a branch."""
+    pick = ir.Index(rig.program).node(picked(rig)[1].id)
+    assert isinstance(pick, ir.Block)
+    out: dict[tuple[tuple[object, object], ...], int] = {}
+    for arm, weight in zip(pick.arms, draw.weights(pick) or (), strict=True):
+        enters = [node for node in arm.body if isinstance(node, ir.Insn)]
+        moves = tuple((one.args["main"], one.args["sub"]) for one in enters)
+        out[moves] = out.get(moves, 0) + weight
+    return out
+
+
+def test_an_own_combo_is_made_used_changed_and_removed(maps: Rig) -> None:
+    block, pick = picked(maps)
+    before = plays(maps)
+    maps.run(brain_edit.put_combo(" mine ", ["1,2", "3,3"]))
+    assert maps.edit_set is not None and maps.edit_set.combos == {"mine": ("1,2", "3,3")}
+    assert plays(maps) == before
+    maps.run(brain_edit.set_share(block.id, pick.id, ["mine"], 8, "near"))
+    assert plays(maps) == {((1, 0),): 18, ((1, 1),): 6, ((1, 2), (3, 3)): 8}
+    maps.run(brain_edit.put_combo("yours", ["2,2"], was="mine"))
+    assert plays(maps) == {((1, 0),): 18, ((1, 1),): 6, ((2, 2),): 8}
+    assert [one.shares for one in maps.edit_set.cells.values()] == [{"yours": 8}] * 2
+    maps.run(brain_edit.drop_combo("yours"))
+    assert maps.edit_set is None
+
+
+@pytest.mark.parametrize(
+    ("name", "steps", "why"),
+    [
+        ("there", ["1,1"], "is called there already"),
+        ("75:00000001", ["1,1"], "no name for one"),
+        ("  ", ["1,1"], "no name for one"),
+        ("new", [], "has no steps"),
+        ("new", ["bite"], "'new'"),
+        ("new", ["1,1", "if_latch 3"], "'new'"),
+    ],
+)
+def test_what_is_no_combo_is_refused(maps: Rig, name: str, steps: list[str], why: str) -> None:
+    maps.run(brain_edit.put_combo("there", ["1,1"]))
+    maps.refuse(brain_edit.put_combo(name, steps), why)
+    maps.refuse(brain_edit.drop_combo("new"), "no combo is called new")
+
+
+def test_a_change_of_steps_that_a_column_cannot_take_is_refused(maps: Rig) -> None:
+    block, pick = picked(maps)
+    maps.run(brain_edit.put_combo("mine", ["1,2"]))
+    maps.run(brain_edit.set_share(block.id, pick.id, ["mine"], 8))
+    maps.refuse(brain_edit.put_combo("mine", ["end 3"], was="mine"), "cannot be here")
+
+
+def test_a_combo_takes_over_from_one_of_the_games(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first, second, third = (arm.id for arm in pick.arms)
+    old = [(pick.id, [first, third], "near")]
+    maps.run(brain_edit.take_over("mine", ["1,2"], block.id, old))
+    assert plays(maps) == {((1, 0),): 0, ((1, 1),): 8, ((1, 2),): 24}
+    assert weights_of(maps)[1:] == [[0, 8, 0, 24], [8, 16, 8]]
+    maps.run(brain_edit.drop_combo("mine"))
+    assert maps.edit_set is None, "the game's own is back"
+    maps.run(brain_edit.set_share(block.id, pick.id, [second], 20))
+    maps.run(brain_edit.take_over("mine", ["1,2"], block.id, [(pick.id, [second], "near")]))
+    assert plays(maps) == {((1, 0),): 12, ((1, 1),): 0, ((1, 2),): 20}
+
+
+def test_a_combo_takes_over_from_a_branch_that_was_added() -> None:
+    near, far = (edit.random([(16, [enter(at, 1)]), (16, [enter(at, 2)])]) for at in (1, 2))
+    body = [edit.switch("switch_range", cases=[([near],), ([far],)]), edit.insn("end", 0)]
+    rig = Rig(native(program_of({"base_0": body}, row=75)))
+    block, source = rig.lift.routines()[0].body[0].id, far.arms[0].id
+    rig.run(brain_edit.set_share(block, near.id, [source], 4))
+    old = [(near.id, [f"{near.id}/{source}.0"], ""), (far.id, [source], "")]
+    rig.run(brain_edit.take_over("mine", ["3,3"], block, old))
+    assert rig.edit_set is not None
+    shares = {key: one.shares for key, one in rig.edit_set.cells.items()}
+    assert shares == {near.id: {"mine": 4}, far.id: {source: 0, "mine": 16}}
+
+
+def test_removing_a_combo_keeps_what_others_did(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first, second, third = (arm.id for arm in pick.arms)
+    maps.run(brain_edit.set_share(block.id, pick.id, [second], 0))
+    maps.run(brain_edit.take_over("mine", ["1,2"], block.id, [(pick.id, [first], "near")]))
+    maps.run(brain_edit.take_over("yours", ["2,2"], block.id, [(pick.id, [third], "near")]))
+    maps.run(brain_edit.put_combo("ours", ["1,3"], was="mine"))
+    maps.run(brain_edit.drop_combo("yours"))
+    assert maps.edit_set is not None
+    held = maps.edit_set.cells[pick.id]
+    assert held.shares.keys() == {first, second, "ours"}
+    assert (held.shares[first], held.shares[second]) == (0, 0)
+    maps.run(brain_edit.drop_combo("ours"))
+    assert maps.edit_set.cells[pick.id].shares == {second: 0}
+
+
+def test_a_share_typed_over_what_a_combo_took_is_the_modders(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first = pick.arms[0].id
+    maps.run(brain_edit.take_over("mine", ["1,2"], block.id, [(pick.id, [first], "near")]))
+    maps.run(brain_edit.set_share(block.id, pick.id, [first], 0))
+    maps.run(brain_edit.drop_combo("mine"))
+    assert maps.edit_set is not None and maps.edit_set.cells[pick.id].shares == {first: 0}
+
+
+def test_a_combo_that_all_others_leave_room_for_stays(maps: Rig) -> None:
+    block, pick = picked(maps)
+    maps.run(brain_edit.put_combo("mine", ["1,2"]))
+    maps.run(brain_edit.set_share(block.id, pick.id, ["mine"], 6))
+    for arm, share in zip(pick.arms, (8, 8, 10), strict=True):
+        maps.run(brain_edit.set_share(block.id, pick.id, [arm.id], share))
+    maps.refuse(brain_edit.drop_combo("mine"), "no combo is left to take the other 6")
+
+
+def test_two_combos_of_the_same_steps_are_refused(maps: Rig) -> None:
+    maps.run(brain_edit.put_combo("mine", ["1,2"]))
+    maps.refuse(brain_edit.put_combo("yours", ["1,2"]), "mine has these steps already")
+    maps.run(brain_edit.put_combo("ours", ["1,2"], was="mine"))
+
+
+def test_a_combo_that_could_take_nothing_over_is_refused(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first = pick.arms[0].id
+    maps.run(brain_edit.set_share(block.id, pick.id, [first], 0))
+    old = [(pick.id, [first], "near")]
+    maps.refuse(brain_edit.take_over("mine", ["1,2"], block.id, old), "has no chance here")
 
 
 @pytest.mark.parametrize("at", range(3))
@@ -1140,11 +1277,13 @@ def test_a_new_routine_is_renamed_where_code_names_it(lift: ir.Program) -> None:
     edit_set.lists["h0.call"] = ListEdit(append=["spin"])
     edit_set.notes["spin.0"] = "first"
     edit_set.notes["spin"] = "the routine"
+    edit_set.combos["mine"] = ("1,2", "call @spin")
     rig.brain_file.put(edit_set)
     rig.run(brain_edit.insert(Place.start(lift.routines()[0].name), parse.nodes("call @spin\n")))
     rig.run(brain_edit.rename_routine("spin", "twirl"))
     edit_set = rig.edit_set
     assert edit_set is not None
+    assert edit_set.combos == {"mine": ("1,2", "call @twirl")}
     assert list(edit_set.routines) == ["twirl"] and edit_set.lists["h0.call"].append == ["twirl"]
     assert edit_set.notes == {"twirl.0": "first", "twirl": "the routine"}
     (ins,) = edit_set.inserts.values()

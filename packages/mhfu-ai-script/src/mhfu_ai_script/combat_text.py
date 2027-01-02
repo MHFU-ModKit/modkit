@@ -17,7 +17,8 @@ from typing import Literal, NamedTuple
 
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import combat_model, combat_words, draw, ir
-from mhfu_ai_script.combat_edit import Share
+from mhfu_ai_script.combat_edit import Share, code, is_name
+from mhfu_ai_script.combat_steps import end_kind
 from mhfu_ai_script.combat_words import UNCERTAIN, percents, phrase
 from mhfu_ai_script.opcodes import slot
 
@@ -29,10 +30,12 @@ __all__ = [
     "SheetRow",
     "SheetTable",
     "SpecialLine",
+    "combo_of",
     "detail",
     "groups",
     "heading",
     "headline",
+    "named_label",
     "render",
     "sheet_names",
     "sheet_table",
@@ -337,6 +340,20 @@ def _uncertain(steps: combat_model.Steps) -> bool:
     return False
 
 
+def combo_of(lines: Sequence[str]) -> combat_model.Combo:
+    """What a combo of the modder's own plays, its lines as `combat_edit.code` takes them."""
+    steps: list[combat_model.Step] = []
+    for node in code(lines):
+        match node.opcode.name, node.args:
+            case "enter", {"main": int(main), "sub": int(sub)}:
+                steps.append(combat_model.Move(main, sub))
+            case "end", _:
+                steps.append(combat_model.End(end_kind(node)))
+            case name, args:
+                steps.append(combat_model.StateChange(name, tuple(args.items())))
+    return combat_model.Combo(tuple(steps))
+
+
 def detail(combo: combat_model.Combo, words: cat.Words) -> list[str]:
     """One line per step, what a step holds indented under it."""
     return list(_detail(combo.steps, words, ""))
@@ -430,6 +447,19 @@ def titles(group: Group, words: cat.Words) -> tuple[list[str], list[str]]:
     return common, _numbered(out)
 
 
+def named_label(name: str, label: str) -> str:
+    """The head of a row whose combo has a name of the modder's."""
+    return f"{name}: {label}" if name else label
+
+
+def _own_name(sheet: combat_model.Sheet, row: combat_model.Row, changes: Changes) -> str:
+    """The name of the combo of the modder's own that `row` is, if it is one."""
+    nodes = {one.node for cell in row.cells.values() for one in cell.weights}
+    shares = [share for column in sheet.columns for share in changes.get(column.pick, ())]
+    added = [one for one in shares if one.arm in nodes and one.key != one.arm]
+    return next((one.key for one in added if is_name(one.key)), "")
+
+
 def _numbered(labels: list[str]) -> list[str]:
     """Number the labels that are the same."""
     times, seen = Counter(labels), Counter[str]()
@@ -467,6 +497,8 @@ class SheetRow(NamedTuple):
     label: str
     cells: tuple[SheetCell, ...]
     row: combat_model.Row
+    name: str = ""
+    """What the modder called the combo, when it is one of their own."""
 
 
 class SheetPart(NamedTuple):
@@ -566,10 +598,12 @@ def sheet_table(
         lines = list(zip(rows, cells, strict=True))
         # what never happens by this way is left out
         kept = [(row, line) for row, line in lines if _played(row, line)] or lines
-        labels = _numbered([_label(row, goes_on, words) for row, _ in kept])
+        said = [_own_name(sheet, row, changes or {}) for row, _ in kept]
+        labels = [_label(row, goes_on, words) for row, _ in kept]
+        labels = [named_label(name, label) for name, label in zip(said, labels, strict=True)]
         return tuple(
-            SheetRow(label, tuple(line), row)
-            for label, (row, line) in zip(labels, kept, strict=True)
+            SheetRow(label, tuple(line), row, name)
+            for label, name, (row, line) in zip(_numbered(labels), said, kept, strict=True)
         )
 
     def shown(rows: tuple[SheetRow, ...]) -> tuple[tuple[str, tuple[SheetCell, ...]], ...]:
