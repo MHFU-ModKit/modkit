@@ -13,6 +13,7 @@ from mhfu_ai_script import brainfile, build, edit, editset, ir, parse
 from mhfu_ai_script.brainfile import BrainFileError
 from mhfu_ai_script.combat_edit import ColumnEdit
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, ListEdit
+from mhfu_ai_script.situations import Situation, Situations
 
 SHA = "ab" * 20
 
@@ -302,6 +303,8 @@ def test_a_file_that_cannot_be_written():
         {"combos": {"v1.2": ("1,1",)}},
         {"combos": {"mine": ()}},
         {"combos": {"mine": ("1,1",)}, "cells": {"75:00000001": ColumnEdit({"mine": 40})}},
+        {"tables": Situations({"a/b": Situation("75:00000001", "if_enraged")})},
+        {"tables": Situations({"u1.2": Situation("75:00000001", "if_enraged")})},
     ],
 )
 def test_a_table_edit_that_would_not_load_is_not_written(edits):

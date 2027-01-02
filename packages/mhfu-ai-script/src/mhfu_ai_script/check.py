@@ -26,7 +26,7 @@ from functools import cached_property
 from mhfu import addresses
 from mhfu.findings import Finding, Level
 
-from mhfu_ai_script import asm, budget, draw, ir, walk
+from mhfu_ai_script import asm, budget, draw, edit, ir, walk
 from mhfu_ai_script.disasm import SENTINEL, Reader
 from mhfu_ai_script.lift import LiftError, routine
 from mhfu_ai_script.opcodes import END_KINDS, OPCODES, Flow, Shape, slot
@@ -368,6 +368,23 @@ def decoded(img: asm.Image, name: str) -> list[ir.Node]:
         raise LiftError(f"{name}: {error}") from error
 
 
+def _stops(block: ir.Block, where: str) -> str:
+    return f"{block.opcode.name}: the game's scan stops at a {where}"
+
+
+def unread(blocks: Sequence[ir.Block]) -> str:
+    """Why the game's scan gets through one of `blocks` no more, each in the one after it; empty
+    when it does. Labels are not looked up."""
+    alone = edit.copy(blocks[-1:])
+    for node in edit.everything(alone):
+        node.args = {
+            name: 0 if isinstance(value, ir.Sym) else value for name, value in node.args.items()
+        }
+    img = asm.assemble(ir.Program(0, 0, [ir.Routine("alone", alone)]))
+    found = ((one, walk.scan(_reader(img), img.nodes[one.id][0]).stop) for one in blocks)
+    return next((_stops(one, stop) for one, stop in found if stop), "")
+
+
 def _image(checks: _Checks, img: asm.Image) -> None:
     read = _reader(img)
     for script_routine in checks.program.routines():
@@ -380,10 +397,8 @@ def _image(checks: _Checks, img: asm.Image) -> None:
                 continue
             found = walk.scan(read, img.base + img.nodes[block.id][0])
             if found.stop:
-                text = f"{block.opcode.name}: the game's scan stops at a {found.stop}"
-                checks.add(
-                    "error", f"SKIP_{found.stop.upper()}", text, block.id, script_routine.name
-                )
+                code, text = f"SKIP_{found.stop.upper()}", _stops(block, found.stop)
+                checks.add("error", code, text, block.id, script_routine.name)
                 continue
             want = [img.base + img.nodes[arm.id][0] for arm in block.arms] + [
                 img.base + img.closes[block.id]
@@ -518,6 +533,8 @@ class Places:
         """Why `nodes` cannot be in the routine `name`, in the blocks `around`, the outermost
         first; empty when they can. Labels are not looked up."""
         self._checks.out.clear()
+        self._checks.touched.clear()
+        _touched(nodes, self._checks.touched)
         self._checks.nodes(ir.Routine(name, list(nodes)), nodes, list(around))
         faults = (found for found in self._checks.out if found.level == "error")
         return next((found.message for found in faults if found.code != "UNRESOLVED"), "")

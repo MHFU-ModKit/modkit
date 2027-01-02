@@ -53,6 +53,8 @@ from mhfu_ai_script.budget import Budget
 from mhfu_ai_script.build import Built
 from mhfu_ai_script.container import Container
 from mhfu_ai_script.edit import EditError
+from mhfu_ai_script.situations import Situations
+from mhfu_ai_script.situations import read as read_situations
 from mhfu_live import script as live_script
 from mhfu_live import script_push
 from mhfu_live.script import Trace
@@ -1870,6 +1872,15 @@ class MonsterWorkspace(Workspace):
         doc = self.species_doc if self.brain_editable(row) else None
         held = None if doc is None else doc.brainfile.edits(row)
         return {} if held is None else dict(held.combos)
+
+    def table_situations(self, row: int, *, port: bool = False) -> Situations:
+        """The tables of `row`, or of the open port, that are for a situation."""
+        if port:
+            brain = None if self.manifest is None else self.manifest.brain
+            return read_situations({} if brain is None else brain.table)
+        doc = self.species_doc if self.brain_editable(row) else None
+        held = None if doc is None else doc.brainfile.edits(row)
+        return Situations() if held is None else held.tables.copy()
 
     def table_moves(self, *, port: bool = False) -> port_cells.Moves:
         """The moves that only the script shown has, by what a combo calls them."""

@@ -275,7 +275,7 @@ def _labelled(nodes: Sequence[ir.Node]) -> bool:
     return any(isinstance(value, ir.Sym) for node in ir.walk(nodes) for value in node.args.values())
 
 
-def _program(program: ir.Program, share: bool = False) -> ir.Program:
+def copy_program(program: ir.Program, share: bool = False) -> ir.Program:
     """A copy that shares nothing mutable with `program`; with `share`, one that keeps the items an
     edit of labels leaves alone: the routines with none, data, blobs and headers."""
     items: list[ir.Item] = []
@@ -732,7 +732,7 @@ def resolve(program: ir.Program, *, share: bool = False) -> ir.Program:
     """A copy with every label replaced by its list index: its slot in the list of each header
     that reaches the routine, a new last slot where it has none. Every header must agree. With
     `share` the copy keeps the items it does not change, so it must not be edited."""
-    out = _program(program, share)
+    out = copy_program(program, share)
     names = taken(out)
     tables = out.tables()
     grown: set[str] = set()

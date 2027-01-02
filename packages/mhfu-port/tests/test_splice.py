@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from mhfu import addresses
-from mhfu_ai_script import brainfile, budget, build, draw, edit, ir, opcodes, source, walk
+from mhfu_ai_script import brainfile, budget, build, draw, edit, ir, opcodes, refs, source, walk
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import Anchor
@@ -1880,6 +1880,37 @@ def test_a_combo_enters_own_moves_by_name():
         cells.named((f"{OWN},7",), result.moves)
     assert result.slots == {"slam": 5, "bite": 2}
     assert sums(built) == {2: 8, 3: 8, 5: 16}
+
+
+def test_a_situation_goes_by_the_donors_address():
+    lifted = donor(base_0=blk("random", arms=HALVES))
+    (pick,) = randoms(lifted)
+    choice, first = at(pick), at(pick.arms[0])
+    table = {"hurt": {"of": choice, "when": "switch_hp 30"}}
+    built, result = set_in(
+        lifted,
+        pairs=TWO,
+        table=table,
+        cells={f"hurt/{choice}": {f"hurt/{first}": 32}, choice: {first: 8}},
+    )
+    assert not built.findings and not result.findings
+    nodes = [node for node in built.program.nodes() if isinstance(node, ir.Block)]
+    (asks,) = [node for node in nodes if node.opcode.name == "switch_hp"]
+    (hurt,), (calm,) = (arm.body for arm in asks.arms)
+    assert draw.weights(hurt) == [32, 0] and draw.weights(calm) == [8, 24]
+    assert (hurt.origin, calm.origin) == (f"hurt/{choice}", choice)
+
+
+def test_every_block_has_a_name_a_port_file_can_say():
+    lifted = donor(
+        base_0=blk("if_enraged", head=blk("random", arms=HALVES))
+        + blk("switch_dist", arms=[case(5, enter(2, 3))])
+    )
+    _, result = set_in(lifted, pairs=TWO)
+    made = [node for insert in result.edits.inserts.values() for node in insert.nodes]
+    found = [node for node in edit.everything(made) if isinstance(node, ir.Block)]
+    assert [node.opcode.name for node in found] == ["if_enraged", "random", "switch_dist"]
+    assert all(refs.is_native(node.origin or "") for node in found)
 
 
 def test_what_is_gone_is_told_and_changes_nothing():

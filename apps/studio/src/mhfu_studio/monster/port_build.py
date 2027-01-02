@@ -58,6 +58,10 @@ def _errors(report: SpliceReport) -> tuple[str, ...]:
     return tuple(str(finding) for finding in report.findings if finding.level == "error")
 
 
+_TABLES = ("cells", "combo", "table")
+"""The keys of a `[brain]` that say what is set in the combat tables."""
+
+
 class _Last(Generic[Kept]):
     """What `make` gave for the last manifest, as long as only its combat tables change."""
 
@@ -77,9 +81,8 @@ def _with_tables(manifest: Manifest, other: Manifest | None) -> Manifest:
     if manifest.brain is None:
         return manifest
     source = None if other is None else other.brain
-    cells, combo = ({}, {}) if source is None else (source.cells, source.combo)
-    brain = dataclasses.replace(manifest.brain, cells=cells, combo=combo)
-    return dataclasses.replace(manifest, brain=brain)
+    own = {key: {} if source is None else getattr(source, key) for key in _TABLES}
+    return dataclasses.replace(manifest, brain=dataclasses.replace(manifest.brain, **own))
 
 
 def _derive(manifest: Manifest, games: Data) -> tuple[Manifest, Sequence[Finding]]:

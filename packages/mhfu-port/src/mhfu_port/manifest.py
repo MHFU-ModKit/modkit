@@ -27,7 +27,7 @@ from mhfu import addresses, files, hitzone, steering
 from mhfu.codec import Codec, key_of, keyed
 from mhfu.hitbox import Element, Status
 from mhfu.species import species_label
-from mhfu_ai_script import combat_edit
+from mhfu_ai_script import combat_edit, situations
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour, donors
@@ -856,6 +856,9 @@ class Brain:
     cells: dict[str, dict[str, int | str]] = field(default_factory=dict)
     """What is set in the combat tables (`mhfu_ai_script.combat_edit`), by the donor's addresses of
     a column's choice and of its branches (`brain.cells`)."""
+    table: dict[str, dict[str, str]] = field(default_factory=dict)
+    """Combat tables of their own for a situation (`mhfu_ai_script.situations`), by name; `cells`
+    call what is in one `NAME/` and the donor's address."""
 
     def variants(self, name: str) -> list[str]:
         """The own move `name` and what plays instead of it as the donor stands otherwise."""
@@ -1332,6 +1335,7 @@ def _brain(brain: Brain) -> None:
     try:
         combat_edit.combo_lines(brain.combo)
         combat_edit.columns(brain.cells)
+        situations.read(brain.table)
     except ValueError as error:
         raise ManifestError(f"brain.{error}") from None
     for key, record in brain.attacks.items():

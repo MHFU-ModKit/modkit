@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import pytest
 from mhfu import checkout
-from mhfu_ai_script import combat, combat_testing, ir
+from mhfu_ai_script import combat, combat_testing, ir, refs
 from mhfu_port import manifest
 from mhfu_port.brain import own
 from mhfu_port.brain.report import splice_report
@@ -37,6 +37,20 @@ def test_the_bytes_play_what_its_table_says(spliced):
 
 def test_the_way_of_every_sheet_leads_to_it(spliced):
     assert combat_testing.lost_ways(*spliced) == []
+
+
+def test_every_table_takes_a_situation_by_a_donor_s_address(data, expanded, spliced):
+    program, model = spliced
+    index = ir.Index(program)
+    new = [sheet.id for sheet in model.sheets if not refs.is_native(sheet.id)]
+    origins = [index.node(one).origin or "" for one in new]
+    assert len(new) > 2 and all(map(refs.is_native, origins))
+    table = {f"copy {at}": {"of": one, "when": "if_quest_flag"} for at, one in enumerate(origins)}
+    brain = dataclasses.replace(expanded.brain, table=table)
+    report = splice_report(dataclasses.replace(expanded, brain=brain), data)
+    assert [one.message for one in report.findings if one.code.startswith("CELL")] == []
+    made = {node.origin for node in report.built.program.nodes()}
+    assert made >= {f"{name}/{one['of']}" for name, one in table.items()}
 
 
 def branches(program: ir.Program) -> dict[str, dict[str, Fraction]]:

@@ -1419,18 +1419,22 @@ def test_brain_table_edits():
         BRAIN + "[brain.combo]\nmine = ['slam', '1,2']\n"
         "[brain.cells.'58:09C70000']\nsaid = 'near'\n'58:09C70003' = 4\n"
         "'58:09C70009' = 'mine'\nmine = 4\n"
+        "[brain.table.hurt]\nof = '58:09C70000'\nwhen = 'switch_hp 30'\n"
+        "[brain.table.angry]\nof = '58:09C70000'\nwhen = 'if_enraged'\n"
     )
     port_manifest = manifest.loads(_with(text))
     assert port_manifest.brain.combo == {"mine": ["slam", "1,2"]}
     assert port_manifest.brain.cells == {
         "58:09C70000": {"said": "near", "58:09C70003": 4, "58:09C70009": "mine", "mine": 4}
     }
-    assert manifest.loads(manifest.dumps(port_manifest)) == port_manifest
+    again = manifest.loads(manifest.dumps(port_manifest))
+    assert again == port_manifest and [*again.brain.table] == ["hurt", "angry"]
 
 
 @pytest.mark.parametrize(
     ("text", "why"),
     [
+        ("[brain.table.hurt]\nat = 'x'\n", "has no at"),
         ("[brain.cells.'58:09C70000']\n'58:09C70003' = 33\n", "not 0 to 32"),
         ("[brain.cells.'58:09C70000']\n'58:09C70003' = 4.5\n", "58:09C70003"),
         ("[brain.cells.'58:09C70000']\nmine = 'slam'\n", "mine"),

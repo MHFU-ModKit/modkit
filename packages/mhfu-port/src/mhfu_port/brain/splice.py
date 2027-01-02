@@ -47,7 +47,7 @@ from enum import Enum
 from mhfu import addresses
 from mhfu.findings import Finding, Level
 from mhfu.overlay import Overlay
-from mhfu_ai_script import budget, combat_edit, draw, edit, editset, ir, walk
+from mhfu_ai_script import budget, combat_edit, draw, edit, editset, ir, situations, walk
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
@@ -646,6 +646,9 @@ class Translator(Graft):
             )
             return []
         out: list[ir.Node] = handler(self, node, where)
+        made = next((one for one in out if isinstance(one, ir.Block)), None)
+        if made is not None and made.origin is None:
+            made.origin = cells.address(self.spec.donor, node.pc)
         return out
 
     def fold(self, node: p3.Block, where: Where, answer: bool, why: str) -> list[ir.Node]:
@@ -1204,6 +1207,7 @@ def graft(
         if (entering := translator.enter(name)) is not None
     }
     edits.combos, misfits = cells.steps(spec.combo, entered)
+    edits.tables = situations.read(spec.table)
     edits.cells = cells.placed(host, edits, combat_edit.columns(spec.cells))
     own = {
         name: translator.slots[name]
