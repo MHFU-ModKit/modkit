@@ -260,6 +260,17 @@ def test_species_table(species):
     assert species.slots[65][0].file == p3species.GAME_TASK
 
 
+def test_what_a_species_says_of_itself(extracted):
+    """The share of its HP its script calls low."""
+    assert {ident: p3species.low_hp(extracted, ident) for ident in (23, 40, 42, 43, 44)} == {
+        23: 15,
+        40: 10,
+        42: 22,
+        43: 25,
+        44: 25,
+    }
+
+
 def sizes(brain: p3.Brain) -> list[int]:
     return [
         0 if entry_list is None else sum(entry is not None for entry in entry_list.entries)
