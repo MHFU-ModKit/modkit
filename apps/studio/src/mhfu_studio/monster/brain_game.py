@@ -701,8 +701,7 @@ def basis_of(target: Target, built: Built | None, lift: ir.Program | None) -> Ba
     if target.runs == BUILD:
         return "the monster runs an older build than the view shows: Send, then count"
     if target.port and target.runs == OTHER:
-        what = "there is nothing here to count it against" if built is None else "Send, then count"
-        return f"{target.port} {PORT_SCRIPT}: {what}"
+        return f"{target.port} {PORT_SCRIPT}: there is nothing here to count it against"
     program = lift or (None if built is None else built.lift)
     if target.runs == NATIVE:
         return NO_LIFT if program is None else Basis(program, None)

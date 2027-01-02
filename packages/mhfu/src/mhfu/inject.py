@@ -364,7 +364,7 @@ def lua_call(file_id: int, name: str) -> str:
 def staged(files: Mapping[Path, bytes]) -> Iterator[None]:
     """Writes `files` beside their places, and puts them there, in order, once the block is
     through: when a write or the block fails every one stays as it was, and a poller never reads
-    half of one."""
+    half of one. Only a rename that fails leaves those before it changed."""
     temps: dict[Path, Path] = {}
     try:
         for path, data in files.items():

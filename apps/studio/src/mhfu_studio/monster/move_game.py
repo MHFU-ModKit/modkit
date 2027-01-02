@@ -40,11 +40,11 @@ def deploy(made: Made, games: Data, mods: Path) -> tuple[list[Path], int]:
     container = None if made.brain is None else made.brain.container
     texts = lua_modules.texts(made.prepared, made.model, games, container=container)
     folder = inject.port_brain_beside(mods, name).parent
+    lib = runtime.sync_library(mods, runtime.library())
+    runtime.refresh_mod(full, mods)
     out = place_port(
         None if made.brain is None else (made.brain, folder), full, texts, mods / layout.LIB
     )
-    lib = runtime.sync_library(mods, runtime.library())
-    runtime.refresh_mod(full, mods)
     return (out if lib is None else [*out, lib]), moves.build_of(texts[moves.module_name(full)])
 
 

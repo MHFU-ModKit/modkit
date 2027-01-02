@@ -868,11 +868,13 @@ def test_the_hunt_line_is_of_what_the_monster_runs(
     unedited = settle(brain_workspace, clock)
     native = runs(None)
     assert line(native) == line(runs(unedited)) == TABLES, "a sent file without edits too"
+    assert brain_game.PUSHED not in brain_workspace.follow.status, "followed by its own build"
     job: Future[Trace] = Future()
     brain_workspace._run_trace = lambda *_: Task(job)
     assert brain_workspace.count_brain(), brain_workspace.message
     job.set_result(Trace(1, 30.0, (Step(0, STAGE + container.HEAD, 5),), 0))
     assert brain_workspace.poll_count() and brain_workspace.table_counts(75) is not None
+    assert line(world(monster(75, SCRIPT_HEADER=HEADER + 0x40))) == YET, "a script nobody knows"
     assert pair(brain_workspace, 1, 4)
     edited = settle(brain_workspace, clock)
     assert line(native) == line(runs(unedited)) == YET and line(runs(edited)) == TABLES
