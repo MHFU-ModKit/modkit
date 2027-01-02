@@ -348,6 +348,24 @@ def test_trailing_optional_param_added_is_not_break() -> None:
     assert _breaks(old, new) == []
 
 
+@pytest.mark.parametrize(
+    ("type_", "breaks"),
+    [
+        ("{ a: integer?, b: { c: string, d: string }, e: string? }", False),
+        ("{ b: { c: string, d: string }, a: integer? }", False),
+        ("{ a: integer?, b: { c: string, d: string }, e: string }", True),
+        ("{ a: integer? }", True),
+        ("{ a: string?, b: { c: string, d: string } }", True),
+        ("table", True),
+    ],
+    ids=["optional", "order", "required", "removed", "type", "no_fields"],
+)
+def test_a_table_parameter_may_gain_what_is_optional(type_: str, breaks: bool) -> None:
+    old = "{ a: integer?, b: { c: string, d: string } }"
+    apis = [_api((_make_func(params=(Param("t", one, False, ""),)),)) for one in (old, type_)]
+    assert bool(_breaks(*apis)) is breaks
+
+
 def test_doc_rule_example_removed() -> None:
     kinds = _kinds(_api((_make_func(),)), _api((_make_func(examples=()),)))
     assert kinds == [("doc", "m.f: example removed")]
