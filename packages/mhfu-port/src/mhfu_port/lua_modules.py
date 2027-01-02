@@ -5,10 +5,12 @@ the studio write them."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from mhfu import inject
 from mhp_formats.pac import Pac
 
 from . import data, donors, hit_tables, layout, model, moves, projectiles
@@ -18,7 +20,7 @@ from .donors import Prepared
 if TYPE_CHECKING:
     from .brain.own import Report
 
-__all__ = ["place", "texts", "write"]
+__all__ = ["place", "placing", "texts", "write"]
 
 
 def texts(
@@ -81,14 +83,19 @@ def write(
 
 def place(made: Mapping[str, str], where: Path) -> list[Path]:
     """`write` for modules already made."""
+    with placing(made, where) as changed:
+        return changed
+
+
+@contextmanager
+def placing(made: Mapping[str, str], where: Path) -> Iterator[list[Path]]:
+    """`place` once the block is through, and nothing when it fails (`inject.staged`)."""
     where.mkdir(parents=True, exist_ok=True)
-    out = []
-    for name, text in made.items():
-        path = where / name
-        if path.is_file() and path.read_text(encoding="utf-8") == text:
-            continue
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
-        out.append(path)
-    return out
+    files = {where / name: text.encode() for name, text in made.items()}
+    changed = {
+        path: data
+        for path, data in files.items()
+        if not path.is_file() or path.read_bytes() != data
+    }
+    with inject.staged(changed):
+        yield list(changed)

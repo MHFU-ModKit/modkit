@@ -117,12 +117,9 @@ def place_port(
 ) -> list[Path]:
     """The brain's container into its directory, then the modules `made` into `lib`, which name its
     id: a game that reloads a module finds that brain. What was written."""
-    written = []
-    if brain is not None and (path := ship_brain(brain[0], port_manifest, brain[1])) is not None:
-        written.append(path)
-    if made:
-        written += lua_modules.place(made, lib)
-    return written
+    with lua_modules.placing(made, lib) as modules:
+        container = None if brain is None else ship_brain(brain[0], port_manifest, brain[1])
+    return modules if container is None else [container, *modules]
 
 
 def summary(

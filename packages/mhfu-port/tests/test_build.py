@@ -3,6 +3,7 @@
 import dataclasses
 import json
 from collections.abc import Sequence
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +15,6 @@ from mhfu_port import (
     hit_tables,
     install,
     layout,
-    lua_modules,
     manifest,
     mesh,
     moves,
@@ -324,12 +324,30 @@ def test_an_unknown_monster_name_lists_the_close_ones(capsys):
     assert "unknown monster 'Giadrom': Giadrome" in capsys.readouterr().err
 
 
-def test_the_container_is_written_before_the_modules(monkeypatch, tmp_path):
-    order = []
-    monkeypatch.setattr(report, "ship_brain", lambda *args: order.append("container") or tmp_path)
-    monkeypatch.setattr(lua_modules, "place", lambda *args: order.append("modules") or [])
-    report.place_port((object(), tmp_path), object(), {"t_hit.lua": ""}, tmp_path)
-    assert order == ["container", "modules"]
+def test_the_container_goes_before_the_modules_and_neither_alone(monkeypatch, tmp_path):
+    lib, box = tmp_path / "lib", tmp_path / "t.mhai"
+    module, there = lib / "t_hit.lua", []
+
+    def ship(*_):
+        there.append(module.exists())
+        return box
+
+    def refuse(*_):
+        raise OSError("stick full")
+
+    monkeypatch.setattr(report, "ship_brain", ship)
+    place = partial(report.place_port, (object(), tmp_path), object())
+    assert place({module.name: "old"}, lib) == [box, module]
+    assert place({module.name: "old"}, lib) == [box] and there == [False, True]
+    monkeypatch.setattr(report, "ship_brain", refuse)
+    with pytest.raises(OSError, match="stick full"):
+        place({module.name: "new"}, lib)
+    assert module.read_text() == "old" and list(lib.iterdir()) == [module]
+    monkeypatch.setattr(report, "ship_brain", lambda *_: pytest.fail("the container went"))
+    (lib / "t_moves.lua.tmp").mkdir()
+    with pytest.raises(OSError):
+        place({module.name: "new", "t_moves.lua": "new"}, lib)
+    assert module.read_text() == "old"
 
 
 def chosen(tmp_path, host, replaces=(), small=()):
