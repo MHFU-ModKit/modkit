@@ -35,10 +35,12 @@ class HostRow:
     walk: int | None = None
     """The entry its pair (1, 0) walks with, which ends only when that clip has gone the way asked:
     never, with one that stands still."""
+    limp: int | None = None
+    """The entry it walks with instead once its HP are low, which ends as `walk` does."""
 
 
 HOSTS: Mapping[int, HostRow] = {
-    1: HostRow(hub=(0, 17), entries=101, plays={5: 6, 6: 5}, walk=3),
+    1: HostRow(hub=(0, 17), entries=101, plays={5: 6, 6: 5}, walk=3, limp=10),
     75: HostRow(
         hub=(0, 2),
         entries=123,
@@ -46,6 +48,7 @@ HOSTS: Mapping[int, HostRow] = {
         reactions=addresses.EM75_REACTIONS,
         code_sets=frozenset({12, 13}),  # the second phase of attacks 0x15 and 0x16
         walk=3,
+        limp=10,
     ),
 }
 

@@ -255,8 +255,8 @@ def test_tip_check(data, tmp_path, capsys):
     assert main(["verify", str(bare)]) == 0
     assert main(["verify", str(bare), "--host", str(TIGREX), "--data", str(data.mhfu.root)]) == 1
     said = capsys.readouterr().out
-    assert "PASS  the host's dropped tail" in said and "1 failed" in said
-    assert "FAIL  the host's walk gets there" in said
+    assert "PASS  the host's dropped tail" in said and "2 failed" in said
+    assert all(f"FAIL  the host gets there, walking by entry {entry}" in said for entry in (3, 10))
 
 
 @pytest.mark.parametrize("name", sorted(path.stem for path in PORTS.glob("*.toml")))

@@ -475,8 +475,8 @@ def audit(
     )
     if host is not None:
         out.append(tip_check(port, host))
-    if species is not None and (known := hosts.HOSTS.get(species)) and known.walk is not None:
-        out.append(walk_check(port, known.walk))
+    if species is not None and (known := hosts.HOSTS.get(species)):
+        out += [walk_check(port, walk) for walk in (known.walk, known.limp) if walk is not None]
     if donor is not None:
         out += _against(port, donor, parts)
     return out
@@ -544,9 +544,9 @@ def tip_check(port: Port, host: Port) -> Check:
 
 
 def walk_check(port: Port, walk: int) -> Check:
-    """Whether the clip in the entry the host walks with (`hosts.HostRow.walk`) goes forward, round
-    after round."""
-    name = "the host's walk gets there"
+    """Whether the clip in an entry the host walks with (`hosts.HostRow.walk`, `limp`) goes
+    forward, round after round."""
+    name = f"the host gets there, walking by entry {walk}"
     if walk not in port.slots():
         return Check(name, False, f"entry {walk} is empty")
     (found,) = travel.measure(port.anim, port.skeleton, [walk])
