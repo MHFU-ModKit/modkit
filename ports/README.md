@@ -430,7 +430,8 @@ flinch = true       # its own flinch in place of the host's
 
 `mhfu-port own ports/<name>.toml` lists each move with what could not be carried over. What it
 gets wrong can be said in `[brain]` (`splice`, `entry`, `pairs`, `when`, `queries`, `attacks`:
-docs/formats/p3rd_ai_script.md).
+docs/formats/p3rd_ai_script.md). `[brain.cells]` and `[brain.combo]` change how often it plays a combo
+(there, "Changes to the combat tables").
 
 What the donor throws or spits is read from its moves too: when, from which bone, at which angle, how fast it
 flies and falls, its reach and its power. What it looks like is yours to say, by the donor's `class,kind` as

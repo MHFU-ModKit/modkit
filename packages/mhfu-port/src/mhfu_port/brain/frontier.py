@@ -198,6 +198,7 @@ class Translator(Graft):
             draw.DRAW,
             lambda index: self._nodes(live[index].body, item),
             item,
+            [node.pc, *(arm.pc for arm in live)],
         )
 
     def _call(self, node: ir.Insn, item: str) -> list[ir.Node]:

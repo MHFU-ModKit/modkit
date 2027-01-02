@@ -8,7 +8,7 @@ import pytest
 from mhfu_ai_script import brainfile, build, edit, ir, source
 from mhfu_ai_script.opcodes import FIRST_DEEP
 from mhfu_port import manifest, p3monster
-from mhfu_port.brain import frontier, splice
+from mhfu_port.brain import cells, frontier, splice
 from mhfu_port.cli import main
 from mhfu_port.data import Data
 from mhfu_port.games.frontier import CLIENT, LIBRARY
@@ -122,6 +122,20 @@ def test_wide_random(client):
     assert [finding.level for finding in translator.findings] == ["info"]
     assert pasted.count("random") + pasted.count("  random") > 1
     assert sum(line.endswith("enter 3 6 0") for line in pasted) == 16
+
+
+def test_a_random_keeps_its_addresses(client):
+    translator = frontier.Translator(frontier.lift(client, SPECIES), spec())
+    translator.paste("base_3", "base_3")
+    script = frontier.lift(client, SPECIES).routines["deep3_1"].body
+    wanted, made = (
+        next(node for node in nodes if node.opcode.name == "random")
+        for nodes in (script, translator.routines["fz_deep3_1"])
+    )
+    assert made.origin == cells.address(SPECIES, wanted.pc)
+    assert [arm.origin for arm in made.arms] == [
+        cells.address(SPECIES, arm.pc) for arm in wanted.arms if arm.args["weight"]
+    ]
 
 
 @pytest.mark.parametrize(

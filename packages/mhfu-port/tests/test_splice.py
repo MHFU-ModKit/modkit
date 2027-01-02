@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from mhfu_ai_script import brainfile, budget, build, draw, edit, ir, opcodes, so
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.editset import Anchor
 from mhfu_port import hosts, manifest
-from mhfu_port.brain import defaults, p3, p3ops, splice
+from mhfu_port.brain import cells, defaults, p3, p3ops, splice
 from mhfu_port.cli import main
 from mhfu_port.data import Data
 from mhfu_port.testing import entered_pairs
@@ -1781,3 +1782,111 @@ def test_brute_cli_own_moves(brute, data, tmp_path, capsys):
     assert main(["splice", str(derived), "-o", str(out), *games]) == 0  # derived from the donor
     assert "pair 7,13 -> own p3_7_13 (slot 0)" in capsys.readouterr().out
     assert brainfile.load(out).pairs == {(OWN, 0): "p3_7_13"}
+
+
+# ---- changes to the combat tables
+
+
+def randoms(donor_brain: p3.Brain) -> list[p3.Block]:
+    """The donor's randoms, in order."""
+    nodes = [node for routine in donor_brain.routines.values() for node in p3.walk(routine.body)]
+    return [node for node in nodes if isinstance(node, p3.Block) and node.opcode.name == "random"]
+
+
+def at(located: p3.Block | p3.Arm) -> str:
+    name = cells.address(23, located.pc)
+    assert name is not None
+    return name
+
+
+def set_in(
+    donor_brain: p3.Brain, slots: dict[str, int] | None = None, **spec_kwargs: object
+) -> tuple[build.Built, splice.Spliced]:
+    """The donor in the host with what `spec_kwargs` sets in its tables, built."""
+    host_program = host()
+    result = splice.splice(donor_brain, host_program, spec(**spec_kwargs), None, slots)
+    return build.Built.from_lift(host_program, result.edits), result
+
+
+def sums(built: build.Built) -> dict[int, int]:
+    """Draws of 32 by the sub of the first `enter` they come to, over the splice's randoms."""
+    nodes = next(one for one in built.program.routines() if one.name == "base_3").body
+    return dict(sorted(Counter(taken(nodes, roll) or 0 for roll in range(draw.DRAW)).items()))
+
+
+HALVES = [case(50, enter(2, 3)), case(50, enter(2, 4))]
+
+
+def test_a_cell_goes_by_the_donors_address():
+    lifted = donor(base_0=blk("random", arms=HALVES))
+    (pick,) = randoms(lifted)
+    built, result = set_in(lifted, pairs=TWO, cells={at(pick): {"said": "x", at(pick.arms[0]): 8}})
+    assert sums(built) == {2: 8, 3: 24}
+    assert not built.findings and not result.findings
+
+
+def test_a_cell_holds_when_the_code_before_it_changes():
+    first = blk("if_enraged", head=blk("random", arms=HALVES))
+    lifted = donor(base_0=f"{first} {blk('random', arms=HALVES)}")
+    _, pick = randoms(lifted)
+    set_ = {at(pick): {at(pick.arms[0]): 8}}
+    _, whole = set_in(lifted, pairs=TWO, cells=set_)
+    lifted.routines["base_0"].body.pop(0)
+    _, later = set_in(lifted, pairs=TWO, cells=set_)
+    (one,), (other_,) = (result.edits.cells.items() for result in (whole, later))
+    assert one[0] != other_[0] and list(one[1].shares.values()) == [8]
+    assert sums(set_in(lifted, pairs=TWO, cells=set_)[0]) == {2: 8, 3: 24}
+
+
+def test_a_choice_pasted_twice_changes_in_both_places():
+    lifted = donor(
+        base_0=f"{opcode_hex('call', 1)} {opcode_hex('call_base', 1)}",
+        base_1=blk("random", arms=HALVES),
+        call_1=blk("random", arms=HALVES),
+    )
+    picks = randoms(lifted)
+    set_ = {at(pick): {at(pick.arms[1]): 4} for pick in picks}
+    built, _ = set_in(lifted, pairs=TWO, cells=set_)
+    assert len(built.applied.shares) == 2 and not built.findings
+
+
+@pytest.mark.parametrize("weights", [[4] * 16 + [9] * 4, [10] * 2 + [5] * 11 + [25]])
+def test_a_cell_of_a_split_choice(weights):
+    arms = [case(weight, enter(2, index)) for index, weight in enumerate(weights)]
+    lifted = donor(base_0=blk("random", arms=arms))
+    (pick,) = randoms(lifted)
+    pairs = {f"2,{index}": (1, index) for index in range(len(weights))}
+    set_ = {at(pick.arms[index]): 6 for index in (1, len(weights) - 1)}
+    built, _ = set_in(lifted, pairs=pairs, cells={at(pick): set_})
+    got = sums(built)
+    assert got[1] == got[len(weights) - 1] == 6 and not built.applied.findings
+
+
+def test_a_combo_enters_own_moves_by_name():
+    lifted = donor(base_0=blk("random", arms=HALVES))
+    (pick,) = randoms(lifted)
+    built, result = set_in(
+        lifted,
+        {"slam": 5, "bite": 2},
+        pairs=TWO,
+        combo={"mine": ["slam", "1,9", "set_var 1 7"], "idle": ["bite"]},
+        cells={at(pick): {"mine": 16}},
+    )
+    assert result.edits.combos["mine"] == (f"enter {OWN} 5 0", "1,9", "set_var 1 7")
+    assert result.slots == {"slam": 5, "bite": 2}
+    assert sums(built) == {2: 8, 3: 8, 5: 16}
+
+
+def test_what_is_gone_is_told_and_changes_nothing():
+    lifted = donor(base_0=blk("random", arms=HALVES))
+    (pick,) = randoms(lifted)
+    built, result = set_in(
+        lifted,
+        pairs=TWO,
+        combo={"mine": ["no_such_move"]},
+        cells={at(pick): {"mine": 16}, "23:00000001": {"said": "far", at(pick.arms[0]): 4}},
+    )
+    assert sums(built) == {2: 16, 3: 16}
+    gone = [finding for finding in (*result.findings, *built.findings)]
+    assert {finding.code for finding in gone} == {"CELL_GONE"} and len(gone) == 3
+    assert any("far" in finding.message for finding in gone)
