@@ -26,6 +26,19 @@ def test_write_inject_bytes(tmp_path):
     assert [child.name for child in folder.iterdir()] == ["file_06185.bin"]
 
 
+def test_files_go_together_or_not_at_all(tmp_path):
+    first, second = tmp_path / "a.lua", tmp_path / "b.lua"
+    first.write_bytes(b"old")
+    with inject.staged({first: b"new", second: b"new"}):
+        assert first.read_bytes() == b"old" and not second.exists()
+    assert first.read_bytes() == second.read_bytes() == b"new"
+    with pytest.raises(KeyError), inject.staged({first: b"newer"}):
+        raise KeyError
+    with pytest.raises(FileNotFoundError), inject.staged({first: b"newer", tmp_path / "no/c": b""}):
+        pytest.fail("the block ran")
+    assert first.read_bytes() == b"new" and sorted(tmp_path.iterdir()) == [first, second]
+
+
 def test_named(tmp_path):
     path = inject.write_inject_bytes(b"grown", 6185, tmp_path, name="zinogre.bin")
     assert path == str(tmp_path / "zinogre.bin")
