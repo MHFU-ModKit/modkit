@@ -167,8 +167,9 @@ def test_cli(data, tmp_path, capsys):
         "fill",
         "unknown",
     }
-    # the older build's partial entries hold a clip the layout puts elsewhere
-    assert [row["slot"] for row in rows if row["source"] == "unknown"] == ["24", "25"]
+    # the older build's partial entries, and the limp's with the one it changes places with, hold a
+    # clip the layout puts elsewhere
+    assert [row["slot"] for row in rows if row["source"] == "unknown"] == ["8", "10", "24", "25"]
     same = [row for row in rows if row["source"] == f"same {row['slot']}"]
 
     labels = tmp_path / "labels.txt"
