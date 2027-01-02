@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMappin
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property
+from types import MappingProxyType
 from typing import NamedTuple
 
 from mhfu_ai_script import check, combat_model, doc, draw, edit, ir, parse, source
@@ -29,7 +30,7 @@ __all__ = [
     "ColumnEdit",
     "Misfit",
     "Share",
-    "called",
+    "calls_of",
     "code",
     "combo_data",
     "combo_lines",
@@ -38,6 +39,7 @@ __all__ = [
     "column_data",
     "column_of",
     "drop_shares",
+    "is_ending",
     "is_name",
     "lines",
     "locks",
@@ -68,10 +70,27 @@ class ColumnEdit:
     """Draws of 32, by the id of a branch, here or in another column, or by a combo's name."""
     said: str = ""
     """What the column is, for messages."""
+    given: dict[str, str] = field(default_factory=dict)
+    """By a branch that is set to nothing, the combo that plays in its place."""
 
     def copy(self) -> ColumnEdit:
         """One that shares nothing mutable with this one."""
-        return ColumnEdit(dict(self.shares), self.said)
+        return self.renamed(str)
+
+    def renamed(self, name: Callable[[str], str | None]) -> ColumnEdit:
+        """One whose branches have the ids `name` gives them, without those it gives none."""
+        names = {key: key if is_name(key) else name(key) for key in self.shares}
+        return ColumnEdit(
+            {new: self.shares[key] for key, new in names.items() if new is not None},
+            self.said,
+            {new: self.given[key] for key, new in names.items() if new and key in self.given},
+        )
+
+    def without(self, combo: str) -> ColumnEdit:
+        """One that does not play `combo`, so that what it took the place of comes back."""
+        out = self.renamed(lambda key: None if self.given.get(key) == combo else key)
+        out.shares.pop(combo, None)
+        return out
 
 
 class Share(NamedTuple):
@@ -104,6 +123,10 @@ def is_name(key: str) -> bool:
     return not _ID.fullmatch(key)
 
 
+def _names_combo(text: str) -> bool:
+    return text != _SAID and is_name(text) and bool(text.strip())
+
+
 def combo_data(combos: Mapping[str, Sequence[str]]) -> doc.Plain:
     """What `combos` reads back."""
     return {name: list(lines) for name, lines in sorted(combos.items())}
@@ -114,7 +137,7 @@ def combo_lines(data: object) -> dict[str, tuple[str, ...]]:
     out = {}
     for name, value in doc.table("combo", data).items():
         what = f"combo {name!r}"
-        if name == _SAID or not is_name(name) or not name.strip():
+        if not _names_combo(name):
             raise doc.DocError(f"{what}: that is no name for one")
         out[name] = tuple(doc.text(f"a step of {what}", line) for line in doc.items(what, value))
         if not out[name]:
@@ -136,7 +159,8 @@ def combos(data: object) -> dict[str, tuple[str, ...]]:
 def column_data(columns: Mapping[str, ColumnEdit]) -> doc.Plain:
     """What `columns` reads back."""
     return {
-        pick: ({_SAID: column.said} if column.said else {}) | dict(sorted(column.shares.items()))
+        pick: ({_SAID: column.said} if column.said else {})
+        | {key: column.given.get(key, share) for key, share in sorted(column.shares.items())}
         for pick, column in sorted(columns.items())
     }
 
@@ -146,12 +170,15 @@ def columns(data: object) -> dict[str, ColumnEdit]:
     out = {}
     for pick, value in doc.table("cells", data).items():
         what = f"cells {pick}"
-        shares = doc.table(what, value)
-        said = doc.text(f"{what} {_SAID}", shares.pop(_SAID, ""))
-        for key, share in shares.items():
+        entries = doc.table(what, value)
+        column = ColumnEdit(said=doc.text(f"{what} {_SAID}", entries.pop(_SAID, "")))
+        for key, share in entries.items():
+            if isinstance(share, str) and not is_name(key) and _names_combo(share):
+                column.given[key], share = share, 0
             if not 0 <= doc.number(f"{what} {key}", share) <= draw.DRAW:
                 raise doc.DocError(f"{what} {key}: {share} is not 0 to {draw.DRAW}")
-        out[pick] = ColumnEdit(shares, said)
+            column.shares[key] = share
+        out[pick] = column
     return out
 
 
@@ -167,6 +194,14 @@ def code(lines: Sequence[str]) -> list[ir.Node]:
             raise edit.EditError(f"{line!r} is no move and no plain instruction")
         out += made
     return out
+
+
+def is_ending(line: str) -> bool:
+    """Whether a step of a combo ends it; a port's own move, which no `code` has, does not."""
+    try:
+        return is_leaving(code([line])[0])
+    except (edit.EditError, parse.ParseError):
+        return False
 
 
 def lines(nodes: Iterable[ir.Node]) -> tuple[str, ...]:
@@ -205,7 +240,7 @@ def _kept(program: ir.Program, node: ir.Insn, routine: str) -> ir.Insn:
     return replace(node, args={**node.args, operand: ir.Sym(routine)})
 
 
-def called(program: ir.Program, steps: combat_model.Steps) -> dict[str, Called]:
+def calls_of(program: ir.Program, steps: combat_model.Steps) -> dict[str, Called]:
     """The calls that a combo of `program` makes, by their lines there."""
     index = ir.Index(program)
 
@@ -250,25 +285,31 @@ def _returns(node: ir.Node) -> str:
 
 
 def steps_of(
-    program: ir.Program, arms: Iterable[str], combo: combat_model.Combo | None = None
+    program: ir.Program,
+    arms: Iterable[str],
+    combo: combat_model.Combo | None = None,
+    was: Mapping[str, int] = MappingProxyType({}),
 ) -> tuple[str, ...]:
     """The lines of the combo that the branches `arms` play, with the calls of `combo`, as the
     sheet has it, unfolded. How it ends is among them where a new branch beside them would end
-    otherwise."""
-    calls = {} if combo is None else called(program, combo.steps)
+    otherwise; `was` are the draws of the branches before the shares were changed, by which a new
+    one ends. EditError where they are no steps."""
+    calls = {} if combo is None else calls_of(program, combo.steps)
     index, found, own = ir.Index(program), [], True
     for arm_id in arms:
         arm, pick = index.node(arm_id), index.block_of(arm_id)
         assert isinstance(arm, ir.Arm) and pick is not None
         column = column_of(index, pick)
         body, ending = _unfolded(program, arm.body, calls)
-        own = own and _said(ending) == _said(_own_ending(column))
+        own = own and _said(ending) == _said(_own_ending(column, was))
         found.append((body, ending or _behind(index, column)))
     body, ending = found[0]
     if own:
         return lines(body)
     if not ending or len({_said(one) for _, one in found}) > 1:
         raise edit.EditError("it does not end as the combos beside it do")
+    if any(isinstance(one, ir.Block) for one in ending):
+        raise edit.EditError("it goes on into another table")
     return lines([*body, *ending])
 
 
@@ -334,11 +375,12 @@ def set_share(
     share: int | None,
     said: str = "",
     called: Callable[[str], str] = str,
+    instead: str = "",
 ) -> None:
     """Have the branches `arms` of the random `column` take `share` draws of 32 together (None:
     what the game gives them), there and where other maps run the same block `table`. `called` is
-    what `cells` calls an id of `program`; KeyError for one it has not, Misfit when more is set than
-    there are draws."""
+    what `cells` calls an id of `program`, `instead` the combo that plays in their place where they
+    take none. KeyError for an id it has not, Misfit when more is set than there are draws."""
     index, changed = ir.Index(program), {}
     for names in ({}, *on_other_maps(program, table)):
         pick = index.node(names.get(column, column))
@@ -347,13 +389,13 @@ def set_share(
         here = [names.get(arm, arm) for arm in arms]
         edited = cells.get(called(pick.id), ColumnEdit()).copy()
         edited.said = said or edited.said
-        if share is None:
-            for arm in here:
-                edited.shares.pop(called(arm), None)
-        else:
-            edited.shares |= {
-                called(arm): part for arm, part in _share_out(pick, here, share).items()
-            }
+        for arm in here:
+            edited.shares.pop(called(arm), None)
+            edited.given.pop(called(arm), None)
+        if share is not None:
+            parts = {called(arm): part for arm, part in _share_out(pick, here, share).items()}
+            edited.shares |= parts
+            edited.given |= dict.fromkeys(parts, instead) if instead else {}
             _left(edited.shares)
         changed[called(pick.id)] = edited
     for key, edited in changed.items():
@@ -430,19 +472,22 @@ def _leaving(nodes: Sequence[ir.Node]) -> list[ir.Node]:
     return next(([node] for node in nodes if is_leaving(node)), [])
 
 
-def _said(nodes: Sequence[ir.Node]) -> str:
-    return repr([(node.opcode.name, node.args) for node in nodes])
+def _said(nodes: Sequence[ir.Node]) -> tuple[str, ...]:
+    return tuple(line.text for line in source.render_nodes(nodes))
 
 
 def _behind(index: ir.Index, pick: ir.Block) -> list[ir.Node]:
-    """What ends the branches of `pick` that run on, out of the blocks around it too."""
+    """What the branches of `pick` that run on come to until something ends them, out of the
+    blocks around it too; nothing where nothing does."""
+    out: list[ir.Node] = []
     for node in (pick, *index.around(pick.id)):
         if node.opcode.shape is Shape.REPEAT:
             break
         home = index.home(node.id)
-        at = next(at for at, other in enumerate(home) if other is node)
-        if ending := _leaving(home[at + 1 :]):
-            return ending
+        for other in home[next(at for at, other in enumerate(home) if other is node) + 1 :]:
+            out.append(other)
+            if is_leaving(other):
+                return out
     return []
 
 
@@ -455,17 +500,21 @@ def column_of(index: ir.Index, pick: ir.Block) -> ir.Block:
     return column_of(index, outer) if part else pick
 
 
-def _own_ending(pick: ir.Block) -> list[ir.Node]:
-    """The ending of their own that most draws of `pick` come to."""
+def _own_ending(pick: ir.Block, was: Mapping[str, int] = MappingProxyType({})) -> list[ir.Node]:
+    """The ending of their own that most draws of `pick` come to, or came to where `was` says so."""
     arms = {arm.id: arm for arm in edit.everything([pick]) if isinstance(arm, ir.Arm)}
-    found: Counter[str] = Counter()
-    endings: dict[str, list[ir.Node]] = {}
+    found: Counter[tuple[str, ...]] = Counter()
+    endings: dict[tuple[str, ...], list[ir.Node]] = {}
     for arm_id, share in draw.leaves(pick).items():
         ending = _leaving(arms[arm_id].body)
         said = _said(ending)
         endings.setdefault(said, ending)
-        found[said] += share
+        found[said] += was.get(arm_id, share)
     return endings[found.most_common(1)[0][0]]
+
+
+def _values(nodes: Iterable[ir.Node]) -> Iterator[ir.Value]:
+    return (value for node in nodes for value in node.args.values())
 
 
 class _Sources:
@@ -479,6 +528,10 @@ class _Sources:
     @cached_property
     def _places(self) -> check.Places:
         return check.Places(self.lift.program)
+
+    @cached_property
+    def _names(self) -> set[str]:
+        return edit.taken(self.lift.program) | edit.taken(self.scope.program)
 
     def body(self, key: str, pick: ir.Block) -> list[ir.Node]:
         """What a new branch of `pick` plays and how it ends."""
@@ -495,6 +548,9 @@ class _Sources:
                 made = code(self.combos[key])
             except (edit.EditError, parse.ParseError) as error:
                 raise Misfit(GONE, f"the combo {key!r}: {error}") from None
+            labels = [one.label for one in _values(made) if isinstance(one, ir.Sym)]
+            if gone := next((label for label in labels if label not in self._names), ""):
+                raise Misfit(GONE, f"the combo {key!r} calls {gone}, which is gone")
             return made if _leaving(made) else made + edit.clone(_own_ending(pick))
         index = self.scope if key in self.scope else self.lift
         block = index.block_of(key)
@@ -508,6 +564,8 @@ class _Sources:
         ending = [] if _leaving(arm.body) else _behind(index, block)
         # a branch that ran on into another ending takes it along
         taken = ending if _said(ending) != _said(_behind(self.scope, pick)) else []
+        if any(isinstance(one, ir.Block) for one in taken):
+            raise Misfit(FULL, f"the combo {key} goes on into another table")
         return edit.clone([*arm.body, *taken])
 
 

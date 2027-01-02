@@ -263,9 +263,7 @@ class EditSet:
                 node_edit.arms = [name(arm_id) for arm_id in node_edit.arms]
         self.nodes = {name(key): value for key, value in self.nodes.items()}
         self.notes = {name(key): value for key, value in self.notes.items()}
-        for column in self.cells.values():
-            column.shares = {name(key): share for key, share in column.shares.items()}
-        self.cells = {name(key): column for key, column in self.cells.items()}
+        self.cells = {name(key): column.renamed(name) for key, column in self.cells.items()}
 
     def retarget(self, row: int) -> EditSet:
         """The edits as another row of the same region has them: native ids carry the row."""
@@ -364,14 +362,10 @@ def _drop(edit_set: EditSet, ids: set[str], names: set[str], gone: set[str]) -> 
         if not (lost or moved):
             break
     edit_set.cells = {
-        pick: column
+        pick: column.renamed(lambda key: None if _owner(key) in gone else key)
         for pick, column in edit_set.cells.items()
         if pick not in ids and _owner(pick) not in gone
     }
-    for column in edit_set.cells.values():
-        column.shares = {
-            key: share for key, share in column.shares.items() if _owner(key) not in gone
-        }
     drop = ids | names
     edit_set.notes = {
         key: note

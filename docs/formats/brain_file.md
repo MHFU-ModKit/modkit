@@ -89,13 +89,15 @@ anchor in another insert's code: `after = "u1.2"`.
   new routine by its name (`"call @name"`). A combo that does not end itself ends as most combos of
   the column it goes into do. A name has not the form of a node id (`75:09D50000`, `u1.0`) and is
   not `said`.
-- `cells`: draws of 32 by the branch's id, or by a combo's name. A branch of another column is
-  copied as the other edits left it, with its way out. The other branches share the rest as they
-  shared it before, and a new one takes the place of one at 0 when the column has 13. `said` names
-  the column in messages. What does not fit leaves its column as it is, with a warning
-  (`CELL_GONE`, `CELL_FULL`): so does a combo with an `end` its new routine cannot run. A
-  branch that is a `random` itself gives way to its branches; a column with a `random_shifted` in
-  a branch takes no change, and one that is a `random_shifted` no combo.
+- `cells`: draws of 32 by the branch's id, or by a combo's name. A branch may name a combo in place
+  of its draws: it has none while that combo plays instead, and the studio gives it back when the
+  combo is removed. A branch of another column is copied as the other edits left it, with its way
+  out. The other branches share the rest as they shared it before, and a new one takes the place of
+  one at 0 when the column has 13. `said` names the column in messages. What does not fit leaves
+  its column as it is, with a warning (`CELL_GONE`, `CELL_FULL`): so does a combo with an `end` its
+  new routine cannot run, or that calls a routine that is not there, and a branch that goes on into
+  another table. A branch that is a `random` itself gives way to its branches; a column with a
+  `random_shifted` in a branch takes no change, and one that is a `random_shifted` no combo.
 - `list`: `fork` gives the header its own copy of a shared list first; `set` fills slots by index
   (`"-"` is empty, `"extern 0x..."` a word outside the program, else an item name); `append`
   adds entries.

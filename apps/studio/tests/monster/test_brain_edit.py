@@ -1118,6 +1118,54 @@ def test_a_combo_takes_over_from_a_branch_that_was_added() -> None:
     assert shares == {near.id: {"mine": 4}, far.id: {source: 0, "mine": 16}}
 
 
+def test_removing_a_combo_keeps_what_others_did(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first, second, third = (arm.id for arm in pick.arms)
+    maps.run(brain_edit.set_share(block.id, pick.id, [second], 0))
+    maps.run(brain_edit.take_over("mine", ["1,2"], block.id, [(pick.id, [first], "near")]))
+    maps.run(brain_edit.take_over("yours", ["2,2"], block.id, [(pick.id, [third], "near")]))
+    maps.run(brain_edit.put_combo("ours", ["1,3"], was="mine"))
+    maps.run(brain_edit.drop_combo("yours"))
+    assert maps.edit_set is not None
+    held = maps.edit_set.cells[pick.id]
+    assert held.shares.keys() == {first, second, "ours"}
+    assert (held.shares[first], held.shares[second]) == (0, 0)
+    maps.run(brain_edit.drop_combo("ours"))
+    assert maps.edit_set.cells[pick.id].shares == {second: 0}
+
+
+def test_a_share_typed_over_what_a_combo_took_is_the_modders(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first = pick.arms[0].id
+    maps.run(brain_edit.take_over("mine", ["1,2"], block.id, [(pick.id, [first], "near")]))
+    maps.run(brain_edit.set_share(block.id, pick.id, [first], 0))
+    maps.run(brain_edit.drop_combo("mine"))
+    assert maps.edit_set is not None and maps.edit_set.cells[pick.id].shares == {first: 0}
+
+
+def test_a_combo_that_all_others_leave_room_for_stays(maps: Rig) -> None:
+    block, pick = picked(maps)
+    maps.run(brain_edit.put_combo("mine", ["1,2"]))
+    maps.run(brain_edit.set_share(block.id, pick.id, ["mine"], 6))
+    for arm, share in zip(pick.arms, (8, 8, 10), strict=True):
+        maps.run(brain_edit.set_share(block.id, pick.id, [arm.id], share))
+    maps.refuse(brain_edit.drop_combo("mine"), "no combo is left to take the other 6")
+
+
+def test_two_combos_of_the_same_steps_are_refused(maps: Rig) -> None:
+    maps.run(brain_edit.put_combo("mine", ["1,2"]))
+    maps.refuse(brain_edit.put_combo("yours", ["1,2"]), "mine has these steps already")
+    maps.run(brain_edit.put_combo("ours", ["1,2"], was="mine"))
+
+
+def test_a_combo_that_could_take_nothing_over_is_refused(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first = pick.arms[0].id
+    maps.run(brain_edit.set_share(block.id, pick.id, [first], 0))
+    old = [(pick.id, [first], "near")]
+    maps.refuse(brain_edit.take_over("mine", ["1,2"], block.id, old), "has no chance here")
+
+
 @pytest.mark.parametrize("at", range(3))
 def test_a_branch_gives_its_share_back_on_every_map(maps: Rig, at: int) -> None:
     block, pick = picked(maps)
@@ -1229,11 +1277,13 @@ def test_a_new_routine_is_renamed_where_code_names_it(lift: ir.Program) -> None:
     edit_set.lists["h0.call"] = ListEdit(append=["spin"])
     edit_set.notes["spin.0"] = "first"
     edit_set.notes["spin"] = "the routine"
+    edit_set.combos["mine"] = ("1,2", "call @spin")
     rig.brain_file.put(edit_set)
     rig.run(brain_edit.insert(Place.start(lift.routines()[0].name), parse.nodes("call @spin\n")))
     rig.run(brain_edit.rename_routine("spin", "twirl"))
     edit_set = rig.edit_set
     assert edit_set is not None
+    assert edit_set.combos == {"mine": ("1,2", "call @twirl")}
     assert list(edit_set.routines) == ["twirl"] and edit_set.lists["h0.call"].append == ["twirl"]
     assert edit_set.notes == {"twirl.0": "first", "twirl": "the routine"}
     (ins,) = edit_set.inserts.values()

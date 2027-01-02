@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
+from mhfu_ai_script import combat_edit
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QListWidgetItem, QVBoxLayout, QWidget
 
@@ -130,7 +131,7 @@ class ComboEditor(QWidget):
         self.remove.setVisible(kept)
         self.wanted.clear()
         self.refuse("")
-        self._draw(len(steps) - 1)
+        self._draw(max(self._last() - 1, 0))
         self._list()
         self.name.setFocus()
         self.name.selectAll()
@@ -146,11 +147,16 @@ class ComboEditor(QWidget):
         self._ready()
 
     def _ready(self) -> None:
-        at, last = self._at(), len(self._steps) - 1
-        self.earlier.setEnabled(at > 0)
-        self.later.setEnabled(0 <= at < last)
+        at, last = self._at(), self._last()
+        self.earlier.setEnabled(0 < at < last)
+        self.later.setEnabled(0 <= at < last - 1)
         self.out.setEnabled(at >= 0)
         self.save.setEnabled(bool(self._steps))
+
+    def _last(self) -> int:
+        """Where a move can go at the latest: in front of what ends the combo."""
+        ends = (at for at, step in enumerate(self._steps) if combat_edit.is_ending(step))
+        return next(ends, len(self._steps))
 
     def _at(self) -> int:
         return self.steps.currentRow() if self._steps else -1
@@ -170,7 +176,7 @@ class ComboEditor(QWidget):
     def _add_item(self, item: QListWidgetItem) -> None:
         move = item.data(DATA)
         if isinstance(move, Playable):
-            at = self._at() + 1
+            at = min(self._at() + 1, self._last())
             self._steps.insert(at, move.line)
             self._draw(at)
 

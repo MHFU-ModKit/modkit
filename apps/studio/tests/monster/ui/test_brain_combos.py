@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from mhfu_ai_script import edit
 from mhfu_ai_script.testing import program_of
+from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.panels.brain import BrainPanel
 from mhfu_studio.monster.panels.brain_table import CombatPage
@@ -93,6 +94,21 @@ def test_a_move_is_found_and_added(qtbot: Any, steps: ComboEditor) -> None:
     steps.wanted.clear()
     steps.moves.itemDoubleClicked.emit(steps.moves.item(0))
     assert result(qtbot, steps)[1] == ("1,1", "2,2", "1,1", "2,1")
+
+
+def test_a_move_goes_in_front_of_the_ending(qtbot: Any) -> None:
+    editor = ComboEditor()
+    qtbot.addWidget(editor)
+    editor.start("mine", ("1,1", "2,1", "end base"), MOVES, str.upper, about="", kept=True)
+    assert editor.steps.currentRow() == 1 and not editor.later.isEnabled()
+    for selected, made in ((1, 2), (3, 3)):
+        editor.steps.setCurrentRow(selected)
+        editor.wanted.setText("rock")
+        editor.add.click()
+        assert editor.steps.currentRow() == made
+    assert result(qtbot, editor)[1] == ("1,1", "2,1", "2,2", "2,2", "end base")
+    editor.steps.setCurrentRow(4)
+    assert not editor.earlier.isEnabled() and not editor.later.isEnabled()
 
 
 # ---- on the page ------------------------------------------------------------------------------ #
@@ -304,3 +320,30 @@ def test_a_port_s_combo_that_cannot_be_played(
     page.drop_misfits.click()
     assert port_ws.manifest is not None and port_ws.manifest.brain is not None
     assert port_ws.manifest.brain.combo == {}
+
+
+def test_steps_of_a_script_that_changed_meanwhile_are_not_saved(
+    qtbot: Any,
+    typing: BrainPanel,  # noqa: F811
+) -> None:
+    page = typing.combat
+    page.table.selectRow(next(at for at, line in enumerate(cells(page)) if line[NEAR] == "100%"))
+    page.change_combo.click()
+    arm = page._edited.columns[0][1][0]
+    more = brain_edit.insert(brain_edit.Place.start(arm), [enter(3, 3)])
+    page.studio.act("insert", lambda: typing.workspace.edit_brain(more, 75))()
+    qtbot.waitUntil(lambda: any("3-3" in name for name in names(page)))
+    page.editor.save.click()
+    assert "has changed since" in page.editor.why.text() and combos(typing) == {}
+
+
+def test_an_ending_goes_by_the_chances_of_the_game(qtbot: Any, typing_on: Typing) -> None:  # noqa: F811
+    arms = [(20, [enter(1, 1), end()]), (12, [enter(1, 2), edit.insn("end", 3)])]
+    lists = {"h0": {"base": ["base_0"], "ret": ["base_0"]}}
+    page = typing_on(program_of({"base_0": [edit.random(arms), end()]}, lists, row=75)).combat
+    row = next(at for at, name in enumerate(names(page)) if "1-2" in name)
+    enter_share(qtbot, page, row, 1, "75")
+    qtbot.waitUntil(lambda: column(page, 1) == ["25%", "75%"])
+    page.table.selectRow(row)
+    page.change_combo.click()
+    assert len(listed(page.editor.steps)) == 2, "the move, and the ending most did not have"

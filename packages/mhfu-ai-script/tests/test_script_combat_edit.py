@@ -320,6 +320,89 @@ def test_a_branch_that_asks_has_no_steps():
         combat_edit.steps_of(program, [block.arms[1].id])
 
 
+@pytest.mark.parametrize(("weight", "why"), [(12, "goes on into another table"), (20, "")])
+def test_what_goes_on_into_another_table_is_no_list_of_steps(weight, why):
+    first = edit.random([(weight, [enter(1, 1)]), (32 - weight, [enter(1, 2), end(3)])])
+    program, (block, _) = world(first, pick(16, 16), end())
+    if why:
+        with pytest.raises(edit.EditError, match=why):
+            combat_edit.steps_of(program, [block.arms[0].id])
+    else:
+        assert combat_edit.steps_of(program, [block.arms[0].id]) == ("1,1",), "as a new one does"
+
+
+def test_what_goes_on_into_another_table_is_not_copied_into_a_column():
+    first = edit.random([(32, [enter(4, 4)])])
+    program, (block, other, _) = world(
+        edit.if_("if_latch", then=[pick(16, 16), end()], else_=[first, pick(16, 16), end()])
+    )
+    got = put(program, {block.id: {other.arms[0].id: 8}})
+    assert codes(got) == ["CELL_FULL"] and "goes on into another table" in got.findings[0].message
+    assert got.program.routines()[0].body == program.routines()[0].body
+
+
+def test_what_stands_behind_a_table_is_a_part_of_the_way_out():
+    there = [edit.random([(32, [enter(4, 4)])]), enter(6, 6), end(3)]
+    program, (block, other) = world(edit.if_("if_latch", then=[pick(16, 16)], else_=there), end())
+    assert combat_edit.steps_of(program, [other.arms[0].id]) == ("4,4",)
+    got = put(program, {block.id: {other.arms[0].id: 8}})
+    arm = ir.Index(got.program).node(f"{block.id}/{other.arms[0].id}.0")
+    assert combat_edit.lines(arm.body) == ("4,4", "6,6", "end return_ret")
+
+
+def test_a_combo_ends_as_most_did_before_the_shares_were_changed():
+    arms = [(20, [enter(1, 1), end()]), (12, [enter(1, 2), end(3)])]
+    program, (block,) = world(edit.random(arms), end())
+    first, second = (arm.id for arm in block.arms)
+    got = put(program, {block.id: {second: 24}})
+    was = {share.arm: share.was for share in got.shares[block.id]}
+    assert combat_edit.steps_of(got.program, [first], was=was) == ("1,1",)
+    steps = combat_edit.steps_of(got.program, [second], was=was)
+    assert steps == ("1,2", "end return_ret")
+    made = put(program, {block.id: {second: 0, "mine": 24}}, {"mine": steps})
+    body = ir.Index(made.program).node(f"{block.id}/mine.0").body
+    assert combat_edit.lines(body) == ("1,2", "end return_ret")
+
+
+def test_a_combo_that_calls_what_is_gone_stops_no_other_column():
+    program, (block, other) = world(
+        edit.if_("if_latch", then=[pick(16, 16)], else_=[pick(16, 16)]), end(), call_0=[end(1)]
+    )
+    combos = {"roar": ("1,1", "call @gone"), "bite": ("1,1", "call @call_0")}
+    cells = {block.id: {"roar": 4}, other.id: {"bite": 4}}
+    got = put(program, cells, combos)
+    assert codes(got) == ["CELL_GONE"] and "calls gone, which is gone" in got.findings[0].message
+    assert now(got, other) == [14, 14, 4] and block.id not in got.shares
+
+
+@pytest.mark.parametrize(
+    ("line", "ends"),
+    [("end base", True), ("end 3", True), ("1,2", False), ("set_var 1 7", False), ("bite", False)],
+)
+def test_which_step_ends_a_combo(line, ends):
+    assert combat_edit.is_ending(line) == ends
+
+
+def test_what_a_combo_took_the_place_of_is_kept_in_the_file():
+    column = ColumnEdit({"75:00000002": 0, "75:00000003": 0, "mine": 8, "yours": 4})
+    column.given = {"75:00000002": "mine"}
+    data = combat_edit.column_data({"75:00000001": column})
+    assert data["75:00000001"]["75:00000002"] == "mine"
+    (again,) = combat_edit.columns(data).values()
+    assert again == column
+    assert again.without("yours").shares == {"75:00000002": 0, "75:00000003": 0, "mine": 8}
+    assert again.without("mine") == ColumnEdit({"75:00000003": 0, "yours": 4})
+    assert column.shares["mine"] == 8, "the one it is made from stays"
+
+
+@pytest.mark.parametrize("share", ["said", "75:00000009", "", 33, True])
+def test_a_share_that_is_neither_draws_nor_a_combo_is_refused(share):
+    with pytest.raises(DocError):
+        combat_edit.columns({"75:00000001": {"75:00000002": share}})
+    with pytest.raises(DocError):
+        combat_edit.columns({"75:00000001": {"mine": "yours"}})
+
+
 def test_a_combo_from_another_column_keeps_its_way_out():
     there = [edit.random([(32, [enter(4, 4)])]), end(3)]
     program, (block, other) = world(

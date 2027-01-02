@@ -31,16 +31,16 @@ def address(donor: int, pc: int | None) -> str | None:
 
 
 def steps(
-    combos: Mapping[str, Sequence[str]], entered: Moves
+    combos: Mapping[str, Sequence[str]], enter: Moves
 ) -> tuple[dict[str, tuple[str, ...]], list[Finding]]:
-    """The combos with each own move as the lines that enter it; one with a step that is no move
+    """The combos with each own move as the lines that `enter` it; one with a step that is no move
     is left out, and told."""
     out: dict[str, tuple[str, ...]] = {}
     found = []
     for name, lines in combos.items():
         made: list[str] = []
         for line in lines:
-            made += entered.get(line, (line,))
+            made += enter.get(line, (line,))
         try:
             combat_edit.code(made)
         except ValueError as error:

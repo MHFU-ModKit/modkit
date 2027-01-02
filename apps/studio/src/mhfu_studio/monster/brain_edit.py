@@ -1200,11 +1200,17 @@ class Tables:
         return combat_edit.share_of(self.block(column), arms)
 
     def share(
-        self, table: str, column: str, arms: Sequence[str], share: int | None, said: str
+        self,
+        table: str,
+        column: str,
+        arms: Sequence[str],
+        share: int | None,
+        said: str,
+        instead: str = "",
     ) -> None:
         self.block(table)
         combat_edit.set_share(
-            self.program, self.cells, table, column, arms, share, said, self.called
+            self.program, self.cells, table, column, arms, share, said, self.called, instead
         )
 
     def fault(self, name: str) -> str:
@@ -1216,11 +1222,9 @@ class Tables:
         """Forget the combo `name`; what it took the place of (`_TakeOver`) comes back."""
         del self.combos[name]
         for key, column in list(self.cells.items()):
-            if name in column.shares:
-                rest = {one: share for one, share in column.shares.items() if share and one != name}
-                self.cells[key] = ColumnEdit(rest, column.said)
-                if not rest:
-                    del self.cells[key]
+            self.cells[key] = rest = column.without(name)
+            if not rest.shares:
+                del self.cells[key]
 
 
 @dataclass(frozen=True)
@@ -1300,9 +1304,17 @@ class _PutCombo(Shares):
         tables.combos.update(made)
         if why := tables.fault(name):
             raise EditError(why)
+        same = (one for one, steps in tables.combos.items() if one != name and steps == made[name])
+        if other := next(same, ""):
+            raise EditError(f"the combo {other} has these steps already")
         for column in tables.cells.values():
             if was in column.shares:
                 column.shares[name] = column.shares.pop(was)
+            column.given = {arm: name if one == was else one for arm, one in column.given.items()}
+
+
+Places = tuple[tuple[str, tuple[str, ...], str], ...]
+"""Where a combo plays: a column's random, its branches that do, and the words for the column."""
 
 
 @dataclass(frozen=True)
@@ -1311,29 +1323,30 @@ class _TakeOver(Shares):
 
     combo: _PutCombo
     table: str
-    columns: tuple[tuple[str, tuple[str, ...], str], ...]
-    """By the random, the branches that play the old one, and the words for the column."""
+    columns: Places
     refused = _FITS
 
     def put(self, tables: Tables) -> None:
         self.combo.put(tables)
-        changes = tables.changes.values()
+        name, changes = self.combo.name.strip(), tables.changes.values()
         added = {share.arm for shares in changes for share in shares if share.key != share.arm}
+        played = {column: tables.draws(column, arms) for column, arms, _ in self.columns}
+        if not any(played.values()):
+            raise EditError("the old one has no chance here any more that this one could take")
         for column, arms, said in self.columns:
-            now = tables.draws(column, arms)
-            own = [arm for arm in arms if arm not in added]
-            new = [arm for arm in arms if arm in added]
-            if now and own:
-                tables.share(self.table, column, own, 0, said)
-            if now and new:
+            if not (now := played[column]):
+                continue
+            if own := [arm for arm in arms if arm not in added]:
+                tables.share(self.table, column, own, 0, said, name)
+            if new := [arm for arm in arms if arm in added]:
                 tables.share(self.table, column, new, None, said)
-            if now:
-                tables.share(self.table, column, [self.combo.name.strip()], now, said)
+            tables.share(self.table, column, [name], now, said)
 
 
 @dataclass(frozen=True)
 class _DropCombo(Shares):
     name: str
+    refused = _FITS
 
     def put(self, tables: Tables) -> None:
         if self.name not in tables.combos:
@@ -1456,6 +1469,10 @@ def _rename_new(context: _Context, old: str, new: str) -> None:
         relabel(x.args)
     for node_edit in edit_set.nodes.values():
         relabel(node_edit.args)
+    for combo, steps in edit_set.combos.items():
+        for node in (nodes := combat_edit.code(steps)):
+            relabel(node.args)
+        edit_set.combos[combo] = combat_edit.lines(nodes)
     for list_edit in edit_set.lists.values():
         list_edit.slots = {
             slot_index: new if routine == old else routine

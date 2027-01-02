@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from mhfu import addresses
 from mhfu.findings import Level
 from mhfu_ai_script import catalogue as cat
-from mhfu_ai_script import combat_edit, combat_model, combat_text, combat_words, draw, ir
+from mhfu_ai_script import combat_edit, combat_model, combat_text, combat_words, draw, ir, source
 from mhfu_port.brain import cells as port_cells
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import (
@@ -71,7 +71,9 @@ class _Edited(NamedTuple):
 
     was: str = ""
     table: str = ""
-    columns: tuple[tuple[str, tuple[str, ...], str], ...] = ()
+    columns: brain_edit.Places = ()
+    played: tuple[str, ...] = ()
+    """What those branches played when the steps were read, as source text."""
 
 
 def moves_of(steps: combat_model.Steps) -> Iterator[tuple[int, int]]:
@@ -709,20 +711,31 @@ class CombatPage(QWidget):
         try:
             if not arms:
                 raise ValueError(locked[0])
-            steps = combat_edit.steps_of(self._sheets.program, arms, row.row.combo)
+            was = {share.arm: share.was for share in self._shares(self._model)}
+            steps = combat_edit.steps_of(self._sheets.program, arms, row.row.combo, was)
             steps = port_cells.named(steps, self.workspace.table_moves(port=self._port))
         except ValueError as error:
             self._tell(f"These steps cannot be changed here: {error}")
             return
         about = f"{TAKES_OVER}; not where {locked[0]}" if locked else TAKES_OVER
-        self._start(_Edited(table=self._model.id, columns=columns), steps, about)
+        edited = _Edited(table=self._model.id, columns=columns, played=self._played(columns))
+        self._start(edited, steps, about)
+
+    def _played(self, columns: brain_edit.Places) -> tuple[str, ...]:
+        """What the branches in `columns` play in the script that is shown; one it has not plays
+        nothing."""
+        assert self._sheets is not None
+        index = ir.Index(self._sheets.program)
+        arms = [index.node(arm) for _, nodes, _ in columns for arm in nodes if arm in index]
+        bodies = [arm.body for arm in arms if isinstance(arm, ir.Arm)]
+        return tuple(line.text for body in bodies for line in source.render_nodes(body))
 
     def _start(self, edited: _Edited, steps: Sequence[str], about: str) -> None:
         assert self._sheets is not None
         self._edited = edited
         sheets = [sheet for group in self._sheets.groups for sheet in group.sheets]
         every = tuple(step for sheet in sheets for row in sheet.rows for step in row.combo.steps)
-        calls = combat_edit.called(self._sheets.program, every)
+        calls = combat_edit.calls_of(self._sheets.program, every)
         self._calls = {
             line: combat_model.Combo((one.call,))
             for one in calls.values()
@@ -742,6 +755,9 @@ class CombatPage(QWidget):
 
     def _save_combo(self, name: str, steps: tuple[str, ...]) -> None:
         edited = self._edited
+        if self._played(edited.columns) != edited.played:
+            self.editor.refuse("The script has changed since: open the steps again")
+            return
         if edited.columns:
             gesture = brain_edit.take_over(name, steps, edited.table, edited.columns)
         else:
