@@ -214,7 +214,9 @@ def test_the_cli_lists_the_chains_across_hand_overs(data, capsys):
     )
     out = capsys.readouterr().out
     pairs = own.pairs(manifest.load(path).brain)
-    assert code == 0 and f"{len(pairs)} pairs, " in out
+    gone = [(2, 15), (2, 19), (2, 32)]  # how it leaves an area, from the donor's script
+    assert not set(gone) & set(pairs)
+    assert code == 0 and f"{len(pairs) + len(gone)} pairs, " in out
     lines = out.splitlines()
     head = lines.index("7,12  p3_7_12 + 3 more")
     chain = [line.split()[0] for line in lines[head + 1 :] if line.startswith("  p3_")][:4]

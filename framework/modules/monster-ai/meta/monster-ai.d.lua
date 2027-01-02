@@ -335,14 +335,14 @@ function mhfu.em_moves_clear() end
 ---`first` on em75's hub, then slot `next_slot` in place when `first` ends (as an `after` on the same
 ---carrier does), or `next_right`, if given, when the target is to the monster's right by then, or
 ---`next_ahead` when it is within `ahead` (1/256 of a turn) of straight ahead. Only that play follows: any other play of `first`, a reaction, a stop or a replacement drops the
----second. False for a number outside 0..EM_COMBOS-1, an empty slot, or a `first` that does not ride the hub; register after the moves, which
+---second. Without `first` the second plays at once, chosen where the monster stands. False for a number outside 0..EM_COMBOS-1, an empty slot, or a `first` that does not ride the hub; register after the moves, which
 ---`mhfu.em_moves_clear` empties along with the combos.
 ---
 ---```lua
 ---mhfu.em_combo(0, 0, 1) -- `enter 17 0` in the script
 ---```
 ---@param combo integer
----@param first integer
+---@param first? integer
 ---@param next_slot integer
 ---@param next_right? integer
 ---@param next_ahead? integer

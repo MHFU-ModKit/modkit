@@ -300,9 +300,9 @@ def test_reach_follows_labels():
     program.items += [spin, lone]
     program.items[0].body.insert(1, ins("call", routine=ir.Sym("spin")))
     arm_ = ins("route_arm", list=ir.Sym("lone"), count=1, body=ir.Sym("lone"), loop=0)
-    program.items[0].body.insert(1, arm_)  # a route's lists are roots of their own
+    program.items[0].body.insert(1, arm_)
     reach = program.reach()
-    assert reach["spin"] == ("h0",) and reach["lone"] == ()
+    assert reach["spin"] == reach["lone"] == ("h0",)
 
 
 # ---- builders
@@ -1024,9 +1024,10 @@ def test_fork_table():
     edit.set_slot(program, name, 2, "call_0")
     assert program.item("call_l").slots == ["call_0", None]
     assert edit.fork_table(program, "h0", 1) == "h0_call_l2"
-    for field in (2, 99):
-        with pytest.raises(EditError, match="no list in field"):
-            edit.fork_table(program, "h0", field)
+    with pytest.raises(EditError, match="no list in field"):
+        edit.fork_table(program, "h0", 99)
+    name = edit.fork_table(program, "h0", 2)  # one it did not have
+    assert program.items[4].fields[2] == name and program.item(name).slots == []
 
 
 def test_add_deep():

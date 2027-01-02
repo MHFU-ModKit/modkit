@@ -943,7 +943,8 @@ _ENTRIES = (
             "set_lock",
             "Set lock",
             _H,
-            "set the lock byte that notice and reset interrupts check",
+            "the lock byte: 1 holds the notice and reset interrupts back, 2 only the one that calls"
+            " a big monster back from floor it may not stand on; 0 neither",
             _operand("value", "Value", "Value to store"),
             text="Lock = {value}",
         ),

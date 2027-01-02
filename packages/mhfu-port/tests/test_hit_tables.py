@@ -385,6 +385,46 @@ def test_another_host_is_led_to_the_block_by_its_own_words():
     assert "links = {" in hit_tables.lua(manifest.loads(manifest_head(name="t", species=1)), None)
 
 
+HELD = int(addresses.RAM.start) + 0x1500000
+WAYS = hit_tables.Movement(struct.pack("<3I", HELD, 8, 0xFFFFFFFF), (4,), FAKE + 0x600000)
+"""A block whose second word leads to its third."""
+
+
+def test_the_ways_out_are_led_to(make):
+    """By the host's own word, or by the framework for a port with a number."""
+    brought = hit_tables.Brought(movement=WAYS)
+    linked = hit_tables.plan(
+        manifest.loads(manifest_head(name="t", species=1, model=5248)), LINKED, brought=brought
+    )
+    row = addresses.SPECIES_TABLE + addresses.SPECIES.stride
+    (link,) = (one for one in linked.links if one.address == row + addresses.SPECIES.MOVEMENT)
+    assert link.holds == struct.pack("<I", WAYS.holds)
+    assert link.offset == linked.tables["movement"]
+    for block in (linked, hit_tables.plan(make(), HOST, brought=brought)):
+        offset, data = block.tables["movement"], laid(block)
+        assert word(data, offset) == HELD
+        assert word(data, word(data, offset + 4) - AT) == 0xFFFFFFFF
+
+
+@pytest.mark.parametrize("other", [1, None])
+def test_the_originals_wall_goes_into_the_ports_row(make, other):
+    """Word by word, where it is another than the host's."""
+    port_manifest = make()
+    if other:
+        port_manifest = manifest.loads(manifest_head(name="t", species=other, model=5248))
+    host = replace(LINKED if other else HOST, wall=(0.0, 160.0, 0.0, 0.0, 500.0))
+    brought = hit_tables.Brought(wall=(0.0, 160.0, 30.0, 0.0, 150.0))
+    block = hit_tables.plan(port_manifest, host, brought=brought)
+    row = addresses.SPECIES_TABLE + block.number * addresses.SPECIES.stride
+    assert block.values == (
+        ("wall", row + 8, struct.pack("<f", 0.0), struct.pack("<f", 30.0)),
+        ("wall", row + 16, struct.pack("<f", 500.0), struct.pack("<f", 150.0)),
+    )
+    text = hit_tables.lua(port_manifest, host, brought=brought)
+    assert f'at = 0x{row + 16:08X}, holds = "0000FA43", wants = "00001643"' in text
+    assert "values" not in hit_tables.lua(port_manifest, host, brought=hit_tables.Brought())
+
+
 def make_tigrex():
     return manifest.loads(manifest_head(name="t", model=5248))
 

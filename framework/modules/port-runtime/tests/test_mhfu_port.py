@@ -151,7 +151,7 @@ def test_the_moves_load_first(world: World, tmp_path: Path) -> None:
 
 def test_api_version(world: World) -> None:
     world.lua.execute("mhfu.api_version = 0")
-    with pytest.raises(LuaError, match=r"api_version >= 24"):
+    with pytest.raises(LuaError, match=r"api_version >= 25"):
         world.lua.execute('require("mhfu_port")')
 
 
@@ -611,7 +611,8 @@ package.loaded.z_moves = {
             dash = { entry = 20, slot = 3 }, lunge = { main = 1, sub = 4 } },
   combos = { { 0, "stamp", "spin" }, { 1, "spin", "ghost" },
              { 2, "dash", "stamp", "spin", "dash", 48 },
-             { 3, "lunge", "spin" }, { 4, "stamp", "spin", "ghost" }, { PAST, "stamp", "spin" } },
+             { 3, "lunge", "spin" }, { 4, "stamp", "spin", "ghost" }, { PAST, "stamp", "spin" },
+             { 5, "", "stamp", "spin" } },
   rules = {},
 }
 local z = port.define{ name = "z", species = 75 }
@@ -621,7 +622,8 @@ assert(SEAM.combos[0][1] == 0 and SEAM.combos[0][2] == 1 and SEAM.combos[0][3] =
 assert(SEAM.combos[2][1] == 3 and SEAM.combos[2][2] == 0 and SEAM.combos[2][3] == 1)
 assert(SEAM.combos[2][4] == 3 and SEAM.combos[2][5] == 48)
 assert(SEAM.combos[1] == nil and SEAM.combos[3] == nil and SEAM.combos[4] == nil)
-assert(count("3 combo%(s%) registered") == 0 and count("2 combo%(s%) registered") == 1)
+assert(SEAM.combos[5][1] == nil and SEAM.combos[5][2] == 0 and SEAM.combos[5][3] == 1)
+assert(count("3 combo%(s%) registered") == 1)
 assert(count("combo %d+ %('spin', 'ghost'%) not registered") == 1)
 assert(count("combo %d+ %('lunge', 'spin'%) not registered") == 1)
 assert(count("combo [4" .. PAST .. "]+ %('stamp', 'spin'%) not registered") == 2)
@@ -1697,6 +1699,51 @@ def test_a_port_on_another_host_leads_the_hosts_words_to_its_block(
         if link.address in dropped:
             assert world.memory.read(link.address, 4) == link.holds, "given back"
     assert reads() != before
+
+
+def test_the_species_row_gets_the_originals_wall(world: World, tmp_path: Path) -> None:
+    """After each load, where it reads as loaded; a rebuild without it gives it back."""
+    ball = replace(BROUGHT, wall=(0.0, 150.0, 30.0, 0.0, 150.0))
+    host = replace(HOST, wall=(0.0, 160.0, 30.0, 0.0, 500.0))
+    port_manifest = manifest.loads(manifest_head(name="zin"))
+    port_manifest.brain = manifest.Brain(donor=1)
+    values = hit_tables.plan(port_manifest, host, brought=ball).values
+    assert [struct.unpack("<2f", value.holds + value.wants) for value in values] == [
+        (160.0, 150.0),
+        (500.0, 150.0),
+    ]
+    prepare(world)
+    numbers(world)
+    world.stub("entities_of_type", lambda number: [ENT] if number == OWN_NUMBER else [])
+    world.stub("reserve", lambda _name, _size: HEAP + 0x20000)
+    world.screen = 17
+
+    def load() -> None:
+        for value in values:
+            world.memory.write(value.address, value.holds)
+
+    def reads() -> list[bytes]:
+        return [world.memory.read(value.address, 4) for value in values]
+
+    def build(brought: hit_tables.Brought) -> str:
+        return hit_tables.lua(port_manifest, host, brought=brought)
+
+    (mods_lib(world, tmp_path) / "zin_hit.lua").write_text(build(ball))
+    load()
+    world.lua.execute(DEFINE)
+    world.lua.execute("ticks(3)")
+    wants = [value.wants for value in values]
+    assert reads() == wants
+    load()
+    world.lua.execute("ticks(1)")
+    assert reads() == wants
+    world.memory.write_u32(values[0].address, 0x1234)
+    world.lua.execute("ticks(1)")
+    assert reads()[0] == b"\x34\x12\0\0", "another's"
+    load()
+    world.lua.execute("ticks(1)")
+    world.lua.execute(f"package.loaded.zin_hit = (function() {build(BROUGHT)} end)(); ticks(2)")
+    assert reads() == [value.holds for value in values]
 
 
 @pytest.mark.parametrize(("grids", "stage"), [(BROUGHT.grids, 1), ((), 0)])

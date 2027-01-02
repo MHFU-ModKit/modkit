@@ -696,6 +696,26 @@ def test_a_walk_goes_on_from_a_move_that_covers_none(game: Game, further: int, f
     assert began[53] - began[59] == frames
 
 
+@pytest.mark.parametrize(("pace", "rounds"), [(20.0, 4), (1.0, 1), (-5.0, 1)])
+def test_a_walk_that_goes_round_ends_where_it_gets_nowhere(
+    game: Game, pace: float, rounds: int
+) -> None:
+    """A wall that holds the monster off, or pushes it back, leaves the way left as long."""
+    covers, keeps, ends = 8, 16, 1
+    frames = clip_steps(CLIP_END, SPEED)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.own(0, 46, after=2, near_how=covers)
+    game.own(2, 59, after=2, near_how=covers | keeps | ends)
+    way_left = 4.5 * 20.0 * frames
+    aim_at(game, 0.0, way_left)
+    assert game.lib.mhfu_em_play(ENT, 0, 1)
+    clips = []
+    for frame in range(8 * frames):
+        game.poke(addresses.ENTITY.POSITION, "fff", 0.0, 0.0, pace * frame)
+        clips += [call[2] for call in game.frames_calls(1)[0] if call[0] == "X"]
+    assert clips == [46, *[59] * rounds]
+
+
 def test_a_combos_then_has_its_own_after_chain(game: Game) -> None:
     game.own(0, 46)
     game.own(1, 53, after=2)
@@ -796,7 +816,7 @@ def file_play(game: Game, ident: int) -> None:
         ctypes.memmove(base + int(off), struct.pack("<I", value), 4)
 
 
-@pytest.mark.parametrize("ident", [COMBO, MOVES, COMBO + COMBOS, 3])
+@pytest.mark.parametrize("ident", [COMBO, MOVES, COMBO + COMBOS, 3, NO_VALUE])
 def test_a_filed_id_with_no_combo_or_move_plays_nothing(game: Game, ident: int) -> None:
     game.own(0, 46)
     game.own(1, 53)
@@ -850,6 +870,16 @@ def test_a_target_ahead_picks_its_own(game: Game, degrees: int, clip: int, paire
     aim_at(game, 600 * math.sin(math.radians(degrees)), 600 * math.cos(math.radians(degrees)))
     assert game.lib.mhfu_em_play(ENT, COMBO if paired else 0, 1)
     assert clips_of(game) == [(46, 0), (clip, 0)]
+
+
+@pytest.mark.parametrize(("degrees", "clip"), [(66, 61), (69, 53), (-69, 59)])
+def test_a_combo_with_no_first_picks_at_once(game: Game, degrees: int, clip: int) -> None:
+    for slot, entry in ((1, 53), (2, 59), (3, 61)):
+        game.own(slot, entry)
+    assert game.combo(PAIRING, NO_VALUE, 1, 2, (3, 48))
+    aim_at(game, 600 * math.sin(math.radians(degrees)), 600 * math.cos(math.radians(degrees)))
+    assert game.lib.mhfu_em_play(ENT, COMBO, 1)
+    assert clips_of(game) == [(clip, 0)]
 
 
 @pytest.mark.parametrize(

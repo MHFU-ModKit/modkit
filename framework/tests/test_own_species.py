@@ -682,23 +682,27 @@ def test_the_attack_stub_hands_only_the_own_number_its_records(
 PORT_AT = 0x09F00000  # noaddr
 HURT, ZONES, ACTIONS, ATTACKS_AT = (PORT_AT + 0x1000 * index for index in range(4))
 SETS = PORT_AT + 0xC000  # its low half carries into the lui
+MOVEMENT = PORT_AT + 0x5000
 ROW = int(addresses.SPECIES_TABLE)
 STRIDE = addresses.SPECIES.stride
 LISTS = int(addresses.ACTION_LISTS)
 TABLE_WORDS = [
     ROW + OWN * STRIDE + addresses.SPECIES.HURTBOX_SET,
     ROW + OWN * STRIDE + addresses.SPECIES.HITZONE_STATES,
+    ROW + OWN * STRIDE + addresses.SPECIES.MOVEMENT,
     LISTS + 4 * OWN,
 ]
 
 
 class OwnTables(ctypes.Structure):
     _fields_ = [
-        (name, ctypes.c_uint32) for name in ("hurtboxes", "hitzones", "actions", "attacks", "sets")
+        (name, ctypes.c_uint32)
+        for name in ("hurtboxes", "hitzones", "actions", "attacks", "sets", "movement")
     ]
 
 
-PORT = OwnTables(HURT, ZONES, ACTIONS, ATTACKS_AT, SETS)
+PORT = OwnTables(HURT, ZONES, ACTIONS, ATTACKS_AT, SETS, MOVEMENT)
+PORT_WORDS = [HURT, ZONES, MOVEMENT, ACTIONS]
 
 
 def tables(game: Game, value: OwnTables = PORT, number: int = OWN) -> int:
@@ -711,7 +715,7 @@ def words(game: Game) -> list[int]:
 
 def familys(game: Game) -> list[int]:
     return [
-        game.u32(at + (TIGREX - OWN) * (STRIDE if at != TABLE_WORDS[2] else 4))
+        game.u32(at + (TIGREX - OWN) * (4 if at == TABLE_WORDS[-1] else STRIDE))
         for at in TABLE_WORDS
     ]
 
@@ -730,9 +734,9 @@ def quest(game: Game) -> None:
 def test_the_numbers_tables_go_over_the_copied_rows_and_code(game: Game) -> None:
     game.claim()
     assert tables(game) == 1
-    assert words(game) != [HURT, ZONES, ACTIONS]  # the game's code is not in yet
+    assert words(game) != PORT_WORDS  # the game's code is not in yet
     quest(game)
-    assert words(game) == [HURT, ZONES, ACTIONS]
+    assert words(game) == PORT_WORDS
     check_rows(game, ROW + OWN * STRIDE + 0x200, ROW + OWN * STRIDE + 0x201)
     assert familys(game) != words(game)
     assert game.u32(ATTACKS[1]) == PATCHED
@@ -759,7 +763,7 @@ def test_tables_given_with_the_quests_code_in_are_written_at_once(game: Game) ->
     game.claim()
     quest(game)
     tables(game)
-    assert words(game) == [HURT, ZONES, ACTIONS]
+    assert words(game) == PORT_WORDS
     assert game.u32(ATTACKS[1]) == asm.jal(ATTACKS[2])  # the code waits for its next load
     game.load("em")
     assert game.u32(ATTACKS[1]) == PATCHED
@@ -771,10 +775,10 @@ def test_no_row_is_written_before_its_chunk_is_in(game: Game) -> None:
     last = int(addresses.ACTION_LISTS) + 4 * (TIGREX + 1)
     for end in game.overlay("game_task"):
         if end < ROW + TIGREX * STRIDE:
-            assert words(game) == [0, 0, 0]
+            assert words(game) == [0] * len(TABLE_WORDS)
         elif end < last:
-            assert words(game)[2] == 0
-    assert words(game) == [HURT, ZONES, ACTIONS]
+            assert words(game)[-1] == 0
+    assert words(game) == PORT_WORDS
 
 
 def set_block(game: Game, at: int) -> list[int]:
@@ -849,7 +853,7 @@ def test_an_address_that_is_none_changes_nothing(game: Game, field: str) -> None
     quest(game)
     assert tables(game, OwnTables(**{field: 0x1234})) == 0
     model_loaded(game, refused=False)
-    assert (words(game), game.lib.host_handle()) == ([HURT, ZONES, ACTIONS], ATTACKS_AT)
+    assert (words(game), game.lib.host_handle()) == (PORT_WORDS, ATTACKS_AT)
     assert "no address 0x00001234" in game.log
 
 
@@ -873,7 +877,7 @@ def test_a_refused_model_has_the_familys_tables_until_it_is_served(game: Game) -
     game.load("game_task")
     assert words(game) == familys(game)
     model_loaded(game, refused=False)
-    assert words(game) == [HURT, ZONES, ACTIONS]
+    assert words(game) == PORT_WORDS
     assert game.lib.host_handle() == ATTACKS_AT
 
 
@@ -896,7 +900,7 @@ def test_each_table_reaches_the_field_of_its_name(binding: ctypes.CDLL) -> None:
     given = ", ".join(f"{name} = {index + 1}" for index, (name, _) in enumerate(OwnTables._fields_))
     got = OwnTables()
     assert binding.host_run(f"tables(0x48, {{ {given} }})".encode(), ctypes.byref(got)) == 0
-    assert [getattr(got, name) for name, _ in OwnTables._fields_] == [1, 2, 3, 4, 5]
+    assert [getattr(got, name) for name, _ in OwnTables._fields_] == list(range(1, 7))
     assert binding.host_run(b"tables(0x48, { hitboxes = 1 })", ctypes.byref(got)) != 0
 
 

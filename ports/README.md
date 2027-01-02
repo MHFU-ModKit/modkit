@@ -431,6 +431,9 @@ fatigue = true      # it tires as it does there
 flinch = true       # its own flinch in place of the host's
 ```
 
+It keeps the donor's distance from walls, and leaves an area on foot where the donor does
+(docs/formats/p3rd_ai_script.md, "Leaving an area").
+
 `mhfu-port own ports/<name>.toml` lists each move with what could not be carried over. What it
 gets wrong can be said in `[brain]` (`splice`, `entry`, `pairs`, `when`, `queries`, `attacks`:
 docs/formats/p3rd_ai_script.md). `[brain.cells]` and `[brain.combo]` change how often it plays a combo

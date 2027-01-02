@@ -13,7 +13,7 @@ mhfu = {}
 ---The API's version, raised whenever a declaration here changes; a mod that needs something added
 ---in version N checks `mhfu.api_version >= N`. A removal raises it too, so a mod tests the
 ---function itself (`if mhfu.x then`).
-mhfu.api_version = 24
+mhfu.api_version = 25
 
 -- log, memory and world state (bind_memory.cpp) ----------------------------------------------
 
@@ -366,7 +366,7 @@ function mhfu.own_species_claim(family, path) end
 ---if not mhfu.own_species_tables(number or 0, { sets = sets }) then mhfu.log("no number") end
 ---```
 ---@param number integer
----@param tables { hurtboxes: integer?, hitzones: integer?, actions: integer?, attacks: integer?, sets: integer? }
+---@param tables { hurtboxes: integer?, hitzones: integer?, actions: integer?, attacks: integer?, sets: integer?, movement: integer? }
 ---@return boolean
 function mhfu.own_species_tables(number, tables) end
 

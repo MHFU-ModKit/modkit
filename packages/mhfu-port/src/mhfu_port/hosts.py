@@ -12,7 +12,21 @@ from mhfu.addresses import Address
 
 from .behaviour import ManifestError
 
-__all__ = ["HOSTS", "HostRow", "missing", "row"]
+__all__ = ["HOSTS", "Flight", "HostRow", "missing", "row"]
+
+
+@dataclass(frozen=True)
+class Flight:
+    """How a host's script goes by air, for a port that walks."""
+
+    main: int
+    """The main of its pairs in the air and into it."""
+    leaves: tuple[int, int]
+    """The one of them that goes to another area."""
+    roams: tuple[int, int]
+    """The `call_deep` that picks an area and goes there, for a leave to one it does not name."""
+    afoot: Mapping[tuple[int, int], tuple[int, int]] = field(default_factory=dict)
+    """What does on the ground as some of them do; the others are left out."""
 
 
 @dataclass(frozen=True)
@@ -37,6 +51,8 @@ class HostRow:
     never, with one that stands still."""
     limp: int | None = None
     """The entry it walks with instead once its HP are low, which ends as `walk` does."""
+    flight: Flight | None = None
+    """None: it goes from area to area on foot itself, or that is not known."""
 
 
 HOSTS: Mapping[int, HostRow] = {
@@ -49,6 +65,9 @@ HOSTS: Mapping[int, HostRow] = {
         code_sets=frozenset({12, 13}),  # the second phase of attacks 0x15 and 0x16
         walk=3,
         limp=10,
+        flight=Flight(
+            main=2, leaves=(2, 8), roams=(0, 2), afoot={(2, 16): (1, 2), (2, 24): (1, 0)}
+        ),
     ),
 }
 

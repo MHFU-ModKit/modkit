@@ -1349,6 +1349,25 @@ def test_the_ways_a_pick_goes(arcs, ways):
     assert manifest.ways_of(arcs) == ways
 
 
+@pytest.mark.parametrize(
+    ("arcs", "bands"),
+    [
+        ([(0, 255, "a")], [(0, "a", "a")]),
+        ([(0, 127, "l"), (128, 255, "r")], [(0, "l", "l"), (1, "l", "r")]),
+        (
+            [(184, 255, "a"), (0, 72, "a"), (73, 127, "l"), (128, 183, "r")],
+            [(0, "a", "a"), (73, "l", "r")],
+        ),
+        (
+            [(0, 42, "a"), (43, 155, "l"), (156, 213, "r"), (214, 255, "a")],
+            [(0, "a", "a"), (43, "l", "r"), (101, "l", "l")],
+        ),
+    ],
+)
+def test_a_pick_by_how_far_to_the_side(arcs, bands):
+    assert manifest.bands_of(arcs) == bands
+
+
 SIDE = '[moves.side]\npick = [[128, 255, "right"], [0, 127, "left"]]\n'
 
 

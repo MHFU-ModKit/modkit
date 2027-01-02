@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from mhfu.files import ENGINE_SKEW, Extracted
 
-__all__ = ["BLOCK", "GAME_TASK", "GLOBAL_540", "IDS", "Species", "low_hp"]
+__all__ = ["BLOCK", "GAME_TASK", "GLOBAL_540", "IDS", "Species", "low_hp", "wall"]
 
 GAME_TASK = 99
 """MHP3rd's game_task.ovl, by extracted file id: the species table, and the lengths."""
@@ -29,6 +29,10 @@ GLOBAL_540 = 2
 """The one value of the word `switch_global_540` reads that the donors' scripts test for."""
 BLOCK = 0xA4
 """The species descriptor's pointer to its parameter block (the hit block's too)."""
+WALL = 0x50
+"""The descriptor's pointer to the ball walls hold off: its centre, then at `WALL_RADIUS` its
+radius."""
+WALL_RADIUS = 0x30
 LOW_HP_ROW = 0x54
 """The block's pointer to the low-HP bytes."""
 LOW_HP_AT = 4
@@ -73,6 +77,14 @@ class Species:
         return sorted(
             {slot.addr for slots in self.slots.values() for slot in slots if slot.file == file}
         )
+
+
+def wall(extracted: Extracted, monster: int, slot: int = 0) -> tuple[float, ...]:
+    """The ball walls hold off `monster`, as the game's own SPECIES.WALL has one."""
+    found = Species.read(extracted).slots[monster][slot]
+    overlay = extracted.overlay(found.file)
+    ball = overlay.u32(found.addr + WALL)
+    return struct.unpack("<5f", overlay.read(ball, 16) + overlay.read(ball + WALL_RADIUS, 4))
 
 
 def low_hp(extracted: Extracted, monster: int, slot: int = 0) -> int:

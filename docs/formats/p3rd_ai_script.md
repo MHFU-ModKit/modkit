@@ -65,7 +65,8 @@ dead end after `goto_base`).
 A manifest's `[brain]` names a donor routine (`entry`) and a routine of the host species' script
 (`splice`). `mhfu-port splice` (`mhfu_port.brain.splice`) reads both games and makes the host
 routine's body the donor's, as an edit set that `mhfu brain push|deploy` carries on. The host
-keeps everything else: its roaming, sections, target pick and interrupts. A `[brain]` with only a
+keeps everything else: when and where it roams, target pick and interrupts; how it gets there is
+the donor's ([Leaving an area](#leaving-an-area)). A `[brain]` with only a
 `donor` is enough: what it leaves out is read from the donor ([Defaults](#defaults)).
 
 - The host routine keeps its leading plain instructions and its `end`. The donor's `entry` is
@@ -87,6 +88,7 @@ keeps everything else: its roaming, sections, target pick and interrupts. A `[br
 | `switch_query arg` | `[brain] charge`: args 0 (charged) and 6 (cooldown running) stay a `switch_query`, which the framework answers, cases ascending and repeats dropped; an arg that asks how the donor stands is an `if_var` ([Posture](#posture)); any other is answered with `[brain.queries]`, else 0: that case's arm or else the default, the rest dropped (`P3_FOLDED`, naming them) |
 | `switch_dist` | `switch_dist`: the cases are hundreds in both; a case at or under an earlier one, which no distance reaches, goes |
 | `switch_hp` | `switch_hp` with each case one higher: MHP3rd's matches the integer HP percent at or below it, MHFU's below it |
+| `if_hp_low` | `switch_hp` with the donor's own percent, one higher |
 | `if_target_side` | `if_target_in_arc 0 127`: the target's bearing minus the facing in the first half turn (bit 15 clear), arms as they are |
 | `if_target_in_arc lo hi` | the same |
 | `nop` | dropped |
@@ -97,7 +99,8 @@ keeps everything else: its roaming, sections, target pick and interrupts. A `[br
 | `set_target 0 0 0` | dropped: the host picked its target before |
 | `set_latch`, `switch_latch` | folded: case 0 when something between them yields, else the default |
 | `switch_prev_call` | `if_var` on `[brain] history` (unset: the host's first free variable, `mhfu script N --vars`), which each called routine sets to its own index on every path, after the read where it reads |
-| map and area ops | none: the host's roaming owns them |
+| `set_flag_eb8` | dropped on the way out of an area: the host's engine keeps that mark itself |
+| other map and area ops | none: the host's roaming owns them |
 
 The history is one variable, MHP3rd's two ids: the variable holds the newest call, and a read before
 the routine's own note sees the call before it. The note goes first on each path, but the read's
@@ -122,10 +125,10 @@ then takes the arm one random over all of them would. A group of one arm is its 
 
 Findings are errors (`P3_DEVIATION` for a `[[deviation]]` of a pair the port does not play,
 `P3_PAIR_UNMAPPED`, `P3_OWN_MISSING`, `P3_UNSUPPORTED`, `P3_HOST_OP`, `P3_UNDECIDED`, `P3_LATCH`,
-`P3_HISTORY`, `P3_POSTURE` with no free variable, `P3_WIDE`, `P3_ROUTINE`, `P3_FATIGUE_HOST`), which
-stop a build, warnings (`P3_FOLDED`, `P3_APPROX`, `P3_PAIR_UNUSED` (not for a pair the charge table
-names or whose move another pair plays), `P3_WHEN`, `P3_WHEN_IGNORED`, a `P3_HISTORY` for a call
-before the read) and notes (`P3_DROPPED`, `P3_WEIGHT`, `P3_SPLIT`, an `info` `P3_FOLDED`).
+`P3_HISTORY`, `P3_POSTURE` with no free variable, `P3_WIDE`, `P3_ROUTINE`, `P3_FATIGUE_HOST`,
+`P3_FLIES`), which stop a build, warnings (`P3_FOLDED`, `P3_APPROX`, `P3_PAIR_UNUSED` (not for a pair
+the charge table names or whose move another pair plays), `P3_WHEN`, `P3_WHEN_IGNORED`, a
+`P3_HISTORY` for a call before the read) and notes (`P3_DROPPED`, `P3_WEIGHT`, `P3_SPLIT`, an `info` `P3_FOLDED`).
 
 ### Defaults
 
@@ -183,6 +186,36 @@ shows each site); a donor walk is derived (`"own"`).
 The host's own script still enters (1, 0) in a port, after a change of area for one. The pair ends
 once its clip has carried the monster the way asked, so the entry it plays (`HostRow.walk`) holds a
 clip of the donor's that walks: the packer sees to it, and `mhfu-port verify` fails a port without.
+
+### Leaving an area
+
+Where the donor has a routine to walk from stop to stop (list 2, `walk_0`), a port on a host that
+flies leaves as the donor does; one without it, as the Brute Tigrex, flies with the host. Nothing of
+it is in the port file (`brain.leave`, `ways_out`):
+
+- **The ways** are those of MHFU's own walking species, per map the host's script names an area of;
+  where several walk one, the species most the port's size. Each stop is as wide as the port's own
+  distance from walls needs, and as far past it as the donor's move comes to a stand (the Volvidon
+  rolls on for 511): the game asks for the stop only then. An area none of them walks to or from
+  (the Snowy Mountains' 94, where the Tigrex rests, and 99) is entered and left by the map's exits.
+- **A stop in sight**: in the hunter's area the game sends a monster to the first stop it sees, and
+  straight at the last when it sees none. A way with a place that sees none gets further stops, round
+  the walls (`ground`). The area's way with the most stops comes first in the block: the game holds
+  every way's stop to the number of the first.
+- **The script**: every flight of the host's goes (`P3_FLIES`, an error, for one that stays), and
+  `walk_out`, the donor's `walk_0`, runs at each stop. It starts with `set_lock 2`: many a way out
+  ends on floor a big monster may not stand on, from which the game calls one back; each run of the
+  script starts with `set_lock 0`. The target there is the stop, which
+  `if_target_in_arc` never takes: a picker asks `if_pursuit_off_facing`, and a combo without a first
+  move picks the side.
+- **To rest**, where the host goes with little HP: the game holds a monster that still fights where
+  it came in until a hunter is there, in the air excepted. So the fight ends (`set_combat 0`) where
+  the host finds no hunter in the area.
+
+### Distance from walls
+
+A species' row holds the ball walls keep off it, in both games. A port has the donor's: 150 for the
+Volvidon, where the Tigrex has 500. The second ball, about the body, stays the host's.
 
 ### Own moves
 

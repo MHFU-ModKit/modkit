@@ -365,8 +365,8 @@ class Program:
                 sym.label
                 for node in walk(routine.body)
                 if isinstance(node, Insn)
-                for _, sym, ref in labels(node)
-                if ref.kind != "route" and sym.label in named
+                for _, sym, _ in labels(node)
+                if sym.label in named
             ]
             for routine in self.routines()
         }

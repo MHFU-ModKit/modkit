@@ -547,6 +547,32 @@ def ways_of(pick: Iterable[tuple[int, int, Way]]) -> Ways[Way] | None:
     return Ways(left, right, ahead, within) if within else Ways(left, right)
 
 
+class Band(NamedTuple, Generic[Way]):
+    """What a pick comes to from `off` on, in 1/256 of a turn from straight ahead to either side."""
+
+    off: int
+    left: Way
+    right: Way
+
+
+def bands_of(pick: Iterable[tuple[int, int, Way]]) -> list[Band[Way]]:
+    """A pick of every bucket (first, last, what) by how far to the side, the nearest first."""
+    at = [
+        way for low, high, way in sorted(pick, key=lambda arc: arc[0]) for _ in range(low, high + 1)
+    ]
+    bands: list[Band[Way]] = []
+    for off in range(128):
+        band = Band(off, at[off], at[-off])
+        if not bands or bands[-1][1:] != band[1:]:
+            bands.append(band)
+    return bands
+
+
+def sided(left: str, right: str) -> str:
+    """The name of the pick of `left` with the target to the left, else `right`."""
+    return f"{left}_or_{right}"
+
+
 @dataclass
 class Move:
     """A host behaviour pair `(main, sub)` and the clip painted while it runs, or, without a
@@ -795,6 +821,21 @@ class Posture:
 
 
 @dataclass
+class Leaving:
+    """How the donor leaves an area on foot, on a host that flies out of one."""
+
+    entry: str
+    """The donor routine that goes to the next stop of a way out."""
+    low_hp: int
+    """The HP percent its `if_hp_low` asks for."""
+    pairs: list[Pair]
+    """The donor pairs that routine enters; a donor that flies out itself has none."""
+    turns: list[str] = field(default_factory=list)
+    """The picks between two moves by the side of the stop (`sided`), which a combo without a first
+    move makes."""
+
+
+@dataclass
 class Brain:
     """The donor's AI script spliced into the host's, translated from both games' files at each
     build (`mhfu_port.brain.splice`): the host keeps its own routines but `splice`, whose body
@@ -859,6 +900,9 @@ class Brain:
     table: dict[str, dict[str, str]] = field(default_factory=dict)
     """Combat tables of their own for a situation (`mhfu_ai_script.situations`), by name; `cells`
     call what is in one `NAME/` and the donor's address."""
+    leaving: Leaving | None = None
+    """How the donor leaves an area, where the port does not go as the host does: the build fills it
+    in (`brain.defaults`)."""
 
     def variants(self, name: str) -> list[str]:
         """The own move `name` and what plays instead of it as the donor stands otherwise."""

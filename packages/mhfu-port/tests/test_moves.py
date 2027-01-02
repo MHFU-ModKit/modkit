@@ -621,6 +621,17 @@ def test_a_derived_move_is_a_combos_member():
     assert ("p3_7_21", "stamp") in moves.combos(_manifest_with(text))
 
 
+def test_a_turn_out_of_an_area_is_a_combo_without_a_first():
+    port_manifest = _manifest_with(OWN + PAIRS)
+    side = manifest.sided("stamp", "spin")
+    port_manifest.moves[side] = manifest.Move(pick=[(0, 127, "stamp"), (128, 255, "spin")])
+    assert port_manifest.brain is not None
+    port_manifest.brain.leaving = manifest.Leaving("walk_0", 25, [], [side, "gone"])
+    assert moves.combos(port_manifest)[0] == ("", side) and len(moves.combos(port_manifest)) == 3
+    assert problems(port_manifest, LAYOUT, {6}) == []
+    assert '{ 0, "", "stamp", "spin" }' in moves.lua(port_manifest, LAYOUT, {6})
+
+
 def test_a_combos_first_rides_the_hub():
     port_manifest = _manifest_with(OWN + PAIRS)
     port_manifest.brain.pairs["7,13"] = ["spin", "stamp"]  # type: ignore[union-attr]  # spin rides (0, 1)

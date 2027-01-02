@@ -232,9 +232,9 @@ def _then(port_manifest: Manifest, after: str) -> tuple[str | int, ...]:
 def combos(port_manifest: Manifest) -> list[tuple[str, str]]:
     """The (first, then) own-move pairs a manifest's combos are: every `[brain.pairs]` value that is
     a list `[x, y]` of an own move and one that follows it, or a picker with an `after`, y then. Of
-    a picker x each variant is the first of one; y may be a picker of the two halves. Each pair
-    once, in sorted order. The framework holds `COMBOS` (`problems` names the rest); a pair's place
-    here is its number."""
+    a picker x each variant is the first of one; y may be a picker of the two halves, and has no
+    first ("") where the way out of an area turns by the side. Each pair once, in sorted order.
+    The framework holds `COMBOS` (`problems` names the rest); a pair's place here is its number."""
     if port_manifest.brain is None:
         return []
     own, found, pickers = slots(port_manifest), set[tuple[str, str]](), picks(port_manifest)
@@ -249,6 +249,10 @@ def combos(port_manifest: Manifest) -> list[tuple[str, str]]:
         variants = {first} if picker is None else {name for _, _, name in picker.pick or ()}
         if own.keys() >= {*follows(port_manifest, then)}:
             found |= {(one, then) for one in variants if one in own}
+    if leaving := port_manifest.brain.leaving:
+        found |= {
+            ("", then) for then in leaving.turns if own.keys() >= {*follows(port_manifest, then)}
+        }
     return sorted(found)
 
 
@@ -545,6 +549,8 @@ def problems(
         text = f"{len(pairs)} combos, the framework holds {COMBOS}"
         refuse("COMBOS_OVER", ("moves",), text)
     for first, then in pairs:
+        if not first:
+            continue
         try:
             ride = carrier(port_manifest, first)
         except ManifestError:

@@ -99,6 +99,8 @@ class Species(View):
     sight_radius_1 = f32(addresses.SPECIES.SIGHT_RADIUS_1)
     hurtbox_set = ptr(addresses.SPECIES.HURTBOX_SET)
     hitzone_states = ptr(addresses.SPECIES.HITZONE_STATES)
+    movement = ptr(addresses.SPECIES.MOVEMENT)
+    wall = f32s(addresses.SPECIES.WALL)
     range_sets = f32s(addresses.SPECIES.RANGE_SETS)
 
     @property

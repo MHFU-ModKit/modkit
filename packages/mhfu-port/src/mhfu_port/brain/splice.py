@@ -34,6 +34,9 @@ MHP3rd draws for every pick, MHFU only when a move starts. So a pass that plays 
 draw (`AGAIN`) before the host routine's `end base` leads back to the start: with the draw it had,
 every further pass would take the same branch until the game stops the script.
 
+A donor that walks out of an area takes the host's flights out too: `on_foot` in `leave`, with the
+donor's own way to go as `WALK_OUT`.
+
 With `[brain] fatigue` the donor's `if_tired`, and `if_stamina_low` at 0 (stamina 0 only precedes
 tired), become the host's `if_gauge_a_low`, which the framework's fatigue helper drives
 (`brain.fatigue`); no `[brain.when]` answer is asked for them. The host must leave gauge A alone.
@@ -55,12 +58,15 @@ from mhfu_ai_script import budget, combat_edit, draw, edit, editset, ir, situati
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
-from mhfu_ai_script.opcodes import END_KINDS, Shape
+from mhfu_ai_script.opcodes import END_CODES, END_KINDS, Shape
 
 from .. import hosts, manifest
 from ..manifest import Move
 from ..p3species import GLOBAL_540
-from . import cells, p3, p3ops
+from ..ways_out import Ways
+from . import cells, leave, p3, p3ops
+from .leave import WALK_OUT
+from .p3 import pair_in
 
 __all__ = [
     "BUCKETS",
@@ -73,6 +79,7 @@ __all__ = [
     "Spliced",
     "Translator",
     "WHEN",
+    "entered",
     "graft",
     "pair_in",
     "played",
@@ -94,6 +101,8 @@ WHEN = ("if_target_state", "if_tired", "if_stamina_low", "if_target_set")
 TARGET_TESTS = {7: (True, "it is in the same area"), 9: (False, "it is fit to fight")}
 """What `if_target_state sel` comes to in a fight, and why: 7 asks for a target in the monster's
 area, 9 for one that is laid up, by what."""
+FACING = 127
+"""The most degrees `if_pursuit_off_facing` takes."""
 SIDE = (0, 127)
 """The arc `if_target_in_arc` tests for `if_target_side`: the target's bearing minus the facing in
 0 to 127/256 of a turn, MHP3rd's bit 15 clear (its upper bound is the byte below the half)."""
@@ -126,7 +135,6 @@ HOST_OPS = (
     "if_flag_3a8",
     "if_flag_bd5_0",
     "if_flag_bd5_1",
-    "set_flag_eb8",
     "switch_dist_spot",
 )
 """Map and area ops: the host's roaming owns what they do."""
@@ -169,15 +177,17 @@ def _text(node: p3.Node) -> str:
     return " ".join([node.opcode.name, *map(str, node.args.values())])
 
 
+def _item(where: Where | str) -> str:
+    return where if isinstance(where, str) else where.item
+
+
+def _degrees(turn: int) -> int:
+    """1/256 of a turn in the degrees of MHFU's tests."""
+    return (turn * 360 + 128) // 256
+
+
 def _is_end(node: p3.Node) -> bool:
     return isinstance(node, p3.Insn) and node.opcode.code in p3ops.ENDS
-
-
-def pair_in(insn: p3.Insn | ir.Insn) -> Pair:
-    """The pair an `enter` of a game's own script names."""
-    main, sub = insn.args["main"], insn.args["sub"]
-    assert isinstance(main, int) and isinstance(sub, int)
-    return main, sub
 
 
 class Graft(ABC):
@@ -224,9 +234,14 @@ class Graft(ABC):
     def origin(self, name: str) -> str | None:
         """Where the donor's routine `name` is, for a note; None when it has none."""
 
+    def walk_out(self) -> list[ir.Node] | None:
+        """What goes to the next stop of a way out of an area, for the host's script to run; None
+        for a port that leaves one as its host does."""
+        return None
+
     def add(self, where: Where | str, level: Level, code: str, text: str) -> None:
         """A finding, on the routine `where` lands in."""
-        item = where if isinstance(where, str) else where.item
+        item = _item(where)
         self.findings.append(finding_at(level, code, text, None, item))
 
     def if_(
@@ -279,7 +294,10 @@ class Graft(ABC):
         consumed = 0
         while consumed < len(targets):
             target = targets[consumed]
-            if isinstance(target, str) and target in self.picks:
+            if isinstance(target, str) and target in self.picks and _item(where) == WALK_OUT:
+                out += self._toward_stop(pair, target, where)
+                consumed += 1
+            elif isinstance(target, str) and target in self.picks:
                 then = targets[consumed + 1] if consumed + 1 < len(targets) else None
                 nodes, took = self._pick(pair, target, then, where)
                 out += nodes
@@ -346,6 +364,36 @@ class Graft(ABC):
         for low, high, variant in reversed(arcs[:-1]):
             nodes = self.if_(where, "enter", "if_target_in_arc", (low, high), enter(variant), nodes)
         return nodes, int(together and listed)
+
+    def _toward_stop(self, pair: Pair, picker: str, where: Where | str) -> list[ir.Node]:
+        """A picker on the way out of an area, where the target is the next stop: no test there asks
+        which side it is on (`if_target_in_arc` takes a hunter), only how far off; a combo without a
+        first move picks by the side."""
+        bands = [
+            (_degrees(band.off), band)
+            for band in manifest.bands_of(self.picks[picker].pick or ())
+            if _degrees(band.off) <= FACING
+        ]
+
+        def enter(band: manifest.Band[str]) -> list[ir.Node]:
+            sides = {band.left, band.right}
+            if len(sides) == 1:
+                return self._play(pair, band.left, where)
+            ident = self.combos.get(("", manifest.sided(band.left, band.right)))
+            if ident is None:
+                text = f"enter {pair[0]},{pair[1]} picks {band.left} or {band.right}, no combo"
+                self.add(where, "error", "P3_OWN_MISSING", text)
+                return []
+            for variant in sorted(sides):
+                self.uses[pair, variant] += 1
+            return [*self._stood(band.left), edit.insn("enter", addresses.OWN_COMBO_MAIN, ident, 0)]
+
+        degrees, last = bands[-1]
+        nodes = enter(last)
+        for nearer, band in reversed(bands[:-1]):
+            test = "if_pursuit_off_facing"
+            nodes, degrees = self.if_(where, "enter", test, [degrees], nodes, enter(band)), nearer
+        return nodes
 
     def _raised(
         self, where: Where | str, values: Sequence[int], raised: Sequence[int], what: str
@@ -465,12 +513,22 @@ class Translator(Graft):
         self.scan(name, item)
         return self.pasted(name, item)
 
+    def walk_out(self) -> list[ir.Node] | None:
+        """`Graft.walk_out`: all in one routine, after `paste` has looked at it too."""
+        leaving = self.spec.leaving
+        if leaving is None:
+            return None
+        body = self.donor.routines[leaving.entry].body
+        return [*self.run(body, INLINE, WALK_OUT, True), edit.insn("end", END_CODES["route"])]
+
     def scan(self, name: str, item: str) -> None:
-        """What the entry reaches: routines that do not decode, the pairs entered, and a read of
-        the call before or of the posture, which need a variable each."""
+        """What the entry and the way out of an area reach: routines that do not decode, the pairs
+        entered, and a read of the call before or of the posture, which need a variable each."""
         reads = asks = False
         posture = self.spec.posture
-        for routine in p3.reached(self.donor, name):
+        leaving = self.spec.leaving
+        way_out = (leaving.entry,) if leaving else ()
+        for routine in p3.reached(self.donor, name, *way_out):
             for problem in routine.problems:
                 text = f"{routine.name} does not decode: {problem}"
                 self.add(item, "error", "P3_UNSUPPORTED", text)
@@ -863,6 +921,22 @@ class Translator(Graft):
     def _health(self, node: p3.Block, where: Where) -> list[ir.Node]:
         return self._switch(node, where, shift=HP_SHIFT)
 
+    def _hp_low(self, node: p3.Block, where: Where) -> list[ir.Node]:
+        """The host's own low HP is another percent: a switch on the donor's."""
+        then, other = (self.sub(arm, where) for arm in p3.branches(node))
+        if self.spec.leaving is None:
+            self.add(where, "error", "P3_UNSUPPORTED", f"{_text(node)}: the percent is not known")
+            return []
+        if not then and not other:
+            self.add(where, "info", "P3_DROPPED", f"{_text(node)}: every arm is empty")
+            return []
+        cases = [(self.spec.leaving.low_hp + HP_SHIFT, then)]
+        return [edit.switch("switch_hp", cases=cases, default=other or None)]
+
+    def _leaves(self, node: p3.Insn, where: Where) -> list[ir.Node]:
+        """The mark that the monster is on its way out, which the host's engine keeps itself."""
+        return [] if where.item == WALK_OUT else self._host(node, where)
+
     def _side(self, node: p3.Block, where: Where) -> list[ir.Node]:
         return self._arc(node, where, SIDE)
 
@@ -912,11 +986,11 @@ class Translator(Graft):
         """The MHFU tests are for outside the cone, so the arms swap."""
         inside, outside = p3.branches(node)
         ang = node.args["ang"]
-        deg = (ang * 360 + 128) // 256
+        deg = _degrees(ang)
         name = "if_pursuit_off_facing"
-        if deg > 127:
+        if deg > FACING:
             name = "if_off_facing"
-            text = f"if_facing {ang} is {deg} degrees, over the 127 of if_pursuit_off_facing"
+            text = f"if_facing {ang} is {deg} degrees, over the {FACING} of if_pursuit_off_facing"
             self.add(where, "warning", "P3_APPROX", f"{text}: if_off_facing tests the hunter")
         out = self.sub(outside, where)
         return self.if_(
@@ -1036,6 +1110,8 @@ OPS: Mapping[str, Callable[..., list[ir.Node]]] = {
     "switch_query": Translator._query,
     "switch_dist": Translator._dist,
     "switch_hp": Translator._health,
+    "if_hp_low": Translator._hp_low,
+    "set_flag_eb8": Translator._leaves,
     "switch_global_540": Translator._global_540,
     "if_object_near": Translator._near,
     "set_target": Translator._target,
@@ -1131,7 +1207,18 @@ def played(
     }
     translator = Translator(donor, replace(spec, pairs=every), survey, slots)
     translator.paste(spec.entry, spec.splice)
+    translator.walk_out()
     return {pair for pair, _ in translator.uses}
+
+
+def entered(donor: p3.Brain, name: str) -> set[Pair]:
+    """The pairs the donor's routine `name` and all it calls enter."""
+    return {
+        pair_in(node)
+        for routine in p3.reached(donor, name)
+        for node in p3.walk(routine.body)
+        if isinstance(node, p3.Insn) and node.opcode.name == "enter"
+    }
 
 
 def splice(
@@ -1145,6 +1232,7 @@ def splice(
     picks: Mapping[str, Move] | None = None,
     combos: Mapping[tuple[str, str], int] | None = None,
     stands: Mapping[str, int] | None = None,
+    ways: Ways | None = None,
 ) -> Spliced:
     """The host's `spec.splice` routine with the donor's `spec.entry` in its place, as edits to
     `host`; `findings` say what could not carry over, an error that it cannot be built. `survey`
@@ -1152,9 +1240,10 @@ def splice(
     `slots` (`moves.slots`) numbers the own moves that `spec.pairs` plays, `picks` and `combos`
     (`moves.picks`, `moves.combo_ids`) the pickers and the combos of them, `stands`
     (`moves.stands`) the stance each ends in; `overlay` (the host's
-    species overlay) lets `spec.fatigue` see whether its code drains gauge A."""
+    species overlay) lets `spec.fatigue` see whether its code drains gauge A; `ways`
+    (`leave.ways`) are the host's for `spec.leaving`."""
     return graft(
-        host, Translator(donor, spec, survey, slots, picks, combos, stands), overlay, named
+        host, Translator(donor, spec, survey, slots, picks, combos, stands), overlay, named, ways
     )
 
 
@@ -1171,6 +1260,7 @@ def graft(
     translator: Graft,
     overlay: Overlay | None = None,
     named: Collection[Pair] = (),
+    ways: Ways | None = None,
 ) -> Spliced:
     """`splice` for any donor: `translator`'s entry in place of `spec.splice`, on every map."""
     spec = translator.spec
@@ -1208,6 +1298,9 @@ def graft(
             pasted = edit.clone(nodes) if position else nodes
             edits.inserts[key] = Insert(where, [*pasted, *_again(target.body[-1])])
             edits.notes[key] = origin
+    known = hosts.HOSTS.get(host.row)
+    if known and known.flight and ways and (walk_out := translator.walk_out()):
+        leave.on_foot(host, edits, known.flight, ways, walk_out)
     _steps(host, edits)
     entered = {
         name: combat_edit.lines(entering)

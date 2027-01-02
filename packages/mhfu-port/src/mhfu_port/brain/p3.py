@@ -57,6 +57,7 @@ __all__ = [
     "encode",
     "encode_nodes",
     "lift",
+    "pair_in",
     "reached",
     "render",
     "taken",
@@ -209,10 +210,17 @@ def called(brain: Brain, node: Located) -> str | None:
     return brain.entry(*slot) if slot else None
 
 
-def reached(brain: Brain, name: str) -> Iterator[Routine]:
-    """The routine `name` and all it calls, each once."""
+def pair_in(insn: Insn | ir.Insn) -> tuple[int, int]:
+    """The pair an `enter` of a game's own script names."""
+    main, sub = insn.args["main"], insn.args["sub"]
+    assert isinstance(main, int) and isinstance(sub, int)
+    return main, sub
+
+
+def reached(brain: Brain, name: str, *more: str) -> Iterator[Routine]:
+    """The routine `name`, those of `more` and all they call, each once."""
     seen: set[str] = set()
-    todo = [name]
+    todo = [name, *more]
     while todo:
         current = todo.pop()
         routine = brain.routines.get(current)

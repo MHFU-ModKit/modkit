@@ -682,10 +682,11 @@ def test_the_moves_module_carries_fatigue_and_charge(module_text):
 
 def test_the_zinogre_looks_as_the_donor_does(zinogre, data, module_text):
     """Its neck, 20, 20 and 30 degrees; slower as it stands (clip 1). Clip 220 is only in pairs
-    others hand over to."""
+    others hand over to; 23 and 24 are its run too, which leaves an area looking ahead."""
     text, built = module_text
     got, found = look.table(zinogre.manifest, data, built)
-    assert got is not None and not found
+    assert got is not None
+    assert [finding.message[:8] for finding in found] == ["clip 23 ", "clip 24 "]
     assert got.joints == ((33, 39, 3641), (34, 39, 3641), (35, 39, 5461))
     assert {built.layout.entries[entry]: rate for entry, rate in got.clips} == {
         1: 0.02,
