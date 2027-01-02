@@ -16,7 +16,7 @@ from mhfu import addresses
 from mhfu.findings import Level
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import combat_edit, combat_model, combat_text, combat_words, draw, ir, source
-from mhfu_ai_script.refs import inside
+from mhfu_ai_script.refs import asked, bare, inside
 from mhfu_port.brain import cells as port_cells
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import (
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from mhfu_studio.monster import brain_edit, species
 from mhfu_studio.monster.panels.combo_editor import ComboEditor, Playable
+from mhfu_studio.monster.panels.distance_editor import DistanceEditor, room
 from mhfu_studio.monster.panels.move_preview import MovePopup, on_screen
 from mhfu_studio.monster.panels.share_table import ShareCell, ShareTable, percent_of
 from mhfu_studio.monster.panels.situation_editor import SituationEditor
@@ -130,6 +131,8 @@ class CombatPage(QWidget):
         self._edited = _Edited()
         self._reworked = ""
         """The situation that the editor changes; empty for a new one."""
+        #: the column that is being split
+        self._splits = ""
         #: what the calls do that the script's combos make, by their lines
         self._calls: dict[str, combat_model.Combo] = {}
         self._table: combat_text.SheetTable | None = None
@@ -239,15 +242,27 @@ class CombatPage(QWidget):
             on=self._remove_situation,
             name="drop_situation",
         )
+        self.split_column = kit.button(
+            "Split column",
+            tip="Makes two parts of the column picked, for a nearer and a farther hunter",
+            on=self._start_split,
+            name="split_column",
+        )
+        self.join_column = kit.button(
+            "Join parts",
+            tip="Makes the column picked one again with the part it was split from",
+            on=self._join,
+            name="join_column",
+        )
+        self.about_cell = kit.row(self.cell, self.split_column, self.join_column, grow=self.cell)
         self.editing = kit.row(
-            self.cell,
             self.new_combo,
             self.new_situation,
             self.change_situation,
             self.drop_situation,
             self.undo_table,
             self.undo_all,
-            grow=self.cell,
+            stretch=True,
         )
         self.hint = kit.label(HINT, role="muted")
         self.notes = kit.label("", role="muted", selectable=True)
@@ -258,6 +273,7 @@ class CombatPage(QWidget):
         for widget in (self.about, self.title, self.coming):
             lay.addWidget(widget)
         lay.addWidget(self.table, 1)
+        lay.addWidget(self.about_cell)
         lay.addWidget(self.editing)
         lay.addWidget(self.hint)
         lay.addWidget(self.notes)
@@ -307,7 +323,11 @@ class CombatPage(QWidget):
         self.situation.saved.connect(self._save_situation)
         self.situation.left.connect(self._stop)
         right.addWidget(self.situation)
-        right.setSizes([420, 220, 260, 140])
+        self.distance = DistanceEditor()
+        self.distance.saved.connect(self._save_split)
+        self.distance.left.connect(self._stop)
+        right.addWidget(self.distance)
+        right.setSizes([420, 220, 260, 140, 140])
         right.setStretchFactor(0, 1)
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -331,6 +351,7 @@ class CombatPage(QWidget):
         self.detail.hide()
         self.editor.hide()
         self.situation.hide()
+        self.distance.hide()
 
     # ---- what is shown ----------------------------------------------------------------- #
 
@@ -460,7 +481,9 @@ class CombatPage(QWidget):
                 child.setData(0, KEY, key)
                 top.addChild(child)
             top.setExpanded(True)
-        item = keys.get(self._sheet or "") or next(iter(keys.values()), None)
+        # a table of one column has the id of the test around it once that is split
+        same = (one for key, one in keys.items() if bare(key) == bare(self._sheet or ""))
+        item = keys.get(self._sheet or "") or next(same, None) or next(iter(keys.values()), None)
         if item is not None:
             self.sheets.setCurrentItem(item)
         self.sheets.blockSignals(False)
@@ -620,7 +643,8 @@ class CombatPage(QWidget):
     def _tools(self) -> None:
         """The line and the buttons under the table, for a table that takes changes."""
         takes = self._model is not None and not self._closed
-        self.editing.setVisible(self._model is not None)
+        self.about_cell.setVisible(self._model is not None)
+        self.editing.setVisible(takes)
         self.hint.setVisible(takes)
         self.new_combo.setVisible(takes)
         self.new_situation.setVisible(takes)
@@ -628,7 +652,10 @@ class CombatPage(QWidget):
             button.setVisible(takes and bool(self._situations()))
         self.undo_table.setVisible(takes)
         self.undo_all.setVisible(takes)
-        self.undo_table.setEnabled(self._model is not None and bool(self._shares(self._model)))
+        self.undo_table.setEnabled(
+            self._model is not None
+            and (bool(self._shares(self._model)) or any(map(self._split_of, self._model.columns)))
+        )
         sheets = (
             []
             if self._sheets is None
@@ -664,6 +691,7 @@ class CombatPage(QWidget):
 
     def _say_cell(self) -> None:
         """The cell picked, in draws, and why it cannot be set."""
+        self._column_tools()
         row, column = self.table.currentRow(), self.table.currentColumn()
         stand = self.table.cell(row, column)
         parts = []
@@ -796,6 +824,7 @@ class CombatPage(QWidget):
     def _stop(self) -> None:
         self.editor.hide()
         self.situation.hide()
+        self.distance.hide()
         self.preview.drop()
         self.detail.setVisible(self._picked is not None)
 
@@ -869,6 +898,58 @@ class CombatPage(QWidget):
             self._sheet = before.removeprefix(f"{names[0]}/")
             if not self._takes(brain_edit.drop_situation(names[0])):
                 self._sheet = before
+
+    # ---- distances of its own ------------------------------------------------------------- #
+
+    @staticmethod
+    def _split_of(column: combat_model.Column) -> str:
+        """The split that `column` is a part of, the last one made; empty when it is whole."""
+        return next(filter(None, (asked(one.node) for one in reversed(column.where))), "")
+
+    def _room(self, column: combat_model.Column) -> range:
+        """Where `column` can be split."""
+        if not column.pick or column.elsewhere:
+            return range(0)
+        return room(*combat_words.reach(column.where, self._words))
+
+    def _picked_column(self) -> combat_model.Column | None:
+        at = self.table.currentColumn() - 1
+        if self._model is None or self._closed or not 0 <= at < len(self._model.columns):
+            return None
+        return self._model.columns[at]
+
+    def _column_tools(self) -> None:
+        """What the column picked can be made into."""
+        column = self._picked_column()
+        self.split_column.setVisible(self._model is not None and not self._closed)
+        self.split_column.setEnabled(column is not None and bool(self._room(column)))
+        self.join_column.setVisible(column is not None and bool(self._split_of(column)))
+
+    def _start_split(self) -> None:
+        if (column := self._picked_column()) is None:
+            return
+        assert self._model is not None and self._table is not None
+        self._splits = column.pick
+        pairs = zip(self._model.columns, self._table.heads, strict=True)
+        heads = {one.pick: head for one, head in pairs if one.pick and not one.elsewhere}
+        head = heads.pop(column.pick)
+        self._stop()
+        self.distance.start(head, self._room(column), [*heads.items()])
+        self.detail.hide()
+        self.distance.show()
+
+    def _save_split(self, when: str, like: str) -> None:
+        taken = self.workspace.table_situations(self._row or 0, port=self._port)
+        free = (f"split {number}" for number in range(1, len(taken) + 2))
+        name = next(one for one in free if one not in taken)
+        if self._takes(brain_edit.split_column(name, self._splits, when, like)):
+            self._stop()
+        else:
+            self.distance.refuse(self.workspace.message)
+
+    def _join(self) -> None:
+        if (column := self._picked_column()) is not None:
+            self._edit(brain_edit.join_column(self._split_of(column)))
 
     def _playable(self) -> list[Playable]:
         """The moves a combo can play: a port's own by name, then the pairs that have a name or

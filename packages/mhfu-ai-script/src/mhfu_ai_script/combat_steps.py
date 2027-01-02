@@ -297,12 +297,16 @@ class Bodies(ABC):
                 (Answer(name, 0, opener, node=block.id), other),
             ]
         count = (("arms", len(block.arms)),)
-        out = [
-            (Answer(name, index, opener + tuple(arm.args.items()) + count, node=block.id), arm.body)
-            for index, arm in enumerate(block.arms)
-        ]
+        past: int | None = None
+        out = []
+        for index, arm in enumerate(block.arms):
+            args = opener + tuple(arm.args.items()) + count
+            out.append((Answer(name, index, args, node=block.id, past=past), arm.body))
+            if isinstance(case := arm.args.get("case"), int):
+                past = max(case, past or 0)
         if shape is Shape.SWITCH and not any(arm.sub == 2 for arm in block.arms):
-            out.append((Answer(name, len(block.arms), opener + count, node=block.id), []))
+            none = Answer(name, len(block.arms), opener + count, node=block.id, past=past)
+            out.append((none, []))
         if name == "switch_species":
             mine = self.own_arm(block)
             self.foreign |= {(block.id, answer.arm) for answer, _ in out if answer.arm != mine}

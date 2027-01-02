@@ -6,9 +6,10 @@ import pytest
 from mhfu_ai_script import (
     asm,
     build,
+    catalogue,
     check,
     combat,
-    combat_edit,
+    combat_text,
     edit,
     editset,
     ir,
@@ -199,6 +200,17 @@ def test_what_goes_with_a_situation():
     assert needing(made, ["b", "gone"]) == {"b", "c"}
 
 
+def test_an_id_with_other_names_in_it():
+    ref = "a/b/1:00000010|c|b"
+    assert refs.renamed(ref, situation=str.upper) == "A/B/1:00000010|C|B"
+    assert refs.renamed(ref, lambda own: own.replace("1:", "2:")) == "a/b/2:00000010|c|b"
+    assert (refs.asked(ref), refs.bare(ref), refs.base(ref)) == (
+        "b",
+        "a/b/1:00000010",
+        "1:00000010",
+    )
+
+
 def test_data_round_trip(one):
     _, pick = one
     made = Situations(b=Situation(pick.id, "if_enraged"), a=Situation(pick.id, "switch_hp 30"))
@@ -237,8 +249,12 @@ def test_another_row_has_its_own_ids():
 def test_renumbered_code_takes_its_copies_along():
     edit_set = EditSet(1, "0" * 40, tables=Situations(x=Situation("y/u1.8", "if_enraged")))
     edit_set.cells = {"x/y/u1.8": ColumnEdit({"x/y/u1.9": 4, "mine": 0}, "", {"mine": "other"})}
+    edit_set.tables["z"] = Situation("x/u1.8|y", "switch_dist 3", "u1.9")
     edit_set.rename({"u1.8": "u1.10", "u1.9": "u1.11"}.__getitem__)
-    assert edit_set.tables == {"x": Situation("y/u1.10", "if_enraged")}
+    assert edit_set.tables == {
+        "x": Situation("y/u1.10", "if_enraged"),
+        "z": Situation("x/u1.10|y", "switch_dist 3", "u1.11"),
+    }
     assert edit_set.cells == {
         "x/y/u1.10": ColumnEdit({"x/y/u1.11": 4, "mine": 0}, "", {"mine": "other"})
     }
@@ -323,17 +339,26 @@ def test_a_table_that_only_another_map_runs():
     assert not situations.settled(got.program, "hurt", Situation(pick.id, "switch_hp 30"))
 
 
-@pytest.mark.parametrize("overlay", [2, 14, 15, 17, 20, 21, 33, 40, 54, 59, 75, 82, 83])
+OVERLAYS = pytest.mark.parametrize("overlay", [2, 14, 15, 17, 20, 21, 33, 40, 54, 59, 75, 82, 83])
+
+
+def some(lifted, ids, when):
+    """A situation for up to 40 of the blocks `ids`, one for those that are equal on two maps."""
+    told, out = set(), Situations()
+    for number, ref in enumerate(ids[:: 1 + len(ids) // 40]):
+        twins = {block.id for block in situations.tables(lifted, ref)}
+        if told.isdisjoint(twins):
+            told |= twins
+            out[f"copy {number}"] = Situation(ref, when)
+    return out
+
+
+@OVERLAYS
 def test_every_table_of_the_game_takes_a_situation(game, overlay):
     lifted = build.lift_row(game, overlay, overlay)
-    before = [sheet.id for sheet in combat.read(lifted).sheets]
-    told = set()
     edit_set = EditSet.from_lift(lifted)
-    for number, sheet in enumerate(before[:: 1 + len(before) // 40]):
-        twins = {names[sheet] for names in combat_edit.on_other_maps(lifted, sheet)}
-        if told.isdisjoint({sheet, *twins}):
-            told |= {sheet}
-            edit_set.tables[f"copy {number}"] = Situation(sheet, "if_var 9 200")
+    sheets = [sheet.id for sheet in combat.read(lifted).sheets]
+    edit_set.tables = some(lifted, sheets, "if_var 9 200")
     got = editset.apply(lifted, edit_set)
     assert {found.code for found in got.findings} <= {FULL}
     assert len(got.findings) <= 0.2 * len(edit_set.tables)
@@ -345,3 +370,218 @@ def test_every_table_of_the_game_takes_a_situation(game, overlay):
         sheet = refs.base(name)
         copy, left = ([row.combo.key for row in after[one].rows] for one in (name, sheet))
         assert copy == left
+
+
+@OVERLAYS
+def test_every_column_of_the_game_can_be_split(game, overlay):
+    lifted = build.lift_row(game, overlay, overlay)
+    edit_set = EditSet.from_lift(lifted)
+    far = {
+        sheet.columns[-1].pick: len(sheet.columns)
+        for sheet in combat.read(lifted).sheets
+        if sheet.columns[-1].pick and not sheet.columns[-1].elsewhere
+    }
+    edit_set.tables = some(lifted, [*far], "switch_dist 200")
+    got = editset.apply(lifted, edit_set)
+    assert {found.code for found in got.findings} <= {FULL}
+    assert len(got.findings) <= 0.2 * len(edit_set.tables)
+    assert [x for x in check.check(got.program) if x.level == "error"] == []
+    split = 0
+    for sheet in combat.read(got.program).sheets:
+        *_, near, last = [*sheet.columns[:1], *sheet.columns]
+        if last.where and refs.asked(last.where[-1].node):
+            at = len(sheet.columns) - 1
+            assert at == far.get(last.pick, at) and refs.base(near.pick) == last.pick
+            shares = [
+                [row.cells[one].share for row in sheet.rows if one in row.cells]
+                for one in (at - 1, at)
+            ]
+            assert shares[0] == shares[1]
+            split += 1
+    assert split >= 0.8 * len(edit_set.tables)
+
+
+LIMITS = catalogue.Words(limits=((400, 1000, 5000),))
+
+
+@pytest.fixture
+def three():
+    """A table with a choice per distance, and the three choices."""
+    near, mid, far = table(20, 12), table(8, 24), table(1, 31)
+    program = program_of(
+        {
+            "base_0": [
+                edit.switch("switch_range", cases=[([near],), ([mid],), ([far],)]),
+                edit.insn("end", 0),
+            ]
+        }
+    )
+    return program, tables_of(program)
+
+
+def columns(got):
+    """The choices of the one table there is, by what is above each column."""
+    (sheet,) = combat.read(got.program).sheets
+    heads = combat_text.sheet_table(sheet, (), {}, LIMITS).heads
+    return list(zip(heads, [column.pick for column in sheet.columns], strict=True))
+
+
+@pytest.mark.parametrize(
+    ("when", "like", "near", "far"),
+    [
+        ("switch_dist 7", "", "cut/{1}", "{1}"),
+        ("not switch_dist 7", "", "{1}", "cut/{1}"),
+        ("switch_dist 7", "{0}", "cut/{0}", "{1}"),
+        ("not switch_dist 7", "{2}", "{1}", "cut/{2}"),
+    ],
+)
+def test_a_column_is_split_at_a_distance(three, when, like, near, far):
+    program, picks = three
+    ids = [pick.id for pick in picks]
+    got = applied(program, cut=(ids[1], when, like.format(*ids)))
+    ids_now = [node.id for node in got.program.nodes()]
+    assert got.findings == [] and len(ids_now) == len(set(ids_now))
+    assert columns(got) == [
+        ("range 1 <400", ids[0]),
+        ("range 2 <700", near.format(*ids)),
+        ("range 2 <1000", far.format(*ids)),
+        ("range 3 >1000", ids[2]),
+    ]
+    assert [x for x in check.check(got.program) if x.level == "error"] == []
+
+
+def test_a_part_like_one_that_is_made_later(three):
+    program, (near, mid, far) = three
+    cuts = {
+        "b": (far.id, "switch_dist 60", f"a/{near.id}"),
+        "a": (mid.id, "switch_dist 7", near.id),
+    }
+    got = applied(program, **cuts)
+    assert got.findings == []
+    assert [pick for _, pick in columns(got)][3:] == [f"b/a/{near.id}", far.id]
+
+
+def test_a_part_is_split_again(three):
+    program, (_, mid, far) = three
+    cuts = {"a": (mid.id, "switch_dist 7"), "b": (f"a/{mid.id}", "not switch_dist 5")}
+    got = applied(program, {f"b/a/{mid.id}": {f"b/a/{mid.arms[0].id}": 1}}, **cuts)
+    assert columns(got)[1:4] == [
+        ("range 2 <500", f"a/{mid.id}"),
+        ("range 2 <700", f"b/a/{mid.id}"),
+        ("range 2 <1000", mid.id),
+    ]
+    weights = {name: found for name, found in (x for x in shape(tables_of(got.program)))}
+    assert weights[f"b/a/{mid.id}"] == [1, 31] and weights[f"a/{mid.id}"] == [8, 24]
+    got = applied(program, last=(far.id, "switch_dist 60"))
+    assert [head for head, _ in columns(got)][2:] == ["range 3 <6000", "range 3 >6000"]
+
+
+def test_a_choice_alone_gets_distances(one):
+    program, pick = one
+    whole = f"{pick.id}|cut"
+    tables = {"cut": (pick.id, "switch_dist 9"), "hurt": (whole, "switch_hp 30")}
+    got = applied(program, **tables)
+    first, second = combat.read(got.program).sheets
+    assert [first.id, second.id] == [f"hurt/{whole}", whole]
+    heads = combat_text.sheet_table(second, (), {}, LIMITS).heads
+    assert heads == ("<900", ">900")
+    assert [column.pick for column in first.columns] == [f"hurt/cut/{pick.id}", f"hurt/{pick.id}"]
+    assert [refs.asked(column.where[0].node) for column in first.columns] == ["cut", "cut"]
+    assert refs.needs(f"hurt/{whole}") == {"hurt", "cut"}
+    assert refs.base(f"hurt/{whole}") == pick.id == refs.bare(whole)
+    assert refs.asked(pick.id) == ""
+    ((name, _, case, _),) = body(got)
+    assert name == "switch_hp" and case[0][0] == "switch_dist"
+
+
+def test_a_part_is_like_a_column_of_its_own_table(three):
+    program, (near, mid, _) = three
+    more = program_of({"base_0": [*program.item("base_0").body[:-1], table(4, 28), ENDS]})
+    *_, alone = tables_of(more)
+    got = applied(more, cut=(mid.id, "switch_dist 7", alone.id))
+    (found,) = got.findings
+    assert found.code == GONE and "in another table" in found.message
+    got = applied(more, cut=(mid.id, "switch_dist 7", "1:00000099"))
+    assert [found.code for found in got.findings] == [GONE]
+    got = applied(more, cut=(mid.id, "switch_dist 7", near.id))
+    assert got.findings == []
+
+
+def test_a_split_counts_on_every_map():
+    def fight(last=12):
+        return edit.switch("switch_range", cases=[([table(20, 12)],), ([table(20, last)],)])
+
+    bodies = {"base_0": [fight(), ENDS], "h1_base_0": [fight(), ENDS], "h2_base_0": [fight(1)]}
+    bodies["h2_base_0"].append(ENDS)
+    lists = {f"h{at}": {"base": [name]} for at, name in enumerate(bodies)}
+    program = program_of(bodies, lists)
+    near, far, _, other, *_ = tables_of(program)
+    got = applied(program, cut=(far.id, "switch_dist 30", near.id))
+    assert got.findings == [] and {*got.touched} == {"base_0", "h1_base_0"}
+    names = {pick.id for pick in tables_of(got.program)} - {pick.id for pick in tables_of(program)}
+    (_, _, other_near, *_) = tables_of(program)
+    assert names == {f"cut/{near.id}", f"cut/{other_near.id}"} and other.id not in names
+
+
+@pytest.mark.parametrize(
+    ("again", "like", "settled"),
+    [("7", "", True), ("9", "", True), ("5", "", False), ("5", "{0}", False), ("9", "{0}", True)],
+)
+def test_a_split_is_settled_where_another_one_cut(three, again, like, settled):
+    program, picks = three
+    mid = picks[1].id
+    like = like.format(*(pick.id for pick in picks))
+    tables = {"cut": (mid, "switch_dist 7"), "again": (f"cut/{mid}", f"switch_dist {again}", like)}
+    got = applied(program, **tables)
+    assert got.findings == []
+    assert situations.settled(got.program, "again", Situation(*tables["again"])) is settled
+
+
+def test_what_hangs_on_a_situation_goes_with_it():
+    one = {
+        "hurt": Situation("1:00000010", "if_latch"),
+        "cut": Situation("hurt/1:00000020", "switch_dist 7", "1:00000030"),
+        "part": Situation("cut/1:00000030", "switch_dist 5"),
+        "whole": Situation("1:00000040|part", "if_latch"),
+        "alike": Situation("1:00000050", "switch_dist 7", "cut/1:00000030"),
+        "other": Situation("1:00000010", "if_enraged"),
+    }
+    assert situations.needing(one, ["hurt"]) == {"hurt", "cut", "part", "whole", "alike"}
+    assert situations.needing(one, ["part", "gone"]) == {"part", "whole"}
+    assert situations.needing(one, []) == set()
+
+
+def test_a_split_keeps_what_it_is_like(three):
+    program, (near, mid, _) = three
+    edit_set = EditSet.from_lift(program)
+    edit_set.tables["cut"] = Situation(mid.id, "switch_dist 7", near.id)
+    data = edit_set.to_data()
+    assert data["table"]["cut"] == {"of": mid.id, "when": "switch_dist 7", "like": near.id}
+    assert EditSet.from_data(1, data) == edit_set
+    old = EditSet(1, "", tables=Situations(x=Situation("1:00000010", "if_latch", "y/1:00000013")))
+    assert old.retarget(2).tables["x"] == Situation("2:00000010", "if_latch", "y/2:00000013")
+    editset.revert_node(edit_set, program, near.id)
+    assert edit_set.is_blank()
+
+
+@pytest.mark.parametrize("like", ["", "58:00000002"])
+def test_a_column_pasted_twice_is_split_twice(three, like):
+    program, picks = three
+    for pick, origin in zip(picks, ("58:00000001", "58:00000001", "58:00000002"), strict=True):
+        pick.origin = origin
+    got = applied(program, cut=("58:00000001", "switch_dist 3", like))
+    ids_now = [node.id for node in got.program.nodes()]
+    assert len(ids_now) == len(set(ids_now))
+    if like:  # which is there once
+        assert [found.code for found in got.findings] == [GONE]
+        assert shape(got.program.item("base_0").body) == shape(program.item("base_0").body)
+    else:
+        made = [f"cut/{picks[0].id}", f"cut/{picks[1].id}"]
+        assert [pick for _, pick in columns(got)][::2] == [made[0], made[1], picks[2].id][:3]
+
+
+def test_which_tests_split():
+    asks = {"switch_dist 7": True, "not switch_dist 7": True, "if_enraged": False, "": False}
+    assert {when: Situation("", when).cuts for when in asks} == asks
+    with pytest.raises(DocError, match="no name"):
+        situations.read({"a|b": {}})

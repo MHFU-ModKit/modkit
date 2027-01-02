@@ -55,6 +55,8 @@ class Answer:
     arm: int
     args: _Args = ()
     node: str = field(default="", compare=False, kw_only=True)
+    past: int | None = field(default=None, compare=False, kw_only=True)
+    """For a switch, the largest of the cases before this way, none of which fitted."""
 
 
 @dataclass(frozen=True)
