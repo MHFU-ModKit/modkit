@@ -30,6 +30,10 @@ of arms and an inner one per group. MHFU's `random` reads the entity's counter w
 (`rng_step` only adds 1), so the inner reads the outer's draw, and its weights are laid out over the
 outer's share of it (`draw.layout`): every arm keeps the share the one rounding gives it.
 
+MHP3rd draws for every pick, MHFU only when a move starts. So a pass that plays nothing steps the
+draw (`AGAIN`) before the host routine's `end base` leads back to the start: with the draw it had,
+every further pass would take the same branch until the game stops the script.
+
 With `[brain] fatigue` the donor's `if_tired`, and `if_stamina_low` at 0 (stamina 0 only precedes
 tired), become the host's `if_gauge_a_low`, which the framework's fatigue helper drives
 (`brain.fatigue`); no `[brain.when]` answer is asked for them. The host must leave gauge A alone.
@@ -51,7 +55,7 @@ from mhfu_ai_script import budget, combat_edit, draw, edit, editset, ir, situati
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
-from mhfu_ai_script.opcodes import Shape
+from mhfu_ai_script.opcodes import END_KINDS, Shape
 
 from .. import hosts, manifest
 from ..manifest import Move
@@ -80,6 +84,9 @@ GROUP = draw.ARMS - 1
 """Live arms of an inner random of a split one: the padding branch makes it `draw.ARMS`."""
 BUCKETS = 5
 """Buckets of an MHFU switch_range."""
+AGAIN = 13
+"""Steps of the draw before the script starts again. An odd number, so that the passes come to every
+draw; of those, the one that leaves the picks of the ports nearest to their donors'."""
 MODES: Mapping[int, str] = {1: "if_mode2"}
 """MHP3rd's mode byte to the MHFU test that holds in that mode."""
 WHEN = ("if_target_state", "if_tired", "if_stamina_low", "if_target_set")
@@ -1198,7 +1205,8 @@ def graft(
                 if keep
                 else Anchor("into", target.name, 0)
             )
-            edits.inserts[key] = Insert(where, edit.clone(nodes) if position else nodes)
+            pasted = edit.clone(nodes) if position else nodes
+            edits.inserts[key] = Insert(where, [*pasted, *_again(target.body[-1])])
             edits.notes[key] = origin
     _steps(host, edits)
     entered = {
@@ -1224,6 +1232,14 @@ def graft(
         *_gauge_a(host, spec, overlay),
     ]
     return Spliced(edits, found, dict(translator.sources), dict(translator.uses), own, entered)
+
+
+def _again(end: ir.Node) -> list[ir.Node]:
+    """What runs before `end`, the one the host routine keeps."""
+    kind = end.args["kind"]
+    if not isinstance(kind, int) or END_KINDS.get(kind) != "base":
+        return []
+    return [edit.insn("rng_step2") for _ in range(AGAIN)]
 
 
 def _failed(edits: EditSet, spec: manifest.Brain, text: str) -> Spliced:

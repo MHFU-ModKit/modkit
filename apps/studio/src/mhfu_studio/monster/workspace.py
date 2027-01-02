@@ -172,7 +172,8 @@ BRAIN_HINT = (
 )
 FIXES = {
     "OPS_PER_RUN": "Put an enter on the long path: only a move ends a run.",
-    "RESTART_LOOP": "Put an enter on the path, or a condition that stops it.",
+    "RESTART_LOOP": "Put an enter on the path. Where other branches of the random play, an"
+    " rng_step2 is enough.",
     "FALLS_OFF": "End every path with an end or a goto.",
     "DEAD_CODE": "Nothing reaches it: delete it, or move the end that cuts it off.",
     "END_KIND_CONTEXT": "Pick an end that belongs to this routine's list.",
@@ -1860,9 +1861,18 @@ class MonsterWorkspace(Workspace):
         if port:
             spliced = self.port_shown()
             return () if spliced is None else spliced.misfits
+        return tuple(brain_edit.misfits_of(self._shown_findings(row)).values())
+
+    def table_stalls(self, row: int, *, port: bool = False) -> frozenset[str]:
+        """The columns of the combat tables of `row` where every combo can play nothing."""
+        if port:
+            spliced = self.port_shown()
+            return frozenset() if spliced is None else spliced.stalls
+        return brain_edit.stalls_of(self._shown_findings(row))
+
+    def _shown_findings(self, row: int) -> Sequence[Finding]:
         held = self._shown.get(row) if self.brain_editable(row) else None
-        findings = [] if held is None else held.built.findings
-        return tuple(brain_edit.misfits_of(findings).values())
+        return () if held is None else held.built.findings
 
     def table_combos(self, row: int, *, port: bool = False) -> brain_edit.Combos:
         """The combos of the modder's own for the tables of `row`, or of the open port."""

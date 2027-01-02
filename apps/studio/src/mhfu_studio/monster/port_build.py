@@ -39,6 +39,8 @@ class PortBrain:
     """What the manifest sets in a combat table and has no place there."""
     moves: port_cells.Moves = field(default_factory=dict)
     """The port's own moves, which a combo can play."""
+    stalls: frozenset[str] = frozenset()
+    """`brain_edit.stalls_of` its script."""
 
     @property
     def program(self) -> ir.Program | None:
@@ -116,6 +118,7 @@ class PortMaker:
             spliced_file(report, manifest),
             misfits=tuple(misfits.values()),
             moves=report.spliced.moves,
+            stalls=brain_edit.stalls_of(report.findings),
         )
 
     def make(self, manifest: Manifest, games: Data) -> Made:

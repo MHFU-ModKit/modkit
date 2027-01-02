@@ -732,6 +732,66 @@ def test_a_random_that_opens_a_branch_reads_its_parents_draw():
     assert len(findings(third_program, "CORRELATED_DRAW")) == 2  # a draw after a draw still is
 
 
+STEP = edit.insn("rng_step2")
+EMPTY: list[ir.Node] = []
+MAYBE = [edit.if_("if_enraged", then=[enter(2, 0)])]
+PLAYS = [enter(2, 0)]
+BRANCH = "this branch plays no move: base[0] restarts, and the same draw takes it again"
+RANDOM = "every branch of this random can play nothing: base[0] restarts with no yield"
+
+
+@pytest.mark.parametrize(
+    ("before", "branches", "after", "want"),
+    [
+        ([], [PLAYS, PLAYS], [], []),
+        ([], [PLAYS, EMPTY], [], [(BRANCH, 1)]),
+        ([], [PLAYS, MAYBE], [], []),
+        ([], [PLAYS, EMPTY], [STEP], []),
+        ([STEP], [PLAYS, EMPTY], [], []),
+        ([], [PLAYS, [STEP]], [], []),
+        ([], [EMPTY, [STEP]], [], [(RANDOM, None), (BRANCH, 0)]),
+        ([], [MAYBE, EMPTY], [STEP], [(RANDOM, None)]),
+        ([], [EMPTY, EMPTY], PLAYS, []),
+        ([], [EMPTY, EMPTY], [edit.insn("end", 2)], []),
+    ],
+    ids=[
+        "plays",
+        "one_empty",
+        "one_may",
+        "step_behind",
+        "step_before",
+        "step_in_the_branch",
+        "none_plays",
+        "none_surely_plays",
+        "plays_behind",
+        "ends_otherwise",
+    ],
+)
+def test_stalls(before, branches, after, want):
+    program = build({"base_0": [edit.insn("end", 0)]})
+    pick = edit.random([(16, body) for body in branches])
+    edit.insert(program, "n0", edit.clone([*before, pick, *after]))
+    (block,) = (
+        node for node in program.nodes() if isinstance(node, ir.Block) and len(node.arms) > 1
+    )
+    assert said(program, "RESTART_LOOP") == [
+        ("warning", "base_0", text, ("node", block.id if at is None else block.arms[at].id))
+        for text, at in want
+    ]
+
+
+def test_a_weight_of_zero_is_no_way_out():
+    program = build({"base_0": [edit.insn("end", 0)]})
+    edit.insert(program, "n0", [edit.random([(32, edit.clone(MAYBE)), (0, edit.clone(PLAYS))])])
+    assert [text for _, _, text, _ in said(program, "RESTART_LOOP")] == [RANDOM]
+
+
+def test_a_native_random_is_not_held_to_it():
+    program = build({"base_0": [edit.random([(16, EMPTY), (16, EMPTY)]), edit.insn("end", 0)]})
+    edit.insert(program, "n0", edit.clone([edit.random([(16, PLAYS), (16, MAYBE)])]))
+    assert Budget(edit.resolve(program)).stalls == []
+
+
 @pytest.mark.parametrize(
     ("outer", "inner", "branch_index", "unreachable"),
     [
@@ -749,10 +809,10 @@ def test_arm_unreachable(outer, inner, branch_index, unreachable):
     ] * unreachable
 
 
-def test_a_restart_rerolls():
+def test_a_draw_after_a_restart_is_not_one_after_a_draw():
     program = world()
     edit.put(program, "base_0", [edit.random([(16, []), (16, [])])])
-    assert findings(program, "CORRELATED_DRAW") == []  # native pick, `end base`, the new draw again
+    assert findings(program, "CORRELATED_DRAW") == []  # native pick, `end base`, the new pick again
 
 
 def test_unresolved_labels_skip_run_checks():

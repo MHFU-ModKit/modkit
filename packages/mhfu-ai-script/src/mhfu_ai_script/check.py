@@ -513,6 +513,11 @@ def _runs(checks: _Checks, budget_result: budget.Budget | None) -> None:
         checks.add(
             "error" if restart.forced else "warning", "RESTART_LOOP", text, restart.node, None
         )
+    for stall in budget_result.stalls:
+        text = "this branch plays no move: base[0] restarts, and the same draw takes it again"
+        if stall.whole:
+            text = "every branch of this random can play nothing: base[0] restarts with no yield"
+        checks.add("warning", "RESTART_LOOP", text, stall.node, index.routine(stall.node).name)
     for draw_site in budget_result.draws:
         text = (
             "this random follows another draw in the run; the draw is a counter that a step adds 1"

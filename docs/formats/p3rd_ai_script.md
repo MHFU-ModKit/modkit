@@ -109,7 +109,9 @@ the first's note, are an error.
 A random that can follow another draw in the same run gets an `rng_step2` first, as the host's
 own picks do. MHP3rd draws a fresh number per pick; MHFU's `random` reads the entity's counter and
 only a step moves it, by 1, so that pick reads the next value, not a fresh one (`CORRELATED_DRAW`
-says so; the draws after another draw stay, as in MHFU's own scripts).
+says so; the draws after another draw stay, as in MHFU's own scripts). The way back to the script's
+start steps the draw 13 times (`splice.AGAIN`): a donor's pick that plays nothing draws again there,
+and MHFU, with the draw it had, would take the same branch until the run ends.
 
 A split `random` is one draw read twice: the inner random is the first node of its outer arm, gets
 no step, and reads the outer's draw. The weights are rounded once over all the live arms, arm `k`

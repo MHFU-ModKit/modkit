@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from fractions import Fraction
 
 from mhfu_ai_script import ir
+from mhfu_ai_script.opcodes import STEPS_DRAW
 
 __all__ = [
     "QUIET",
@@ -40,7 +41,7 @@ __all__ = [
     "to_data",
 ]
 
-QUIET = frozenset({"rng_step", "rng_step2", "nop", "nop2"})
+QUIET = frozenset({*STEPS_DRAW, "nop", "nop2"})
 """Instructions that change no shape."""
 _Args = tuple[tuple[str, ir.Value], ...]
 

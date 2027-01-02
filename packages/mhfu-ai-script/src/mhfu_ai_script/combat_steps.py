@@ -27,7 +27,7 @@ from mhfu_ai_script.combat_model import (
     Test,
     Weight,
 )
-from mhfu_ai_script.opcodes import END_KINDS, Flow, Shape
+from mhfu_ai_script.opcodes import END_KINDS, STEPS_DRAW, Flow, Shape
 
 __all__ = ["BEHIND_CALL", "BEHIND_END", "CALLS", "Bodies", "Context", "Frame", "Path", "Walked"]
 
@@ -40,7 +40,6 @@ CALLS = {
 """The call opcodes and the `end` kind that returns from each."""
 BEHIND_END = "never played: it stands behind an end"
 BEHIND_CALL = "never played: the call before it does not come back here"
-_STEPS_DRAW = ("rng_step", "rng_step2")
 LIMITS = ("switch_hp", "switch_dist")
 """The switches whose first case above the value is taken."""
 _NODES = 5_000_000
@@ -476,7 +475,7 @@ class Bodies(ABC):
             if called not in stack:
                 return self._call(node, called, stack, context, draws)
         step = StateChange(name, tuple(node.args.items()), node=node.id)
-        after = draw.step if name in _STEPS_DRAW else lambda found: found
+        after = draw.step if name in STEPS_DRAW else lambda found: found
         then = {found: frozenset({(("", after(found)),)}) for found in draws}
         return [step], then, BEHIND_END
 

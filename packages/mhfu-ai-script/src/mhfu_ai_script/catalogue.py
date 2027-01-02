@@ -35,6 +35,7 @@ from mhfu_ai_script.opcodes import (
     END_KINDS,
     OPCODES,
     SLOTS,
+    STEPS_DRAW,
     Flow,
     Opcode,
     Operand,
@@ -1368,7 +1369,7 @@ def chance(block: Block) -> Chance | None:
 
 def steps_draw(node: Node) -> bool:
     """Whether the node only steps the draw of the pick after it."""
-    return isinstance(node, Insn) and node.opcode.name in ("rng_step", "rng_step2")
+    return isinstance(node, Insn) and node.opcode.name in STEPS_DRAW
 
 
 def title(node: Node) -> str:

@@ -28,6 +28,7 @@ __all__ = [
     "NUMBERED",
     "OPCODES",
     "SLOTS",
+    "STEPS_DRAW",
     "Flow",
     "Opcode",
     "Operand",
@@ -502,6 +503,8 @@ OPCODES: Mapping[int, Opcode] = {
 }
 """Every opcode the game's dispatch has a case for."""
 
+STEPS_DRAW = ("rng_step", "rng_step2")
+"""The opcodes that add 1 to the draw."""
 END_KINDS: Mapping[int, str] = {
     0: "base",
     1: "return",

@@ -529,7 +529,7 @@ class CombatPage(QWidget):
             "0",
         )
         self.coming.setVisible(len(parts) > 1)
-        notes = [*self._table.notes, *self._elsewhere(sheet, names)]
+        notes = [*self._stalling(sheet), *self._table.notes, *self._elsewhere(sheet, names)]
         self.notes.setText("\n".join(notes))
         self.notes.setVisible(bool(notes))
         self.table.numbers_from = 1
@@ -611,6 +611,19 @@ class CombatPage(QWidget):
         typed = {share.arm for share in self._shares(sheet) if share.typed}
         cells = [cell for row in sheet.rows for cell in row.cells.values()]
         return sum(any(one.node in typed for one in cell.weights) for cell in cells)
+
+    def _stalling(self, sheet: combat_model.Sheet) -> list[str]:
+        """The columns in which the monster can be left with nothing to play."""
+        assert self._row is not None and self._table is not None
+        stalls = self.workspace.table_stalls(self._row, port=self._port)
+        heads = zip(sheet.columns, self._table.heads, strict=True)
+        found = [head for column, head in heads if column.pick in stalls]
+        if not found:
+            return []
+        return [
+            f"{', '.join(found)}: every combo here can play nothing, and the monster then stands"
+            " still for about two seconds"
+        ]
 
     def _elsewhere(self, sheet: combat_model.Sheet, names: Mapping[str, str]) -> list[str]:
         """Where else what is set in `sheet` counts."""
