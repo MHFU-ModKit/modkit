@@ -1949,3 +1949,24 @@ def test_a_pair_the_donor_lacks_stops_the_build(data):
     with pytest.raises(manifest.ManifestError, match="P3_OWN_NOCLIPS"):
         own.expanded(port_manifest, data)
     assert "p3_9_99" not in out.moves
+
+
+def test_how_far_past_its_target_a_sequence_ends():
+    """What plays once a move has gone the way to it, cut and all; not the way itself."""
+    near = steering.Near((), -100, covers=True)
+    port_manifest = manifest.loads(TEXT)
+    port_manifest.clips = {
+        "run": manifest.Clip(source=1),
+        "stop": manifest.Clip(source=2, start=10, frames=30),
+    }
+    port_manifest.moves = {
+        "start": manifest.Move(clip="stop", after="run"),
+        "run": manifest.Move(clip="run", near=near, after="stop"),
+        "stop": manifest.Move(clip="stop", start=5, stop=25, after="end"),
+        "end": manifest.Move(clip="stop"),
+    }
+    ahead = tuple(float(frame * 10) for frame in range(41))
+    lengths = {clip: Length(40.0, ways=((), ahead)) for clip in (1, 2)}
+    walk = SimpleNamespace(lengths=lengths)
+    assert own._past(port_manifest, "start", walk) == -100 + 200 + 300
+    assert own._past(port_manifest, "end", walk) == 0

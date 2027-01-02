@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from mhfu_ai_script import brainfile, build, edit, ir, source
 from mhfu_ai_script.opcodes import FIRST_DEEP
+from mhfu_ai_script.testing import numbered
 from mhfu_port import manifest, p3monster
 from mhfu_port.brain import cells, frontier, splice
 from mhfu_port.cli import main
@@ -184,11 +185,7 @@ def two_maps() -> ir.Program:
         ir.Routine("call_0", [edit.insn("end", 1)]),
         ir.Routine("deep3_0", [edit.insn("end", 2)]),
     ]
-    program = ir.Program(1, 0, items, 0, "ab" * 20)
-    nodes = [node for routine in program.routines() for node in edit.everything(routine.body)]
-    for number, node in enumerate(nodes):
-        node.id = f"1:{number:08X}"
-    return program
+    return numbered(ir.Program(1, 0, items, 0, "ab" * 20))
 
 
 def test_graft_on_every_map(client):

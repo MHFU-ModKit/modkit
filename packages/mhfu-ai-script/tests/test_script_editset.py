@@ -941,6 +941,16 @@ def test_lists_bad():
     ]
 
 
+def test_a_list_the_header_lacks_is_made_by_a_fork():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h0.walk"] = ListEdit(append=["call_0"], fork=True)
+    got = apply(program, edit_set)
+    assert not errors(got)
+    header = got.program.item("h0")
+    assert got.program.item(header.fields[2]).slots == ["call_0"]
+
+
 def test_lists_gap_is_conflict():
     program = world()
     edit_set = EditSet.from_lift(program)

@@ -33,6 +33,7 @@ __all__ = [
     "enraged_after_hub",
     "first_enter",
     "native",
+    "numbered",
     "opcode_nodes",
     "plain",
     "program_of",
@@ -183,6 +184,13 @@ def native(
     program.end = PROGRAM_BASE + len(img.data)
     if sha1:
         program.sha1 = hashlib.sha1(asm.assemble(program).data).hexdigest()
+    return program
+
+
+def numbered(program: ir.Program) -> ir.Program:
+    """Name each node `{row}:{number:08X}`, as a lift does by the address."""
+    for number, node in enumerate(program.nodes()):
+        node.id = f"{program.row}:{number:08X}"
     return program
 
 

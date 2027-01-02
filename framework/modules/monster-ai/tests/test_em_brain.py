@@ -608,6 +608,23 @@ def test_only_the_play_of_a_combo_is_followed(game: Game) -> None:
     assert [call[2] for call in flat if call[0] == "X"] == [46] and game.moves("CHAINED") == 0
 
 
+@pytest.mark.parametrize("side", [-300.0, 300.0])
+def test_a_near_end_of_the_pair_is_followed_by_none(game: Game, side: float) -> None:
+    """Wherever the target is, and after a combo that picked by its side."""
+    near = dict(near_frames=(10, 0, 0), near=2000, near_how=1)
+    game.own(0, 46)
+    game.own(1, 53, after=2, **near)  # type: ignore[arg-type]
+    game.own(2, 59)
+    aim_at(game, side, 0.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    frames = 2 + 3 * clip_steps(CLIP_END, SPEED)
+    assert game.combo(PAIRING, 1, 2, right=0)
+    for asked, plays in ((1, [53]), (COMBO, [53, 46 if side < 0 else 59]), (1, [53])):
+        assert game.lib.mhfu_em_play(ENT, asked, 1)
+        flat = [call for frame in game.frames_calls(frames) for call in frame]
+        assert [call[2] for call in flat if call[0] == "X"] == plays
+
+
 def test_a_combos_then_follows_the_firsts_after_chain(game: Game) -> None:
     game.own(0, 46, after=2)
     game.own(1, 53)
@@ -677,6 +694,26 @@ def test_a_walk_goes_on_from_a_move_that_covers_none(game: Game, further: int, f
     calls = game.frames_calls(2 + 3 * (clip_steps(CLIP_END, SPEED) + 1))
     began = {call[2]: at for at, frame in enumerate(calls) for call in frame if call[0] == "X"}
     assert began[53] - began[59] == frames
+
+
+@pytest.mark.parametrize(("pace", "rounds"), [(20.0, 4), (1.0, 1), (-5.0, 1)])
+def test_a_walk_that_goes_round_ends_where_it_gets_nowhere(
+    game: Game, pace: float, rounds: int
+) -> None:
+    """A wall that holds the monster off, or pushes it back, leaves the way left as long."""
+    covers, keeps, ends = 8, 16, 1
+    frames = clip_steps(CLIP_END, SPEED)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.own(0, 46, after=2, near_how=covers)
+    game.own(2, 59, after=2, near_how=covers | keeps | ends)
+    way_left = 4.5 * 20.0 * frames
+    aim_at(game, 0.0, way_left)
+    assert game.lib.mhfu_em_play(ENT, 0, 1)
+    clips = []
+    for frame in range(8 * frames):
+        game.poke(addresses.ENTITY.POSITION, "fff", 0.0, 0.0, pace * frame)
+        clips += [call[2] for call in game.frames_calls(1)[0] if call[0] == "X"]
+    assert clips == [46, *[59] * rounds]
 
 
 def test_a_combos_then_has_its_own_after_chain(game: Game) -> None:
@@ -779,7 +816,7 @@ def file_play(game: Game, ident: int) -> None:
         ctypes.memmove(base + int(off), struct.pack("<I", value), 4)
 
 
-@pytest.mark.parametrize("ident", [COMBO, MOVES, COMBO + COMBOS, 3])
+@pytest.mark.parametrize("ident", [COMBO, MOVES, COMBO + COMBOS, 3, NO_VALUE])
 def test_a_filed_id_with_no_combo_or_move_plays_nothing(game: Game, ident: int) -> None:
     game.own(0, 46)
     game.own(1, 53)
@@ -833,6 +870,16 @@ def test_a_target_ahead_picks_its_own(game: Game, degrees: int, clip: int, paire
     aim_at(game, 600 * math.sin(math.radians(degrees)), 600 * math.cos(math.radians(degrees)))
     assert game.lib.mhfu_em_play(ENT, COMBO if paired else 0, 1)
     assert clips_of(game) == [(46, 0), (clip, 0)]
+
+
+@pytest.mark.parametrize(("degrees", "clip"), [(66, 61), (69, 53), (-69, 59)])
+def test_a_combo_with_no_first_picks_at_once(game: Game, degrees: int, clip: int) -> None:
+    for slot, entry in ((1, 53), (2, 59), (3, 61)):
+        game.own(slot, entry)
+    assert game.combo(PAIRING, NO_VALUE, 1, 2, (3, 48))
+    aim_at(game, 600 * math.sin(math.radians(degrees)), 600 * math.cos(math.radians(degrees)))
+    assert game.lib.mhfu_em_play(ENT, COMBO, 1)
+    assert clips_of(game) == [(clip, 0)]
 
 
 @pytest.mark.parametrize(

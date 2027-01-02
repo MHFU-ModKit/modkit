@@ -151,7 +151,8 @@ class ListEdit:
     slots: dict[int, ir.Entry] = field(default_factory=dict)
     append: list[ir.Entry] = field(default_factory=list)
     fork: bool = False
-    """Give the header its own copy of the list, so the headers that shared it keep theirs."""
+    """Give the header its own copy of the list, so the headers that shared it keep theirs; an
+    empty one where it has none."""
 
     def is_empty(self) -> bool:
         return not (self.slots or self.append or self.fork)
@@ -1207,11 +1208,11 @@ class _Apply:
             header = next(
                 (header for header in self.result.headers() if header.name == hname), None
             )
-            table = header.fields[fld] if header and fld < len(header.fields) else None
-            if header is None or not isinstance(table, str):
+            table = header.fields[fld] if header and fld < len(header.fields) else ""
+            if header is None or not (isinstance(table, str) or list_edit.fork) or table == "":
                 self.add("DOC_ANCHOR", f"{key}: the header has no such list", None, key)
                 continue
-            if list_edit.fork:
+            if list_edit.fork or not isinstance(table, str):
                 self.own(hname)
                 try:
                     table = edit.fork_table(self.result, hname, fld)

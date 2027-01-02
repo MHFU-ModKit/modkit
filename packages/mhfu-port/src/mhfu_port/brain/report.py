@@ -18,9 +18,10 @@ from mhfu_ai_script import build as script_build
 from mhfu_ai_script.budget import LIMIT
 from mhfu_ai_script.build import Built, lift_row
 
-from .. import donors, lua_modules, moves
+from .. import donors, hosts, lua_modules, moves
 from ..data import Data
 from ..manifest import Brain, Manifest
+from . import leave
 from .charge import Charge
 from .fatigue import Fatigue
 from .splice import Spliced
@@ -62,6 +63,9 @@ def splice_report(
     made = donors.of_port(port_manifest).graft(port_manifest, games, host)
     built = Built.from_lift(host, made.spliced.edits)
     findings = [*derived, *made.findings, *made.spliced.findings, *built.findings]
+    known = hosts.HOSTS.get(row)
+    if port_manifest.brain.leaving and known and known.flight:
+        findings += leave.still_flies(built.program, known.flight)
     return SpliceReport(
         port_manifest.brain, made.spliced, built, findings, made.stamina, made.charging
     )
@@ -78,7 +82,7 @@ def brain_file(report: SpliceReport, port_manifest: Manifest) -> brainfile.Brain
         (addresses.OWN_MOVE_MAIN, sub): name for name, sub in report.spliced.slots.items()
     }
     made.pairs |= {
-        (addresses.OWN_COMBO_MAIN, number): " + ".join(combo)
+        (addresses.OWN_COMBO_MAIN, number): " + ".join(filter(None, combo))
         for combo, number in moves.combo_ids(port_manifest).items()
     }
     made.put(report.spliced.edits)

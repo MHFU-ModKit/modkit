@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, TypeVar
 
-from mhfu_sim.declarations import block_fences
+from mhfu_sim.declarations import block_fences, split_outside
 
 from modkit_ci import lua_tool, luals, registry
 from modkit_ci.findings import Finding
@@ -287,6 +287,17 @@ def _caller_type(type_: str) -> str:
     return "".join(out)
 
 
+def _takes(new: str, old: str) -> bool:
+    """Whether a parameter of type `new` takes all that one of `old` did: the same, or a table with
+    more optional fields."""
+    new, old = _caller_type(new), _caller_type(old)
+    if new == old or not (new.startswith("{") and old.startswith("{")):
+        return new == old
+    fields, known = (split_outside(table[1:-1], ",") for table in (new, old))
+    more = [field for field in fields if field not in known]
+    return set(known) <= set(fields) and all(":" in one and one.endswith("?") for one in more)
+
+
 def _func_breaks(old: Func, new: Func) -> list[str]:
     out: list[str] = []
     out += [
@@ -295,7 +306,7 @@ def _func_breaks(old: Func, new: Func) -> list[str]:
         if index >= len(new.params)
     ]
     for index, (old_param, new_param) in enumerate(zip(old.params, new.params, strict=False)):
-        if _caller_type(old_param.type) != _caller_type(new_param.type):
+        if not _takes(new_param.type, old_param.type):
             out.append(
                 f"param {index + 1} ({old_param.name}) type {old_param.type} -> {new_param.type}"
             )

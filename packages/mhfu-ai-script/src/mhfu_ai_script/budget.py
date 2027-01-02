@@ -27,7 +27,8 @@ dispatch is one instruction or one marker the pc lands on:
 Calls keep three return slots (call, call_deep, call_ret) and a depth: `call` saves its return at
 depth 0 and else only sets depth 1, `call_deep` saves at depth 1 and sets depth 2, `end return`
 sets depth 0 and `end return2` depth 1. These and a repeat's passes left persist across runs, so
-a resume point is explored with the stack it was reached with. The route ops (`walk`,
+a resume point is explored with the stack it was reached with, less the returns no run from there
+reads any more. The route ops (`walk`,
 `route_run`, `call_spot`) are taken as calling every candidate routine once, or none when no
 route is armed.
 
@@ -87,6 +88,13 @@ def call_saves(slot_index: int, depth: int) -> tuple[bool, int]:
     if slot_index < 2:
         return depth == slot_index, slot_index + 1
     return True, depth
+
+
+def _returns_through(end: ir.Insn) -> int:
+    """The slot an `end` goes back through, _NO_RETURN for one that does not."""
+    code = end.args.get("kind")
+    kind = END_KINDS.get(code) if isinstance(code, int) else None
+    return RETURN_SLOT.get(kind or "", 3 if kind in _ROUTE_RETURNS else _NO_RETURN)
 
 
 @dataclass(frozen=True)
@@ -278,6 +286,7 @@ class _Walk:
         self.found: list[tuple[_State, str]] = []
         """The resume points met, with the id of the enter that makes each."""
         self._seen: set[_State] = set()
+        self._reads = self._slots_read()
 
     def names(self, field: int) -> list[str | None]:
         table_name = self.header.fields[field] if field < len(self.header.fields) else None
@@ -305,7 +314,7 @@ class _Walk:
         if insn.opcode.name in ROUTE_LISTS:
             names = self.names(LISTS[ROUTE_LISTS[insn.opcode.name]])
         else:
-            want = "walk" if insn.opcode.name == "walk" else "call"
+            want = insn.opcode.name if insn.opcode.name in ("walk", "goto") else "call"
             names = [
                 self.graph.program.entry(self.header, ref, self.tables)
                 for ref in ir.refs(insn)
@@ -313,7 +322,53 @@ class _Walk:
             ]
         return [self.graph.entry[x] for x in dict.fromkeys(names) if x in self.graph.entry]
 
+    def _slots_read(self) -> list[int]:
+        """Per site the return slots, as bits, that a run from it may go back through before a
+        call fills them anew."""
+        sites = self.graph.sites
+        reads = [0] * len(sites)
+        leads: list[list[tuple[int, int]]] = [[] for _ in sites]
+        for index, site in enumerate(sites):
+            restarts = site.kind in ("goto", "restart", "end")
+            for target in (self.base0,) if restarts else (*site.targets, site.next):
+                if target is not None and target != _NO_RETURN:
+                    leads[target].append((index, 0))
+            if site.node is not None and site.kind in ("goto", "call"):
+                slot_index = CALL_SLOT.get(site.node.opcode.name, 0)
+                filled = 1 << slot_index if slot_index > 1 else 0  # the others not at every depth
+                for target in self._targets(site.node):
+                    leads[target].append((index, filled))
+            if site.node is not None and site.kind == "end":
+                returns = _returns_through(site.node)
+                reads[index] = 0 if returns == _NO_RETURN else 1 << returns
+        todo = [index for index, mask in enumerate(reads) if mask]
+        while todo:
+            index = todo.pop()
+            for before, filled in leads[index]:
+                if more := reads[index] & ~filled & ~reads[before]:
+                    reads[before] |= more
+                    todo.append(before)
+        return reads
+
+    def _lean(self, state: _State) -> _State:
+        """`state` without the returns no run from it reads: two that differ in nothing else are
+        one."""
+        live, todo = 0, self._reads[state.site]
+        while todo:
+            slot_index = (todo & -todo).bit_length() - 1
+            live |= 1 << slot_index
+            back = state.rets[slot_index]
+            if back != _NO_RETURN:
+                todo |= self._reads[back]
+            todo &= ~live
+        first, second, third, fourth = (
+            back if live >> slot_index & 1 else _NO_RETURN
+            for slot_index, back in enumerate(state.rets)
+        )
+        return state._replace(rets=(first, second, third, fourth))
+
     def step(self, state: _State) -> _Step:
+        """What `state` does and the states it goes on to."""
         site = self.graph.sites[state.site]
         match site.kind:
             case "op" | "marker":
@@ -327,9 +382,8 @@ class _Walk:
                     return _Step("", (state._replace(site=site.targets[0], rem=state.rem - 1),))
                 return _Step("", (state._replace(site=site.next),))
             case "enter":
-                return _Step(
-                    "enter", (), _State(site.next, state.rets, state.depth, state.rem, False)
-                )
+                resume = _State(site.next, state.rets, state.depth, state.rem, False)
+                return _Step("enter", (), self._lean(resume))
             case "fall":
                 return _Step("reset", ())
             case "restart":
@@ -337,10 +391,12 @@ class _Walk:
         assert site.node is not None
         match site.kind:
             case "goto":
-                return self._goto(state, site.node)
+                made = self._goto(state, site.node)
             case "call":
-                return self._call(state, site.node, site.next)
-        return self._end(state, site.node)
+                made = self._call(state, site.node, site.next)
+            case _:
+                made = self._end(state, site.node)
+        return made._replace(nxt=tuple(map(self._lean, made.nxt)))
 
     def _restart(self, state: _State) -> _Step:
         if self.base0 is None:
@@ -353,10 +409,8 @@ class _Walk:
         (ref,) = ir.refs(insn)  # a resolved goto names one routine
         if ref.index == 0:
             return self._restart(state)
-        name = self.graph.program.entry(self.header, ref, self.tables)
-        if name not in self.graph.entry:
-            return _Step("reset", ())
-        return _Step("", (state._replace(site=self.graph.entry[name]),))
+        into = tuple(state._replace(site=target) for target in self._targets(insn))
+        return _Step("", into) if into else _Step("reset", ())
 
     def _call(self, state: _State, insn: ir.Insn, back: int) -> _Step:
         rets_index = CALL_SLOT[insn.opcode.name]
@@ -377,7 +431,7 @@ class _Walk:
             return self._restart(state)
         if kind in _INTERRUPT_ENDS:
             return _Step("int", ())
-        rets_index = RETURN_SLOT.get(kind or "", 3 if kind in _ROUTE_RETURNS else _NO_RETURN)
+        rets_index = _returns_through(insn)
         if rets_index == _NO_RETURN or state.rets[rets_index] == _NO_RETURN:
             return _Step("end", ())
         depth = {0: 0, 1: 1}.get(rets_index, state.depth)

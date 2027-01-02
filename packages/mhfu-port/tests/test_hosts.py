@@ -105,7 +105,10 @@ def test_the_hub_and_combat_are_the_species_own(data: Data, species):
     moveset = Moveset(game.species_overlay(species))
     assert len(moveset.animations(moveset.pairs[row.hub]).ids) == 1
     assert row.walk in moveset.animations(moveset.pairs[1, 0]).ids
-    assert verify.walk_check(verify.Port(game.read(monster_pac(species))), row.walk).ok
+    ground = [pair for pair in moveset.pairs if pair[0] == 1]
+    assert any(row.limp in moveset.animations(moveset.pairs[pair]).ids for pair in ground)
+    own = verify.Port(game.read(monster_pac(species)))
+    assert all(verify.walk_check(own, entry).ok for entry in (row.walk, row.limp))
     if row.combat is not None:
         program = script_build.lift_row(game, species, species)
         assert row.combat in {routine.name for routine in program.routines()}

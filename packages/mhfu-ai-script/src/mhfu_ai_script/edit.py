@@ -665,18 +665,20 @@ def set_slot(program: ir.Program, table: str, index: int, entry: ir.Entry) -> No
 
 def fork_table(program: ir.Program, header: str, field: int) -> str:
     """Give a header its own copy of the list one of its fields names, so that editing it leaves
-    the headers that shared the list as they were; the copy's name."""
+    the headers that shared the list as they were, or an empty list where the field names none;
+    the list's name."""
     header_item = _item(program, header, ir.Header)
-    name = header_item.fields[field] if field < len(header_item.fields) else None
-    if not isinstance(name, str):
+    name = header_item.fields[field] if field < len(header_item.fields) else field
+    if name is not None and not isinstance(name, str):
         raise EditError(f"{header} has no list in field {field}")
+    slots = [] if name is None else list(_item(program, name, ir.Table).slots)
     used = taken(program)
     stem = f"{header}_{slot(field).name}_l"
     new, number = stem, 1
     while new in used:
         number += 1
         new = f"{stem}{number}"
-    program.items.append(ir.Table(new, list(_item(program, name, ir.Table).slots)))
+    program.items.append(ir.Table(new, slots))
     header_item.fields[field] = new
     return new
 

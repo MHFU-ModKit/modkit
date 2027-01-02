@@ -21,6 +21,7 @@ __all__ = [
     "CLOSE",
     "COUNT",
     "COUNTED",
+    "END_CODES",
     "END_KINDS",
     "FIRST_DEEP",
     "FRONTIER",
@@ -525,6 +526,7 @@ END_KINDS: Mapping[int, str] = {
     0xFF: "walk_loop",
 }
 """The kinds of `end` the game acts on, named by where they go; any other it ignores."""
+END_CODES: Mapping[str, int] = {name: code for code, name in END_KINDS.items()}
 
 BY_NAME: Mapping[str, Opcode] = {opcode.name: opcode for opcode in OPCODES.values()}
 

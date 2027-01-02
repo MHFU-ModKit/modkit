@@ -19,7 +19,7 @@ int lb_own_species_tables(lua_State *L)
     static const struct { const char *name; uint32_t mhfu_own_tables_t::*field; } k_fields[] = {
         {"hurtboxes", &mhfu_own_tables_t::hurtboxes}, {"hitzones", &mhfu_own_tables_t::hitzones},
         {"actions", &mhfu_own_tables_t::actions},     {"attacks", &mhfu_own_tables_t::attacks},
-        {"sets", &mhfu_own_tables_t::sets},
+        {"sets", &mhfu_own_tables_t::sets},           {"movement", &mhfu_own_tables_t::movement},
     };
     const int number = (int)luaL_checkinteger(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);

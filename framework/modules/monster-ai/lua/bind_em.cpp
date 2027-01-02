@@ -272,7 +272,7 @@ int lb_em_combo(lua_State *L)
                                  (uint8_t)luaL_optinteger(L, 4, MHFU_EM_NO_MOVE),
                                  (uint8_t)luaL_optinteger(L, 5, MHFU_EM_NO_MOVE),
                                  (uint8_t)luaL_optinteger(L, 6, 0)};
-    lua_pushboolean(L, mhfu_em_combo((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2), &then));
+    lua_pushboolean(L, mhfu_em_combo((int)luaL_checkinteger(L, 1), (int)luaL_optinteger(L, 2, MHFU_EM_NO_MOVE), &then));
     return 1;
 }
 

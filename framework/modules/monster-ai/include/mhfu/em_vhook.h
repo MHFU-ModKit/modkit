@@ -230,7 +230,7 @@ typedef struct {
 } mhfu_em_then_t;
 
 /* struct EM_COMBO in addresses.toml: the move `first` played on em75's hub and then `then` in
- * place; first 0xFF: none registered */
+ * place, without a first `then` alone; then.slot 0xFF: none registered */
 typedef struct {
     uint8_t first;
     mhfu_em_then_t then;
@@ -290,7 +290,8 @@ void mhfu_em_moves_clear(void);
 int  mhfu_em_move(int slot, const mhfu_move_t *move, const mhfu_steer_spec_t *spec,
                   const mhfu_em_next_t *next);
 /* Combo `combo` (0..MHFU_EM_COMBOS-1): an enter of it plays slot `first` on the hub, then `then` in
- * place, as the AFTER of a move is (mhfu_em_chain), once `first` ends. 0 for a number that is no
+ * place, as the AFTER of a move is (mhfu_em_chain), once `first` ends; with MHFU_EM_NO_MOVE for
+ * `first` it plays `then` at once, chosen where the monster stands. 0 for a number that is no
  * combo's, a slot with no move, or a `first` that does not ride the hub; the check is here, where
  * a port registers, and the enter-action stub never trusts an id. Taken in place of `first`'s
  * AFTER, if it has one, and only by this play: any other play, a reaction, a stop or a

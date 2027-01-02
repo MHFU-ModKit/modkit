@@ -203,7 +203,7 @@ def _top_level(text: str) -> Iterator[int]:
             yield index
 
 
-def _split(text: str, separator: str) -> list[str]:
+def split_outside(text: str, separator: str) -> list[str]:
     """`text` cut at each `separator` outside brackets and quotes."""
     cuts = [index for index in _top_level(text) if text[index] == separator]
     starts, ends = [0, *(cut + 1 for cut in cuts)], [*cuts, len(text)]
@@ -228,7 +228,7 @@ def alternatives(type_text: str) -> list[str]:
         return [type_text]
     if type_text.endswith("?"):
         return [*alternatives(type_text[:-1]), "nil"]
-    return _split(type_text, "|")
+    return split_outside(type_text, "|")
 
 
 def optional(type_text: str) -> bool:
@@ -247,7 +247,7 @@ def fun_params(type_text: str) -> tuple[Typed, ...]:
             end = index
             break
     params = []
-    for param in _split(type_text[4:end], ","):
+    for param in split_outside(type_text[4:end], ","):
         name, _, param_type = param.partition(":")
         if name:
             params.append(_typed(f"{name.strip()} {param_type.strip()}", type_text))

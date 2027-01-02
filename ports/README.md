@@ -62,9 +62,10 @@ own id (entry 100 + s plays slot s of the odd streams), every other clip, by id,
 entry, first those the host fills (its own brain asks for them), then the others from 0 up to
 122 (the Tigrex has 123 entries). No clip goes to an entry the host plays on some
 body parts only (the Tigrex's 24 and 25, head and neck over an idle body). An entry no clip
-takes stays empty: the host's clips do not fit the port's skeleton. One entry goes by what a clip
-does: the host walks with entry 3 and stops only once the clip has gone the way asked, so the
-donor's looping clip with the pace nearest the host's own changes places with the clip there.
+takes stays empty: the host's clips do not fit the port's skeleton. Two entries go by what a clip
+does: the host walks with entry 3, with low HP with entry 10, and stops only once the clip has gone
+the way asked, so the donor's looping clip with the pace nearest the host's own changes places with
+the clip there.
 
 A `slot` pins its clip on top of that packing: the clip the packer had in its entry takes the
 entry the pin freed, so placing a clip swaps it with the clip there. A name without one pins
@@ -429,6 +430,9 @@ donor = 42          # its emNNN number: its own script picks the moves, its own 
 fatigue = true      # it tires as it does there
 flinch = true       # its own flinch in place of the host's
 ```
+
+It keeps the donor's distance from walls, and leaves an area on foot where the donor does
+(docs/formats/p3rd_ai_script.md, "Leaving an area").
 
 `mhfu-port own ports/<name>.toml` lists each move with what could not be carried over. What it
 gets wrong can be said in `[brain]` (`splice`, `entry`, `pairs`, `when`, `queries`, `attacks`:

@@ -32,7 +32,7 @@ from mhfu_ai_script.opcodes import (
     BLOCKS,
     BY_NAME,
     CLOSE,
-    END_KINDS,
+    END_CODES,
     NUMBERED,
     Flow,
     Opcode,
@@ -58,7 +58,6 @@ _NUMBER = re.compile(r"-?(?:0[xX][0-9a-fA-F]+|[0-9]+)")
 _BYTE = re.compile(r"[0-9a-fA-F]{2}")
 _KEYWORDS = frozenset({"extern"})
 """Words that mean something in a list entry: no item is named one."""
-_END_CODES = {name: code for code, name in END_KINDS.items()}
 _MARKERS = {
     shape: {sub: name for sub, name in marks.items() if sub != CLOSE[shape]}
     for shape, marks in BLOCKS.items()
@@ -331,8 +330,8 @@ class _Reader:
                     tok, f"{operand.name} is no list index: it takes a number, not {text}"
                 )
             return ir.Sym(self.use(tok, text[1:]))
-        if opcode.flow is Flow.END and operand.name == "kind" and text in _END_CODES:
-            return _END_CODES[text]
+        if opcode.flow is Flow.END and operand.name == "kind" and text in END_CODES:
+            return END_CODES[text]
         number = _number(text)
         if number is None:
             raise _error_at(tok, f"{operand.name} is {text!r}, not a number")

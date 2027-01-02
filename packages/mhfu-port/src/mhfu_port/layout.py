@@ -16,9 +16,9 @@ of its source for a jump (`brain.own` makes them): it takes the entry its `slot`
 nothing, its source keeping its own; `spare` lists the entries that can take one. What fills the
 entries left over is `motion.build`'s.
 
-The entry the host walks with (`hosts.HostRow.walk`) is the one the packer fills by what a clip
-does: with the donor's that goes forward at the pace nearest the host's own, in exchange for the
-one it would hold (`laid`).
+The entries the host walks with (`hosts.HostRow.walk` and `limp`) are the ones the packer fills by
+what a clip does: each with the donor's that goes forward at the pace nearest the host's own, in
+exchange for the one it would hold (`laid`).
 """
 
 from __future__ import annotations
@@ -238,27 +238,24 @@ def plan(
 def laid(
     clips: Mapping[str, manifest.Clip], donor: Mapping[int, Clip], host: AnimPack, species: int
 ) -> Layout:
-    """`plan` of the clips of `donor`, by id, with one that walks in the entry the host walks with;
-    what the manifest places stays."""
+    """`plan` of the clips of `donor`, by id, with one that walks in each entry the host walks
+    with; what the manifest places stays."""
     placed = plan(clips, donor, host, species)
     known = hosts.HOSTS.get(species)
-    walk = None if known is None else known.walk
-    theirs = None if walk is None else part_clip(host, 0, walk)
-    wanted = 0.0 if theirs is None else pace(theirs)
-    if walk is None or wanted <= 0 or walk in placed.placed:
-        return placed
-    paces = {
-        entry: pace(donor[cid])
-        for entry, cid in placed.entries.items()
-        if entry not in placed.placed
-    }
-    walks = [entry for entry, found in paces.items() if found > 0]
-    if not walks:
-        return placed
-    best = min(walks, key=lambda entry: (abs(math.log(paces[entry] / wanted)), entry))
-    entries = {**placed.entries, walk: placed.entries[best]}
-    if walk in placed.entries:
-        entries[best] = placed.entries[walk]
+    entries, kept = placed.entries, set(placed.placed)
+    for walk in (known.walk, known.limp) if known else ():
+        theirs = None if walk is None else part_clip(host, 0, walk)
+        wanted = 0.0 if theirs is None else pace(theirs)
+        if walk is None or wanted <= 0 or walk in kept:
+            continue
+        paces = {entry: pace(donor[cid]) for entry, cid in entries.items() if entry not in kept}
+        walks = [entry for entry, found in paces.items() if found > 0]
+        if not walks:
+            break
+        best = min(walks, key=lambda entry: (abs(math.log(paces[entry] / wanted)), entry))
+        swapped = {best: entries[walk]} if walk in entries else {}
+        entries = {**entries, **swapped, walk: entries[best]}
+        kept.add(walk)
     return replace(placed, entries=dict(sorted(entries.items())))
 
 

@@ -33,6 +33,7 @@ import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import NamedTuple
 
 from mhfu import addresses, hitzone, inject
 from mhfu.em import intel
@@ -41,6 +42,7 @@ from mhfu.files import GAME_TASK, Extracted, em_label
 from mhfu.hitbox import AWAY, DEADLY, ELEMENTS, MAX_SET, NO_ELEMENT, PIERCES, STATUSES
 from mhfu.hitbox import Attack as AttackRecord
 from mhfu.memory import Image
+from mhfu.structs import Species
 from mhfu.writes import Plan, Write
 from mhfu_ai_script.container import Head
 
@@ -114,6 +116,10 @@ def attack_volume(hitbox: Hitbox) -> bytes:
     return _pack(hitbox, 0, 0)
 
 
+def _f32(value: float) -> bytes:
+    return struct.pack("<f", value)
+
+
 def _u32(value: int) -> bytes:
     return struct.pack("<I", value)
 
@@ -159,10 +165,29 @@ class Host:
     and ACTION_LISTS hold."""
     grids_va: int = 0
     actions_va: int = 0
+    wall: tuple[float, ...] = ()
+    """Its SPECIES.WALL."""
 
     @property
     def label(self) -> str:
         return f"host {em_label(self.species)}"
+
+
+class Movement(NamedTuple):
+    """A MOVEMENT block with all it leads to."""
+
+    data: bytes
+    words: tuple[int, ...]
+    """The offsets in it of the words that hold offsets into it."""
+    holds: int
+    """What the host's species row holds."""
+
+    def at(self, offset: int) -> bytes:
+        """`data` for that offset in a block, where its words hold offsets into the block."""
+        out = bytearray(self.data)
+        for word in self.words:
+            struct.pack_into("<I", out, word, offset + struct.unpack_from("<I", out, word)[0])
+        return bytes(out)
 
 
 @dataclass(frozen=True)
@@ -179,6 +204,10 @@ class Brought:
     """Action rows, the first for the entry after the host's last."""
     labels: tuple[str, ...] = field(default=(), repr=False)
     """What to call each record, where that is known; no part of `content_id`."""
+    movement: Movement | None = None
+    """A MOVEMENT block in place of the host's."""
+    wall: tuple[float, ...] = ()
+    """A SPECIES.WALL in place of the host's."""
 
 
 Pieces = tuple[tuple[bytes, str], ...]
@@ -193,6 +222,16 @@ class Link:
     offset: int
     holds: bytes
     """What the word reads as loaded."""
+
+
+class Value(NamedTuple):
+    """A plain word of the port's species row."""
+
+    what: str
+    address: int
+    holds: bytes
+    """What it reads as loaded, the host's."""
+    wants: bytes
 
 
 @dataclass(frozen=True)
@@ -216,6 +255,7 @@ class Block:
     """The host's words to point here; none for a port with a number."""
     actions_from: int = 0
     """With longer action rows: the list a monster made before them has."""
+    values: tuple[Value, ...] = ()
 
     def filled(self, address: int) -> list[tuple[int, str, Pieces]]:
         """(where, what, pieces) of every segment for a block at `address`."""
@@ -301,10 +341,12 @@ def host_in(game: Extracted, species: int) -> Host | None:
         overlay = game.species_overlay(species)
         count = len(found.hurtboxes) // step
         found = replace(found, hurtboxes=overlay.read(set_at, count * step))
+    task = game.overlay(GAME_TASK)
+    found = replace(found, wall=Species.for_species(task, species).wall)
     known = hosts.HOSTS.get(species)
     if known is None:
         return found
-    address = game.overlay(GAME_TASK).u32(addresses.ACTION_LISTS + WORD * species)
+    address = task.u32(addresses.ACTION_LISTS + WORD * species)
     row, overlay = addresses.ACTION_ROW.step, game.species_overlay(species)
     rows = tuple(overlay.read(address + row * index, row) for index in range(known.entries))
     return replace(found, actions=rows, actions_va=address)
@@ -552,7 +594,8 @@ def plan(
     out = _Layout()
     notes: list[str] = []
     linked = _linked(port_manifest)
-    row = addresses.SPECIES_TABLE + host.species * addresses.SPECIES.stride
+    species = host.species if linked else addresses.OWN_SPECIES
+    row = addresses.SPECIES_TABLE + species * addresses.SPECIES.stride
     own_sets = sets_of(port_manifest)
     # a port with a number always has them: the game's code keeps the word's address over a
     # rewrite that drops the port's last own attack
@@ -614,6 +657,10 @@ def plan(
             out.put(record, label, name="" if index else "attack records")
         out.fill(word, _u32(at_records))
 
+    movement = out.size
+    if ways := brought.movement:
+        out.put(ways.at(movement), "the ways out on foot", "movement", ways.words)
+
     # volume records last, all on one raster: past a shorter block's end the longer one's stay
     out.raster()
     if port_manifest.hurtboxes:
@@ -646,6 +693,8 @@ def plan(
         if grids:
             pointer = row + addresses.SPECIES.HITZONE_STATES
             out.link("grid states", pointer, table, host.grids_va)
+        if ways:
+            out.link("ways out", row + addresses.SPECIES.MOVEMENT, movement, ways.holds)
         if attacked:
             _link_sets(out, host, at_records, starts, len(brought.sets))
     shape = ",".join(f"{name}={offset}" for name, offset in out.tables.items())
@@ -660,9 +709,10 @@ def plan(
         key,
         tuple(notes),
         out.names,
-        host.species if linked else addresses.OWN_SPECIES,
+        species,
         tuple(out.links),
         host.actions_va if brought.actions else 0,
+        _walls(row, host.wall, brought.wall),
     )
     if block.size > addresses.RESERVED_BYTES:
         raise ManifestError(
@@ -670,6 +720,15 @@ def plan(
             f"{int(addresses.RESERVED_BYTES)}"
         )
     return block
+
+
+def _walls(row: int, holds: tuple[float, ...], wants: tuple[float, ...]) -> tuple[Value, ...]:
+    """The words of the species row at `row` whose wall ball is another than the host's."""
+    return tuple(
+        Value("wall", row + addresses.SPECIES.WALL + WORD * index, *pair)
+        for index, pair in enumerate(zip(map(_f32, holds), map(_f32, wants), strict=False))
+        if pair[0] != pair[1]
+    )
 
 
 def _header(size: int, key: bytes, name: str, records: int, sets: int) -> bytes:
@@ -831,6 +890,14 @@ def lua(
     if block is not None and block.actions_from:
         rows = block.tables["actions"]
         out.append(f"  actions = {{ from = 0x{block.actions_from:08X}, to = {rows} }},")
+    if block is not None and block.values:
+        out.append("  values = {")
+        out += [
+            f"    {{ what = {_lua_str(value.what)}, at = 0x{value.address:08X}, "
+            f'holds = "{_hex(value.holds)}", wants = "{_hex(value.wants)}" }},'
+            for value in block.values
+        ]
+        out.append("  },")
     if block is not None:
         if block.notes:
             out.append(f"  notes = {{ {', '.join(_lua_str(note) for note in block.notes)} }},")

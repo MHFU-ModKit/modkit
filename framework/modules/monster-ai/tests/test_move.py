@@ -1001,6 +1001,14 @@ def test_the_aim_is_the_target(game: Game) -> None:
     assert game.lib.mhfu_move_target_pos(ENT) == TARGET_POS
 
 
+@pytest.mark.parametrize("kind", [2, 9])
+def test_the_aim_is_the_stop_on_the_way_out(game: Game, kind: int) -> None:
+    aim_at(game, 5.0, 6.0)
+    game.poke(addresses.SCRIPT_TARGET.KIND, "H", kind)
+    stop = ENT + int(addresses.ENTITY.PURSUIT)
+    assert game.lib.mhfu_move_target_pos(ENT) == (stop if kind == 9 else TARGET_POS)
+
+
 @pytest.mark.parametrize("pointer", [0, 0x1234, int(addresses.USER_RAM_END)])
 def test_the_aim_falls_back_to_the_hunter(game: Game, pointer: int) -> None:
     """No target, or one that is not game memory."""

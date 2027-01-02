@@ -63,7 +63,7 @@ def test_a_port_that_brings_its_attack_records_is_synced(data, monkeypatch):
         verify, "walk_check", lambda port, walk: (walks.append(walk), asked(port, walk))[1]
     )
     facts = static.gather(port_manifest, data, pac, host, derived)
-    assert (walks, facts.failed_checks) == ([3], [])
+    assert (walks, facts.failed_checks) == ([3, 10], [])
     assert not facts.unsynced and "OWN_MOVE_REFUSED" not in {one.code for one in facts.findings}
     assert {round(share.overlap, 3) for share in facts.volumes} == {1.0}
 

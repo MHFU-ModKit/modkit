@@ -250,10 +250,14 @@ static uint32_t carrier(void)
     return ((uint32_t)g_state->move.carrier_main << 8) | g_state->move.carrier_sub;
 }
 
+/* SCRIPT_TARGET.KIND: a stop of the way out the script sends the monster along */
+enum { WAY_STOP = 9 };
+
 extern "C" uint32_t mhfu_move_target_pos(uint32_t entity)
 {
+    if (mhfu_mem_read_u16(entity + MHFU_SCRIPT_TARGET_KIND) == WAY_STOP) return entity + MHFU_ENTITY_PURSUIT;
     uint32_t target = mhfu_mem_read_u32(entity + MHFU_ENTITY_TARGET);
-    if (!target || !mhfu_mem_valid(target)) target = MHFU_PLAYER_ENTITY;
+    if (!mhfu_mem_valid(target)) target = MHFU_PLAYER_ENTITY;
     return target + MHFU_ENTITY_POSITION;
 }
 
@@ -348,6 +352,7 @@ static void measure(uint32_t ent)
         from[0] = position[0];
         from[1] = position[2];
     }
+    from[3] = from[2];
 }
 
 static uint32_t step(uint32_t ent);
@@ -685,11 +690,12 @@ static uint32_t play(uint32_t ent)
     }
     if (done || timed) {
         if (chain(ent)) return 0;
-        if (g_state->move.back_main != MHFU_MOVE_NO_PAIR || timed) {
-            int back = g_state->move.back_main != MHFU_MOVE_NO_PAIR;
-            enter(ent, back ? g_state->move.back_main : g_state->move.carrier_main,
-                  back ? g_state->move.back_sub : g_state->move.carrier_sub,
-                  back ? g_state->move.back_mode : 0);
+        const uint8_t back = g_state->move.back_main;
+        if (back != MHFU_MOVE_NO_PAIR)
+            enter(ent, back, g_state->move.back_sub, g_state->move.back_mode);
+        else if (timed)
+            enter(ent, g_state->move.carrier_main, g_state->move.carrier_sub, 0);
+        if (back != MHFU_MOVE_NO_PAIR || timed) {
             /* the hub's entry wakes the AI script, which would pick a pair before the next move
              * starts, a frame on */
             if (g_state->move.hold_script && !g_state->over) mhfu_mem_write_u8(ent + MHFU_ENTITY_SCRIPT_WAKE, 0);

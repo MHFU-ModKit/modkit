@@ -288,7 +288,7 @@ static void put_word(uint32_t own, uint32_t value, uint32_t family, uint32_t row
 static void write_tables(void)
 {
     if (!g_has_tables) return;
-    static const mhfu_own_tables_t k_none = {0, 0, 0, 0, 0};
+    static const mhfu_own_tables_t k_none = {};
     const mhfu_own_tables_t &use = mhfu_inject_refused(own_file()) ? k_none : g_tables;
     const uint32_t own = MHFU_SPECIES_TABLE + MHFU_OWN_SPECIES * MHFU_SPECIES_STRIDE;
     const uint32_t family = MHFU_SPECIES_TABLE + MHFU_OWN_SPECIES_FAMILY * MHFU_SPECIES_STRIDE;
@@ -297,6 +297,8 @@ static void write_tables(void)
              family + MHFU_SPECIES_STRIDE);
     put_word(own + MHFU_SPECIES_HITZONE_STATES, use.hitzones,
              family + MHFU_SPECIES_HITZONE_STATES, family + MHFU_SPECIES_STRIDE);
+    put_word(own + MHFU_SPECIES_MOVEMENT, use.movement, family + MHFU_SPECIES_MOVEMENT,
+             family + MHFU_SPECIES_STRIDE);
     put_word(MHFU_ACTION_LISTS + 4 * MHFU_OWN_SPECIES, use.actions, list, list + 4);
     set_handle();
 }
@@ -458,7 +460,7 @@ extern "C" int mhfu_own_species_tables(int number, const mhfu_own_tables_t *tabl
 {
     if (!g_claimed || number != MHFU_OWN_SPECIES || !tables) return 0;
     const uint32_t given[] = {tables->hurtboxes, tables->hitzones, tables->actions,
-                              tables->attacks, tables->sets};
+                              tables->attacks, tables->sets, tables->movement};
     for (const uint32_t address : given) {
         if (!address || mhfu_mem_valid(address)) continue;
         mhfu_log("[own] 0x%02X: no address 0x%08X, tables as before", MHFU_OWN_SPECIES,

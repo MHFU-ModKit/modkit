@@ -113,6 +113,21 @@ def test_a_clip_that_walks_is_where_the_host_walks(donor, named, want):
     assert got.ids.keys() == donor.keys()
 
 
+@pytest.mark.parametrize(
+    ("donor", "named", "want"),
+    [
+        ({3: STANDS, 4: going(5), 7: going(8), 10: STANDS}, {}, {3: 4, 4: 3, 7: 10, 10: 7}),
+        ({3: going(4), 10: STANDS}, {}, {3: 3, 10: 10}),
+        ({3: going(4), 4: going(8), 10: STANDS}, {"rest": Named(10)}, {3: 3, 4: 4, 10: 10}),
+    ],
+    ids=["each", "one_walks", "pinned"],
+)
+def test_a_clip_that_walks_is_where_the_host_limps(donor, named, want):
+    host_info = host({1, 2, 3, 10})
+    host_info.streams[0][3], host_info.streams[0][10] = going(4), going(7)
+    assert layout.laid(named, donor, host_info, TIGREX).entries == want
+
+
 def test_a_host_whose_walk_is_not_known_keeps_the_packing():
     donor = {3: STANDS, 4: going(4)}
     host_info = host({3})
@@ -342,8 +357,8 @@ def test_turns_lua():
 @pytest.mark.parametrize(("name", "clips", "odd"), [("zinogre", 102, 20), ("brute_tigrex", 77, 4)])
 def test_ports(data, name, clips, odd):
     """Every source clip in an entry, a cut one in each cut: under the capacity in its own but
-    the Tigrex's partial 24 and 25, the pinned and those a pin displaced, the host's walk and the
-    clip it displaced, the manifest's where it says, the rest packed."""
+    the Tigrex's partial 24 and 25, the pinned and those a pin displaced, the host's walks and the
+    clips they displaced, the manifest's where it says, the rest packed."""
     port_manifest = manifest.load(PORTS / f"{name}.toml")
     pins = {clip.slot for clip in port_manifest.clips.values() if clip.slot is not None}
     donor_info, host_info = (
@@ -363,10 +378,10 @@ def test_ports(data, name, clips, odd):
         for clip_id in donor_info.clips
         if clip_id < got.capacity and clip_id not in got.partial
     }
-    walk = hosts.HOSTS[TIGREX].walk
-    moved = pins | {got.entries[entry] for entry in (*pins, walk)} | {walk}
+    walks = {hosts.HOSTS[TIGREX].walk, hosts.HOSTS[TIGREX].limp}
+    moved = pins | {got.entries[entry] for entry in (*pins, *walks)} | walks
     assert all(got.ids[clip_id] == clip_id for clip_id in own - moved)
-    assert travel.pace(donor_info.clips[got.entries[walk]]) > 4
+    assert all(travel.pace(donor_info.clips[got.entries[walk]]) > 4 for walk in walks)
     assert all(
         clip.slot is None or got.entries[clip.slot] == clip.id
         for clip in port_manifest.clips.values()

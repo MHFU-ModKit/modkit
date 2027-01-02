@@ -9,7 +9,7 @@ from mhfu_ai_script import ir
 from mhfu_ai_script import vars as script_vars
 
 from ... import moves, p3monster
-from ...brain import charge, fatigue, look, own, p3, splice
+from ...brain import charge, fatigue, leave, look, own, p3, splice
 from ...brain.own import Report
 from ...build import Built
 from ...data import Data
@@ -52,6 +52,7 @@ class _Mhp3rd(Donor):
             moves.picks(port_manifest),
             moves.combo_ids(port_manifest),
             moves.stands(port_manifest),
+            leave.ways(port_manifest, data),
         )
         return Grafted(spliced, [*tiring, *powered], stamina, charging)
 

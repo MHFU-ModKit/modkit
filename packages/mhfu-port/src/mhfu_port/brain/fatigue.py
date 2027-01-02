@@ -41,7 +41,7 @@ from rabbitizer import InstrId
 from .. import hosts, moves
 from ..data import Data
 from ..manifest import Brain, Manifest, own_pair
-from ..p3species import GAME_TASK, Species
+from ..p3species import BLOCK, GAME_TASK, Species, low_hp
 from ._report import hand_over
 from .own import Report
 
@@ -68,10 +68,8 @@ __all__ = [
 Pair = tuple[int, int]
 Entered = Mapping[int, frozenset[Pair]]
 
-BLOCK = 0xA4
-"""The species descriptor's pointer to its parameter block (the hit block's too)."""
-FATIGUE_ROW, LOW_HP_ROW = 0x3C, 0x54
-"""The block's pointers to the fatigue row and to the low-HP bytes."""
+FATIGUE_ROW = 0x3C
+"""The parameter block's pointer to the fatigue row."""
 ROW_REFILLS, ROW_COSTS = 4, 8
 """The fatigue row is `{s16 tired frames, .., u32 start rows, u32 cost table}`."""
 START = struct.Struct("<hHhHh")
@@ -80,8 +78,6 @@ of 0..99 takes the first stamina below the first chance, else the second below t
 COST = struct.Struct("<BBh")
 """A cost row `{main, sub, stamina added}`, a negative amount a cost; the table ends at 0xFF."""
 COST_END = 0xFF
-LOW_HP_AT = 2
-"""The byte of the low-HP row that is the percent."""
 START_ROW = 0
 """Which of the start rows the spawn record picks; row 0 is the default."""
 MAX_COSTS = 64
@@ -251,7 +247,6 @@ def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> 
         if main == COST_END:
             break
         costs[main, sub] = -added
-    low = ovl.u32(block + LOW_HP_ROW)
     classes = sorted(set(reaction_costs(p3rd).values()))
     if len(classes) != len(CLASSES):
         raise ValueError(f"the donor's reactions have {len(classes)} cost classes, not 3")
@@ -261,7 +256,7 @@ def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> 
         even=even,
         tired=ovl.s16(row_address),
         refill=spawn[4],
-        low_hp=ovl.s8(low + LOW_HP_AT) if low in ovl.initialised else 0,
+        low_hp=low_hp(p3rd, monster, slot),
         costs=costs,
         reactions=dict(zip(CLASSES, classes, strict=True)),
     )
@@ -412,7 +407,7 @@ def derive(
         starts=donor.starts,
         tired=donor.tired,
         refill=donor.refill,
-        low_hp=max(0, donor.low_hp),
+        low_hp=donor.low_hp,
         calm=CALM,
         pairs=pairs,
         own=own,

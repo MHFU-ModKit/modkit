@@ -67,6 +67,7 @@ from .. import (
     p3monster,
     p3motion,
     p3projectiles,
+    p3species,
     sequence,
 )
 from ..behaviour import Block
@@ -82,6 +83,7 @@ from ..manifest import (
     Brain,
     Clip,
     EffectMesh,
+    Leaving,
     Manifest,
     Move,
     Projectile,
@@ -91,8 +93,10 @@ from ..manifest import (
     Strike,
     Swing,
     Trail,
+    bands_of,
     own_name,
     pair_of,
+    sided,
     ways_of,
 )
 from ..p3files import files
@@ -102,7 +106,7 @@ from ..p3moveset import RESTS
 from ..p3projectiles import Flight
 from ..travel import KEY_STEP
 from ..volumes import Point, Prim, distance, rows
-from . import defaults, hurt
+from . import defaults, hurt, leave
 from ._report import hand_over
 from .records import (
     HOST_NO_DAMAGE,
@@ -1559,6 +1563,12 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Prepared, list[Finding]
         )
         for finding in found
     )
+    wall = p3species.wall(data.p3rd, brain.donor, brain.slot)
+    brought = dataclasses.replace(brought or Brought(), wall=wall)
+    if brain.leaving is not None and (ways := leave.ways(out, data)) is not None:
+        names = _sides(out, brain.leaving)
+        past = max((_past(out, name, walk) for name in names), default=0.0)
+        brought = dataclasses.replace(brought, movement=ways.block(max(0.0, past)))
     species = port_manifest.port.host_species
     if (
         any(move.played and move.carrier is None for move in out.moves.values())
@@ -1573,6 +1583,40 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Prepared, list[Finding]
             )
         )
     return Prepared(out, brought), found
+
+
+def _sides(out: Manifest, leaving: Leaving) -> list[str]:
+    """Make the picks between two moves by the side of the stop that the way out of an area asks
+    for; the names of every move of that way."""
+    brain = out.brain
+    assert brain is not None
+    targets = [target for pair in leaving.pairs for target in brain.targets(pair)]
+    names = sorted(
+        {name for one in targets if isinstance(one, str) for name in brain.variants(one)}
+    )
+    for name in names:
+        move = out.moves.get(name)
+        for _, left, right in bands_of(move.pick) if move and move.pick else ():
+            if left != right:
+                out.moves[sided(left, right)] = Move(pick=[(0, 127, left), (128, 255, right)])
+                leaving.turns.append(sided(left, right))
+    leaving.turns = sorted(set(leaving.turns))
+    return names
+
+
+def _past(out: Manifest, name: str, walk: Walk) -> float:
+    """How far past its target the sequence of `name` comes to a stand: what it plays on after the
+    last move that goes the way to it."""
+    past: float | None = None
+    for move in (out.moves[one] for one in sequence.chain(out, name)):
+        if move.near is not None and move.near.covers:
+            past = float(move.near.distance)
+        elif past is not None and move.clip is not None:
+            clip = out.clips[move.clip]
+            length, cut = walk.lengths[clip.id], clip.start or 0
+            _, ahead = length.way(cut + move.start, cut + move.stop if move.stop else length.frames)
+            past += ahead
+    return past or 0.0
 
 
 def volume_shares(prepared: Prepared, data: Data) -> list[Share]:

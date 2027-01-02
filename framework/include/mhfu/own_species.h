@@ -36,13 +36,14 @@ typedef struct {
     uint32_t attacks;     /* a word with its ATTACK_RECORD array's address */
     uint32_t sets;        /* HIT_VOLUME set pointers: the framework writes the game's
                            * EM75_VOLUME_SETS first, the number's own follow */
+    uint32_t movement;    /* for SPECIES.MOVEMENT */
 } mhfu_own_tables_t;
 
 /* The number for {family, the model PAC at path on the memory stick}, 0 when there is none. The
  * same pair gives the same number again, and reads the file's size again. */
 int mhfu_own_species_claim(mhfu_monster_type_t family, const char *path);
 
-/* The claimed number's hit tables; 0 when number is not it or an address is none. The rows' words
+/* The claimed number's tables; 0 when number is not it or an address is none. The rows' words
  * are written as soon as the game holds them; new addresses of attacks or sets wait for the next
  * load of the family's overlay, both together, and the same ones are live at once. While the
  * number's model file is refused, it has the family's. */

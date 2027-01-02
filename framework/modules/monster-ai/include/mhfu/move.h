@@ -163,7 +163,7 @@ typedef struct {
     uint32_t waited;                      /* AI frames NEXT waited for the notice */
     uint32_t events;                      /* the monster-event block (MONSTER_EVENTS) */
     uint32_t end_counts[MHFU_MOVE_END_COUNT];  /* moves ended, END_COUNTS[reason - 1] */
-    float    from[3];                     /* where the clip started, x and z, and the target's
+    float    from[4];                     /* where the clip started, x and z, and the target's
                                            * distance then; with NEAR_COVERS where it was an AI
                                            * frame ago and how far it still goes */
 } mhfu_move_state_t;
@@ -189,9 +189,10 @@ void mhfu_move_steer(const mhfu_steer_spec_t *steer);
 /* The block, or 0 before the framework's init. */
 const volatile mhfu_move_state_t *mhfu_move_state(void);
 
-/* Where the monster aims: the address of ENTITY.POSITION of the object ENTITY.TARGET points at
- * (the player or a comrade), the player's when that is 0 or not in RAM. The one place the target
- * is resolved: the move's turn and lunge, and the brain's distance and side gates, read it. */
+/* Where the monster aims: while its script sends it to a stop of a way out (SCRIPT_TARGET.KIND),
+ * the address of ENTITY.PURSUIT; else that of ENTITY.POSITION of the object ENTITY.TARGET points
+ * at (the player or a comrade), the player's when that is 0 or not in RAM. The one place the
+ * target is resolved: the move's turn and lunge, and the brain's distance and side gates, read it. */
 uint32_t mhfu_move_target_pos(uint32_t entity);
 /* The monster's own yaw: STEER_STATE.BASE while a move plays on it, whose clip's turn YAW has on
  * top, else YAW. */

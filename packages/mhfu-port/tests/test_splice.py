@@ -22,6 +22,7 @@ from mhfu_ai_script import (
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import Anchor
+from mhfu_ai_script.testing import numbered
 from mhfu_port import hosts, manifest
 from mhfu_port.brain import cells, defaults, p3, p3ops, splice
 from mhfu_port.cli import main
@@ -122,12 +123,7 @@ def host(prologue: bool = True) -> ir.Program:
         ir.Routine("base_3", body),
         ir.Routine("call_0", [edit.insn("end", 1)]),
     ]
-    program = ir.Program(75, 0, items, 0, "ab" * 20)
-    for index, node in enumerate(
-        node for routine in program.routines() for node in edit.everything(routine.body)
-    ):
-        node.id = f"75:{index:08X}"
-    return program
+    return numbered(ir.Program(75, 0, items, 0, "ab" * 20))
 
 
 # ---- weights
@@ -363,6 +359,71 @@ def test_hp_cases_are_one_percent_up():
         "  enter 1 4 0",
     ]
     assert not translator.findings
+
+
+GONE = manifest.Leaving("walk_0", 25, [(2, 4), (7, 5)])
+
+
+def walks(walk: str, **kwargs: object) -> tuple[list[str], splice.Translator]:
+    """What the donor's `walk` comes to on the way out of an area."""
+    translator = splice.Translator(
+        donor(base_0=enter(2, 3), walk_0=walk), spec(leaving=GONE), **kwargs
+    )
+    translator.paste("base_0", "base_3")
+    return lines(translator.walk_out() or []), translator
+
+
+def test_the_way_out_is_the_donors_with_its_low_hp():
+    low = blk("if_hp_low", head=enter(2, 4), arms=[other(enter(7, 5))])
+    got, translator = walks(f"{opcode_hex('set_flag_eb8')} {low}")
+    assert got == [
+        "switch_hp",
+        "case 26",
+        "  enter 1 3 0",
+        "default",
+        "  enter 1 4 0",
+        "end route",
+    ]
+    assert found(translator) == []
+    assert translator.entered == {(2, 3), (2, 4), (7, 5)}, "what it enters is played too"
+
+
+def test_low_hp_and_the_mark_of_leaving_mean_nothing_in_a_fight():
+    low = blk("if_hp_low", head=enter(2, 3))
+    _, translator = translate(base_0=f"{opcode_hex('set_flag_eb8')} {low}")
+    assert ("error", "P3_UNSUPPORTED") in found(translator)
+    assert splice.Translator(donor(), spec()).walk_out() is None
+
+
+TO_A_STOP = [
+    (0, 42, "on"),
+    (43, 99, "left"),
+    (100, 156, "left"),
+    (157, 213, "right"),
+    (214, 255, "on"),
+]
+
+
+def test_a_picker_on_the_way_out_asks_how_far_off_the_stop_is():
+    """No arc test, which takes a hunter: a combo without a first picks the side. 1/256 of a turn
+    past the 127 degrees the test takes are dropped."""
+    picks = {"turn": manifest.Move(pick=TO_A_STOP)}
+    slots = {"on": 0, "left": 1, "right": 2}
+    kwargs = {"picks": picks, "slots": slots, "combos": {("", "left_or_right"): 5}}
+    plays = spec(leaving=GONE, pairs={"2,3": (1, 2), "2,4": "turn"})
+    translator = splice.Translator(donor(base_0=enter(2, 3), walk_0=enter(2, 4)), plays, **kwargs)
+    assert lines(translator.walk_out() or []) == [
+        "if_pursuit_off_facing 60",
+        "  enter 17 5 0",
+        "else",
+        "  enter 16 0 0",
+        "end route",
+    ]
+    assert found(translator) == []
+    kwargs["combos"] = {}
+    translator = splice.Translator(donor(base_0=enter(2, 3), walk_0=enter(2, 4)), plays, **kwargs)
+    translator.walk_out()
+    assert ("error", "P3_OWN_MISSING") in found(translator)
 
 
 def test_hp_cases_stop_at_a_byte():

@@ -4,8 +4,9 @@
 
     port_manifest = filled(manifest, moveset, data)    # `brain.own.expand` begins with it
 
-The host's routine for combat, the donor's, how the donor stands and answers its script, and `OWN`
-for each pair the translation enters and the map does not name (`NO_MOVE` plays the host's hub).
+The host's routine for combat, the donor's, how the donor stands, answers its script and leaves an
+area, and `OWN` for each pair the translation enters and the map does not name (`NO_MOVE` plays the
+host's hub).
 """
 
 from __future__ import annotations
@@ -20,9 +21,10 @@ from mhfu_ai_script.build import lift_row
 
 from .. import hosts
 from ..data import Data
-from ..manifest import OWN, Manifest, Pair, Plays, Posture
+from ..manifest import OWN, Leaving, Manifest, Pair, Plays, Posture
 from ..p3moveset import Moveset
-from . import p3, splice
+from ..p3species import low_hp
+from . import p3, p3ops, splice
 
 __all__ = ["combat_routine", "filled"]
 
@@ -49,6 +51,11 @@ def filled(port_manifest: Manifest, moveset: Moveset, data: Data) -> Manifest:
     known = hosts.HOSTS.get(species)
     brain.splice = brain.splice or (known and known.combat) or ""
     brain.entry = brain.entry or combat_routine(donor) or ""
+    walk = donor.entry(p3ops.WALK, 0)
+    gone = sorted(splice.entered(donor, walk)) if known and known.flight and walk else []
+    brain.leaving = None
+    if walk and gone:
+        brain.leaving = Leaving(walk, low_hp(data.p3rd, brain.donor, brain.slot), gone)
     for main, sub in sorted(splice.played(donor, brain, _survey(data.mhfu, species))):
         brain.pairs.setdefault(f"{main},{sub}", NO_MOVE.get((main, sub), OWN))
     return out

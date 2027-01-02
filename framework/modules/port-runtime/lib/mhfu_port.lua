@@ -33,8 +33,8 @@
 --
 -- More: framework/README.md (Lua mods); a port's clips and moves: ports/README.md.
 
-if (mhfu.api_version or 0) < 24 then
-  error("mhfu_port needs mhfu.api_version >= 24, this framework has "
+if (mhfu.api_version or 0) < 25 then
+  error("mhfu_port needs mhfu.api_version >= 25, this framework has "
         .. tostring(mhfu.api_version or 0))
 end
 
@@ -230,8 +230,9 @@ end
 --           turn) of straight ahead, `hand` how that one blends in (mhfu.OwnMove).
 --           Default: the manifest's (port.behaviour)
 --   combos  { {k, first, then, then_right, then_ahead, ahead}, ... }: the brain splice's
---           `enter 17 k 0` plays own move `first` on the hub, then `then` in place, or the one of
---           the last two the target's place calls for, as above (mhfu.em_combo); moves by name, registered after the moves; default: the manifest's
+--           `enter 17 k 0` plays own move `first` on the hub ("": none), then `then` in place, or
+--           the one of the last two the target's place calls for, as above (mhfu.em_combo); moves
+--           by name, registered after the moves; default: the manifest's
 --   rules   port:rule{} specs installed with the port; default: the manifest's
 --   vars, signals  name -> index of the board's counters and signals (port:var, port:fire); default:
 --           the manifest's
@@ -725,7 +726,7 @@ function Port:_arm_native()
     for _, combo in ipairs(self.combos) do
       local first, after, right = self._slot[combo[2]], self._slot[combo[3]], self._slot[combo[4]]
       local ahead = self._slot[combo[5]]
-      if first ~= nil and after ~= nil and (right ~= nil or combo[4] == nil)
+      if (first ~= nil or combo[2] == "") and after ~= nil and (right ~= nil or combo[4] == nil)
          and (ahead ~= nil or combo[5] == nil) and mhfu.em_combo ~= nil
          and mhfu.em_combo(combo[1], first, after, right, ahead, combo[6]) then
         combos = combos + 1
@@ -899,7 +900,8 @@ end
 
 --- A port's brain and hit tables from mods/lib/<name>_hit.lua, which `mhfu-port inject` and the
 --- studio generate from the manifest: { id, brain = path, brain_id = the container's, notes, block = { size, tables = {name =
---- offset}, base = {offset, ...}, data = { {at = offset, hex, ...}, ... } } }. The tick reads the
+--- offset}, base = {offset, ...}, data = { {at = offset, hex, ...}, ... } }, values = { { what, at,
+--- holds, wants }, ... } }. The tick reads the
 --- module where `require` keeps it, so a changed file applies once lua_host re-ran it. Without it
 --- the number has the host's: logged once.
 function port.hit_tables(name)
@@ -1101,11 +1103,33 @@ local function follow_actions(handle, plan)
   end
 end
 
---- What leads the game to the port's block: links, and living monsters' action lists.
+--- Puts the word `to` at `address` where it reads `from`, both in hex.
+local function swap(address, from, to)
+  if hex_of(mhfu.read_u32(address)) == from then
+    mhfu.write_u32(address, (string.unpack("<I4", unhex(to))))
+  end
+end
+
+--- The plain words of the species row that are the original's: each quest loads the row afresh. What
+--- an older module wrote gets back what it held.
+local function value_tick(handle, plan)
+  local led = led_of(handle)
+  if led.valued ~= plan then
+    for _, old in ipairs(led.valued and led.valued.values or {}) do
+      swap(old.at, old.wants, old.holds)
+    end
+    led.valued = plan
+  end
+  for _, value in ipairs(plan.values or {}) do swap(value.at, value.holds, value.wants) end
+end
+
+--- What leads the game to the port's block: links, and living monsters' action lists. With it the
+--- species row's own words.
 lead_tables = function(handle)
   local plan = led_of(handle).plan
   if not plan then return end
   if plan.links and not link_tick(handle, plan) then return end
+  value_tick(handle, plan)
   follow_actions(handle, plan)
 end
 
