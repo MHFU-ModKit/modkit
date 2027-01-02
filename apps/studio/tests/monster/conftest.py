@@ -401,10 +401,11 @@ def espinas(mhfu_data: Path, mhfz_data: Path, mhfz_unpacked: Path, ports: Path) 
     return workspace
 
 
-def built_hit(port_manifest: manifest.Manifest, games: Data) -> str:
-    """The hit table module `mhfu-port build` writes."""
+def built_hit(port_manifest: manifest.Manifest, games: Data, container: bytes | None = None) -> str:
+    """The hit table module `mhfu-port build` writes, with the script's `container` `inject`."""
     prepared = donors.of_port(port_manifest).prepared(port_manifest, games)
-    made = lua_modules.texts(prepared, build.build(prepared.manifest, games), games)
+    model = build.build(prepared.manifest, games)
+    made = lua_modules.texts(prepared, model, games, container=container)
     return made[hit_tables.module_name(port_manifest)]
 
 

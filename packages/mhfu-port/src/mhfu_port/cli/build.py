@@ -112,7 +112,7 @@ def _brain_dir(inject_dir: Path | None) -> Path:
     """The brain directory beside the inject directory given, else the stick's."""
     if inject_dir is None:
         return inject.default_brain_dir()
-    return inject_dir.resolve().parent / Path(inject.BRAIN_SUBDIR).name
+    return inject.beside(inject_dir, inject.BRAIN_SUBDIR)
 
 
 def _said(pac: Path, written: list[Path], built: Built) -> str:

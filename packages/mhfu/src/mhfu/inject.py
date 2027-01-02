@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -33,6 +34,7 @@ __all__ = [
     "MODS_SUBDIR",
     "PORT_MOD_MARK",
     "PortFacts",
+    "beside",
     "brain_filename",
     "brain_module",
     "brain_path",
@@ -57,6 +59,7 @@ __all__ = [
     "port_module",
     "read_port_mod",
     "refresh_port_mod",
+    "staged",
     "sync_library",
     "write_file",
     "write_inject_bytes",
@@ -242,10 +245,16 @@ def port_brain_path(port: str) -> str:
     return f"{MS0}/{BRAIN_SUBDIR}/{port_brain_filename(port)}"
 
 
+def beside(folder: str | os.PathLike[str], subdir: str) -> Path:
+    """The directory `subdir` (`BRAIN_SUBDIR`, `INJECT_SUBDIR`, `MODS_SUBDIR`) of the stick that
+    `folder` is another of."""
+    return Path(folder).resolve().parent / Path(subdir).name
+
+
 def port_brain_beside(folder: str | os.PathLike[str], port: str) -> Path:
     """The port's container in the brain directory beside `folder`, the stick's `inject/` or
     `mods/`."""
-    return Path(folder).resolve().parent / Path(BRAIN_SUBDIR).name / port_brain_filename(port)
+    return beside(folder, BRAIN_SUBDIR) / port_brain_filename(port)
 
 
 def brain_module(row: int) -> str:
@@ -351,21 +360,33 @@ def lua_call(file_id: int, name: str) -> str:
     return f'mhfu.inject_register({engine_file}, "{MS0}/{INJECT_SUBDIR}/{name}")'
 
 
-def _atomic_write(dst: Path, data: bytes) -> None:
-    """Write through a temp file, so the polling PRX never sees half a file."""
-    tmp = dst.with_name(dst.name + ".tmp")
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, dst)
+@contextmanager
+def staged(files: Mapping[Path, bytes]) -> Iterator[None]:
+    """Writes `files` beside their places, and puts them there, in order, once the block is
+    through: when a write or the block fails every one stays as it was, and a poller never reads
+    half of one. Only a rename that fails leaves those before it changed."""
+    temps: dict[Path, Path] = {}
+    try:
+        for path, data in files.items():
+            temp = path.with_name(path.name + ".tmp")
+            with open(temp, "wb") as handle:
+                temps[temp] = path
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        yield
+        for temp, path in temps.items():
+            os.replace(temp, path)
+    finally:
+        for temp in temps:
+            temp.unlink(missing_ok=True)
 
 
 def write_file(directory: str | os.PathLike[str], name: str, data: bytes) -> Path:
-    """`data` as `directory/name`, through a temp file: a poller never reads half of it."""
+    """`data` as `directory/name` (`staged`)."""
     dst = Path(directory) / name
-    _atomic_write(dst, data)
-    return dst
+    with staged({dst: data}):
+        return dst
 
 
 def write_inject_bytes(
@@ -378,6 +399,4 @@ def write_inject_bytes(
     name, for a Lua mod that names its file itself."""
     folder = Path(inject_dir if inject_dir is not None else default_inject_dir())
     folder.mkdir(parents=True, exist_ok=True)
-    dst = folder / (name or inject_filename(file_id))
-    _atomic_write(dst, data)
-    return str(dst)
+    return str(write_file(folder, name or inject_filename(file_id), data))

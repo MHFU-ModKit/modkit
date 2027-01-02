@@ -13,9 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu import files, inject
+from mhfu import files
 from mhfu.files import Extracted
-from mhfu.writes import Plan, Pushed
 from mhfu_ai_script import ir, source
 from mhfu_live.script import Step, Trace
 from mhfu_port.data import Data
@@ -35,7 +34,6 @@ from mhfu_studio.monster.panels.brain_code import (
     TEXT,
     address,
 )
-from mhfu_studio.monster.sends import PUSH_BRAIN_TIP, SEND_BRAIN_TIP
 from mhfu_studio.monster.workspace import BRAIN, READS, MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.studio import Studio
@@ -1377,7 +1375,7 @@ def test_building_is_said_while_it_builds(editor: BrainPanel, clock: Clock) -> N
     )
     brain_panel.sync()
     assert brain_panel.status.text() == "building\u2026" and brain_panel.poll.isActive()
-    assert not brain_panel.send.isEnabled() and "still building" in brain_panel.send.toolTip()
+    assert "still building" in (brain_panel.workspace.send_blocker() or "")
     settle(brain_panel, clock)
     assert brain_panel.status.text().startswith("longest run") and not brain_panel.poll.isActive()
 
@@ -1413,82 +1411,13 @@ def test_a_build_with_errors_is_said(editor: BrainPanel, clock: Clock) -> None:
         brain_panel.workspace.brain_built(75) is not None
         and not brain_panel.workspace.brain_built(75).ok
     )
-    assert (
-        "main 9" in brain_panel.send.toolTip()
-        and not brain_panel.send.isEnabled()
-        and not brain_panel.push.isEnabled()
-    )
+    assert "main 9" in (brain_panel.workspace.send_blocker() or "")
     assert brain_panel.status.text().startswith(
         "longest run"
     )  # the build has a budget; the errors are Findings'
 
 
-# ---- Send, Push and Count --------------------------------------------------------------------- #
-
-
-@pytest.fixture
-def stick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "PSP"
-    (root / inject.MODS_SUBDIR).mkdir(parents=True)
-    monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(root),))
-    return root
-
-
-def test_send_waits_for_a_stick(
-    editor: BrainPanel, stick: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    brain_panel = editor
-    monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(stick.parent / "none"),))
-    brain_panel.sync()
-    assert not brain_panel.send.isEnabled() and "memory stick" in brain_panel.send.toolTip()
-    assert (
-        brain_panel.push.isEnabled() and brain_panel.push.toolTip() == PUSH_BRAIN_TIP
-    )  # Push goes to the game, not a stick
-    monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(stick),))
-    brain_panel.sync()
-    assert brain_panel.send.isEnabled() and (brain_panel.send.toolTip() == SEND_BRAIN_TIP)
-
-
-def test_send_puts_the_build_on_the_stick(editor: BrainPanel, stick: Path, clock: Clock) -> None:
-    brain_panel = editor
-    assert brain_panel.workspace.edit_brain(
-        brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5)
-    )
-    settle(brain_panel, clock)
-    brain_panel.sync()
-    assert brain_panel.send.isEnabled()
-    brain_panel.send.click()
-    built = brain_panel.workspace.brain_built(75)
-    box = stick / inject.BRAIN_SUBDIR / inject.brain_filename(75)
-    assert (
-        brain_panel.workspace.message == monster_workspace.SENT
-        and box.read_bytes() == built.container
-    )
-    assert brain_panel.studio.message == monster_workspace.SENT and brain_panel.studio.errors == []
-
-
-def test_push_writes_the_build_into_the_game(editor: BrainPanel, clock: Clock) -> None:
-    brain_panel = editor
-    assert brain_panel.workspace.edit_brain(
-        brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5)
-    )
-    settle(brain_panel, clock)
-    calls: list[Any] = []
-    brain_panel.workspace.game_session = lambda: nullcontext("session")
-
-    def push(session: Any, prog: ir.Program, img: Any) -> Pushed:
-        calls.append((session, prog, img))
-        return Pushed(Plan((), ()), 0.01, where="the game")
-
-    brain_panel.workspace.push_script = push
-    brain_panel.sync()
-    assert brain_panel.push.isEnabled()
-    brain_panel.push.click()
-    built = brain_panel.workspace.brain_built(75)
-    assert (
-        calls == [("session", built.program, built.image)]
-        and brain_panel.workspace.message == monster_workspace.PUSHED
-    )
+# ---- Count ----------------------------------------------------------------------------------- #
 
 
 def test_count_waits_for_a_followed_monster(editor: BrainPanel) -> None:
@@ -1623,7 +1552,7 @@ def test_follow_says_it_runs_your_edits(editor: BrainPanel, clock: Clock) -> Non
     finding.enabled, finding.status = True, "following \u00b7 slot 2"
     finding.target = brain_game.Target(0x1234, brain_game.BUILD, 7, 0x4000)
     brain_panel._marks()
-    assert brain_panel.live.text() == "following \u00b7 slot 2 \u00b7 runs your edits"
+    assert brain_panel.live.text() == "following \u00b7 slot 2 \u00b7 runs this script"
     finding.target = brain_game.Target(0x1234, brain_game.NATIVE, None, None)
     brain_panel._marks()
     assert brain_panel.live.text() == "following \u00b7 slot 2"

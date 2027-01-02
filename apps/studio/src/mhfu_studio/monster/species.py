@@ -38,6 +38,11 @@ def label(species: int | None) -> str:
     return f"{name} ({em_label(species)})" if name else em_label(species)
 
 
+def short(species: int) -> str:
+    """`Tigrex`; `em07` without a checked name."""
+    return NAMES.get(species, em_label(species))
+
+
 def of_model_file(path: Path) -> int | None:
     """The species whose model PAC the extracted file `file_0NNNN` is; None for any other name."""
     match = _MODEL.fullmatch(Path(path).stem)

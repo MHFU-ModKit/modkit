@@ -4,9 +4,9 @@
 
 `mhfu_live.script` reads a monster's script state; `Follow` is the state of the tab's toggle: it
 asks for a read at most once a second (every memory request stalls the emulator about 10 ms) and
-turns what it got into marks on the rows of the view shown, the game's own script or an edited
-build (`built`). `Count` is a timed per-node execution count from a debugger trace; Follow waits
-while it runs. No toolkit.
+turns what it got into marks on the rows of the view shown, the game's own script or a build
+(`built`; one without edits is the game's own until the monster runs it). `Count` is a timed
+per-node execution count from a debugger trace; Follow waits while it runs. No toolkit.
 
     follow.poll(view, heads, running, ask, built)   # ask(row, known) -> Task[Read], on a worker
     count = Count(follow)
@@ -74,11 +74,11 @@ Seen = dict[int, Container | None]
 
 
 def other_build(id_: int) -> str:
-    return f"runs another build of your edits (id {id_:08X}): Send or Push"
+    return f"runs another build of your edits (id {id_:08X}): Send"
 
 
 def replaced(what: str) -> str:
-    return f"a quest load replaced your push with {what}: Push again"
+    return f"a quest load replaced your script with {what}: Send again"
 
 
 class Mark(NamedTuple):
@@ -101,7 +101,8 @@ class Read(NamedTuple):
     """The container the followed monster's script header lies in: found by `locate` when `fetch`
     has `seen`, else the one at SCRIPT_PUSH."""
     port: str = ""
-    """The name of the port the followed monster is; empty for the game's own."""
+    """The name of the port the followed monster is, on the tab of the species it stands in for
+    too; empty for the game's own."""
 
 
 class Target(NamedTuple):
@@ -159,7 +160,7 @@ def fetch(
             box = script_push.pushed(session.mem, known)
         else:
             box = locate(session.mem, first.header, seen)
-        return Read(row, found, box, _port_name(session.mem, first.species, row) if port else "")
+        return Read(row, found, box, _port_name(session.mem, first.species, row))
 
 
 def _port_name(mem: Memory, number: int, row: int) -> str:
@@ -400,7 +401,7 @@ class Follow:
         return before != self._shown()
 
     def _shown(self) -> tuple[object, ...]:
-        return self.marks, self.status, self.header, self.next_row, self.next_node
+        return self.marks, self.status, self.header, self.next_row, self.next_node, self.target
 
     def _took(self, job: Task[Read]) -> None:
         try:
@@ -438,7 +439,8 @@ class Follow:
             who += f" {DOT} first of {len(got.monsters)}"
         runs = got.box is not None and state.header in got.box.head.addresses
         box = got.box if runs else None
-        if built is None:
+        sent = box is not None and built is not None and box.head.id == built.id
+        if built is None or (built.edits.is_empty() and not sent):
             self._game(view, heads, state, box, who, got.port)
         else:
             self._edited(view, heads, state, box, who, built, got.port)
@@ -490,15 +492,15 @@ class Follow:
         held = self._held if self._held is not None and self._held[0] == built.id else None
         pushed = held is not None and held[1]
         if built.id is None or built.image is None:
-            self.target = Target(entity, OTHER, None, None)
+            self.target = Target(entity, OTHER, None, None, port)
             self.status = f"{who} {DOT} {NOT_BUILT}"
         elif box is None and any(
             head.address is not None and head.address == state.header for head in heads
         ):
-            self.target = Target(entity, NATIVE, None, None)
+            self.target = Target(entity, NATIVE, None, None, port)
             self.status = f"{who} {DOT} " + (replaced("the game's own script") if pushed else OWN)
         elif box is None:
-            self.target = Target(entity, OTHER, None, None)
+            self.target = Target(entity, OTHER, None, None, port)
             self.status = f"{who} {DOT} {NOT_SHOWN}"
         elif box.head.id != built.id and port:
             self.target = Target(entity, OTHER, box.head.id, box.load, port)
@@ -509,7 +511,7 @@ class Follow:
             say = replaced(f"the stick's build (id {box.head.id:08X})") if then else None
             self.status = f"{who} {DOT} {say or other_build(box.head.id)}"
         else:
-            self.target = Target(entity, BUILD, built.id, box.load)
+            self.target = Target(entity, BUILD, built.id, box.load, port)
             self._held = (built.id, box.load in PUSH_AREA)
             self._on_build(view, heads, state, box, who, built.image)
 
@@ -693,17 +695,18 @@ def _taken(program: ir.Program, hits: Counter[str]) -> dict[str, int]:
 
 def basis_of(target: Target, built: Built | None, lift: ir.Program | None) -> Basis | str:
     """The script the monster `target` runs, as far as it can be counted against; else why not."""
+    if built is not None and built.image is not None and target.load is not None:
+        if built.id == target.id:
+            return Basis(built.program, built.id, built.image, target.load)
     if target.runs == BUILD:
-        if built is None or built.image is None or built.id != target.id or target.load is None:
-            return "the monster runs an older build than the view shows: Send or Push, then count"
-        return Basis(built.program, built.id, built.image, target.load)
+        return "the monster runs an older build than the view shows: Send, then count"
     if target.port and target.runs == OTHER:
         return f"{target.port} {PORT_SCRIPT}: there is nothing here to count it against"
     program = lift or (None if built is None else built.lift)
     if target.runs == NATIVE:
         return NO_LIFT if program is None else Basis(program, None)
     if target.id is not None:
-        return f"the monster runs another build (id {target.id:08X}): Send or Push, then count"
+        return f"the monster runs another build (id {target.id:08X}): Send, then count"
     return "the monster runs a script this view does not show"
 
 

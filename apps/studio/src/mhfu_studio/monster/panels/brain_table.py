@@ -33,6 +33,7 @@ from mhfu_studio.monster.panels.share_table import ShareCell, ShareTable, percen
 from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:
+    from mhfu_studio.monster.brain_game import Counted
     from mhfu_studio.monster.document import PortDocument
     from mhfu_studio.monster.workspace import CombatSheets, MonsterWorkspace
     from mhfu_studio.shell.studio import Studio
@@ -112,7 +113,14 @@ class CombatPage(QWidget):
         self._closed = ""
         self._cases: list[combat_model.Special] = []
         self._picked: _Picked | None = None
+        #: how often each branch was drawn, when a count is of these sheets
+        self._counts: Counted | None = None
         self._build()
+
+    @property
+    def port(self) -> bool:
+        """The port's own brain is what shows."""
+        return self._port
 
     def _build(self) -> None:
         self.whose = kit.label("", role="muted", wrap=False)
@@ -280,17 +288,23 @@ class CombatPage(QWidget):
             self.pages.show_page(False)
             return splicing or not why
         words = workspace.port_words(row) if self._port else workspace.brain_words(row)
+        counts = workspace.table_counts(row, port=self._port)
+        counted = counts is not self._counts
         reading = splicing or workspace.brain_combat_pending()
         shown = (row, header, self._port, self._closed)
         new = sheets is not self._sheets or words is not self._words
         # what was typed stays until the script it makes is read, and nothing moves below the keys
         waits = reading or self.table.typing() or (not self._port and workspace.brain_pending(row))
         if shown != self._shown or (new and not waits):
-            self._shown, self._sheets, self._words = shown, sheets, words
+            self._shown, self._sheets, self._words, self._counts = shown, sheets, words, counts
             self._list()
-            new = False
+            new = counted = False
+        elif counted and not waits:
+            self._counts = counts
+            self._fill(max(self.coming.currentIndex(), 0))
+            counted = False
         self.pages.show_page(True)
-        return reading or new
+        return reading or new or counted
 
     def _wants(self) -> bool:
         """The port's brain was asked for, of the manifest that is open."""
@@ -307,7 +321,7 @@ class CombatPage(QWidget):
         self.bar.setVisible(base)
         if not base:
             return
-        name = species.NAMES.get(row) or species.label(row)
+        name = species.short(row)
         if self._port:
             said = "This is the port's brain"
         else:
@@ -514,7 +528,15 @@ class CombatPage(QWidget):
             "new here" if added else was,
             SECOND_WAY if part else self._locks[at],
             draw.DRAW - taken,
+            self._drawn(self._model.columns[at].pick, nodes),
         )
+
+    def _drawn(self, pick: str, arms: Sequence[str]) -> str:
+        """How often the count saw one of `arms` drawn, of the draws of its column."""
+        counts = self._counts
+        if counts is None or not arms or any(arm not in counts.taken for arm in arms):
+            return ""
+        return f"{sum(counts.taken[arm] for arm in arms)} of {counts.nodes.get(pick, 0)}"
 
     def _say_cell(self) -> None:
         """The cell picked, in draws, and why it cannot be set."""

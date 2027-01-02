@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Play move in game: the port's clips and moves modules onto the memory stick as `mhfu-port
-inject` writes them, then the running port asked for one of its own moves by name."""
+"""A port to the game: what `mhfu-port inject` writes of it but the model onto the memory stick, and
+Play move in game, the running port asked for one of its own moves by name."""
 
 from __future__ import annotations
 
@@ -11,36 +11,41 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu import inject
-from mhfu_port import build, donors, hit_tables, layout, lua_modules, moves
-from mhfu_port.build import Built
+from mhfu_port import layout, lua_modules, moves
+from mhfu_port.brain.report import place_port
 from mhfu_port.data import Data
-from mhfu_port.donors import Prepared
-from mhfu_port.manifest import Manifest
 
 from mhfu_studio.monster import runtime
+from mhfu_studio.monster.port_build import Made
 
 if TYPE_CHECKING:
     from mhfu_live.session import Session
 
 
-def make(manifest: Manifest, games: Data) -> tuple[Prepared, Built]:
-    """`manifest` with what its donor gives it, the lifted copies of its jumps being clips of the
-    build, and that build."""
-    prepared = donors.of_port(manifest).prepared(manifest, games)
-    return prepared, build.build(prepared.manifest, games)
+def other_model(made: Made, mods: Path) -> str | None:
+    """Why these modules do not fit the model on the stick, which `inject` puts there."""
+    port = made.prepared.manifest.port
+    there = inject.beside(mods, inject.INJECT_SUBDIR) / port.pac
+    if there.is_file() and there.read_bytes() == made.model.pac:
+        return None
+    what = "another build of" if there.is_file() else "no"
+    return f"the memory stick has {what} {port.name}'s model: save, then mhfu-port inject it once"
 
 
-def deploy(prepared: Prepared, built: Built, games: Data, mods: Path) -> tuple[list[Path], int]:
-    """What `make` made, its modules written into `mods/lib` where they changed, and
-    `mhfu_port.lua` kept in step: what was written, and the build of the moves module now on the
-    stick, the one the port must run. The game re-runs a changed module."""
-    full = prepared.manifest
-    container = hit_tables.shipped(mods, full.port.name)  # as `inject` left it
-    out = lua_modules.write(prepared, built, mods / layout.LIB, games, container=container)
+def deploy(made: Made, games: Data, mods: Path) -> tuple[list[Path], int]:
+    """A port's script and modules onto the memory stick where they changed, and `mhfu_port.lua`
+    kept in step: what was written, and the build of the moves module now there, the one the port
+    must run. The game re-runs a changed module."""
+    full, name = made.prepared.manifest, made.prepared.manifest.port.name
+    container = None if made.brain is None else made.brain.container
+    texts = lua_modules.texts(made.prepared, made.model, games, container=container)
+    folder = inject.port_brain_beside(mods, name).parent
     lib = runtime.sync_library(mods, runtime.library())
     runtime.refresh_mod(full, mods)
-    text = (mods / layout.LIB / moves.module_name(full)).read_text(encoding="utf-8")
-    return (out if lib is None else [*out, lib]), moves.build_of(text)
+    out = place_port(
+        None if made.brain is None else (made.brain, folder), full, texts, mods / layout.LIB
+    )
+    return (out if lib is None else [*out, lib]), moves.build_of(texts[moves.module_name(full)])
 
 
 def play_own(session: Session, name: str, force: bool = False, build: int = 0) -> bool:

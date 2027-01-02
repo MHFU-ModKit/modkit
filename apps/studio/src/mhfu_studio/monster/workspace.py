@@ -9,13 +9,12 @@ manifest is a different object, so an edit, an undo and a save-as all land the s
 
 A big monster of the game's own opens with its overlay's brain file (`species_doc`, a
 `SpeciesDocument`): the Brain tab edits its AI script through `edit_brain`, the builds come off the
-brain worker (`brain_built`, `brain_view`, `brain_outline`, ...), and Send and Push put the
-build shown on the memory stick and into the game. With a port open there is no such file.
+brain worker (`brain_built`, `brain_view`, `brain_outline`, ...), and Send puts the build shown on
+the memory stick and into the running game. With a port open there is no such file.
 """
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import time
 import tomllib
@@ -59,11 +58,7 @@ from mhfu_live import script_push
 from mhfu_live.script import Trace
 from mhfu_port import build, continuity, donors, hit_tables, layout, sequence, slots
 from mhfu_port.behaviour import Trigger
-from mhfu_port.brain.report import brain_file as spliced_file
-from mhfu_port.brain.report import splice_report
-from mhfu_port.build import Built as PortBuilt
 from mhfu_port.data import Data
-from mhfu_port.donors import Prepared
 from mhfu_port.manifest import MOVE_ATTACKS, AttackWindow, Manifest, ManifestError, Move
 from mhfu_port.manifest import Clip as ManifestClip
 from mhfu_port.model import MHFU, clip_key
@@ -84,6 +79,7 @@ from mhfu_studio.monster import (
     clip_game,
     clips,
     errands,
+    hunt,
     inputs,
     move_game,
     previews,
@@ -102,14 +98,16 @@ from mhfu_studio.monster.errands import Errand, Errands
 from mhfu_studio.monster.panels import viewport
 from mhfu_studio.monster.panels.graph import MoveGraph
 from mhfu_studio.monster.parts import PartSession
+from mhfu_studio.monster.port_build import Made, PortBrain, PortMaker
 from mhfu_studio.monster.render.preview import MovePreview
 from mhfu_studio.monster.runtime import HitModule
 from mhfu_studio.monster.sends import (
-    PUSH_BRAIN,
     SEND_BRAIN,
     SEND_BRAIN_TIP,
     SEND_HITBOXES,
     SEND_HITBOXES_TIP,
+    SEND_PORT,
+    SEND_PORT_TIP,
 )
 from mhfu_studio.monster.species_doc import Builds, SpeciesDocument
 from mhfu_studio.monster.tools import HIT, HOST, HURT, NOUN, PORT, VolumeTools, describe
@@ -137,7 +135,6 @@ from mhfu_studio.shell.workspace import (
 if TYPE_CHECKING:
     import moderngl
     from mhfu.writes import Pushed
-    from mhfu_ai_script import asm
     from mhfu_live.session import Session
     from mhfu_port.model import Clip as SceneClip
 
@@ -159,17 +156,13 @@ OPEN_TIP = (
     "Choose a port manifest (.toml), a brain file (emNN.toml) or a monster PAC; the monster"
     " workspace opens it"
 )
-SENT = "The monster in the quest keeps the script it started with; yours runs from the next quest."
-PUSHED = (
-    "The running monster runs it now, until the next quest load. Send it to the memory stick to"
-    " keep it."
-)
 DEBOUNCE = 0.15
 """Seconds after the last change before the script builds again."""
 #: the pools: the host survey and the game reads (Follow, Watch, Count) share one; decodes, scans
 #: and builds have their own, so a decode never queues behind the survey
 READS, BRAIN = "reads", "brain"
 NOT_PLAYED = "not played in the game"
+COUNTING = "busy: counting what the monster runs; it ends by itself"
 FIRST = " (the first time works out the port's own moves: a minute or two)"
 BRAIN_HINT = (
     "Edit the script in the Brain tab: pick a node, then change it in the bar or the palette"
@@ -249,7 +242,7 @@ def toml_kind(path: Path) -> Literal["port", "brain"] | None:
 
 def species_choice(species_id: int, game: Extracted) -> Choice:
     """A big monster as the start page lists it: its model, with its brain file attached."""
-    name = species.NAMES.get(species_id, em_label(species_id))
+    name = species.short(species_id)
     return Choice(
         name,
         f"Opens {name}'s model and its brain: the AI script as a graph you can edit",
@@ -352,55 +345,11 @@ class CombatSheets:
     """What was set in its columns."""
 
 
-@dataclass(frozen=True)
-class PortBrain:
-    """The open port's own brain, the splice of its `[brain]`; `errors` say why there is none."""
-
-    built: Built | None = None
-    brain_file: brainfile.BrainFile | None = None
-    errors: tuple[str, ...] = ()
-    misfits: tuple[str, ...] = ()
-    """What the manifest sets in a combat table and has no place there."""
-
-    @property
-    def program(self) -> ir.Program | None:
-        return None if self.built is None else self.built.program
-
-
 def _sheets_of(program: ir.Program, header: str, changes: combat_text.Changes) -> CombatSheets:
     """On the brain worker: `program` as the header named runs it."""
     picked = next(item for item in program.headers() if item.name == header)
     model = combat.read(program, picked)
     return CombatSheets(model, program, combat_text.groups(model, program), changes)
-
-
-class _Splicer:
-    """On the thread that derives: what `mhfu-port splice` builds of a manifest. What the donor
-    derives takes longest and stays while only the combat tables change."""
-
-    def __init__(self) -> None:
-        self._last: tuple[Manifest, Data, Manifest, Sequence[Finding]] | None = None
-
-    def __call__(self, manifest: Manifest, games: Data) -> PortBrain:
-        brain = manifest.brain
-        assert brain is not None  # `splices`
-        plain = dataclasses.replace(manifest, brain=dataclasses.replace(brain, cells={}, combo={}))
-        if self._last is None or self._last[:2] != (plain, games):
-            prepared, said = donors.of_port(plain).derived(copy.deepcopy(plain), games)
-            self._last = (plain, games, prepared.manifest, said)
-        *_, made, derived = self._last
-        assert made.brain is not None
-        manifest = dataclasses.replace(
-            made, brain=dataclasses.replace(made.brain, cells=brain.cells, combo=brain.combo)
-        )
-        report = splice_report(manifest, games, derived)
-        errors = tuple(str(finding) for finding in report.findings if finding.level == "error")
-        if errors:
-            return PortBrain(errors=errors)
-        misfits = brain_edit.misfits_of(report.findings)
-        return PortBrain(
-            report.built, spliced_file(report, manifest), misfits=tuple(misfits.values())
-        )
 
 
 class MonsterWorkspace(Workspace):
@@ -474,9 +423,9 @@ class MonsterWorkspace(Workspace):
         self.follow = brain_game.Follow()
         #: a timed per-node count of the followed monster, on the same worker as Follow's reads
         self.count = brain_game.Count(self.follow)
-        #: runs the dispatch trace in the game (Count), and puts a build into it (Push)
+        #: runs the dispatch trace in the game (Count), and puts a build into it (Send)
         self.trace_script: Callable[[Session, int, float], Trace] = live_script.trace
-        self.push_script: Callable[[Session, ir.Program, asm.Image], Pushed] = script_push.push
+        self.push_script: Callable[..., Pushed] = script_push.push
         #: the debounce's clock
         self.clock: Callable[[], float] = time.monotonic
         #: a species row's program and the rows each overlay serves, read from the extracted game
@@ -495,7 +444,10 @@ class MonsterWorkspace(Workspace):
         self.brain_page = "table"
         #: what `brain_pairs` gives without a species: one object, as callers compare them
         self._no_pairs: dict[Pair, str] = {}
-        self.splice_brain: Callable[[Manifest, Data], PortBrain] = _Splicer()
+        maker = PortMaker()
+        self.splice_brain: Callable[[Manifest, Data], PortBrain] = maker.splice
+        #: everything `mhfu-port inject` writes of a manifest, on the same thread
+        self.make_port: Callable[[Manifest, Data], Made] = maker.make
         self._reset()
 
     def _reset(self) -> None:
@@ -618,7 +570,6 @@ class MonsterWorkspace(Workspace):
         self._port_words: tuple[tuple[object, ...], cat.Words] | None = None
         #: the build Send last wrote to the stick
         self._sent_brain: int | None = None
-        self._pushed_brain: int | None = None
         #: a node a finding or the outline named, where it is, and how often that happened
         self.brain_focus: str | None = None
         self.brain_routine: str | None = None
@@ -676,8 +627,7 @@ class MonsterWorkspace(Workspace):
             self.load(got.scene, brain=got.doc)
         if self.species_doc is not None:
             self.focus("Brain")
-        stopped = self.errands.drop()
-        notes = (note, f"no longer {stopped}" if stopped else "")
+        notes = (note, self.errands.drop())
         self.message = "; ".join([f"opened {path.name}", *filter(None, notes)])
 
     def _attach(self, path: Path) -> _WarmBrain:
@@ -718,9 +668,11 @@ class MonsterWorkspace(Workspace):
         self.species_doc = brain
         if brain is not None:
             brain.extra = self._brain_findings
-        scripted = doc is None and brain is not None
-        self.send_label = SEND_BRAIN if scripted else SEND_HITBOXES
-        self.send_tip = SEND_BRAIN_TIP if scripted else SEND_HITBOXES_TIP
+        self.send_label, self.send_tip = SEND_HITBOXES, SEND_HITBOXES_TIP
+        if doc is None and brain is not None:
+            self.send_label, self.send_tip = SEND_BRAIN, SEND_BRAIN_TIP
+        elif doc is not None and doc.manifest.brain is not None:
+            self.send_label, self.send_tip = SEND_PORT, SEND_PORT_TIP
         self._drop_builds()
         self._reset()
         self._sent = None
@@ -1283,6 +1235,12 @@ class MonsterWorkspace(Workspace):
                 hit_tables.check(manifest, hit_tables.host(self.host_intel()))
         except ManifestError as error:
             return self._cannot("send", manifest, error)
+        if manifest.brain is not None and self.count.busy:
+            return COUNTING
+        return self._stick_gap()
+
+    def _stick_gap(self) -> str | None:
+        """Why nothing can go onto the memory stick."""
         try:
             self.mods_dir()
         except places.Missing as error:
@@ -1292,15 +1250,49 @@ class MonsterWorkspace(Workspace):
         return None
 
     def send(self) -> None:
-        """The hit tables onto the memory stick (`deploy_hit`), no save needed; with a brain
-        file open, the script (`send_brain`)."""
-        if self.doc is None and self.species_doc is not None:
+        """What is open to the game, no save needed: a brain file's script (`send_brain`), a port
+        with a `[brain]` (`send_port`), the hit tables of one without (`deploy_hit`)."""
+        manifest = self.manifest
+        if manifest is None and self.species_doc is not None:
             self.send_brain()
             return
         try:
-            self.deploy_hit()
+            if manifest is not None and manifest.brain is not None:
+                self.send_port(manifest)
+            else:
+                self.deploy_hit()
         except (OSError, ValueError) as error:
             self.message = f"send failed: {error}"
+
+    def send_port(self, manifest: Manifest) -> None:
+        """`manifest`'s script and modules onto the memory stick (`move_game.deploy`), and the
+        script into a hunt with the port in it."""
+        games, mods, to_hunt = self.games(manifest), self.mods_dir(), self._to_hunt()
+
+        def send(made: Made) -> str:
+            assert made.brain is not None
+            if gap := move_game.other_model(made, mods):
+                raise ValueError(gap)
+            move_game.deploy(made, games, mods)
+            return hunt.said(None, to_hunt(made.brain, manifest.port.name))
+
+        def sent() -> None:
+            self._sent = manifest
+
+        self._start(
+            Errand(
+                "sending the port",
+                "send failed",
+                lambda: self.make_port(manifest, games),
+                send,
+                sent,
+            )
+        )
+
+    def _to_hunt(self) -> Callable[[Built, str], hunt.Told | None]:
+        """`hunt.put` for the game that runs when it is called; None from it when none does."""
+        running, attach, push = self.game_running, self.game_session, self.push_script
+        return lambda built, port: hunt.put(attach, push, built, port) if running() else None
 
     def _games_gap(self, manifest: Manifest) -> str | None:
         """What is missing of the games `_module` reads, None for a port it needs none for."""
@@ -1659,35 +1651,69 @@ class MonsterWorkspace(Workspace):
         )
 
     def _followed(self, view: BrainView | None) -> Built | None:
-        """The build `view` shows when that is an edited one: Follow and Count read the monster
-        against its image. An unedited build is the game's own script, which a view of the lift
-        already is."""
+        """The build `view` shows: Follow and Count read the monster against its image."""
         if view is None:
             return None
         for held in (self._shown.get(view.row), self._past.get(view.row)):
             if held is not None and held.has(view):
-                return None if held.built.edits.is_empty() else held.built
+                return held.built
         return None
 
-    def count_brain(self, seconds: float = brain_game.SECONDS) -> bool:
+    def count_brain(self, seconds: float = brain_game.SECONDS, *, port: bool = False) -> bool:
         """Counts the followed monster's script by node for `seconds` emulated seconds, on the
-        worker Follow reads on (`count` holds the answer); False, `count.status` in `message`,
-        when it cannot start."""
+        worker Follow reads on (`count` holds the answer), against the build shown, with `port`
+        the open port's; False, `count.status` in `message`, when it cannot start."""
+        if self.errands.busy is not None:
+            self.message = f"not counted: {self.errands.busy}"
+            return False
         row = self.brain_species
         lift = None if row is None else self.brain_lift(row)
-        started = self.count.start(self._shown_edit(row), self._run_trace, seconds, lift)
+        built = self._shown_build(row, port=port)
+        started = self.count.start(built, self._run_trace, seconds, lift)
         if not started:
             self.message = self.count.status
         return started
 
-    def poll_count(self) -> bool:
+    def poll_count(self, *, port: bool = False) -> bool:
         """Takes a finished count; True when what the tab shows changed."""
-        return self.count.poll(self._shown_edit(self.brain_species))
+        return self.count.poll(self._shown_build(self.brain_species, port=port))
 
-    def _shown_edit(self, row: int | None) -> Built | None:
-        """The build shown for `row` when it differs from the game's own script."""
+    def table_counts(self, row: int, *, port: bool = False) -> brain_game.Counted | None:
+        """The last count, when it is of the combat tables shown."""
+        got = self.count.result
+        return got if got is not None and got.id in self._shown_ids(row, port=port) else None
+
+    def hunt_line(self, row: int, *, port: bool = False) -> str:
+        """Whether the monster followed runs the combat tables shown, else what Follow says."""
+        target, ids = self.follow.target, self._shown_ids(row, port=port)
+        if target is None:
+            return self.follow.status
+        who = f"The {target.port or species.short(row)} in the hunt"
+        known = target.id is not None or target.runs == brain_game.NATIVE
+        if known and target.id in ids:
+            return f"{who} runs these tables"
+        sends = self.manifest.port.name if port and self.manifest is not None else ""
+        if target.port != sends or not (port or self.brain_editable(row)):
+            return f"{who} runs a script of its own, not these tables"
+        if not ids:
+            return f"{who} does not run these tables: {brain_game.NOT_BUILT}"
+        return f"{who} does not run these tables yet: Send puts them in"
+
+    def _shown_build(self, row: int | None, *, port: bool = False) -> Built | None:
+        """The build shown for `row`; with `port` the open port's."""
+        if port:
+            spliced = self.port_shown()
+            return None if spliced is None else spliced.built
         held = None if row is None else self._shown.get(row)
-        return None if held is None or held.built.edits.is_empty() else held.built
+        return None if held is None else held.built
+
+    def _shown_ids(self, row: int, *, port: bool = False) -> set[int | None]:
+        """The container ids of the scripts that have the tables shown, None for the game's own;
+        empty for a build with errors."""
+        built = self._shown_build(row, port=port)
+        own = not port and (built is None or built.edits.is_empty())
+        ids: set[int | None] = {None} if own else set()
+        return ids if built is None or built.id is None else ids | {built.id}
 
     def _run_trace(self, entity: int, seconds: float) -> Task[Trace]:
         return self.workers.submit(READS, f"count {seconds:g} s", self._trace, entity, seconds)
@@ -2287,7 +2313,7 @@ class MonsterWorkspace(Workspace):
         self.focus("Brain")
         return True
 
-    # Send and Push
+    # Send
 
     def _brain_blocker(self) -> str | None:
         """Why the build shown cannot go anywhere: none, still building, or with errors."""
@@ -2303,65 +2329,33 @@ class MonsterWorkspace(Workspace):
         return None
 
     def brain_send_blocker(self) -> str | None:
-        """Why the brain cannot go to the memory stick now."""
-        why = self._brain_blocker()
-        if why is not None:
-            return why
-        try:
-            self.mods_dir()
-        except places.Missing as error:
-            return f"no memory stick to send to: {error.words}"
-        except FileNotFoundError as error:
-            return f"the framework is not on the memory stick ({error}): install it there first"
-        return None
+        """Why the brain can go neither to the memory stick nor to a running game now; whether its
+        monster is in there is found by the send."""
+        why = self._brain_blocker() or self.errands.busy or (COUNTING if self.count.busy else None)
+        gap = self._stick_gap()
+        return why or (gap if gap is not None and not self.game_running() else None)
 
     def send_brain(self) -> None:
-        """The build shown onto the memory stick: its container, then the mod that installs it
-        (`stick.ship`). The next quest runs it; no save is needed."""
+        """The build shown onto the memory stick (`stick.ship`), for every quest from the next on,
+        and into a hunt with its monster in it; no save is needed."""
         why = self.brain_send_blocker()
         row = self.brain_species
         held = None if row is None else self._shown.get(row)
         if why is not None or held is None:
             self.message = f"not sent: {why}"
             return
-        try:
-            stick.ship(held.built, places.path(places.MEMSTICK))
-        except (OSError, ValueError) as error:
-            self.message = f"send failed: {error}"
-            return
-        self._sent_brain = held.built.id
-        self.message = SENT
+        built, gap, to_hunt = held.built, self._stick_gap(), self._to_hunt()
+        root = None if gap is not None else places.path(places.MEMSTICK)
 
-    def brain_push_blocker(self) -> str | None:
-        """Why the brain cannot go into the running game now; one that is not attached is found
-        by the push."""
-        return self._brain_blocker()
+        def send(script: Built) -> str:
+            if root is not None:
+                stick.ship(script, root)
+            return hunt.said(gap, to_hunt(script, ""))
 
-    def push_brain(self) -> None:
-        """The build shown into the running game, read back (`script_push.push`): its monsters run
-        it until the next quest load."""
-        why = self.brain_push_blocker()
-        row = self.brain_species
-        held = None if row is None else self._shown.get(row)
-        if why is not None or held is None or held.built.image is None:
-            self.message = f"not pushed: {why}"
-            return
-        try:
-            with self.game_session() as session:
-                done = self.push_script(session, held.built.program, held.built.image)
-        except (
-            LookupError,
-            OSError,
-            ValueError,
-            DebuggerError,
-        ) as error:  # Refused is a ValueError
-            self.message = f"push failed: {error}"
-            return
-        if done.mismatched:
-            self.message = done.describe()
-            return
-        self._pushed_brain = held.built.id
-        self.message = PUSHED
+        def sent() -> None:
+            self._sent_brain = built.id
+
+        self._start(Errand("sending the brain", "send failed", lambda: built, send, sent))
 
     def _brain_steps(self, doc: BrainDocument) -> Sequence[Step]:
         row = self.brain_species
@@ -2372,7 +2366,6 @@ class MonsterWorkspace(Workspace):
             Step("Pick a node in the Brain tab", changed or self.brain_focus is not None),
             Step("Change it", changed),
             save_step(changed, doc.dirty),
-            Step(PUSH_BRAIN, build is not None and build == self._pushed_brain),
             Step(self.send_label, build is not None and build == self._sent_brain, SEND_KEY),
         )
 
@@ -3639,8 +3632,8 @@ class MonsterWorkspace(Workspace):
             return
         attach, play_own = self.game_session, self.play_own
 
-        def send(made: tuple[Prepared, PortBuilt]) -> str:
-            sent, module = move_game.deploy(*made, games, mods)
+        def send(made: Made) -> str:
+            sent, module = move_game.deploy(made, games, mods)
             with attach() as session:
                 took = play_own(session, name, force, module)
             if not took:
@@ -3649,7 +3642,7 @@ class MonsterWorkspace(Workspace):
                     " no own move by that name"
                 )
             news = (
-                f"{', '.join(path.name for path in sent)} sent to {_home(sent[0].parent)}"
+                f"{', '.join(path.name for path in sent)} sent to the memory stick"
                 if sent
                 else "the memory stick's modules were current"
             )
@@ -3659,7 +3652,7 @@ class MonsterWorkspace(Workspace):
             Errand(
                 f"playing {name} in the game",
                 NOT_PLAYED,
-                lambda: move_game.make(manifest, games),
+                lambda: self.make_port(manifest, games),
                 send,
             )
         )

@@ -5,9 +5,11 @@
 from pathlib import Path
 
 import pytest
+from mhfu import inject
 from mhfu_port import hit_tables, hosts
 from mhfu_studio.cli import main
 from mhfu_studio.monster import move_game
+from mhfu_studio.monster.port_build import PortMaker
 from mhfu_studio.monster.workspace import FIRST, MonsterWorkspace
 from mhfu_studio.shell import places
 
@@ -100,6 +102,11 @@ def test_play_writes_it_too(espinas: MonsterWorkspace, mhfu_data: Path, tmp_path
     port = espinas.manifest
     assert port is not None
     games = espinas.games(port)
-    move_game.deploy(*move_game.make(port, games), games, tmp_path)
-    written = (tmp_path / "lib" / hit_tables.module_name(port)).read_text()
-    assert hit_lines(written) == hit_lines(built_hit(port, games))
+    made, mods = PortMaker().make(port, games), tmp_path / "mods"
+    assert made.brain is not None and made.brain.container is not None
+    move_game.deploy(made, games, mods)
+    written = (mods / "lib" / hit_tables.module_name(port)).read_text()
+    assert hit_lines(written) == hit_lines(built_hit(port, games, made.brain.container))
+    script = inject.port_brain_beside(mods, port.port.name)
+    assert script.read_bytes() == made.brain.container
+    assert move_game.deploy(made, games, mods)[0] == [], "nothing changed"

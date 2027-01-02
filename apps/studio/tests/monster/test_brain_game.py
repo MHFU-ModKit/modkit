@@ -496,11 +496,11 @@ def test_fetch_reads_the_monsters_of_the_row_with_their_pair() -> None:
 OWN = int(mhfu_addresses.OWN_SPECIES)
 
 
-def with_block(mem: Space, port: str) -> Space:
-    """`mem` with `port`'s hit block led to by the claimed number's row."""
+def with_block(mem: Space, port: str, number: int = OWN) -> Space:
+    """`mem` with `port`'s hit block led to by the row of `number`."""
     base = mhfu_addresses.USER_RAM + 0x800000
     room = mhfu_addresses.RESERVED_BYTES
-    (at, block), (pointer, word) = hit_block(port, base)
+    (at, block), (pointer, word) = hit_block(port, base, number)
     return Space([*mem.images, Image(bytes(room) + block, at - room), Image(word, pointer)])
 
 
@@ -510,6 +510,8 @@ def test_fetch_on_a_ports_tab_takes_the_ports_monster() -> None:
     assert sorted(got.monsters) == [2] and got.port == "zinogre"
     native = brain_game.fetch(Attached(mem), 75)
     assert sorted(native.monsters) == [1] and native.port == ""
+    stands_in = brain_game.fetch(Attached(with_block(world(monster(76)), "espinas", 76)), 76)
+    assert stands_in.port == "espinas"
 
 
 def test_fetch_on_a_ports_tab_without_the_port_takes_the_species() -> None:
@@ -760,7 +762,7 @@ def test_another_build_gets_no_marks_and_a_sentence(rig: Rig) -> None:
     assert other.built.id != rig.built.id
     follower = edited(rig, state(other.after("u1.0"), header=other.header), other.box)
     assert follower.marks == {} and follower.next_row is None and follower.header is None
-    say = f"runs another build of your edits (id {other.built.id:08X}): Send or Push"
+    say = f"runs another build of your edits (id {other.built.id:08X}): Send"
     assert follower.status == f"following · slot 2 · {say}"
     assert follower.target == brain_game.Target(
         ENTITY, brain_game.OTHER, other.built.id, other.box.load
@@ -816,8 +818,8 @@ def test_a_quest_load_replacing_a_push_with_the_sticks_build_is_said() -> None:
         75, {2: state(stick.after("u1.0"), header=stick.header)}, stick.box
     )
     follower.place(mine.view, mine.heads, mine.built)
-    say = f"a quest load replaced your push with the stick's build (id {stick.built.id:08X})"
-    assert follower.marks == {} and follower.status == f"following · slot 2 · {say}: Push again"
+    say = f"a quest load replaced your script with the stick's build (id {stick.built.id:08X})"
+    assert follower.marks == {} and follower.status == f"following · slot 2 · {say}: Send again"
     follower._read = brain_game.Read(75, {2: state(0x1008)}, None)
     follower.place(mine.view, mine.heads, mine.built)
     own = brain_game.replaced("the game's own script")
@@ -1262,7 +1264,7 @@ def test_a_build_the_monster_does_not_run_is_not_counted(rig: Rig) -> None:
     count = brain_game.Count(follower)
     run = Run()
     assert not count.start(rig.built, run) and run.asked == []
-    assert count.status == "the monster runs another build (id ABCD1234): Send or Push, then count"
+    assert count.status == "the monster runs another build (id ABCD1234): Send, then count"
     follower.target = target(brain_game.OTHER)
     assert not count.start(None, run)
     assert count.status == "the monster runs a script this view does not show"

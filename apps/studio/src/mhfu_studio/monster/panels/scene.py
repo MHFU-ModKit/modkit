@@ -281,9 +281,7 @@ class ViewPanel(kit.Panel):
         kit.put(self.ids, workspace.show_joint_ids)
         kit.put(self.host, workspace.show_host)
         species_id = workspace.browsing_species
-        name = (
-            None if species_id is None else species.NAMES.get(species_id, species.label(species_id))
-        )
+        name = None if species_id is None else species.short(species_id)
         self.host.setText(
             "Base monster beside"
             if species_id is None or workspace.browsing_the_host

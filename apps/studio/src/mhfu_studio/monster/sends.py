@@ -9,11 +9,13 @@ SEND_HITBOXES_TIP = (
     "Puts your hitboxes, hurtboxes and damage grid on the memory stick, saved or not; a running"
     " game reloads them"
 )
-SEND_BRAIN, PUSH_BRAIN = "Send brain to memory stick", "Send brain to running game"
+SEND_BRAIN = "Send brain to game"
 SEND_BRAIN_TIP = (
-    "Puts the script on the memory stick as a mod, saved or not: the next quest runs it"
+    "Puts the script on the memory stick, saved or not, for every quest from now on; a hunt under"
+    " way runs it at once"
 )
-PUSH_BRAIN_TIP = (
-    "Writes the script into the running game, saved or not, and reads it back: its monsters run"
-    " it until the next quest load"
+SEND_PORT = "Send port to game"
+SEND_PORT_TIP = (
+    "Puts the port's script, moves, hitboxes and damage grid on the memory stick, saved or not;"
+    " a hunt under way runs the script at once. Its model and clips go with mhfu-port inject"
 )

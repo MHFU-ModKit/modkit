@@ -9,14 +9,18 @@ from pathlib import Path
 import pytest
 from mhfu import inject
 from mhfu.em.intel import SpeciesIntel
+from mhfu_ai_script import combat, ir
 from mhfu_port.brain import own
+from mhfu_port.cli import main
 from mhfu_port.data import Data
 from mhfu_port.donors import Prepared
+from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.shell.testing import wait_until
 
-from .conftest import await_errand, built_hit, hit_lines
+from .conftest import await_errand
 
 
 @pytest.fixture
@@ -114,48 +118,69 @@ def test_send_failure_is_a_message(loaded_workspace: MonsterWorkspace, mods: Pat
     assert loaded_workspace.message.startswith("send failed: ")
 
 
-def test_send_derives_the_records_of_a_brain_port(
-    mods: Path, games: Data, em75: SpeciesIntel, ports: Path, tmp_path: Path
-) -> None:
-    path = tmp_path / "brute_tigrex.toml"
-    shutil.copyfile(ports / "brute_tigrex.toml", path)
-    workspace = MonsterWorkspace(games)
-    workspace.intel_cache[75] = em75
-    workspace.doc = PortDocument.open(path)
-    assert (
-        workspace.exportable()
-        and workspace.send_blocker() is None
-        and workspace.push_blocker() is None
-    )
-    workspace.send()
-    await_errand(workspace)
-    text = (mods / "lib" / "brute_tigrex_hit.lua").read_text()
-    assert workspace.message.startswith("sent brute_tigrex_hit.lua and lib/mhfu_port.lua to ")
-    assert "ports/brute_tigrex.toml + the attack records of its donor" in text
-    assert "sets = " in text and "-- donor 26" in text
-    assert workspace._sent is workspace.manifest, (
-        "the document, not the derived copy, counts as sent"
-    )
-    assert workspace.manifest is not None and not workspace.manifest.attacks, (
-        "nothing derived is saved"
-    )
+def held(stick: Path) -> dict[str, bytes]:
+    """What is on the stick, but for the library, which a studio of the checkout keeps in step."""
+    files = {path.relative_to(stick).as_posix(): path for path in stick.rglob("*")}
+    skip = f"{inject.MODS_SUBDIR}/lib/mhfu_port.lua"
+    return {name: path.read_bytes() for name, path in files.items() if path.is_file()} | {skip: b""}
 
 
-def test_a_bare_brain_sends_what_the_build_writes(
-    mods: Path, games: Data, em75: SpeciesIntel, ports: Path, tmp_path: Path
+@pytest.mark.parametrize("name", ["lagombi", "brute_tigrex"])
+def test_a_port_with_a_brain_arrives_as_inject_writes_it(
+    mods: Path, games: Data, em75: SpeciesIntel, ports: Path, tmp_path: Path, name: str
 ) -> None:
-    """The Lagombi's port file names no pair of its own: the build derives every record."""
-    path = tmp_path / "lagombi.toml"
-    shutil.copyfile(ports / "lagombi.toml", path)
+    path, stick = tmp_path / f"{name}.toml", tmp_path / "PSP"
+    shutil.copyfile(ports / path.name, path)
     workspace = MonsterWorkspace(games)
     workspace.intel_cache[75] = em75
     workspace.doc = PortDocument.open(path)
     assert workspace.exportable() and workspace.send_blocker() is None
     workspace.send()
     await_errand(workspace)
-    sent = (mods / "lib" / "lagombi_hit.lua").read_text()
-    assert "  block = {" in sent, workspace.message
-    assert hit_lines(sent) == hit_lines(built_hit(workspace.doc.manifest, games))
+    assert f"no {name}'s model" in workspace.message and not (mods / "lib").exists()
+
+    def injected() -> dict[str, bytes]:
+        folders = ["--dir", str(stick / inject.INJECT_SUBDIR), "--lib", str(mods / "lib")]
+        data = ["--data", str(games.mhfu.root), "--p3rd-data", str(games.p3rd.root)]
+        assert main(["inject", str(path), *folders, *data]) == 0
+        return held(stick)
+
+    def sent() -> dict[str, bytes]:
+        workspace.send()
+        await_errand(workspace)
+        assert workspace.message == "On the memory stick: the next quest runs it"
+        return held(stick)
+
+    before = injected()
+    for file in [*(mods / "lib").iterdir(), *(stick / inject.BRAIN_SUBDIR).iterdir()]:
+        file.unlink()
+    assert sent() == before
+    assert workspace._sent is workspace.manifest, "not the derived copy"
+    assert workspace.manifest is not None and not workspace.manifest.attacks, "nor is it saved"
+
+    workspace.splice_port()
+    wait_until(lambda: not workspace.splicing())
+    shown = workspace.port_shown()
+    assert shown is not None and shown.program is not None
+    index = ir.Index(shown.program)
+    sheets = combat.read(shown.program).sheets
+    picks = [index.node(column.pick) for sheet in sheets for column in sheet.columns if column.pick]
+    assert workspace.manifest.brain is not None
+    donor = f"{workspace.manifest.brain.donor}:"
+    pick = next(node for node in picks if (node.origin or "").startswith(donor))
+    assert isinstance(pick, ir.Block) and pick.arms[0].origin and pick.origin
+    for share in (3, 5):  # set twice: a branch goes by the donor's address each time
+        gesture = brain_edit.set_share(pick.id, pick.id, [pick.arms[0].id], share)
+        assert workspace.edit_tables(gesture, 75, port=True), workspace.message
+        wait_until(lambda: not workspace.splicing())
+    assert workspace.manifest.brain.cells == {pick.origin: {pick.arms[0].origin: 5}}
+    changed = sent()
+    workspace.doc.save()
+    differ = {name for name, data in injected().items() if changed[name] != data}
+    assert not differ
+    brain = f"{inject.BRAIN_SUBDIR}/{inject.port_brain_filename(name)}"
+    assert changed[brain] != before[brain]
+    assert changed[f"{inject.INJECT_SUBDIR}/{workspace.manifest.port.pac}"]
 
 
 @pytest.mark.parametrize(("absent", "name"), [("MHFU_DATA", "MHFU"), ("MHP3RD_DATA", "MHP3rd")])
@@ -186,16 +211,14 @@ def test_a_brain_without_the_games_says_which_is_missing(
         assert absent in bare_brain.message
 
 
-def test_a_brain_that_derives_nothing_sends_no_table(
+def test_a_brain_that_derives_nothing_has_no_table(
     bare_brain: MonsterWorkspace, mods: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(own, "expanded", lambda port_manifest, *_: Prepared(port_manifest))
     monkeypatch.setattr(bare_brain, "games", lambda _: None)
-    assert bare_brain.send_blocker() is None
-    bare_brain.send()
+    bare_brain.export_hit()
     await_errand(bare_brain)
-    assert bare_brain.message.startswith("sent t_hit.lua"), bare_brain.message
-    text = (mods / "lib" / "t_hit.lua").read_text()
+    text = Path("t_hit.lua").read_text()
     assert 'brain = "' in text and "block" not in text and "attack records of" not in text
     bare_brain.push()
     await_errand(bare_brain)

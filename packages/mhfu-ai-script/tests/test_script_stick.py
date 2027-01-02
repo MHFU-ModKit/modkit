@@ -177,6 +177,13 @@ def test_ship_writes_the_container_then_the_mod(psp):
     assert f"{built_stick.id:08X}" in mod.read_text()
 
 
+def test_no_container_without_its_mod(psp):
+    (psp / sticks.MODS_SUBDIR / f"{sticks.brain_module(ROW)}.tmp").mkdir()
+    with pytest.raises(OSError):
+        stick.ship(built(), psp)
+    assert list((psp / sticks.BRAIN_SUBDIR).iterdir()) == []
+
+
 def test_a_changed_build_changes_the_mod(psp):
     mod = psp / sticks.MODS_SUBDIR / sticks.brain_module(ROW)
     stick.ship(built(edit.insn("enter", 3, 0, 0)), psp)

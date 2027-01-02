@@ -56,16 +56,18 @@ end
 
 
 def _write(row: int, data: bytes, root: str | os.PathLike[str] | None) -> list[Path]:
-    """The container `data` of `row` and its mod, the container first so the mod finds it, each
-    atomically; both paths. The framework's mods directory must exist: FileNotFoundError, and
+    """The container `data` of `row` and its mod, the container first so the mod finds it, both or
+    neither; both paths. The framework's mods directory must exist: FileNotFoundError, and
     nothing written."""
     mods = sticks.default_mods_dir(root)
     brain = sticks.default_brain_dir(root=root)
     mod = lua_module(row, sticks.brain_path(row), Head.parse(data).id)
-    return [
-        sticks.write_file(brain, sticks.brain_filename(row), data),
-        sticks.write_file(mods, sticks.brain_module(row), mod.encode()),
-    ]
+    files = {
+        brain / sticks.brain_filename(row): data,
+        mods / sticks.brain_module(row): mod.encode(),
+    }
+    with sticks.staged(files):
+        return list(files)
 
 
 def deploy(

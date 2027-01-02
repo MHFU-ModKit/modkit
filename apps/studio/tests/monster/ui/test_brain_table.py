@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -19,18 +20,22 @@ from mhfu_ai_script.build import Built
 from mhfu_ai_script.combat_edit import ColumnEdit
 from mhfu_ai_script.editset import EditSet
 from mhfu_ai_script.testing import native, program_of
+from mhfu_live.script import Step, Trace
 from mhfu_port.brain import cells as port_cells
 from mhfu_studio.monster import brain_edit
+from mhfu_studio.monster.brain_game import BUILD, NATIVE, NO_GAME, OTHER, Counted, Target
 from mhfu_studio.monster.document import PortDocument
+from mhfu_studio.monster.errands import Errand
 from mhfu_studio.monster.panels.brain import BrainPanel
 from mhfu_studio.monster.panels.brain_table import KEY, CombatPage, moves_of
 from mhfu_studio.monster.panels.share_table import steps_of
 from mhfu_studio.monster.workspace import MonsterWorkspace, PortBrain
+from mhfu_studio.shell.workers import Task
 from mhfu_studio.ui import kit, theme
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit, QTreeWidgetItem
 
-from ..conftest import PORT
+from ..conftest import PORT, await_errand
 from .test_brain import make, real  # noqa: F401 (a fixture)
 
 
@@ -204,15 +209,9 @@ def test_show_in_script_lands_on_the_line(qtbot: Any, fight_ws: MonsterWorkspace
     assert panel.tree.row() is not None
 
 
-@pytest.mark.parametrize("ask", ["find", "follow"])
-def test_asking_for_a_line_opens_the_script(
-    qtbot: Any, fight_ws: MonsterWorkspace, ask: str
-) -> None:
+def test_asking_for_a_line_opens_the_script(qtbot: Any, fight_ws: MonsterWorkspace) -> None:
     panel = opened(qtbot, fight_ws)
-    if ask == "find":
-        panel._look()
-    else:
-        panel.following.setChecked(True)
+    panel._look()
     assert panel.view_choice.value == "script" and panel.tree.isVisible()
 
 
@@ -545,6 +544,78 @@ def test_a_percentage_in_draws(percent: int, draws: int) -> None:
     assert steps_of(percent) == draws
 
 
+# ---- the hunt ---------------------------------------------------------------------------------- #
+
+
+LOAD = 0x100
+
+
+def followed(panel: BrainPanel, runs: str, id_: int | None, port: str = "") -> str:
+    """What the page says of a hunt whose monster runs that."""
+    follow = panel.workspace.follow
+    follow.enabled, follow.status = True, "following"
+    follow.target = Target(0x1234, runs, id_, LOAD, port)
+    panel._say_live()
+    return panel.live.text()
+
+
+def drawn(page: CombatPage, id_: int | None, times: tuple[int, int]) -> Counted:
+    """A count that saw the branches of the first column drawn so often."""
+    sheet = page._model
+    assert sheet is not None
+    arms = [row.cells[0].weights[0].node for row in sheet.rows if 0 in row.cells]
+    taken, nodes = dict(zip(arms, times, strict=True)), {sheet.columns[0].pick: sum(times)}
+    return Counted(0x1234, 30.0, id_, 99, 0, 0, nodes, taken, {}, frozenset())
+
+
+def test_the_page_says_what_the_hunt_runs(qtbot: Any, typing: BrainPanel) -> None:
+    page, workspace = typing.combat, typing.workspace
+    typing.following.setChecked(True)
+    assert typing.view_choice.value == "table" and typing.live.text() == NO_GAME
+    assert followed(typing, NATIVE, None) == "The Tigrex in the hunt runs these tables"
+    enter_share(qtbot, page, 0, CLOSE, "25")
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["25%", "75%"])
+    yet = "The Tigrex in the hunt does not run these tables yet: Send puts them in"
+    assert followed(typing, NATIVE, None) == followed(typing, OTHER, 0x1234) == yet
+    built = workspace.brain_built(75)
+    assert built is not None
+    assert followed(typing, BUILD, built.id) == "The Tigrex in the hunt runs these tables"
+    typing.view_choice.buttons["script"].click()
+    assert typing.live.text() == "following \u00b7 runs this script"
+
+
+def test_a_count_stands_in_the_cells_while_it_is_theirs(qtbot: Any, typing: BrainPanel) -> None:
+    page, workspace = typing.combat, typing.workspace
+    workspace.count.result = drawn(page, None, (14, 24))
+    typing._pull()
+    seen = [page.table.cell(row, CLOSE) for row in range(2)]
+    assert [cell and cell.below for cell in seen] == ["14 of 38", "24 of 38"]
+    other = page.table.cell(0, NEAR)
+    assert other is not None and other.below == ""
+    enter_share(qtbot, page, 0, CLOSE, "25")
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["25%", "75%"])
+    cell = page.table.cell(0, CLOSE)
+    assert cell is not None and cell.below == "was 50%"
+    built = workspace.brain_built(75)
+    assert built is not None
+    workspace.count.result = drawn(page, built.id, (9, 30))
+    typing._pull()
+    cell = page.table.cell(0, CLOSE)
+    assert cell is not None and cell.below == "was 50%, 9 of 39"
+
+
+def test_a_count_waits_for_the_keys(qtbot: Any, typing: BrainPanel) -> None:
+    page, workspace = typing.combat, typing.workspace
+    page.table.setCurrentCell(0, CLOSE)
+    qtbot.keyClicks(page.table, "2")
+    editor = page.table.findChild(QLineEdit)
+    workspace.count.result = drawn(page, None, (14, 24))
+    typing._pull()
+    assert editor is not None and editor.text() == "2"
+    qtbot.keyClick(editor, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: page.table.cell(0, CLOSE).below == "14 of 38")
+
+
 # ---- a port ------------------------------------------------------------------------------------ #
 
 
@@ -752,6 +823,55 @@ def test_a_choice_pasted_twice_says_where(qtbot: Any, port_ws: MonsterWorkspace)
     assert column(page, CLOSE) == ["75%", "25%"]
 
 
+def test_a_port_s_tables_are_followed_and_counted(qtbot: Any, port_ws: MonsterWorkspace) -> None:
+    port_ws.splice_brain = spliced
+    panel = opened(qtbot, port_ws)
+    page = panel.combat
+    assert not panel.tools.isVisible()
+    other = "The zinogre in the hunt runs a script of its own, not these tables"
+    assert followed(panel, OTHER, 0x1234, "zinogre") == other
+    page.switch.click()
+    qtbot.waitUntil(lambda: page.port and sheets_shown(page))
+    assert port_ws.manifest is not None
+    opened_port = port_ws.manifest.port.name
+    yet = f"The {opened_port} in the hunt does not run these tables yet: Send puts them in"
+    assert followed(panel, OTHER, 0x1234, opened_port) == yet
+    assert followed(panel, OTHER, 0x1234, "zinogre") == other, "Send refuses another port"
+    shown = port_ws.port_shown()
+    assert shown is not None and shown.built is not None and shown.built.id is not None
+    runs = f"The {opened_port} in the hunt runs these tables"
+    assert followed(panel, OTHER, shown.built.id, opened_port) == runs
+    panel._pull()
+    assert panel.tools.isVisible() and panel.counting.isEnabled()
+    asked: list[int] = []
+    gate = threading.Event()
+    waits = Errand("sending the port", "", gate.wait, str)
+    port_ws.errands.start(port_ws.workers, waits)
+    panel.sync()
+    assert not panel.counting.isEnabled() and "sending the port" in panel.counting.toolTip()
+    gate.set()
+    await_errand(port_ws)
+    panel.sync()
+    assert panel.counting.isEnabled()
+    got: Task[Any] = Task(Future())
+    port_ws._run_trace = lambda entity, seconds: asked.append(entity) or got
+    panel.counting.click()
+    assert asked == [0x1234] and panel.status.text() == "counting 30 s\u2026"
+    assert panel.poll.isActive() and not panel.counting.isEnabled()
+    image, model = shown.built.image, page._model
+    assert image is not None and model is not None
+    chosen = model.rows[1].cells[0].weights[0].node
+    played = next(one.body[0] for one in shown.built.program.nodes() if one.id == chosen)
+    at = [image.nodes[one][0] for one in (model.columns[0].pick, played.id)]
+    steps = [Step(time, LOAD + offset, 0) for time, offset in enumerate(at * 3)]
+    got.future.set_result(Trace(0x1234, 30.0, tuple(steps), 0))
+    qtbot.waitUntil(lambda: page.table.cell(0, CLOSE).below != "")
+    assert [page.table.cell(row, CLOSE).below for row in range(2)] == ["0 of 3", "3 of 3"]
+    page.switch.click()
+    qtbot.waitUntil(lambda: not page.port)
+    assert port_ws.table_counts(75) is None and not panel.tools.isVisible()
+
+
 # ---- the game's own --------------------------------------------------------------------------- #
 
 
@@ -769,13 +889,15 @@ def test_real_sheets_are_the_command_s(
 ) -> None:
     real.browse_brain(row)
     panel = make(qtbot, real, page="table")
-    start = time.perf_counter()
+    start = time.process_time()
     page = panel.combat
     qtbot.waitUntil(lambda: sheets_shown(page), timeout=30000)
-    took = time.perf_counter() - start
+    took = time.process_time() - start
     out = tmp_path / "table.txt"
     data = str(real.extracted().root)
+    start = time.process_time()
     assert main(["script", str(row), "--table", "all", "--out", str(out), "--data", data]) == 0
+    command = time.process_time() - start
     lines = {printed(line) for line in out.read_text().splitlines() if line.strip()}
     text = out.read_text()
     count = 0
@@ -794,5 +916,5 @@ def test_real_sheets_are_the_command_s(
                 assert tuple(value or "-" for value in row_cells) in lines
     assert count
     with capsys.disabled():
-        print(f"em{row:02d}: {count} sheets, {took:.2f} s after the script showed")
-    assert took < 1.0
+        print(f"em{row:02d}: {count} sheets, {took:.2f} s of work, the command's {command:.2f} s")
+    assert took < 2 * command
