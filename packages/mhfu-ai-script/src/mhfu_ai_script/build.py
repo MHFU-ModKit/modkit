@@ -15,14 +15,14 @@ it the run budget). Nothing here writes: `stick.ship` and `script_push.push` tak
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from mhfu.files import Extracted, em_label
 from mhfu.findings import Finding
 
-from mhfu_ai_script import asm, check, container, editset, ir, stick
+from mhfu_ai_script import asm, check, container, draw, editset, ir, stick
 from mhfu_ai_script import lift as lifting
 from mhfu_ai_script.budget import Budget
 from mhfu_ai_script.check import finding_at
@@ -91,7 +91,12 @@ class Built:
         runs = None
         if program is not lift:  # nothing edited, nothing for the checks to hold to the rules
             runs = Budget(program)
-            findings += check.check(program, image, runs)
+            chosen = _arms_of(program, applied.shares)
+            findings += [
+                finding
+                for finding in check.check(program, image, runs)
+                if finding.code != "WEIGHT_ZERO" or check.node_of(finding) not in chosen
+            ]
             if intel is not None:
                 findings += _pairs(program, applied.touched, intel)
         built = cls(lift.row, lift, edit_set, applied, findings, image, runs=runs)
@@ -99,6 +104,17 @@ class Built:
             built.container = stick.build(program, image)
             built.id = container.Head.parse(built.container).id
         return built
+
+
+def _arms_of(program: ir.Program, columns: Collection[str]) -> set[str]:
+    """The branches that the draw of the randoms `columns` decides: a share of 0 there is meant."""
+    index = ir.Index(program) if columns else None
+    found = [] if index is None else [index.node(column) for column in columns]
+    picks = [node for node in found if isinstance(node, ir.Block)]
+    for pick in picks:
+        inside = [draw.inner(arm.body) for arm in pick.arms if pick.opcode.name == "random"]
+        picks += [within for within in inside if within is not None]
+    return {arm.id for pick in picks for arm in pick.arms}
 
 
 def _pairs(program: ir.Program, touched: Sequence[str], intel: SpeciesIntel) -> list[Finding]:

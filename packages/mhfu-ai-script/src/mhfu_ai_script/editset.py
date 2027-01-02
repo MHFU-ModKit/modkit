@@ -246,6 +246,27 @@ class EditSet:
         DocError names what is wrong."""
         return _from_data(row, data, parse)
 
+    def rename(self, name: Callable[[str], str]) -> None:
+        """Every node the edits name, by what `name` makes of its id."""
+
+        def anchor(old: Anchor) -> Anchor:
+            return Anchor(old.kind, name(old.ref), old.position)
+
+        for ins in self.inserts.values():
+            ins.anchor = anchor(ins.anchor)
+        for node_edit in self.nodes.values():
+            if node_edit.move is not None:
+                node_edit.move = anchor(node_edit.move)
+            if node_edit.bypass is not None:
+                node_edit.bypass = name(node_edit.bypass)
+            if node_edit.arms is not None:
+                node_edit.arms = [name(arm_id) for arm_id in node_edit.arms]
+        self.nodes = {name(key): value for key, value in self.nodes.items()}
+        self.notes = {name(key): value for key, value in self.notes.items()}
+        for column in self.cells.values():
+            column.shares = {name(key): share for key, share in column.shares.items()}
+        self.cells = {name(key): column for key, column in self.cells.items()}
+
     def retarget(self, row: int) -> EditSet:
         """The edits as another row of the same region has them: native ids carry the row."""
 
@@ -253,31 +274,9 @@ class EditSet:
             match = _NATIVE.fullmatch(text)
             return f"{row}:{match[2]}" if match else text
 
-        def anchor(edit_anchor: Anchor) -> Anchor:
-            return Anchor(edit_anchor.kind, rid(edit_anchor.ref), edit_anchor.position)
-
         out = self.copy()
         out.row, out.also = row, []
-        out.nodes = {
-            rid(key): NodeEdit(
-                value.args,
-                value.delete,
-                None if value.bypass is None else rid(value.bypass),
-                None if value.move is None else anchor(value.move),
-                None if value.arms is None else [rid(arm_id) for arm_id in value.arms],
-                value.opcode,
-            )
-            for key, value in out.nodes.items()
-        }
-        for ins in out.inserts.values():
-            ins.anchor = anchor(ins.anchor)
-        out.notes = {rid(key): value for key, value in out.notes.items()}
-        out.cells = {
-            rid(pick): ColumnEdit(
-                {rid(key): share for key, share in column.shares.items()}, column.said
-            )
-            for pick, column in out.cells.items()
-        }
+        out.rename(rid)
         return out
 
 

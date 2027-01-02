@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from functools import cached_property
 from typing import NamedTuple
 
-from mhfu_ai_script import check, doc, draw, edit, ir, parse
+from mhfu_ai_script import check, combat_model, doc, draw, edit, ir, parse, source
 from mhfu_ai_script.combat_steps import is_leaving
 from mhfu_ai_script.opcodes import Shape
 
@@ -34,7 +35,13 @@ __all__ = [
     "combos",
     "columns",
     "column_data",
+    "column_of",
+    "drop_shares",
+    "locks",
+    "on_other_maps",
     "put",
+    "set_share",
+    "share_of",
 ]
 
 GONE = "CELL_GONE"
@@ -43,6 +50,8 @@ FULL = "CELL_FULL"
 """The choice has no room for what is set in it."""
 _SAID = "said"
 _PAIR = re.compile(r"(\d+),(\d+)")
+_MAP = re.compile(r"h\d+_")
+"""In front of the name of a routine that only another header (map type) has."""
 _ID = re.compile(r"\d+:[0-9A-F]{8}.*|\w+(\.\d+)+")
 """The id of a node, which a combo's name is not."""
 
@@ -151,6 +160,159 @@ def code(lines: Sequence[str]) -> list[ir.Node]:
     return out
 
 
+# a table's columns
+
+
+def _locked(pick: ir.Block) -> str:
+    """Why nothing can be set in the column `pick`; empty when it can."""
+    if any(_shifted(node) for arm in pick.arms for node in ir.walk(arm.body)):
+        # the game's scan for the next branch stops inside that one
+        return "a combo in it draws by other bits, so it stays as it is"
+    return ""
+
+
+def locks(index: ir.Index, sheet: combat_model.Sheet) -> list[str]:
+    """Why nothing can be set in each column of `sheet`, a table of the program of `index`; empty
+    where it can."""
+    out = []
+    for at, column in enumerate(sheet.columns):
+        if column.elsewhere:
+            out.append("what happens here stands in tables of its own")
+            continue
+        pick = index.node(column.pick) if column.pick else None
+        if not isinstance(pick, ir.Block):
+            out.append("there is one combo only, and no draw")
+            continue
+        now = draw.leaves(pick)
+        weights = [one for row in sheet.rows if at in row.cells for one in row.cells[at].weights]
+        plain = all(
+            one.certain and one.share == Fraction(now.get(one.node, -1), draw.DRAW)
+            for one in weights
+        )
+        why = "" if plain else "the same draw decided something before, so its odds follow that"
+        out.append(_locked(pick) or why)
+    return out
+
+
+def share_of(pick: ir.Block, arms: Sequence[str]) -> int:
+    """The draws of 32 that those branches of `pick` take now; one it has not takes none."""
+    now = draw.leaves(pick)
+    return sum(now.get(arm, 0) for arm in arms)
+
+
+def _share_out(pick: ir.Block, arms: Sequence[str], total: int) -> dict[str, int]:
+    """`total` draws for those branches of `pick` that play one combo, as they share them now."""
+    now = draw.leaves(pick)
+    parts = [now.get(arm, 0) for arm in arms]
+    taken, _ = draw.shares(parts if any(parts) else [1] * len(arms), total=total)
+    return dict(zip(arms, taken, strict=True))
+
+
+def _left(shares: Mapping[str, int]) -> int:
+    """The draws that what is set leaves for the others; Misfit when it is more than there are."""
+    left = draw.DRAW - sum(shares.values())
+    if left < 0:
+        raise Misfit(FULL, f"what is set adds up to {draw.DRAW - left} of {draw.DRAW}")
+    return left
+
+
+def set_share(
+    program: ir.Program,
+    cells: MutableMapping[str, ColumnEdit],
+    table: str,
+    column: str,
+    arms: Sequence[str],
+    share: int | None,
+    said: str = "",
+    called: Callable[[str], str] = str,
+) -> None:
+    """Have the branches `arms` of the random `column` take `share` draws of 32 together (None:
+    what the game gives them), there and where other maps run the same block `table`. `called` is
+    what `cells` calls an id of `program`; KeyError for one it has not, Misfit when more is set than
+    there are draws."""
+    index, changed = ir.Index(program), {}
+    for names in ({}, *on_other_maps(program, table)):
+        pick = index.node(names.get(column, column))
+        if not isinstance(pick, ir.Block):
+            raise KeyError(column)
+        here = [names.get(arm, arm) for arm in arms]
+        edited = cells.get(called(pick.id), ColumnEdit()).copy()
+        edited.said = said or edited.said
+        if share is None:
+            for arm in here:
+                edited.shares.pop(called(arm), None)
+        else:
+            edited.shares |= {
+                called(arm): part for arm, part in _share_out(pick, here, share).items()
+            }
+            _left(edited.shares)
+        changed[called(pick.id)] = edited
+    for key, edited in changed.items():
+        if edited.shares:
+            cells[key] = edited
+        else:
+            cells.pop(key, None)
+
+
+def drop_shares(
+    program: ir.Program,
+    cells: MutableMapping[str, ColumnEdit],
+    table: str,
+    picks: Iterable[str],
+    called: Callable[[str], str] = str,
+) -> None:
+    """Give the columns `picks` of the block `table` back to the game, there and where other maps
+    run the same block."""
+    for names in ({}, *on_other_maps(program, table)):
+        for pick in picks:
+            cells.pop(called(names.get(pick, pick)), None)
+
+
+def _asked(index: ir.Index, node: ir.Node) -> list[object]:
+    """What is asked around `node`, the innermost first, and the answers that lead to it."""
+    out: list[object] = []
+    inside = node
+    for block in index.around(node.id):
+        home = index.home(inside.id)
+        at = next((at for at, arm in enumerate(block.arms) if arm.body is home), None)
+        answer = {} if at is None else dict(block.arms[at].args)
+        answer.pop("weight", None)
+        out.append((block.opcode.name, block.args, at, answer))
+        inside = block
+    return out
+
+
+def on_other_maps(program: ir.Program, table: str) -> list[dict[str, str]]:
+    """The same table, asked for by the same questions, in the routines that other maps run in
+    place of this one: what each id of the block `table` is there."""
+    index = ir.Index(program)
+    block, here = index.node(table), index.routine(table)
+    if not isinstance(block, ir.Block):
+        return []
+    said, asked = [line.text for line in source.render_nodes([block])], _asked(index, block)
+
+    def equal(routine: ir.Routine) -> list[ir.Located]:
+        return [
+            node
+            for node in ir.walk(routine.body)
+            if isinstance(node, ir.Block)
+            and node.opcode is block.opcode
+            and _asked(index, node) == asked
+            and [line.text for line in source.render_nodes([node])] == said
+        ]
+
+    at = next(at for at, node in enumerate(equal(here)) if node is block)
+    name = _MAP.sub("", here.name, count=1)
+    out = []
+    for routine in program.routines():
+        if routine is here or _MAP.sub("", routine.name, count=1) != name:
+            continue
+        if len(found := equal(routine)) > at:
+            pairs = zip(edit.everything([block]), edit.everything([found[at]]), strict=True)
+            out.append({one.id: other.id for one, other in pairs})
+    return out
+
+
 # as code
 
 
@@ -175,13 +337,13 @@ def _behind(index: ir.Index, pick: ir.Block) -> list[ir.Node]:
     return []
 
 
-def _whole(index: ir.Index, pick: ir.Block) -> ir.Block:
+def column_of(index: ir.Index, pick: ir.Block) -> ir.Block:
     """The random that `pick` is a part of (`draw.leaves`), or itself."""
     outer = next(index.around(pick.id), None)
     if outer is None or outer.opcode.name != "random":
         return pick
     part = any(draw.inner(arm.body) is pick for arm in outer.arms)
-    return _whole(index, outer) if part else pick
+    return column_of(index, outer) if part else pick
 
 
 def _own_ending(pick: ir.Block) -> list[ir.Node]:
@@ -232,7 +394,7 @@ class _Sources:
             raise Misfit(GONE, f"the combo {key} is gone")
         if draw.inner(arm.body) is not None:
             raise Misfit(GONE, f"{key} is a choice itself, no combo")
-        if _whole(index, block).id == pick.id:
+        if column_of(index, block).id == pick.id:
             raise Misfit(GONE, f"the combo {key} is taken out")
         ending = [] if _leaving(arm.body) else _behind(index, block)
         # a branch that ran on into another ending takes it along
@@ -280,14 +442,11 @@ def _change(
     """Give the branches of `pick` what is set, those in `added` new; `pick` is as it was when
     that does not fit."""
     was = draw.leaves(pick)
-    if any(_shifted(node) for arm in pick.arms for node in ir.walk(arm.body)):
-        # the game's scan for the next branch stops inside that one
-        raise Misfit(FULL, "a combo in it draws by other bits, so it stays as it is")
+    if why := _locked(pick):
+        raise Misfit(FULL, why)
     if added and _shifted(pick):
         raise Misfit(FULL, "it draws by other bits, so it takes no more combos")
-    left = draw.DRAW - sum(shares.values())
-    if left < 0:
-        raise Misfit(FULL, f"what is set adds up to {draw.DRAW - left} of {draw.DRAW}")
+    left = _left(shares)
     free = {arm: share for arm, share in was.items() if arm not in shares}
     if left and not any(free.values()):
         raise Misfit(FULL, f"no combo is left to take the other {left} of {draw.DRAW}")
@@ -315,7 +474,7 @@ def _plan(key: str, column: ColumnEdit, sources: _Sources) -> tuple[ir.Block, _B
     pick = sources.scope.node(key) if key in sources.scope else None
     if not isinstance(pick, ir.Block) or draw.weights(pick) is None or not pick.arms:
         raise Misfit(GONE, "the choice is gone")
-    if (whole := _whole(sources.scope, pick)) is not pick:
+    if (whole := column_of(sources.scope, pick)) is not pick:
         raise Misfit(GONE, f"it is a part of the choice {whole.id}")
     was = draw.leaves(pick)
     # a file keeps them in this order

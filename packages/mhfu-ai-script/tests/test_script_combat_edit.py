@@ -5,7 +5,18 @@ from fractions import Fraction
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from mhfu_ai_script import asm, build, check, combat, draw, edit, editset, ir
+from mhfu_ai_script import (
+    asm,
+    build,
+    check,
+    combat,
+    combat_edit,
+    draw,
+    edit,
+    editset,
+    graph,
+    ir,
+)
 from mhfu_ai_script.combat_edit import FULL, GONE, ColumnEdit
 from mhfu_ai_script.doc import DocError
 from mhfu_ai_script.editset import EditSet
@@ -280,6 +291,14 @@ def test_what_changes_is_new_code():
     assert after.pc == block.pc and [arm.pc is None for arm in after.arms] == [True, False, True]
     assert [arm.origin for arm in after.arms] == [block.arms[0].id, None, block.arms[2].id]
     assert [found.code for found in check.check(got.program)] == ["WEIGHT_ZERO"]
+    assert graph.moved_branches(got) == {block.arms[0].id, block.arms[2].id}
+
+
+def test_a_share_of_nothing_is_meant():
+    program, (block,) = world(pick(16, 8, 8), end())
+    edit_set = EditSet.from_lift(program)
+    edit_set.cells = {block.id: ColumnEdit({block.arms[2].id: 0})}
+    assert build.Built.from_lift(program, edit_set).findings == []
     more = put(program, {block.id: {"mine": 4}}, {"mine": ("2,2",)})
     after = ir.Index(more.program).node(block.id)
     assert (after.pc, after.origin) == (None, block.id)
@@ -524,6 +543,149 @@ def test_taking_an_insert_out_takes_its_cells_along():
     }
     editset.revert_insert(edit_set, "u1")
     assert edit_set.cells == {block.id: ColumnEdit({block.arms[0].id: 8})}
+
+
+# ---- a table's columns
+
+
+def maps(*bodies):
+    """A program whose header `k` runs `bodies[k]` as its `base_0`."""
+    names = ["base_0", *(f"h{number}_base_0" for number in range(1, len(bodies)))]
+    lists = {f"h{number}": {"base": [name]} for number, name in enumerate(names)}
+    return program_of(dict(zip(names, map(list, bodies), strict=True)), lists)
+
+
+def randoms(program, routine):
+    body = program.item(routine).body
+    return [node for node in ir.walk(body) if isinstance(node, ir.Block) and node.arms]
+
+
+def test_the_same_table_on_other_maps():
+    program = maps(
+        (pick(16, 16), pick(20, 12), pick(16, 16), end()),
+        (enter(5, 5), pick(16, 16), pick(16, 16), end()),
+        (pick(20, 12), pick(16, 16), end()),
+        (pick(1, 31), end()),
+    )
+    here, there = randoms(program, "base_0")[2], randoms(program, "h1_base_0")[1]
+    (names,) = combat_edit.on_other_maps(program, here.id)
+    assert names[here.id] == there.id
+    assert [names[arm.id] for arm in here.arms] == [arm.id for arm in there.arms]
+    first = randoms(program, "base_0")[0]
+    found = [names[first.id] for names in combat_edit.on_other_maps(program, first.id)]
+    assert found == [randoms(program, "h1_base_0")[0].id, randoms(program, "h2_base_0")[1].id]
+
+
+def test_a_table_in_another_situation_is_another():
+    def asked(name, *more):
+        return edit.if_(name, then=[pick(16, 16)], else_=[*more, enter(3, 1)])
+
+    drawn = edit.random([(20, [enter(), pick(16, 16)]), (12, [enter(4, 1)])])
+    program = maps(
+        (asked("if_enraged"), drawn, end()),
+        (asked("if_enraged", enter()), edit.random([(4, [enter(4, 1)])]), end()),
+        (edit.if_("if_enraged", then=[enter()], else_=[pick(16, 16)]), end()),
+        (asked("if_latch"), end()),
+        (edit.random([(1, [enter(), pick(16, 16)]), (31, [enter(4, 1)])]), end()),
+    )
+    first, _, inner = (one for one in randoms(program, "base_0")[1:] if one.arms)
+    found = [set(names.values()) for names in combat_edit.on_other_maps(program, first.id)]
+    assert [randoms(program, "h1_base_0")[1].id in names for names in found] == [True]
+    ((there,),) = [[names[inner.id]] for names in combat_edit.on_other_maps(program, inner.id)]
+    assert program_routine(program, there) == "h4_base_0", "whatever the odds that lead to it"
+
+
+def program_routine(program, node_id):
+    return ir.Index(program).routine(node_id).name
+
+
+def test_a_table_of_another_routine_is_another():
+    program, (here, _) = world(pick(16, 16), end(), call_0=[pick(16, 16), end(1)])
+    assert combat_edit.on_other_maps(program, here.id) == []
+    assert combat_edit.on_other_maps(program, here.arms[0].id) == []
+
+
+@pytest.mark.parametrize(
+    ("weights", "total", "want"),
+    [((8, 4, 20), 6, [4, 2]), ((8, 4, 20), 1, [1, 0]), ((0, 0, 32), 5, [3, 2])],
+)
+def test_a_combos_branches_share_its_part(weights, total, want):
+    program, (block,) = world(pick(*weights), end())
+    arms = [arm.id for arm in block.arms[:2]]
+    cells = {}
+    combat_edit.set_share(program, cells, block.id, block.id, arms, total, "near")
+    assert cells == {block.id: ColumnEdit(dict(zip(arms, want, strict=True)), "near")}
+    assert combat_edit.share_of(block, [*arms, "mine"]) == sum(weights[:2])
+    combat_edit.set_share(program, cells, block.id, block.id, arms[:1], None)
+    assert cells == {block.id: ColumnEdit({arms[1]: want[1]}, "near")}
+    combat_edit.set_share(program, cells, block.id, block.id, arms[1:], None)
+    assert cells == {}
+
+
+def test_more_than_there_is_sets_nothing():
+    program = maps((pick(16, 16), end()), (enter(5, 5), pick(16, 16), end()))
+    here, there = randoms(program, "base_0")[0], randoms(program, "h1_base_0")[0]
+    first, second = (arm.id for arm in here.arms)
+    was = {there.id: ColumnEdit({there.arms[0].id: 30})}
+    cells = {name: column.copy() for name, column in was.items()}
+    with pytest.raises(combat_edit.Misfit, match="adds up to 33 of 32") as error:
+        combat_edit.set_share(program, cells, here.id, here.id, [second], 3)
+    assert error.value.code == combat_edit.FULL and cells == was, "on no map"
+    combat_edit.set_share(program, cells, here.id, here.id, [second], 2)
+    assert cells[here.id].shares == {second: 2} and first not in cells[here.id].shares
+
+
+def test_a_share_counts_on_every_map_by_the_names_of_the_document():
+    program = maps((pick(16, 16), end()), (enter(5, 5), pick(16, 16), end()), (pick(1, 31), end()))
+    here, there = randoms(program, "base_0")[0], randoms(program, "h1_base_0")[0]
+    cells = {"mine": ColumnEdit({"x": 1})}
+    found = (program, cells, here.id)
+    combat_edit.set_share(*found, here.id, [here.arms[0].id], 9, called="<{}>".format)
+    named = {f"<{one.id}>": ColumnEdit({f"<{one.arms[0].id}>": 9}) for one in (here, there)}
+    assert cells == {"mine": ColumnEdit({"x": 1})} | named
+    combat_edit.drop_shares(*found, [], called="<{}>".format)
+    assert cells == {"mine": ColumnEdit({"x": 1})} | named
+    combat_edit.drop_shares(*found, [here.id], called="<{}>".format)
+    assert cells == {"mine": ColumnEdit({"x": 1})}
+    with pytest.raises(KeyError):
+        combat_edit.set_share(*found, here.arms[0].id, [], 9)
+
+
+def test_a_table_says_which_columns_are_locked():
+    shifted = edit.random([(16, [pick(16, 16, shift=3)]), (16, [enter()])])
+    nested = edit.if_("if_enraged", then=[pick(8, 24)], else_=[enter(3, 1)])
+    cases = [pick(8, 24)], [shifted], [enter(3, 3)], [nested]
+    table = edit.switch("switch_range", cases=[(body,) for body in cases])
+    program, _ = world(table, end())
+    sheet = next(one for one in combat.read(program).sheets if one.id == table.id)
+    said = combat_edit.locks(ir.Index(program), sheet)
+    assert said[0] == ""
+    assert "other bits" in said[1]
+    assert "one combo only" in said[2]
+    assert "tables of its own" in said[3]
+
+
+def test_a_draw_that_decided_before_locks_its_column():
+    before = edit.random([(16, [edit.insn("set_var", 1, 1)]), (16, [enter(3, 1), end()])])
+    program, blocks = world(before, pick(8, 24), end())
+    sheets = {one.id: one for one in combat.read(program).sheets}
+    (said,) = combat_edit.locks(ir.Index(program), sheets[blocks[1].id])
+    assert "the same draw decided something before" in said
+
+
+def test_only_a_columns_own_branches_may_stand_at_nought():
+    nested = edit.if_("if_enraged", then=[pick(16, 16)])
+    program, (outer, part, low) = world(
+        edit.random([(16, [pick(16, 16)]), (16, [nested, enter(2, 2)])]), end()
+    )
+    edit_set = EditSet.from_lift(program)
+    shares = {part.arms[0].id: 0, part.arms[1].id: 0}
+    edit_set.cells = {outer.id: ColumnEdit(shares)}
+    for arm, weight in zip(low.arms, (0, 32), strict=True):
+        edit_set.node(arm.id).args["weight"] = weight
+    found = build.Built.from_lift(program, edit_set).findings
+    zeros = [check.node_of(one) for one in found if one.code == "WEIGHT_ZERO"]
+    assert zeros == [low.arms[0].id]
 
 
 # ---- the game's scripts

@@ -15,6 +15,7 @@ build shown on the memory stick and into the game. With a port open there is no 
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import time
 import tomllib
@@ -36,7 +37,16 @@ from mhfu.em.intel import (
 )
 from mhfu.files import Extracted, em_label
 from mhfu.findings import Finding
-from mhfu_ai_script import brainfile, combat, combat_model, combat_text, gamewords, ir, stick
+from mhfu_ai_script import (
+    brainfile,
+    combat,
+    combat_edit,
+    combat_model,
+    combat_text,
+    gamewords,
+    ir,
+    stick,
+)
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import graph as script_graph
 from mhfu_ai_script.brainfile import BrainFileError
@@ -172,7 +182,9 @@ FIXES = {
     "END_KIND_CONTEXT": "Pick an end that belongs to this routine's list.",
     "GATE_NONZERO": "Set the gate to 0, as the game's own moves have it.",
     "WEIGHT_ZERO": "Give the branch a weight, or take it out.",
-    "RANDOM_WEIGHTS": "The weights must add up to 32: Even sets them.",
+    "RANDOM_WEIGHTS": "The weights must add up to 32.",
+    "CELL_GONE": "What it was set for is not there: remove it on the Table page.",
+    "CELL_FULL": "Give another cell of the column less, or remove it on the Table page.",
     "CORRELATED_DRAW": "Fold the two chances into one pick.",
     "ARM_UNREACHABLE": "Give the branch weight inside its outer branch, or fold the two picks.",
     "PAIR_UNKNOWN": "Pick a pair from the list the bar offers.",
@@ -336,36 +348,59 @@ class CombatSheets:
     model: combat_model.Combat
     program: ir.Program
     groups: list[combat_text.Group]
+    changes: combat_text.Changes = field(default_factory=dict)
+    """What was set in its columns."""
 
 
 @dataclass(frozen=True)
 class PortBrain:
     """The open port's own brain, the splice of its `[brain]`; `errors` say why there is none."""
 
-    program: ir.Program | None = None
+    built: Built | None = None
     brain_file: brainfile.BrainFile | None = None
     errors: tuple[str, ...] = ()
+    misfits: tuple[str, ...] = ()
+    """What the manifest sets in a combat table and has no place there."""
+
+    @property
+    def program(self) -> ir.Program | None:
+        return None if self.built is None else self.built.program
 
 
-def _sheets_of(program: ir.Program, header: str) -> CombatSheets:
+def _sheets_of(program: ir.Program, header: str, changes: combat_text.Changes) -> CombatSheets:
     """On the brain worker: `program` as the header named runs it."""
     picked = next(item for item in program.headers() if item.name == header)
     model = combat.read(program, picked)
-    return CombatSheets(model, program, combat_text.groups(model, program))
+    return CombatSheets(model, program, combat_text.groups(model, program), changes)
 
 
-def _splice(manifest: Manifest, games: Data) -> PortBrain:
-    """On the thread that derives: what `mhfu-port splice` builds of `manifest`."""
-    prepared, derived = donors.of_port(manifest).derived(manifest, games)
-    manifest = prepared.manifest
-    report = splice_report(manifest, games, derived)
-    errors = tuple(str(finding) for finding in report.findings if finding.level == "error")
-    if errors:
-        return PortBrain(errors=errors)
-    return PortBrain(report.built.program, spliced_file(report, manifest))
+class _Splicer:
+    """On the thread that derives: what `mhfu-port splice` builds of a manifest. What the donor
+    derives takes longest and stays while only the combat tables change."""
 
+    def __init__(self) -> None:
+        self._last: tuple[Manifest, Data, Manifest, Sequence[Finding]] | None = None
 
-"""What `runtime.export` and `push.to_game` take."""
+    def __call__(self, manifest: Manifest, games: Data) -> PortBrain:
+        brain = manifest.brain
+        assert brain is not None  # `splices`
+        plain = dataclasses.replace(manifest, brain=dataclasses.replace(brain, cells={}, combo={}))
+        if self._last is None or self._last[:2] != (plain, games):
+            prepared, said = donors.of_port(plain).derived(copy.deepcopy(plain), games)
+            self._last = (plain, games, prepared.manifest, said)
+        *_, made, derived = self._last
+        assert made.brain is not None
+        manifest = dataclasses.replace(
+            made, brain=dataclasses.replace(made.brain, cells=brain.cells, combo=brain.combo)
+        )
+        report = splice_report(manifest, games, derived)
+        errors = tuple(str(finding) for finding in report.findings if finding.level == "error")
+        if errors:
+            return PortBrain(errors=errors)
+        misfits = brain_edit.misfits_of(report.findings)
+        return PortBrain(
+            report.built, spliced_file(report, manifest), misfits=tuple(misfits.values())
+        )
 
 
 class MonsterWorkspace(Workspace):
@@ -460,7 +495,7 @@ class MonsterWorkspace(Workspace):
         self.brain_page = "table"
         #: what `brain_pairs` gives without a species: one object, as callers compare them
         self._no_pairs: dict[Pair, str] = {}
-        self.splice_brain: Callable[[Manifest, Data], PortBrain] = _splice
+        self.splice_brain: Callable[[Manifest, Data], PortBrain] = _Splicer()
         self._reset()
 
     def _reset(self) -> None:
@@ -578,6 +613,8 @@ class MonsterWorkspace(Workspace):
         self._combat_jobs: dict[tuple[int, str, bool], tuple[ir.Program, Task[CombatSheets]]] = {}
         #: the splice of the manifest, under way or done
         self._splice: tuple[Manifest, Task[PortBrain] | PortBrain] | None = None
+        #: the last one that has a program, and its document
+        self._port_last: tuple[object, PortBrain | None] = (None, None)
         self._port_words: tuple[tuple[object, ...], cat.Words] | None = None
         #: the build Send last wrote to the stick
         self._sent_brain: int | None = None
@@ -1740,9 +1777,10 @@ class MonsterWorkspace(Workspace):
         open, else of the game's program, or of the port's spliced brain. Read on the brain
         worker, once per program and header; while another program's are read the last ones
         stay. None until the first, and `brain_combat_error` says why there will be none."""
-        program = self._combat_program(row, header, port)
-        if program is None:
+        found = self._combat_source(row, header, port)
+        if found is None:
             return None
+        program, changes = found
         key = (row, brain.pick_header(program, header), port)
         job = self._combat_jobs.get(key)
         if job is not None and job[1].done():
@@ -1755,31 +1793,82 @@ class MonsterWorkspace(Workspace):
         held = self._combats.get(key)
         if job is None and (held is None or held[0] is not program):
             label = f"read the combat sheets of {species.label(row)}"
-            task = self.workers.submit(BRAIN, label, _sheets_of, program, key[1])
+            task = self.workers.submit(BRAIN, label, _sheets_of, program, key[1], changes)
             self._combat_jobs[key] = (program, task)
         return held[1] if held is not None and isinstance(held[1], CombatSheets) else None
 
     def brain_combat_error(self, row: int, header: str | None = None, *, port: bool = False) -> str:
         """Why `brain_combat` has no sheets to give; empty while they are on their way."""
-        program = self._combat_program(row, header, port)
-        if program is None:
+        found = self._combat_source(row, header, port)
+        if found is None:
             return ""
-        held = self._combats.get((row, brain.pick_header(program, header), port))
+        held = self._combats.get((row, brain.pick_header(found[0], header), port))
         return held[1] if held is not None and isinstance(held[1], str) else ""
 
     def brain_combat_pending(self) -> bool:
         """Some combat sheets are still being read."""
         return bool(self._combat_jobs)
 
-    def _combat_program(self, row: int, header: str | None, port: bool) -> ir.Program | None:
+    def _combat_source(
+        self, row: int, header: str | None, port: bool
+    ) -> tuple[ir.Program, combat_text.Changes] | None:
+        """The program whose sheets show, and what was set in them."""
         if port:
-            spliced = self.port_brain()
-            return None if spliced is None else spliced.program
+            spliced = self.port_shown()
+            if spliced is None or spliced.built is None:
+                return None
+            return spliced.built.program, spliced.built.applied.shares
         if self.brain_view(row, header) is None:  # the decode, or the build
             return None
         if self.brain_editable(row):
-            return self._shown[row].built.program
-        return self.brain_lift(row)
+            built = self._shown[row].built
+            return built.program, built.applied.shares
+        lift = self.brain_lift(row)
+        return None if lift is None else (lift, {})
+
+    def table_misfits(self, row: int, *, port: bool = False) -> tuple[str, ...]:
+        """What is set in the combat tables of `row` but fits no more, as messages."""
+        if port:
+            spliced = self.port_shown()
+            return () if spliced is None else spliced.misfits
+        held = self._shown.get(row) if self.brain_editable(row) else None
+        findings = [] if held is None else held.built.findings
+        return tuple(brain_edit.misfits_of(findings).values())
+
+    def edit_tables(self, gesture: brain_edit.Shares, row: int, *, port: bool = False) -> bool:
+        """`edit_brain` for a gesture on the combat tables; of the open port with `port`, whose
+        manifest keeps what is set by the donor's addresses."""
+        if not port:
+            return self.edit_brain(gesture, row)
+        doc, spliced = self.doc, self.port_shown()
+        if doc is None or spliced is None or (built := spliced.built) is None:
+            self.message = f"{gesture.label}: the port's brain is not spliced yet"
+            return False
+
+        def change(manifest: Manifest) -> None:
+            assert manifest.brain is not None
+            before = combat_edit.columns(manifest.brain.cells)
+            cells = gesture.on_port(built, before)
+            if cells == before:
+                raise _Unchanged
+            manifest.brain.cells = combat_edit.column_data(cells)
+
+        if not self._commits(gesture, lambda: doc.edit(change)):
+            return False
+        self.splice_port()
+        return True
+
+    def _commits(self, gesture: brain_edit.Gesture, commit: Callable[[], None]) -> bool:
+        """Whether a gesture changed its document; `message` says what came of it."""
+        why = ""
+        try:
+            commit()
+        except _Unchanged:
+            why = "nothing changes"
+        except (EditError, BrainFileError, ManifestError) as error:
+            why = str(error)
+        self.message = f"{gesture.label}: {why}" if why else gesture.label
+        return not why
 
     def splices(self, row: int) -> bool:
         """The open port has a `[brain]` of its own for `row`: the base monster's script with the
@@ -1832,9 +1921,18 @@ class MonsterWorkspace(Workspace):
         self._splice = (manifest, got)
         return got
 
+    def port_shown(self) -> PortBrain | None:
+        """The newest brain that the open manifest was spliced to; while the next one is made the
+        last stays."""
+        made = self.port_brain()
+        if made is not None and made.program is not None:
+            self._port_last = (self.doc, made)
+        doc, last = self._port_last
+        return last if doc is self.doc else None
+
     def port_words(self, row: int) -> cat.Words:
         """`brain_words` for the port's spliced brain: its own moves named."""
-        spliced, game = self.port_brain(), self._brain_game()
+        spliced, game = self.port_shown(), self._brain_game()
         made = None if spliced is None else spliced.brain_file
         pairs = self.brain_pairs(row)
         key = (row, game, id(made), id(pairs))
@@ -2110,16 +2208,9 @@ class MonsterWorkspace(Workspace):
             if brainfile.dumps(brain_file) == before:
                 raise _Unchanged
 
-        try:
-            doc.edit(change)
-        except _Unchanged:
-            self.message = f"{gesture.label}: nothing changes"
-            return False
-        except (EditError, BrainFileError) as error:
-            self.message = f"{gesture.label}: {error}"
+        if not self._commits(gesture, lambda: doc.edit(change)):
             return False
         self._version, self._due = doc.version, self.clock() + DEBOUNCE
-        self.message = gesture.label
         return True
 
     def _lagging(self, row: int) -> bool:

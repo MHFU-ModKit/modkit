@@ -257,6 +257,40 @@ def test_a_splice_and_a_send_derive_one_after_the_other(
     assert set(bare_brain.workers.pools) == {errands.POOL}
 
 
+def test_what_a_port_derives_stays_while_its_tables_change(
+    bare_brain: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    derived: list[Brain] = []
+    spliced: list[dict[str, dict[str, int | str]]] = []
+
+    def expand(manifest: Manifest, _: object) -> tuple[Prepared, list[Finding]]:
+        assert manifest.brain is not None
+        derived.append(manifest.brain)
+        return Prepared(manifest), []
+
+    def report(manifest: Manifest, *_: object) -> SimpleNamespace:
+        assert manifest.brain is not None
+        spliced.append(manifest.brain.cells)
+        return SimpleNamespace(findings=[finding_at("error", "TEST", "spliced")])
+
+    monkeypatch.setattr(own, "expand", expand)
+    monkeypatch.setattr(monster_workspace, "splice_report", report)
+    monkeypatch.setattr(bare_brain, "games", lambda _: None)
+    doc = bare_brain.doc
+    assert doc is not None
+    cells: dict[str, dict[str, int | str]] = {"23:00000001": {"23:00000002": 4}}
+    for change in (
+        lambda manifest: None,
+        lambda manifest: setattr(manifest.brain, "cells", cells),
+        lambda manifest: setattr(manifest.brain, "fatigue", True),
+    ):
+        doc.edit(change)
+        bare_brain.splice_port()
+        wait_until(lambda: not bare_brain.splicing())
+    assert [brain.fatigue for brain in derived] == [False, True]
+    assert all(not brain.cells for brain in derived) and spliced == [{}, cells, cells]
+
+
 @pytest.fixture
 def splicing(port: MonsterWorkspace) -> list[Manifest]:
     """`port` with a `[brain]`; the manifests a splice of it started with."""

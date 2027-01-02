@@ -20,16 +20,19 @@ names game nodes by id and holds no game code.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import ClassVar
 
 from mhfu.findings import Finding
 from mhfu.stage import row_name
 from mhfu_ai_script import catalogue as cat
-from mhfu_ai_script import edit, editset, ir, parse, walk
+from mhfu_ai_script import combat_edit, edit, editset, ir, parse, walk
 from mhfu_ai_script.brainfile import BrainFile
+from mhfu_ai_script.build import Built
 from mhfu_ai_script.catalogue import Pairs
 from mhfu_ai_script.check import is_terminal, node_of
+from mhfu_ai_script.combat_edit import ColumnEdit
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import Anchor, Applied, EditSet, Insert, NodeEdit
 from mhfu_ai_script.opcodes import (
@@ -42,6 +45,7 @@ from mhfu_ai_script.opcodes import (
     operands,
     slot,
 )
+from mhfu_port.brain import cells as port_cells
 
 from mhfu_studio.monster import brain
 
@@ -54,6 +58,8 @@ __all__ = [
     "Gesture",
     "PaletteEntry",
     "Place",
+    "Shares",
+    "Tables",
     "add_arm",
     "add_else",
     "back_to_game",
@@ -61,12 +67,14 @@ __all__ = [
     "check_operands",
     "default_node",
     "delete",
+    "drop_misfits",
+    "drop_shares",
     "earlier",
-    "even_weights",
     "insert",
     "insert_code",
     "insert_entry",
     "later",
+    "misfits_of",
     "move_to",
     "name_range",
     "name_var",
@@ -78,7 +86,8 @@ __all__ = [
     "set_note",
     "set_operands",
     "set_pair",
-    "set_weights",
+    "set_share",
+    "step_share",
     "wrap_if",
     "wrap_pick",
 ]
@@ -131,6 +140,8 @@ class Gesture:
 
     label: str
     """The undo step's name."""
+    refused: ClassVar[frozenset[str]] = frozenset()
+    """The findings it may not bring, beside every error."""
 
     def edit(self, brain_file: BrainFile, row: int, lift: ir.Program) -> None:
         """Change `brain_file`: the row's edit set is made when there is none, dropped when the
@@ -142,13 +153,14 @@ class Gesture:
         if old is not None and old.build.lower() != lift.sha1:
             raise EditError("the edits in the file are for another build of the game")
         edit_set = _open(old, lift)
+        was = {key: column.copy() for key, column in edit_set.cells.items()}
         context = _Context(lift, edit_set)
         names = context.tagged()
         self.change(context)
         _renumber(context, names)
         _anchor_later(context)
         _tidy(edit_set)
-        _verify(lift, context.findings, edit_set)
+        _verify(lift, context.findings, edit_set, self.refused, _typed(was, edit_set.cells))
         _store(brain_file, old, edit_set)
 
     def change(self, context: _Context) -> None:
@@ -187,14 +199,33 @@ def _key(finding: Finding) -> tuple[str, str]:
     return finding.code, finding.message
 
 
-def _verify(lift: ir.Program, was: Sequence[Finding], edit_set: EditSet) -> None:
+def _typed(was: Mapping[str, ColumnEdit], now: Mapping[str, ColumnEdit]) -> set[str]:
+    """The columns of a combat table that a share was set in."""
+    nothing = ColumnEdit()
+    return {
+        key
+        for key, column in now.items()
+        if column.shares.items() - was.get(key, nothing).shares.items()
+    }
+
+
+def _verify(
+    lift: ir.Program,
+    was: Sequence[Finding],
+    edit_set: EditSet,
+    refused: Collection[str],
+    typed: Collection[str] = (),
+) -> None:
     """Refuse a change `apply` finds fault with: a bad operand, a lost anchor, arms that break
-    their block's rules. Faults the edits had already (`was`) are not the gesture's."""
-    known = {_key(finding) for finding in was if finding.level == "error"}
+    their block's rules, a finding of the codes `refused`. Faults the edits had already (`was`)
+    are not the gesture's, unless it set a share in that column (`typed`)."""
+    known = {_key(finding) for finding in was}
     got = _applied(lift, edit_set)
     for finding in got.findings:
-        if finding.level == "error" and _key(finding) not in known:
-            node_id = node_of(finding)
+        node_id = node_of(finding)
+        mine = finding.code in refused
+        fault = finding.level == "error" or mine
+        if fault and _key(finding) not in known or mine and node_id in typed:
             text = finding.message.removeprefix(f"{node_id}: ") if node_id else finding.message
             raise EditError(text)
 
@@ -273,7 +304,7 @@ class _Context:
         self.native = _native(lift)
         self.routines = {routine.name for routine in lift.routines()}
         got = _applied(lift, edit_set)
-        self.findings = got.findings
+        self.findings, self.shares = got.findings, got.shares
         self.later: list[tuple[str, str | ir.Located | None, _Scope]] = []
         """Game nodes to move after what stands before them in a scope of new code, once the ids
         of new code are known."""
@@ -534,21 +565,7 @@ def _renumber(context: _Context, before: Mapping[int, tuple[ir.Located, str]]) -
     }
     if not moved:
         return
-    edit_set = context.edit_set
-
-    def translate_ref(ref: str) -> str:
-        return moved.get(ref, ref)
-
-    for ins in edit_set.inserts.values():
-        ins.anchor = Anchor(ins.anchor.kind, translate_ref(ins.anchor.ref), ins.anchor.position)
-    for node_edit in edit_set.nodes.values():
-        if node_edit.move:
-            node_edit.move = Anchor(
-                node_edit.move.kind, translate_ref(node_edit.move.ref), node_edit.move.position
-            )
-        if node_edit.bypass is not None:
-            node_edit.bypass = translate_ref(node_edit.bypass)
-    edit_set.notes = {translate_ref(ref): note for ref, note in edit_set.notes.items()}
+    context.edit_set.rename(lambda ref: moved.get(ref, ref))
 
 
 # ---- taking nodes out, copying game code
@@ -1122,21 +1139,123 @@ class _SetOperands(Gesture):
         _put(context, self.ref, dict(self.args))
 
 
+# ---- the combat tables
+
+
 @dataclass(frozen=True)
-class _SetWeights(Gesture):
-    block: str
-    weights: tuple[int, ...]
+class Tables:
+    """What the combat tables' gestures work on: the script that is shown, and what its document
+    has set."""
+
+    program: ir.Program
+    cells: dict[str, ColumnEdit]
+    changes: Mapping[str, Sequence[combat_edit.Share]]
+    """What the cells came to in `program`, by column."""
+    misfits: Collection[str] = ()
+    """The columns in which what is set no longer fits."""
+    names: Mapping[str, str] = field(default_factory=dict)
+    """What the cells call an id of `program`, where that is another name."""
+
+    def called(self, ref: str) -> str:
+        """What the cells call `ref`; a branch they added goes by what it was copied from."""
+        shares = (share for column in self.changes.values() for share in column)
+        key = next((share.key for share in shares if share.arm == ref), ref)
+        return self.names.get(key, key)
+
+    def block(self, ref: str) -> ir.Block:
+        index = ir.Index(self.program)
+        node = index.node(ref) if ref in index else None
+        if not isinstance(node, ir.Block):
+            raise EditError(f"no node {ref}")
+        return node
+
+
+@dataclass(frozen=True)
+class Shares(Gesture):
+    """A gesture on the combat tables alone, which a port's manifest takes too."""
 
     def change(self, context: _Context) -> None:
-        block = _block(context, self.block)
-        if block.opcode.shape is not Shape.RANDOM:
-            raise EditError(f"{cat.title(block)} has no weights")
-        weights = self.weights or tuple(_even(len(block.arms)))
-        if len(weights) != len(block.arms):
-            raise EditError(f"{len(block.arms)} arms, but {len(weights)} weights")
-        if sum(weights) != cat.DRAW:
-            raise EditError(f"weights add up to {sum(weights)}, and {cat.DRAW} is all there is")
-        _weights(context, block, weights)
+        found = misfits_of(context.findings)
+        self.put(Tables(context.program, context.edit_set.cells, context.shares, found))
+
+    def on_port(self, built: Built, cells: Mapping[str, ColumnEdit]) -> dict[str, ColumnEdit]:
+        """The `cells` of a port after this, which go by the donor's addresses; `built` is the
+        splice that is shown, which may have older ones. EditError refuses, as `edit` does."""
+        program, out = built.program, {key: column.copy() for key, column in cells.items()}
+        names = {node.id: node.origin for node in program.nodes() if node.origin}
+        found, shares = misfits_of(built.applied.findings), built.applied.shares
+        self.put(Tables(program, out, shares, [names.get(one, one) for one in found], names))
+        typed = _typed(cells, out)
+        edit_set = built.edits.copy()
+        edit_set.cells = {}
+        edit_set.cells = port_cells.placed(built.lift, edit_set, out)
+        here = {one for one, origin in names.items() if origin in typed} | typed
+        _verify(built.lift, built.applied.findings, edit_set, self.refused, here)
+        return out
+
+    def put(self, tables: Tables) -> None:
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class _SetShare(Shares):
+    table: str
+    column: str
+    arms: tuple[str, ...]
+    share: int | None
+    said: str
+    step: bool = False
+    """`share` is added to what it is now."""
+    refused = frozenset({combat_edit.FULL, combat_edit.GONE})
+
+    def put(self, tables: Tables) -> None:
+        tables.block(self.table)
+        share = self.share
+        if self.step and share is not None:
+            now = self._now(tables)
+            share = min(max(now + share, 0), cat.DRAW)
+            if share == now:
+                return
+        combat_edit.set_share(
+            tables.program,
+            tables.cells,
+            self.table,
+            self.column,
+            self.arms,
+            share,
+            self.said,
+            tables.called,
+        )
+
+    def _now(self, tables: Tables) -> int:
+        """Its draws: what is set, which the program shown may not have yet, or else has."""
+        column = tables.cells.get(tables.called(self.column), ColumnEdit())
+        names = [tables.called(arm) for arm in self.arms]
+        if all(name in column.shares for name in names):
+            return sum(column.shares[name] for name in names)
+        return combat_edit.share_of(tables.block(self.column), self.arms)
+
+
+@dataclass(frozen=True)
+class _DropShares(Shares):
+    table: str | None
+    columns: tuple[str, ...]
+
+    def put(self, tables: Tables) -> None:
+        if self.table is None:
+            tables.cells.clear()
+            return
+        tables.block(self.table)
+        combat_edit.drop_shares(
+            tables.program, tables.cells, self.table, self.columns, tables.called
+        )
+
+
+@dataclass(frozen=True)
+class _DropMisfits(Shares):
+    def put(self, tables: Tables) -> None:
+        for column in tables.misfits:
+            tables.cells.pop(column, None)
 
 
 # ---- words
@@ -1223,17 +1342,10 @@ def _rename_new(context: _Context, old: str, new: str) -> None:
     every = [x for body in edit_set.routines.values() for x in edit.everything(body)]
     for ins in edit_set.inserts.values():
         every += edit.everything([ins.arm] if ins.arm is not None else ins.nodes)
-        ins.anchor = Anchor(ins.anchor.kind, translate_ref(ins.anchor.ref), ins.anchor.position)
     for x in every:
         relabel(x.args)
     for node_edit in edit_set.nodes.values():
         relabel(node_edit.args)
-        if node_edit.move:
-            node_edit.move = Anchor(
-                node_edit.move.kind, translate_ref(node_edit.move.ref), node_edit.move.position
-            )
-        if node_edit.bypass is not None:
-            node_edit.bypass = translate_ref(node_edit.bypass)
     for list_edit in edit_set.lists.values():
         list_edit.slots = {
             slot_index: new if routine == old else routine
@@ -1243,7 +1355,7 @@ def _rename_new(context: _Context, old: str, new: str) -> None:
     edit_set.routines = {
         (new if name == old else name): value for name, value in edit_set.routines.items()
     }
-    edit_set.notes = {translate_ref(ref): note for ref, note in edit_set.notes.items()}
+    edit_set.rename(translate_ref)
 
 
 @dataclass(frozen=True)
@@ -1258,7 +1370,28 @@ class _Back(Gesture):
             editset.revert_routine(edit_set, context.lift, self.ref)
         else:
             raise EditError(f"{self.ref} is new code: delete it, or take its insert out")
+        _shares_back(context, self.ref)
         _unhang(context)
+
+
+def _shares_back(context: _Context, ref: str) -> None:
+    """Give back the shares set in the code `ref`, on every map that has the table; for a branch
+    that only made room, those of its whole column."""
+    program, cells = context.program, context.edit_set.cells
+    if (block := context.blocks.get(ref)) is not None:
+        column = combat_edit.column_of(context.index, block).id
+        shares = context.shares.get(column, ())
+        if any(share.typed and share.arm == ref for share in shares):
+            combat_edit.set_share(program, cells, column, column, [ref], None)
+            return
+        inside = [column] if any(share.arm == ref for share in shares) else []
+    else:
+        bodies = [routine.body for routine in program.routines() if routine.name == ref]
+        if ref in context.index:
+            bodies = [[context.node(ref)]]
+        inside = [node.id for body in bodies for node in ir.walk(body)]
+    for column in context.shares.keys() & set(inside):
+        combat_edit.drop_shares(program, cells, column, [column])
 
 
 def _unhang(context: _Context) -> None:
@@ -1386,13 +1519,40 @@ def set_pair(ref: str, main: int, sub: int) -> Gesture:
     return set_operands(ref, {"main": main, "sub": sub}, "Set move")
 
 
-def set_weights(block: str, weights: Sequence[int]) -> Gesture:
-    """All weights of a pick at once; they add up to 32."""
-    return _SetWeights("Weights", block, tuple(weights))
+def set_share(
+    table: str, column: str, arms: Sequence[str], share: int | None, said: str = ""
+) -> Shares:
+    """A combo's part of a combat table's column, in draws of 32: of the branches `arms` of the
+    random `column`, there and on every map that has the same table; None gives it back to the
+    game. `said` names the column in messages."""
+    label = "Back to the game's share" if share is None else "Set a share"
+    return _SetShare(label, table, column, tuple(arms), share, said)
 
 
-def even_weights(block: str) -> Gesture:
-    return _SetWeights("Even", block, ())
+def step_share(table: str, column: str, arms: Sequence[str], more: int, said: str = "") -> Shares:
+    """`set_share` with `more` draws than now."""
+    return _SetShare("Set a share", table, column, tuple(arms), more, said, step=True)
+
+
+def drop_shares(table: str | None = None, columns: Sequence[str] = ()) -> Shares:
+    """The game's own shares for the `columns` of a combat table, or for every table."""
+    label = "Back to the game's table" if table else "Back to the game's tables"
+    return _DropShares(label, table, tuple(columns))
+
+
+def misfits_of(findings: Iterable[Finding]) -> dict[str, str]:
+    """What is set in a combat table and has no place there: the message by column."""
+    codes = (combat_edit.GONE, combat_edit.FULL)
+    return {
+        node_of(finding) or finding.message: finding.message
+        for finding in findings
+        if finding.code in codes
+    }
+
+
+def drop_misfits() -> Shares:
+    """Without the shares that fit no more."""
+    return _DropMisfits("Remove what does not fit")
 
 
 def set_note(ref: str, text: str) -> Gesture:

@@ -8,25 +8,25 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from mhfu.em.intel import SpeciesIntel
 from mhfu_ai_script import catalogue as cat
-from mhfu_ai_script import ir
+from mhfu_ai_script import edit, ir
+from mhfu_ai_script.build import Built
+from mhfu_ai_script.testing import native, program_of
 from mhfu_studio.monster import brain_edit
-from mhfu_studio.monster.panels.operand_bar import (
-    NO_FILE,
-    NO_NODE,
-    OperandBar,
-    rebalance,
-)
+from mhfu_studio.monster.panels import operand_bar
+from mhfu_studio.monster.panels.operand_bar import NO_FILE, NO_NODE, OperandBar
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.testing import Clock
 from mhfu_studio.ui import kit
-from PySide6.QtWidgets import QComboBox, QPushButton, QSpinBox
+from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QSpinBox
 
+from ..conftest import end, enter
 from ..test_workspace_brain import settle
 from .test_brain_graph import (  # noqa: F401  (`_isolated` is autouse here too)
     ROW,
@@ -226,25 +226,18 @@ def test_an_op_swaps_for_one_that_keeps_its_operands(bench: Bench) -> None:
 # ---- a pick ---------------------------------------------------------------------------------- #
 
 
-def test_a_pick_shows_its_weights_and_what_is_left(bench: Bench) -> None:
+def test_a_pick_shows_its_weights(bench: Bench) -> None:
     bench.show(pick_id(bench.program))
     assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
-    assert bench.bar.total is not None and bench.bar.total.text() == "32 of 32"
-    assert bench.bar.total.level is None
-    assert isinstance(bench.bar.fields["even"], QPushButton)
+    assert isinstance(bench.bar.fields["shares_back"], QPushButton)
 
 
 def test_a_weight_moves_the_others_and_is_one_step(bench: Bench) -> None:
     pick = pick_id(bench.program)
     bench.show(pick)
     bench.bar.weights[0].setValue(16)
-    assert bench.studio.message == "Weights"
-    assert [weight.value() for weight in bench.bar.weights] == [
-        16,
-        11,
-        5,
-    ]  # the rest keep their share
-    assert bench.bar.total.text() == "32 of 32"  # type: ignore[union-attr]
+    assert bench.studio.message == "Set a share"
+    assert [weight.value() for weight in bench.bar.weights] == [16, 16, 8]  # until it is built
     bench.settle()
     assert [weight.value() for weight in bench.bar.weights] == [16, 11, 5]
     box = bench.workspace.brain_view(ROW)
@@ -253,14 +246,33 @@ def test_a_weight_moves_the_others_and_is_one_step(bench: Bench) -> None:
     assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
 
 
-def test_even_gives_every_branch_a_share(bench: Bench) -> None:
-    pick = pick_id(bench.program)
-    bench.show(pick)
-    bench.bar.fields["even"].click()  # type: ignore[attr-defined]
-    assert bench.studio.message == "Even"
+def test_what_was_set_stays_until_it_goes_back(bench: Bench) -> None:
+    bench.show(pick_id(bench.program))
+    for at, draws in ((0, 16), (1, 10)):
+        bench.bar.weights[at].setValue(draws)
+        bench.settle()
+    assert [weight.value() for weight in bench.bar.weights] == [16, 10, 6]
+    bench.bar.weights[2].setValue(7)  # with the other two set, 6 is all there is
+    assert "33 of 32" in bench.bar.note.text()
+    bench.bar.fields["shares_back"].click()  # type: ignore[attr-defined]
     bench.settle()
-    assert [weight.value() for weight in bench.bar.weights] == [11, 11, 10]
-    bench.undone()
+    assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
+
+
+def test_a_pick_says_on_how_many_kinds_of_map_it_stands(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def said() -> list[str]:
+        bench.show(pick_id(bench.program))
+        return [
+            one.text() for one in bench.bar.findChildren(QLabel) if "kinds of map" in one.text()
+        ]
+
+    assert said() == []
+    monkeypatch.setattr(operand_bar.combat_edit, "on_other_maps", lambda program, pick: [1, 2])
+    bench.bar._programs = operand_bar._Programs()
+    bench.show(None)
+    assert said() == ["and on 2 more kinds of map"]
 
 
 def test_an_arm_of_a_pick_shows_the_picks_weights_too(bench: Bench) -> None:
@@ -274,6 +286,19 @@ def test_an_arm_of_a_pick_shows_the_picks_weights_too(bench: Bench) -> None:
     bench.show(arm)
     assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
     assert "weight" not in bench.bar.fields  # one weight cannot move alone
+
+
+def test_a_pick_inside_another_splits_its_part_of_the_draw() -> None:
+    inner = edit.random([(4, [enter(1, 1)]), (28, [enter(1, 2)])])
+    outer = edit.random([(8, [enter(1, 0)]), (24, [inner])])
+    program = native(program_of({"base_0": [outer, end()]}, row=ROW))
+    made = cast(Built, SimpleNamespace(program=program))
+    whole, part = (operand_bar._Programs().pick(made, block.id) for block in (outer, inner))
+    leaves = (inner.arms[0].id, inner.arms[1].id)
+    assert whole == operand_bar.Pick(outer.id, (((outer.arms[0].id,), 8), (leaves, 24)))
+    assert part is not None and part.column == outer.id
+    assert [branches for branches, _ in part.arms] == [(leaf,) for leaf in leaves]
+    assert sum(share for _, share in part.arms) == 24
 
 
 # ---- refusal and the empty bar --------------------------------------------------------------- #
@@ -308,8 +333,8 @@ def test_a_gesture_the_model_refuses_leaves_the_file_alone(bench: Bench) -> None
     assert doc is not None
     bench.bar.weights[0].setValue(8)  # the weight it has: nothing to do
     assert not doc.dirty and bench.bar.note.text() == ""
-    bench.bar._apply(brain_edit.set_weights(pick, [20, 20, 20]))  # adds up to 60
-    assert not doc.dirty and "add up to 60" in bench.bar.note.text()
+    bench.bar._apply(brain_edit.set_share(pick, pick, ["75:00000001"], 4))
+    assert not doc.dirty and "gone" in bench.bar.note.text()
     assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
 
 
@@ -318,9 +343,8 @@ def test_a_refused_weight_leaves_the_spins_as_they_were(
 ) -> None:
     bench.show(pick_id(bench.program))
     monkeypatch.setattr(bench.workspace, "edit_brain", lambda game, row=None: False)
-    bench.bar.weights[0].setValue(16)  # the rest would be [11, 5]
+    bench.bar.weights[0].setValue(16)
     assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
-    assert bench.bar.total is not None and bench.bar.total.text() == "32 of 32"
 
 
 def test_before_any_node_the_note_reads_the_workspace(bench: Bench) -> None:
@@ -389,26 +413,3 @@ def test_every_control_has_a_tip(bench: Bench) -> None:
         bench.show(ref)
         assert bench.bar.fields
         assert kit.audit(bench.bar) == [], ref
-
-
-# ---- the weights a pick keeps ---------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize(
-    ("weights", "arm_index", "value", "want"),
-    [
-        ([16, 16], 0, 20, [20, 12]),
-        ([16, 16], 1, 0, [32, 0]),
-        ([8, 16, 8], 0, 16, [16, 11, 5]),
-        ([8, 16, 8], 2, 32, [0, 0, 32]),
-        ([8, 16, 8], 1, 99, [0, 32, 0]),  # no more than the draw
-        ([0, 0, 32], 2, 8, [12, 12, 8]),  # nothing to take a share from: split evenly
-        ([32], 0, 5, [32]),  # one branch is all of it
-        ([10, 10, 10, 2], 3, 0, [11, 11, 10, 0]),
-    ],
-)
-def test_the_others_share_what_is_left(
-    weights: list[int], arm_index: int, value: int, want: list[int]
-) -> None:
-    got = rebalance(weights, arm_index, value)
-    assert got == want and sum(got) == cat.DRAW
