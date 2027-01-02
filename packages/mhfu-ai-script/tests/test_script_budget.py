@@ -399,6 +399,17 @@ def test_contexts_of_routes():
     assert got["callee"] == {"int_0x20", "call"}  # the interrupt's own label goes on
 
 
+def test_contexts_past_a_slot_with_data():
+    items = [
+        ir.Routine("base_0", [edit.insn("call", 0), edit.insn("end", 0)]),
+        ir.Data("call_0", b"\x02\x03", {"call_0": 0}),
+        ir.Table("base_l", ["base_0"]),
+        ir.Table("call_l", ["call_0"]),
+        ir.Header("h0", ["base_l", "call_l"], tuple(range(17))),
+    ]
+    assert budget.contexts(native(ir.Program(1, BASE, items))) == {"base_0": {"base"}}
+
+
 def test_contexts_short_header():
     items = [
         ir.Routine("base_0", [edit.insn("route_run"), edit.insn("end", 0)]),

@@ -167,7 +167,7 @@ def _store(brain_file: BrainFile, old: EditSet | None, edit_set: EditSet) -> Non
         edit_set = edit_set.retarget(old.row)
     if old is not None:
         edit_set.also = list(old.also)
-    if edit_set.is_empty() and not (edit_set.names or edit_set.notes):
+    if edit_set.is_blank():
         if old is not None:
             brain_file.rows.pop(old.row, None)
         return

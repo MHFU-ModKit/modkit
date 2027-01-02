@@ -25,7 +25,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from mhfu_ai_script import asm, ir
+from mhfu_ai_script import asm, draw, ir
 from mhfu_ai_script.opcodes import (
     BY_NAME,
     FIRST_DEEP,
@@ -62,18 +62,18 @@ __all__ = [
     "put_in",
     "random",
     "remove",
+    "renew",
     "reorder_arms",
     "repeat",
     "replace",
     "resolve",
     "set_slot",
+    "stamp",
     "switch",
     "taken",
     "unwrap",
 ]
 
-_RANDOM_TOTAL = 32
-_RANDOM_BRANCHES = 13
 _T = TypeVar("_T", bound=ir.Item)
 _N = TypeVar("_N")
 
@@ -164,13 +164,13 @@ def random(branches: Sequence[tuple[int, Sequence[ir.Node]]], shift: int | None 
     """A weighted pick, `[(weight, body), ...]`. Weights under 32 get an empty last branch with
     the rest; `shift` makes it a `random_shifted`."""
     total = sum(weight for weight, _ in branches)
-    if total > _RANDOM_TOTAL or any(weight < 0 for weight, _ in branches):
+    if total > draw.DRAW or any(weight < 0 for weight, _ in branches):
         raise EditError(f"random weights add up to {total}, and 32 is all there is")
     arms = [ir.Arm(1, {"weight": weight}, list(body)) for weight, body in branches]
-    if total < _RANDOM_TOTAL:
-        arms.append(ir.Arm(1, {"weight": _RANDOM_TOTAL - total}, []))
-    if len(arms) > _RANDOM_BRANCHES:
-        raise EditError(f"a random has at most {_RANDOM_BRANCHES} branches")
+    if total < draw.DRAW:
+        arms.append(ir.Arm(1, {"weight": draw.DRAW - total}, []))
+    if len(arms) > draw.ARMS:
+        raise EditError(f"a random has at most {draw.ARMS} branches")
     opcode = _opcode("random" if shift is None else "random_shifted")
     return ir.Block(
         opcode, {} if shift is None else _bind(opcode.name, opcode.opener, [shift]), [], arms
@@ -341,6 +341,14 @@ def _ids(program: ir.Program, index: ir.Index, nodes: Sequence[ir.Located]) -> N
             node.id, next_number = f"n{next_number}", next_number + 1
 
 
+def stamp(prefix: str, items: Sequence[ir.Located]) -> None:
+    """Name new code `<prefix>.<i>` in source order, arms too, and make it addressless."""
+    for index, x in enumerate(everything(items)):
+        x.id, x.pc = f"{prefix}.{index}", None
+        if isinstance(x, ir.Block):
+            x.close = None
+
+
 def _position(home: Sequence[_N], node: _N) -> int:
     """Where `node` itself sits in `home`; a list's `index` would find an equal node."""
     return next(index for index, x in enumerate(home) if x is node)
@@ -408,7 +416,7 @@ def _bodies(node: ir.Node) -> Iterator[list[ir.Node]]:
             yield x.body
 
 
-def _renew(node: ir.Located) -> None:
+def renew(node: ir.Located) -> None:
     """Make `node` new code, as an edit that changes it or its place does: its `pc` goes, its id
     stays, and `origin` says it was native."""
     if node.pc is not None:
@@ -474,7 +482,7 @@ def modify(p: ir.Program, nid: str, /, **args: ir.Value) -> None:
     if missing := [name for name in names if name not in merged]:
         raise EditError(f"{what} needs {missing} too")
     node.args = _bind(what, ops, [merged[name] for name in names])
-    _renew(node)
+    renew(node)
 
 
 def move(program: ir.Program, nid: str, target: str, where: str = "before") -> None:
@@ -502,7 +510,7 @@ def move(program: ir.Program, nid: str, target: str, where: str = "before") -> N
     else:
         position = _position(dest, anchor) + (where == "after")
     dest[position:position] = [node]
-    _renew(node)
+    renew(node)
 
 
 def _kept(block: ir.Block, keep: str | None) -> list[ir.Node]:
@@ -533,7 +541,7 @@ def unwrap(program: ir.Program, nid: str, keep: str | None) -> None:
         raise EditError(f"{nid} is no block")
     body = list(_kept(node, keep))
     for x in body:
-        _renew(x)
+        renew(x)
     position = _position(home, node)
     home[position : position + 1] = body
 
@@ -555,7 +563,7 @@ def add_arm(program: ir.Program, nid: str, arm: ir.Arm, position: int | None = N
     _check_arms(block.opcode, arms)
     _ids(program, index, [arm])
     block.arms[:] = arms
-    _renew(block)
+    renew(block)
 
 
 def insert_arm(program: ir.Program, nid: str, arm: ir.Arm, *, after: bool = False) -> None:
@@ -570,7 +578,7 @@ def insert_arm(program: ir.Program, nid: str, arm: ir.Arm, *, after: bool = Fals
     _check_arms(block.opcode, arms)
     _ids(program, index, [arm])
     block.arms[:] = arms
-    _renew(block)
+    renew(block)
 
 
 def delete_arm(program: ir.Program, nid: str) -> None:
@@ -582,7 +590,7 @@ def delete_arm(program: ir.Program, nid: str) -> None:
     arms = [arm for arm in block.arms if arm is not anchor]
     _check_arms(block.opcode, arms)
     block.arms[:] = arms
-    _renew(block)
+    renew(block)
 
 
 def reorder_arms(program: ir.Program, nid: str, order: Sequence[str]) -> None:
@@ -597,7 +605,7 @@ def reorder_arms(program: ir.Program, nid: str, order: Sequence[str]) -> None:
     arms = [by_id[arm_id] for arm_id in order]
     _check_arms(block.opcode, arms)
     block.arms[:] = arms
-    _renew(block)
+    renew(block)
 
 
 def ids_by_offset(img: asm.Image) -> dict[int, str]:

@@ -13,7 +13,9 @@ from mhfu.files import EM_SPECIES, SPECIES_ROWS
 from mhfu_ai_script import asm, ir
 from mhfu_ai_script.brainfile import BrainFile
 from mhfu_ai_script.catalogue import BEYOND, VARS
+from mhfu_ai_script.combat_edit import ColumnEdit
 from mhfu_ai_script.container import Container, container
+from mhfu_ai_script.draw import DRAW
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, ListEdit, NodeEdit
 from mhfu_ai_script.opcodes import (
     BY_NAME,
@@ -248,17 +250,15 @@ def edit_sets(draw: st.DrawFn, row: int, also: Sequence[int] = ()) -> EditSet:
     edit_set.lists = draw(st.dictionaries(keys, _list_edit(labels), max_size=2))
     edit_set.names = draw(st.dictionaries(_TEXT, _TEXT.filter(bool), max_size=2))
     edit_set.notes = draw(st.dictionaries(_TEXT, _TEXT.filter(bool), max_size=2))
-    if all(
-        not value
-        for value in (
-            edit_set.nodes,
-            edit_set.inserts,
-            edit_set.routines,
-            edit_set.lists,
-            edit_set.names,
-            edit_set.notes,
-        )
-    ):
+    steps = st.builds("{},{}".format, _BYTE, _BYTE) | st.sampled_from(["rng_step", "set_var 1 7"])
+    edit_set.combos = draw(
+        st.dictionaries(_NAME, st.lists(steps, min_size=1, max_size=3).map(tuple), max_size=2)
+    )
+    cells = st.dictionaries(_anchor_ref(row) | _NAME, st.integers(0, DRAW), min_size=1, max_size=3)
+    edit_set.cells = draw(
+        st.dictionaries(_anchor_ref(row), st.builds(ColumnEdit, cells, _TEXT), max_size=2)
+    )
+    if edit_set.is_blank():
         edit_set.names = {"base_0": "Top"}
     return edit_set
 

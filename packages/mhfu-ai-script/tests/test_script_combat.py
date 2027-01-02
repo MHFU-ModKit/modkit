@@ -483,6 +483,20 @@ def test_every_way_into_a_sheet_is_kept():
     assert [way.start for way in ways] == ["base_0", "base_1"]
 
 
+@pytest.mark.parametrize(
+    ("other", "shift", "want"),
+    [
+        # the game's scan for the next branch stops inside the one by other bits
+        ([edit.random([(16, []), (16, [])], shift=5), enter(3, 3)], None, [(3, 3)]),
+        ([enter(3, 3)], 5, []),
+    ],
+)
+def test_a_branch_that_is_more_than_a_pick_is_no_group(other, shift, want):
+    _, model = read({"base_0": [edit.random([(16, [half()]), (16, other)], shift=shift), end()]})
+    rows = model.sheets[0].rows
+    assert len(rows) == 2 and moves(rows[0]) == want
+
+
 def test_a_shifted_pick_has_chances():
     body = [edit.random([(8, [enter(1, 1)]), (24, [enter(2, 2)])], shift=5), end()]
     _, model = read({"base_0": body})

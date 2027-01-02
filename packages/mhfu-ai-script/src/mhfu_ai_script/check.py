@@ -33,8 +33,6 @@ from mhfu_ai_script.opcodes import END_KINDS, OPCODES, Flow, Shape, slot
 
 __all__ = ["OWN_MAINS", "check", "decoded", "finding_at", "is_terminal", "node_of"]
 
-_TOTAL = 32
-"""What a random's weights add up to."""
 _RANDOM = 0x80
 """The marker a random and a random_shifted share."""
 _MAINS = range(8)
@@ -162,8 +160,8 @@ class _Checks:
         opcode = block.opcode
         if opcode.shape is Shape.RANDOM:
             weights = draw.weights(block)
-            if weights is not None and sum(weights) != _TOTAL:
-                text = f"{opcode.name} weights add up to {sum(weights)}, not {_TOTAL}"
+            if weights is not None and sum(weights) != draw.DRAW:
+                text = f"{opcode.name} weights add up to {sum(weights)}, not {draw.DRAW}"
                 self.add("error", "RANDOM_WEIGHTS", text, block.id, script_routine.name)
             for arm in block.arms:
                 if arm.pc is None and arm.args.get("weight") == 0:
@@ -239,7 +237,7 @@ class _Checks:
                 self.add("error", "PAIR_RANGE", text, insn.id, script_routine.name)
         elif insn.opcode.name == "end" and isinstance(kind := insn.args.get("kind"), int):
             need = budget.needs(kind)
-            have = self.contexts[script_routine.name]
+            have = self.contexts.get(script_routine.name)
             if need is None:
                 text = f"end {kind}: the game acts on no such kind"
                 self.add("error", "END_KIND_CONTEXT", text, insn.id, script_routine.name)
@@ -253,7 +251,7 @@ class _Checks:
 
     def refs(self, script_routine: ir.Routine, node: ir.Insn) -> None:
         """The list entries a new instruction names, as each header that runs it has them."""
-        for header_name in self.reach[script_routine.name]:
+        for header_name in self.reach.get(script_routine.name, ()):
             fields = self.headers[header_name].fields
             for ref in ir.refs(node):
                 name = slot(ref.field).name
@@ -508,6 +506,21 @@ def _runs(checks: _Checks, budget_result: budget.Budget | None) -> None:
         checks.add(
             "warning", "CORRELATED_DRAW", text, draw_site.node, index.routine(draw_site.node).name
         )
+
+
+class Places:
+    """Where in a program new code can be."""
+
+    def __init__(self, program: ir.Program) -> None:
+        self._checks = _Checks(program)
+
+    def refused(self, name: str, around: Sequence[ir.Block], nodes: Sequence[ir.Node]) -> str:
+        """Why `nodes` cannot be in the routine `name`, in the blocks `around`, the outermost
+        first; empty when they can. Labels are not looked up."""
+        self._checks.out.clear()
+        self._checks.nodes(ir.Routine(name, list(nodes)), nodes, list(around))
+        faults = (found for found in self._checks.out if found.level == "error")
+        return next((found.message for found in faults if found.code != "UNRESOLVED"), "")
 
 
 def check(

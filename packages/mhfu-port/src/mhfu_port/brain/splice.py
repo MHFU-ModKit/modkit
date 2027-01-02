@@ -28,7 +28,7 @@ of the variant and that move (`moves.combo_ids`: `enter OWN_COMBO_MAIN k 0`).
 A donor `random` of more live arms than MHFU's 13 branches is split: an outer `random` over groups
 of arms and an inner one per group. MHFU's `random` reads the entity's counter without advancing it
 (`rng_step` only adds 1), so the inner reads the outer's draw, and its weights are laid out over the
-outer's share of it (`layout`): every arm keeps the share the one rounding gives it.
+outer's share of it (`draw.layout`): every arm keeps the share the one rounding gives it.
 
 With `[brain] fatigue` the donor's `if_tired`, and `if_stamina_low` at 0 (stamina 0 only precedes
 tired), become the host's `if_gauge_a_low`, which the framework's fatigue helper drives
@@ -47,7 +47,7 @@ from enum import Enum
 from mhfu import addresses
 from mhfu.findings import Finding, Level
 from mhfu.overlay import Overlay
-from mhfu_ai_script import budget, edit, editset, ir, walk
+from mhfu_ai_script import budget, draw, edit, editset, ir, walk
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
@@ -59,7 +59,6 @@ from ..p3species import GLOBAL_540
 from . import p3, p3ops
 
 __all__ = [
-    "ARMS",
     "BUCKETS",
     "GROUP",
     "HOST_OPS",
@@ -68,24 +67,17 @@ __all__ = [
     "QUERIES",
     "Graft",
     "Spliced",
-    "TOTAL",
     "Translator",
     "WHEN",
     "graft",
-    "layout",
     "pair_in",
     "played",
-    "shares",
     "splice",
 ]
 
 Pair = manifest.Pair
-TOTAL = 32
-"""What an MHFU random's weights add up to; MHP3rd's add up to 100."""
-ARMS = 13
-"""Branches of an MHFU random, the padding one included."""
-GROUP = ARMS - 1
-"""Live arms of an inner random of a split one: the padding branch makes it ARMS."""
+GROUP = draw.ARMS - 1
+"""Live arms of an inner random of a split one: the padding branch makes it `draw.ARMS`."""
 BUCKETS = 5
 """Buckets of an MHFU switch_range."""
 MODES: Mapping[int, str] = {1: "if_mode2"}
@@ -162,48 +154,6 @@ class Where:
     call: int | None
     """The call index of the routine the node is in; None while pasting."""
     body: Body
-
-
-def shares(weights: Sequence[int], whole: int = 100) -> tuple[list[int], list[int]]:
-    """MHFU weights for MHP3rd's, which add up to `whole` or less: each `w * 32 / whole` by
-    largest remainder, a non-zero one at least 1, the total at most 32; and the positions that
-    were raised to 1."""
-    exact = [weight * TOTAL for weight in weights]
-    out = [scaled_weight // whole for scaled_weight in exact]
-    spare = max(0, min(TOTAL, (sum(exact) + whole // 2) // whole) - sum(out))
-    for index in sorted(
-        range(len(out)), key=lambda position: (-(exact[position] % whole), position)
-    )[:spare]:
-        out[index] += 1
-    raised = [
-        index
-        for index, (weight, share) in enumerate(zip(weights, out, strict=True))
-        if weight and not share
-    ]
-    for index in raised:
-        out[index] = 1
-    while sum(out) > TOTAL:
-        out[out.index(max(out))] -= 1
-    return out, raised
-
-
-def layout(slots: Sequence[Sequence[int]]) -> list[tuple[int, list[int]]]:
-    """A split random's groups, each an outer branch and an inner random over one draw: `slots` is
-    the share of each arm of each group, in order, from one `shares` over all the arms. A group
-    owning the draws `low..hi` is an outer branch of `high - lo`, and its inner random reads the
-    same draw, so its weights are the arms' own, the draws below `low` added to the first arm and
-    those from `high` to `TOTAL` to the last: they never reach it, and every value that does takes
-    the arm the single-level layout gives. Each pair is the outer weight and the inner weights."""
-    out = []
-    low = 0
-    for group in slots:
-        high = low + sum(group)
-        inner = list(group)
-        inner[0] += low
-        inner[-1] += TOTAL - high
-        out.append((high - low, inner))
-        low = high
-    return out
 
 
 def _text(node: p3.Node) -> str:
@@ -387,7 +337,7 @@ class Graft(ABC):
         self, where: Where | str, values: Sequence[int], raised: Sequence[int], what: str
     ) -> None:
         for index in raised:
-            text = f"{what} weight {values[index]} is raised to 1 of {TOTAL}"
+            text = f"{what} weight {values[index]} is raised to 1 of {draw.DRAW}"
             self.add(where, "info", "P3_WEIGHT", text)
 
     def _weighted(
@@ -398,8 +348,8 @@ class Graft(ABC):
         where: Where | str,
     ) -> list[ir.Node]:
         """A random whose weights `values` add up to `whole` or less; `body` translates an arm."""
-        weights, raised = shares(values, whole)
-        if len(values) + (sum(weights) < TOTAL) > ARMS:
+        weights, raised = draw.shares(values, whole)
+        if len(values) + (sum(weights) < draw.DRAW) > draw.ARMS:
             return self._split(values, weights, raised, body, where)
         self._raised(where, values, raised, "random")
         bodies = [body(index) for index in range(len(values))]
@@ -418,19 +368,20 @@ class Graft(ABC):
     ) -> list[ir.Node]:
         """A random with more live arms than MHFU's takes: an outer random over groups of at most
         `GROUP`, each group an inner random, every one reading the same draw. `weights` are the
-        arms' shares of it (`shares` over all of them); `layout` lays the inner weights out over
-        the outer's, so no arm falls outside its group's band. A group of one arm is its body."""
+        arms' shares of it (`draw.shares` over all of them); `draw.layout` lays the inner weights
+        out over the outer's, so no arm falls outside its group's band. A group of one arm is its
+        body."""
         count = -(-len(values) // GROUP)
         size = -(-len(values) // count)
         cuts = range(0, len(values), size)
-        if len(cuts) + (sum(weights) < TOTAL) > ARMS:
+        if len(cuts) + (sum(weights) < draw.DRAW) > draw.ARMS:
             text = (
                 f"random has {len(values)} live arms, a split over {len(cuts)} groups is too wide"
             )
             self.add(where, "error", "P3_WIDE", text)
             return []
         self._raised(where, values, raised, "random")
-        placed = layout([weights[start : start + size] for start in cuts])
+        placed = draw.layout([weights[start : start + size] for start in cuts])
         branches: list[tuple[int, list[ir.Node]]] = []
         for start, (weight, inner) in zip(cuts, placed, strict=True):
             bodies = [body(index) for index in range(len(values))[start : start + size]]
@@ -782,15 +733,15 @@ class Translator(Graft):
             )
             return []
         buckets = []
-        for draw in range(top + 1):
-            if draw not in cases:
+        for bucket in range(top + 1):
+            if bucket not in cases:
                 self.add(
                     where,
                     "info",
                     "P3_DROPPED",
-                    f"switch_range has no case {draw}: it takes the default's body",
+                    f"switch_range has no case {bucket}: it takes the default's body",
                 )
-            buckets.append(cases[draw] if draw in cases else self._clone(default))
+            buckets.append(cases[bucket] if bucket in cases else self._clone(default))
         buckets.append(default)
         if not any(buckets):
             self.add(where, "info", "P3_DROPPED", "switch_range: every arm is empty")
@@ -1109,13 +1060,13 @@ def _home(nodes: list[ir.Node], target: ir.Located) -> list[ir.Node] | None:
 def _steps(host: ir.Program, edits: EditSet) -> None:
     """A random that can follow another draw in a run is preceded by `rng_step2`, as the host's
     own picks are: the draws are found on the program the edits make. One that is the first node
-    of an arm of a random is not: it reads its parent's draw, which `layout` counts on."""
+    of an arm of a random is not: it reads its parent's draw, which `draw.layout` counts on."""
     applied = editset.apply(host, edits)
     if not applied.ok:
         return
     todo = []
-    for draw in budget.Budget(applied.program).draws:
-        key, _, suffix = draw.node.rpartition(".")
+    for site in budget.Budget(applied.program).draws:
+        key, _, suffix = site.node.rpartition(".")
         nodes = edits.inserts[key].nodes if key in edits.inserts else edits.routines.get(key)
         if nodes is None or not suffix.isdecimal():
             continue

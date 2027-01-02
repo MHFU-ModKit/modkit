@@ -5,8 +5,19 @@ from fractions import Fraction
 
 import pytest
 from mhfu.cli import main
-from mhfu_ai_script import brainfile, combat, combat_model, combat_text, combat_words, edit
+from mhfu_ai_script import (
+    brainfile,
+    build,
+    combat,
+    combat_model,
+    combat_text,
+    combat_words,
+    edit,
+    editset,
+    ir,
+)
 from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script.combat_edit import ColumnEdit
 from mhfu_ai_script.opcodes import BY_NAME, Shape
 from mhfu_ai_script.testing import program_of
 
@@ -164,6 +175,71 @@ def test_the_parts_say_what_each_cell_is():
     assert line == ("calm", "move 2-2", "base_0")
 
 
+def test_changed_cells_show_what_they_were():
+    fight = edit.random([(16, [enter(1, 1)]), (12, [enter(1, 2)]), (4, [enter(1, 1)])])
+    program = program_of({"base_0": [fight, end()]}, {"h0": {"base": ["base_0"]}})
+    (block,) = [node for node in program.nodes() if isinstance(node, ir.Block)]
+    edit_set = editset.EditSet.from_lift(program)
+    edit_set.combos["mine"] = ("2,2",)
+    edit_set.cells[block.id] = ColumnEdit({block.arms[0].id: 8, block.arms[2].id: 4, "mine": 8})
+    got = editset.apply(program, edit_set)
+    text = combat_text.render(
+        combat.read(got.program), got.program, cat.NO_WORDS, everything=True, changes=got.shares
+    )
+    lines = [line.split() for line in text.splitlines() if line.startswith("  move")]
+    assert lines == [
+        ["move", "1-1", "38%*", "(63%)"],
+        ["move", "1-2", "37%"],
+        ["move", "2-2", "25%*", "(0%)"],
+    ]
+    assert text.startswith("* set by the edits")
+    plain = combat_text.render(combat.read(got.program), got.program, cat.NO_WORDS, everything=True)
+    assert "*" not in plain and "(63%)" not in plain
+
+
+def changed(body, **shares):
+    """The tables of the first sheet with these shares in its first column, by the number of the
+    branch."""
+    program = program_of({"base_0": [*body, end()]}, {"h0": {"base": ["base_0"]}})
+    sheet = combat.read(program).sheets[0]
+    pick = ir.Index(program).node(sheet.columns[0].pick)
+    edit_set = editset.EditSet.from_lift(program)
+    cells = {pick.arms[int(name[1:])].id: share for name, share in shares.items()}
+    edit_set.cells[pick.id] = ColumnEdit(cells)
+    got = editset.apply(program, edit_set)
+    sheet = next(one for one in combat.read(got.program).sheets if one.columns[0].pick == pick.id)
+    return combat_text.sheet_table(sheet, (), {}, cat.NO_WORDS, got.shares).parts
+
+
+def test_a_combo_set_to_nothing_stays_in_the_table():
+    (part,) = changed([edit.random([(16, [enter(1, 1)]), (16, [enter(1, 2)])])], b0=0)
+    assert [(row.label, row.cells[0].text, row.cells[0].was) for row in part.rows] == [
+        ("move 1-1", "0%", "50%"),
+        ("move 1-2", "100%", "50%"),
+    ]
+
+
+def test_only_the_sheets_own_numbers_say_what_they_were():
+    step = edit.random([(8, [edit.insn("rng_step")]), (24, [enter(3, 3), end()])])
+    half = edit.random([(16, [enter(1, 1)]), (16, [enter(1, 2)])])
+    parts = changed([half, end()], b0=8)
+    assert [cell.typed for part in parts for row in part.rows for cell in row.cells] == [
+        True,
+        False,
+    ]
+    body = [edit.if_("if_latch", then=[step]), half]
+    program = program_of({"base_0": [*body, end()]}, {"h0": {"base": ["base_0"]}})
+    sheet = next(one for one in combat.read(program).sheets if len(one.ways) == 2)
+    pick = ir.Index(program).node(sheet.columns[0].pick)
+    edit_set = editset.EditSet.from_lift(program)
+    edit_set.cells[pick.id] = ColumnEdit({pick.arms[0].id: 4})
+    got = editset.apply(program, edit_set)
+    sheet = next(one for one in combat.read(got.program).sheets if len(one.ways) == 2)
+    own, other = combat_text.sheet_table(sheet, (), {}, cat.NO_WORDS, got.shares).parts
+    assert [row.cells[0].typed for row in own.rows] == [True, False]
+    assert not any(row.cells[0].typed or row.cells[0].was for row in other.rows)
+
+
 def test_the_detail_has_the_shares_and_the_calls():
     program = synthetic()
     sheet = combat.read(program).sheets[0]
@@ -236,6 +312,11 @@ def test_the_command_reads_a_brain_file(game, tmp_path, capsys):
     args = ["script", "--doc", str(doc), "--table", "--data", str(game.root), "-o", str(out)]
     assert main(args) == 0
     assert "Fight:" in out.read_text() and "turn > " in out.read_text()
+    edit_set = editset.EditSet.from_lift(build.lift_row(game, 75, 75))
+    edit_set.cells["75:00000001"] = ColumnEdit({"75:00000002": 4}, "calm > near")
+    brainfile.save(brainfile.BrainFile(75, rows={75: edit_set}), doc)
+    assert main(args) == 0
+    assert out.read_text().startswith("left out: calm > near: the choice is gone\n")
     assert main([*args, "--variant", "99"]) == 1
     assert "no map type 99" in capsys.readouterr().err
     assert main([*args, "--json"]) == 0

@@ -713,6 +713,8 @@ def contexts(program: ir.Program) -> dict[str, frozenset[str]]:
     while todo:
         name = todo.pop()
         for dst, how in edges[name]:
+            if dst not in lab:  # a slot that holds data
+                continue
             want = lab[name] if how is None else (lab[name] & _ENTRY_LABELS) | {how}
             if not want <= lab[dst]:
                 lab[dst] |= want

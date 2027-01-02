@@ -19,20 +19,26 @@ from typing import ClassVar
 from mhfu_ai_script.ir import Block, Node
 
 __all__ = [
+    "ARMS",
     "DRAW",
     "FRESH",
     "Exits",
     "Spread",
+    "band",
     "basis",
     "clashes",
     "doubted",
+    "inner",
     "join",
+    "layout",
+    "leaves",
     "nested",
     "normal",
     "reaches",
     "renew",
     "scaled",
     "share",
+    "shares",
     "spans",
     "split",
     "step",
@@ -43,6 +49,8 @@ __all__ = [
 
 DRAW = 32
 """Values of a pick's draw; a branch's weight is a share of it."""
+ARMS = 13
+"""Branches a random can have."""
 _WIDTH = DRAW.bit_length() - 1
 # a mask's low bits are the shifts of the picks that narrowed the draw
 _DOUBT = 1 << 16
@@ -261,6 +269,73 @@ def spans(weights: Sequence[int], low: int = 0, high: int = DRAW) -> list[range]
     for roll in range(low, high):
         rolls[take(weights, roll)].append(roll)
     return [range(found[0], found[-1] + 1) if found else range(0) for found in rolls]
+
+
+def shares(
+    weights: Sequence[int], whole: int = 0, total: int = DRAW
+) -> tuple[list[int], list[int]]:
+    """`total` draws for `weights`, which add up to `whole` (by default what they do) or less: each
+    `w * total / whole` by largest remainder, a non-zero one at least 1 while there is room; and
+    the positions that were raised to 1."""
+    whole = whole or sum(weights) or 1
+    exact = [weight * total for weight in weights]
+    out = [scaled_weight // whole for scaled_weight in exact]
+    spare = max(0, min(total, (sum(exact) + whole // 2) // whole) - sum(out))
+    for index in sorted(
+        range(len(out)), key=lambda position: (-(exact[position] % whole), position)
+    )[:spare]:
+        out[index] += 1
+    raised = [index for index, weight in enumerate(weights) if weight and not out[index]]
+    if sum(map(bool, weights)) > total:
+        return out, []
+    for index in raised:
+        out[index] = 1
+    while sum(out) > total:
+        out[out.index(max(out))] -= 1
+    return out, raised
+
+
+def inner(body: Sequence[Node]) -> Block | None:
+    """The random that is all a branch of a random runs: it reads the branch's own draw, so its
+    branches stand for that one. None when a weight of it is a label."""
+    only = body[0] if len(body) == 1 else None
+    if isinstance(only, Block) and only.opcode.name == "random" and weights(only) is not None:
+        return only
+    return None
+
+
+def leaves(block: Block, low: int = 0, high: int = DRAW) -> dict[str, int]:
+    """The draws of `low..high` that each branch takes, by the arm's id; a branch that is a
+    random itself (`inner`) gives way to its own."""
+    out: dict[str, int] = {}
+    for arm, span in zip(block.arms, spans(weights(block) or [], low, high), strict=True):
+        within = inner(arm.body) if block.opcode.name == "random" else None
+        if within is not None:
+            out |= leaves(within, span.start, span.stop)
+        else:
+            out[arm.id] = len(span)
+    return out
+
+
+def band(parts: Sequence[int], low: int) -> list[int]:
+    """The weights of a random that only the draws from `low` on reach, as many as `parts` adds
+    up to, so that each branch takes its part: the draws below go to the first branch and those
+    above to the last, and never arrive."""
+    out = list(parts)
+    out[0] += low
+    out[-1] += DRAW - low - sum(parts)
+    return out
+
+
+def layout(groups: Sequence[Sequence[int]]) -> list[tuple[int, list[int]]]:
+    """The weights of an outer random and of the inner one in each of its branches, which all
+    read one draw, so that they take it as one random over all `groups` does."""
+    out = []
+    low = 0
+    for group in groups:
+        out.append((sum(group), band(group, low)))
+        low += sum(group)
+    return out
 
 
 def nested(nodes: Sequence[Node], sees: range | None = None) -> dict[int, range]:

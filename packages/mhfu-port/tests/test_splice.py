@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from mhfu import addresses
-from mhfu_ai_script import brainfile, budget, build, edit, ir, opcodes, source, walk
+from mhfu_ai_script import brainfile, budget, build, draw, edit, ir, opcodes, source, walk
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.editset import Anchor
 from mhfu_port import hosts, manifest
@@ -118,32 +118,6 @@ def host(prologue: bool = True) -> ir.Program:
 # ---- weights
 
 
-@pytest.mark.parametrize(
-    ("weights", "want"),
-    [
-        ([25] * 4, [8] * 4),
-        ([24, 13, 6, 17, 8, 6, 16, 10], [8, 4, 2, 5, 3, 2, 5, 3]),
-        ([10], [3]),
-        ([0, 100], [0, 32]),
-        ([1, 99], [1, 31]),
-    ],
-)
-def test_shares(weights, want):
-    assert splice.shares(weights)[0] == want
-
-
-@pytest.mark.parametrize(
-    ("weights", "whole", "want"),
-    [([1, 2, 3, 4], 10, [3, 6, 10, 13]), ([5, 5], 10, [16, 16]), ([1, 29], 30, [1, 31])],
-)
-def test_shares_within_a_whole(weights, whole, want):
-    assert splice.shares(weights, whole)[0] == want
-
-
-def test_shares_name_what_is_raised():
-    assert splice.shares([1, 99])[1] == [0]
-
-
 def test_random_scales_and_drops_zero_arms():
     arms = [case(1, enter(2, 3)), case(0, enter(2, 4)), case(99, enter(2, 4))]
     got, translator = translate(base_0=blk("random", arms=arms))
@@ -156,8 +130,8 @@ def test_random_pads_when_weights_fall_short():
     assert got == ["random", "branch 16", "  enter 1 2 0", "branch 16"]
 
 
-def taken(nodes: Sequence[ir.Node], draw: int) -> int | None:
-    """The k of the `enter 1 k` that the draw `draw` reaches, through randoms that all read it."""
+def taken(nodes: Sequence[ir.Node], roll: int) -> int | None:
+    """The k of the `enter 1 k` that the draw `roll` reaches, through randoms that all read it."""
     for node in nodes:
         if isinstance(node, ir.Insn) and node.opcode.name == "enter":
             return int(node.args["sub"])
@@ -165,17 +139,17 @@ def taken(nodes: Sequence[ir.Node], draw: int) -> int | None:
             total = 0
             for arm in node.arms:
                 total += arm.args["weight"]
-                if draw < total:
-                    return taken(arm.body, draw)
+                if roll < total:
+                    return taken(arm.body, roll)
     return None
 
 
 def one_layout(weights: Sequence[int]) -> list[int | None]:
     """The arm each draw takes in a single random over the arms' shares."""
     out: list[int | None] = []
-    for index, share in enumerate(splice.shares(weights)[0]):
+    for index, share in enumerate(draw.shares(weights, 100)[0]):
         out += [index] * share
-    return out + [None] * (splice.TOTAL - len(out))
+    return out + [None] * (draw.DRAW - len(out))
 
 
 def wide(weights: Sequence[int], **spec_kwargs: object) -> tuple[list[ir.Node], splice.Translator]:
@@ -188,14 +162,14 @@ def wide(weights: Sequence[int], **spec_kwargs: object) -> tuple[list[ir.Node], 
 
 
 def test_random_too_wide():
-    arms = [case(1, enter(2, 3)) for _ in range(splice.ARMS * splice.GROUP + 1)]
+    arms = [case(1, enter(2, 3)) for _ in range(draw.ARMS * splice.GROUP + 1)]
     got, translator = translate(base_0=blk("random", arms=arms))
     assert got == [] and found(translator) == [("error", "P3_WIDE")]
 
 
 def test_random_with_thirteen_arms_and_no_padding_fits():
     nodes, translator = wide([8, 8, 8, 8, 8, 8, 8, 8, 7, 7, 7, 7, 8])
-    assert [node.opcode.name for node in nodes] == ["random"] and len(nodes[0].arms) == splice.ARMS
+    assert [node.opcode.name for node in nodes] == ["random"] and len(nodes[0].arms) == draw.ARMS
     assert not translator.findings
 
 
@@ -204,7 +178,7 @@ def test_random_with_thirteen_arms_and_padding_is_split():
     assert found(translator) == [("info", "P3_SPLIT")]
     (outer,) = nodes
     assert [arm.body[0].opcode.name for arm in outer.arms[:2]] == ["random", "random"]
-    assert [sum(arm.args["weight"] for arm in outer.arms)] == [splice.TOTAL]
+    assert [sum(arm.args["weight"] for arm in outer.arms)] == [draw.DRAW]
     assert [len(arm.body[0].arms) for arm in outer.arms[:2]] == [7, 6]
 
 
@@ -220,17 +194,13 @@ def test_random_with_thirteen_arms_and_padding_is_split():
 def test_a_wide_random_takes_the_arm_of_one_layout(weights):
     nodes, translator = wide(weights)
     assert ("info", "P3_SPLIT") in found(translator)
-    got = [taken(nodes, draw) for draw in range(splice.TOTAL)]
+    got = [taken(nodes, roll) for roll in range(draw.DRAW)]
     assert got == one_layout(weights)
     assert {taken_arm for taken_arm in got if taken_arm is not None} == set(range(len(weights)))
     for outer in nodes[0].arms:
         for inner in outer.body:
-            assert sum(arm.args["weight"] for arm in inner.arms) == splice.TOTAL
-            assert len(inner.arms) <= splice.ARMS
-
-
-def test_the_layout_gives_each_group_its_band():
-    assert splice.layout([[3, 2], [4], [1, 5]]) == [(5, [3, 29]), (4, [32]), (6, [10, 22])]
+            assert sum(arm.args["weight"] for arm in inner.arms) == draw.DRAW
+            assert len(inner.arms) <= draw.ARMS
 
 
 def test_a_wide_random_keeps_the_arms_in_order():
@@ -247,7 +217,7 @@ def test_a_wide_random_keeps_the_arms_in_order():
 
 def test_a_wide_random_that_falls_short_keeps_its_pad():
     nodes, _ = wide([4] * 14)
-    reached = [taken(nodes, draw) for draw in range(splice.TOTAL)]
+    reached = [taken(nodes, roll) for roll in range(draw.DRAW)]
     assert reached.count(None) == nodes[0].arms[-1].args["weight"] == 14
     assert nodes[0].arms[-1].body == []
 
