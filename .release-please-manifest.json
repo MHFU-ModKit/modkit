@@ -14,6 +14,6 @@
   "packages/ui-driver": "0.1.0",
   "apps/studio": "0.1.1",
   "apps/hud": "0.1.1",
-  "apps/blender": "0.1.1",
+  "apps/blender": "0.2.0",
   "ppsspp": "0.1.0"
 }
