@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from mhfu import addresses
 from mhfu_ai_script import budget, check, edit, ir, lift
 from mhfu_ai_script.budget import Budget
@@ -294,6 +296,71 @@ def test_route_ends_return(kind):
         "loop_0": [nop(), edit.insn("end", kind)],
     }
     assert count(routines, {"base": ["base_0"], "loop": ["loop_0"]}) == 4
+
+
+_LISTS = {name: [f"{name}_{index}" for index in range(2)] for name in ("base", *_ROUTINES, "node")}
+
+
+def _step(draw):
+    """An instruction that goes on, calls, jumps, yields or ends."""
+    which = st.integers(0, 1)
+    makers = [
+        nop,
+        enter,
+        lambda: edit.insn(draw(st.sampled_from(["call", "call_ret", "goto"])), draw(which)),
+        lambda: edit.insn("call_deep", 0, draw(which)),
+        lambda: edit.insn("call_spot", 1, 1),
+        lambda: edit.insn("route_run"),
+        lambda: edit.insn("end", draw(st.sampled_from([0, 1, 2, 3, 4, 0xFB]))),
+    ]
+    return draw(st.sampled_from(makers))()
+
+
+@st.composite
+def _calling(draw):
+    """A program whose routines call each other every way there is; some of its code is new."""
+    body = st.composite(lambda pick, size: [_step(pick) for _ in range(pick(st.integers(1, size)))])
+    routines = {
+        name: [*draw(body(3)), edit.if_("if_mode2", then=draw(body(2)), else_=draw(body(2)))]
+        for names in _LISTS.values()
+        for name in names
+    }
+    program = build(routines, _LISTS)
+    edit.put(
+        program, draw(st.sampled_from(sorted(routines))), [pick([1, 1], nop()), *draw(body(2))]
+    )
+    return program
+
+
+@given(program=_calling())
+def test_a_return_no_run_reads_changes_nothing(program):
+    def found():
+        made = Budget(program)
+        runs = {
+            name: (run_info.count, run_info.unbounded or run_info.path)
+            for name, run_info in made.runs.items()
+            if not name.startswith("after")
+        }
+        said = [(finding.code, finding.message) for finding in check.check(program)]
+        return runs, made.worst.count, made.restarts, made.draws, made.stalls, said
+
+    lean = found()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(budget._Walk, "_lean", lambda self, state: state)
+        assert found() == lean
+
+
+def test_a_return_no_run_reads_is_dropped():
+    arms = [(1, [edit.insn("call_ret", index)]) for index in range(3)]
+    routines = {
+        "base_0": [edit.random(arms), enter()],
+        "base_1": [nop(), edit.insn("goto", 0)],
+        **{f"ret_{index}": [edit.insn("goto", 1)] for index in range(3)},
+    }
+    lists = {"base": ["base_0", "base_1"], "ret": [f"ret_{index}" for index in range(3)]}
+    (walk,) = Budget(build(routines, lists)).walks
+    inside = [state for state in walk.memo if state.site == walk.graph.entry["base_1"]]
+    assert {state.rets for state in inside} == {(-1,) * 4}
 
 
 def test_ignored_end_ends_the_run():
