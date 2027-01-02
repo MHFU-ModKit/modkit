@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.3.0](https://github.com/MHFU-ModKit/modkit/compare/mhfu-map-edit-v0.2.0...mhfu-map-edit-v0.3.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **mhfu-map-edit:** `live.climbs`, `live.CLIMB` and `scene.CLIMB_MATERIALS` are gone: a climbable wall needs no area load.
+
+### Features
+
+* **mhfu-map-edit:** a map document suggests where it is first saved ([0f1b33e](https://github.com/MHFU-ModKit/modkit/commit/0f1b33e3f57379521177462ca1260411121be087))
+* **ui-driver:** UX task files, their runner and report ([969cbaa](https://github.com/MHFU-ModKit/modkit/commit/969cbaa34711629dc5b134882bbd449d3a1e06fe))
+
+
+### Bug Fixes
+
+* **mhfu-map-edit:** a climb warning says how steep, a hold names its reload ([fcd6fab](https://github.com/MHFU-ModKit/modkit/commit/fcd6fab36d179eb1995114b55e05f30ca1e838e5))
+* **mhfu-map-edit:** a climbable wall climbs, and a send or a hold no longer stalls the game ([ad81c62](https://github.com/MHFU-ModKit/modkit/commit/ad81c62af8f2304dbe20360ca2e361ebacef6bbf))
+* **mhfu-map-edit:** a surface edit keeps the triangle's plane ([1959b59](https://github.com/MHFU-ModKit/modkit/commit/1959b59aad95db76ed1f23b97925f2ff978ae676))
+* **mhfu-map-edit:** the push log counts retagged triangles and names the hold ([6ae0c9c](https://github.com/MHFU-ModKit/modkit/commit/6ae0c9caeee5e1038916bf902f4573caeebded94))
+* **studio:** a climbable wall climbs, and a send no longer stalls the game ([7123277](https://github.com/MHFU-ModKit/modkit/commit/7123277a5ecf99f191ed03ffee41a3a3760d3a68))
+* **studio:** a collision pick's surface in Selection; Save starts in the user's documents ([27de2a6](https://github.com/MHFU-ModKit/modkit/commit/27de2a6890b3752c4672bb98290e22f5a9b36d88))
+* **studio:** a holding send says its edit landed and what it waits for ([b03f17b](https://github.com/MHFU-ModKit/modkit/commit/b03f17b993e7bbe9c638176a67e2d90927d5dbf3))
+* **studio:** a send says what came of it, a climb asks for the area load ([bd869f6](https://github.com/MHFU-ModKit/modkit/commit/bd869f6e371998edfe71fd7da963a5e99969776c))
+* **studio:** an agent session keeps new documents in its own folder ([a41467d](https://github.com/MHFU-ModKit/modkit/commit/a41467d6973d2c7c3957047e38d3cc387a2ea985))
+* **studio:** next steps and send buttons say what happens ([229a0cc](https://github.com/MHFU-ModKit/modkit/commit/229a0cc180da0f03471525293ac8c37c365c6d05))
+
 ## [0.2.0](https://github.com/MHFU-ModKit/modkit/compare/mhfu-map-edit-v0.1.0...mhfu-map-edit-v0.2.0) (2026-12-01)
 
 
