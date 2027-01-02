@@ -47,6 +47,7 @@ __all__ = [
     "carry",
     "hipped",
     "measure",
+    "pace",
     "path",
     "raised",
     "root",
@@ -146,6 +147,16 @@ def measure(
             )
         )
     return out
+
+
+def pace(clip: Clip) -> float:
+    """World units a frame a looping clip goes forward, by its first two tracks: joint 0's and the
+    root's. 0.0 for a clip that plays once."""
+    length = motion.frames(clip)
+    if not clip.loop or not length:
+        return 0.0
+    ways = (motion.places(clip, track, Z) for track in (0, 1))
+    return sum(way[-1] - way[0] for way in ways if way) / length
 
 
 def path(anim: fu.Anim, skeleton: Skeleton, entry: int, frames: ArrayLike) -> fk.Floats:

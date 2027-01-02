@@ -15,13 +15,18 @@ entry once, and the other clips they displace go to free entries. A clip with a 
 of its source for a jump (`brain.own` makes them): it takes the entry its `slot` names and displaces
 nothing, its source keeping its own; `spare` lists the entries that can take one. What fills the
 entries left over is `motion.build`'s.
+
+The entry the host walks with (`hosts.HostRow.walk`) is the one the packer fills by what a clip
+does: with the donor's that goes forward at the pace nearest the host's own, in exchange for the
+one it would hold (`laid`).
 """
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from mhfu import inject
 from mhfu.entries import ENTRY_BANK, PART_STREAMS
@@ -31,7 +36,7 @@ from . import donors, hosts, manifest
 from .fk import entry_slot, part_clip
 from .model import clip_key
 from .motion import cut, filled
-from .travel import KEY_STEP, Turn
+from .travel import KEY_STEP, Turn, pace
 
 __all__ = [
     "LIB",
@@ -43,6 +48,7 @@ __all__ = [
     "for_manifest",
     "holder",
     "ids_of",
+    "laid",
     "lua",
     "module_name",
     "moved",
@@ -229,6 +235,33 @@ def plan(
     )
 
 
+def laid(
+    clips: Mapping[str, manifest.Clip], donor: Mapping[int, Clip], host: AnimPack, species: int
+) -> Layout:
+    """`plan` of the clips of `donor`, by id, with one that walks in the entry the host walks with;
+    what the manifest places stays."""
+    placed = plan(clips, donor, host, species)
+    known = hosts.HOSTS.get(species)
+    walk = None if known is None else known.walk
+    theirs = None if walk is None else part_clip(host, 0, walk)
+    wanted = 0.0 if theirs is None else pace(theirs)
+    if walk is None or wanted <= 0 or walk in placed.placed:
+        return placed
+    paces = {
+        entry: pace(donor[cid])
+        for entry, cid in placed.entries.items()
+        if entry not in placed.placed
+    }
+    walks = [entry for entry, found in paces.items() if found > 0]
+    if not walks:
+        return placed
+    best = min(walks, key=lambda entry: (abs(math.log(paces[entry] / wanted)), entry))
+    entries = {**placed.entries, walk: placed.entries[best]}
+    if walk in placed.entries:
+        entries[best] = placed.entries[walk]
+    return replace(placed, entries=dict(sorted(entries.items())))
+
+
 def spare(
     clips: Mapping[str, manifest.Clip], ids: Collection[int], host: AnimPack, species: int
 ) -> list[int]:
@@ -386,9 +419,11 @@ def moved(before: Layout, after: Layout) -> dict[int, tuple[int | None, int | No
     }
 
 
-def for_manifest(port_manifest: manifest.Manifest, ids: Collection[int], host: AnimPack) -> Layout:
-    """The layout of the manifest's clips over `host`."""
-    return plan(port_manifest.clips, ids, host, port_manifest.port.host_species)
+def for_manifest(
+    port_manifest: manifest.Manifest, ids: Mapping[int, Clip], host: AnimPack
+) -> Layout:
+    """The layout of the manifest's clips over `host`; `ids` are the donor's clips by id."""
+    return laid(port_manifest.clips, ids, host, port_manifest.port.host_species)
 
 
 def names(port_manifest: manifest.Manifest, layout: Layout) -> dict[int, str]:

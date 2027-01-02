@@ -127,14 +127,14 @@ def test_clips(games, ports, tmp_path, capsys):
     path = tmp_path / "z.toml"
     shutil.copyfile(ports / "zinogre.toml", path)
     labels = tmp_path / "l.txt"
-    labels.write_text("3 -> packed there\n7 -> a new one\n")
+    labels.write_text("4 -> packed there\n7 -> a new one\n")
     args = ["port", "clips", str(path), "--import-labels", str(labels), *data]
     assert main(args) == 0
     assert "+[clips.clip_07]" in capsys.readouterr().out and "clip_07" not in path.read_text()
     assert main([*args, "--write"]) == 0
     port_manifest = manifest.load(path)
     assert port_manifest.clips["clip_07"].labelled_build.startswith("unrecorded: l.txt")
-    assert (port_manifest.clips["clip_03"].source, port_manifest.clips["clip_07"].source) == (24, 7)
+    assert (port_manifest.clips["clip_04"].source, port_manifest.clips["clip_07"].source) == (24, 7)
     assert port_manifest.clips["clip_07"].slot is None, "a name pins nothing"
 
 

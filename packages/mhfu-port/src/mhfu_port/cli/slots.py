@@ -67,7 +67,7 @@ def _layout(
 ) -> layout.Layout:
     """The manifest's layout of the donor's clips, else the packer's alone."""
     clips = port_manifest.clips if port_manifest is not None else {}
-    return layout.plan(clips, donor, host, species)
+    return layout.laid(clips, donor, host, species)
 
 
 def run_slots(args: argparse.Namespace) -> int:

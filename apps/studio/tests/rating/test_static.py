@@ -52,12 +52,18 @@ def test_a_synthetic_pac_has_no_findings_and_the_tip_is_checked_against_a_host()
     assert static.pac_facts(pac).tip is None
 
 
-def test_a_port_that_brings_its_attack_records_is_synced(data):
+def test_a_port_that_brings_its_attack_records_is_synced(data, monkeypatch):
     port_manifest = manifest.load(checkout.ports() / "brute_tigrex.toml")
     derived = donors.of_port(port_manifest).derived(port_manifest, data)
     pac = build.build(derived[0].manifest, data).pac
     host = intel.SpeciesIntel(intel.hits(intel.Game(data.mhfu), 75))
+    walks: list[int] = []
+    asked = verify.walk_check
+    monkeypatch.setattr(
+        verify, "walk_check", lambda port, walk: (walks.append(walk), asked(port, walk))[1]
+    )
     facts = static.gather(port_manifest, data, pac, host, derived)
+    assert (walks, facts.failed_checks) == ([3], [])
     assert not facts.unsynced and "OWN_MOVE_REFUSED" not in {one.code for one in facts.findings}
     assert {round(share.overlap, 3) for share in facts.volumes} == {1.0}
 

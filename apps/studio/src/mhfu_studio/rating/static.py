@@ -87,11 +87,11 @@ class Facts:
     """How much of the donor's volumes each damaging window of the own moves hits with."""
 
 
-def pac_facts(pac: bytes, host: bytes | None = None) -> Facts:
+def pac_facts(pac: bytes, host: bytes | None = None, species: int | None = None) -> Facts:
     """The checks of the PAC alone: engine rules, the audit, the fork tear, the stretch and the
-    tip."""
+    tip; `species` is the host's."""
     port = verify.Port(pac)
-    checks = verify.audit(port, host=None if host is None else verify.Port(host))
+    checks = verify.audit(port, host=None if host is None else verify.Port(host), species=species)
     errors = [
         result.message
         for result in constraints.validate(port.model, port.skeleton, port.anim)
@@ -126,7 +126,7 @@ def gather(
     """Every static check of the build `pac` of `manifest` (as it is, own moves not yet derived)
     against `games`; `expanded` is `Donor.derived` of the manifest when the caller has it."""
     host = games.mhfu.read(manifest.port.host_frame)
-    facts = pac_facts(pac, host)
+    facts = pac_facts(pac, host, manifest.port.host_species)
     port = verify.Port(pac)
     prepared, derived = expanded or donors.of_port(manifest).derived(manifest, games)
     full, brought = prepared.manifest, prepared.brought

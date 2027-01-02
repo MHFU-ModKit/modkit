@@ -83,6 +83,44 @@ def test_pin_from_full():
     assert (base.unplaced, got.unplaced, got.entries[1]) == ((100,), (1,), 100)
 
 
+def going(pace: float, loop: bool = True) -> Clip:
+    """A clip of 10 frames that goes `pace` forward in each."""
+    return Clip([Track([Channel(0x100, [Keyframe(0, 0), Keyframe(round(160 * pace), 10)])])], loop)
+
+
+STANDS = going(0)
+
+
+@pytest.mark.parametrize(
+    ("donor", "named", "want"),
+    [
+        ({3: STANDS, 4: going(5), 7: going(2)}, {}, {3: 4, 4: 3, 7: 7}),
+        ({3: STANDS, 4: going(1), 7: going(9)}, {}, {3: 7, 4: 4, 7: 3}),
+        ({3: going(4), 4: going(40)}, {}, {3: 3, 4: 4}),
+        ({3: STANDS, 4: going(4, loop=False), 5: going(-4)}, {}, {3: 3, 4: 4, 5: 5}),
+        ({3: STANDS, 4: going(4)}, {"stand": Named(3)}, {3: 3, 4: 4}),
+        ({3: STANDS, 4: going(4), 5: going(9)}, {"run": Named(4)}, {3: 5, 4: 4, 5: 3}),
+        ({3: STANDS, 4: going(4)}, {"walk": Named(source=4)}, {3: 4, 4: 3}),
+        ({4: going(4)}, {}, {3: 4, 4: 4}),
+    ],
+    ids=["swaps", "by_ratio", "keeps", "none_walks", "pinned", "others_pin", "a_name", "empty"],
+)
+def test_a_clip_that_walks_is_where_the_host_walks(donor, named, want):
+    host_info = host({1, 2, 3})
+    host_info.streams[0][3] = going(4)
+    got = layout.laid(named, donor, host_info, TIGREX)
+    assert got.entries == want
+    assert got.ids.keys() == donor.keys()
+
+
+def test_a_host_whose_walk_is_not_known_keeps_the_packing():
+    donor = {3: STANDS, 4: going(4)}
+    host_info = host({3})
+    assert layout.laid({}, donor, host_info, TIGREX).entries == {3: 3, 4: 4}, "his stands"
+    host_info.streams[0][3] = going(4)
+    assert layout.laid({}, donor, host_info, 99).entries == {3: 3, 4: 4}, "no row"
+
+
 def test_place():
     port_manifest = manifest.loads(HEAD + "[clips.run]\nslot = 1\n")
     ids, host_info = {1, 2, 205}, host({1, 2, 3})
@@ -304,8 +342,8 @@ def test_turns_lua():
 @pytest.mark.parametrize(("name", "clips", "odd"), [("zinogre", 102, 20), ("brute_tigrex", 77, 4)])
 def test_ports(data, name, clips, odd):
     """Every source clip in an entry, a cut one in each cut: under the capacity in its own but
-    the Tigrex's partial 24 and 25, the pinned and those a pin displaced, the manifest's where it
-    says, the rest packed."""
+    the Tigrex's partial 24 and 25, the pinned and those a pin displaced, the host's walk and the
+    clip it displaced, the manifest's where it says, the rest packed."""
     port_manifest = manifest.load(PORTS / f"{name}.toml")
     pins = {clip.slot for clip in port_manifest.clips.values() if clip.slot is not None}
     donor_info, host_info = (
@@ -325,10 +363,10 @@ def test_ports(data, name, clips, odd):
         for clip_id in donor_info.clips
         if clip_id < got.capacity and clip_id not in got.partial
     }
-    assert all(
-        got.ids[clip_id] == clip_id
-        for clip_id in own - {got.entries[entry] for entry in pins} - pins
-    )
+    walk = hosts.HOSTS[TIGREX].walk
+    moved = pins | {got.entries[entry] for entry in (*pins, walk)} | {walk}
+    assert all(got.ids[clip_id] == clip_id for clip_id in own - moved)
+    assert travel.pace(donor_info.clips[got.entries[walk]]) > 4
     assert all(
         clip.slot is None or got.entries[clip.slot] == clip.id
         for clip in port_manifest.clips.values()

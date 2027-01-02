@@ -32,16 +32,20 @@ class HostRow:
     """Its AI step's jump table over REACTION_CHECK codes."""
     code_sets: frozenset[int] = frozenset()
     """The volume sets its attack nodes' code names itself, so no record does."""
+    walk: int | None = None
+    """The entry its pair (1, 0) walks with, which ends only when that clip has gone the way asked:
+    never, with one that stands still."""
 
 
 HOSTS: Mapping[int, HostRow] = {
-    1: HostRow(hub=(0, 17), entries=101, plays={5: 6, 6: 5}),
+    1: HostRow(hub=(0, 17), entries=101, plays={5: 6, 6: 5}, walk=3),
     75: HostRow(
         hub=(0, 2),
         entries=123,
         combat="base_3",
         reactions=addresses.EM75_REACTIONS,
         code_sets=frozenset({12, 13}),  # the second phase of attacks 0x15 and 0x16
+        walk=3,
     ),
 }
 

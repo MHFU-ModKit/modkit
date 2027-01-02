@@ -15,6 +15,7 @@ from mhp_formats.skeleton import Bone, Skeleton
 PORTS = checkout.ports()
 TIGREX = 75
 LOC_Y = 0x080
+LOC_Z = 0x100
 FRAMES = 8
 # a root, a pelvis forking into a front leg (with a foot) and a rear leg
 PARENTS = [-1, 0, 1, 1, 2]
@@ -212,6 +213,28 @@ def test_host(data):
     assert verify.tear(ported) is None
 
 
+def test_walk_check():
+    bones = skeleton()
+    bones.bones[0] = Bone(parent=-1, child=1, position=LOCAL[0], stream=0)
+    there = lifted(0, 0.0)
+    there.tracks[1].channels.append(Channel(LOC_Z, [Keyframe(0, 0), Keyframe(1600, FRAMES)]))
+    once = port(there, rest(), skel=bones)
+    there.loop = True
+    stands = rest()
+    stands.loop = True
+    ported = port(there, stands, skel=bones)
+    found = [verify.walk_check(ported, entry) for entry in (0, 1, 2)]
+    assert [(check.ok, check.detail) for check in found] == [
+        (True, "entry 0 goes 100 forward in 8 frames"),
+        (False, "entry 1 goes 0 forward in 8 frames"),
+        (False, "entry 2 is empty"),
+    ]
+    assert (
+        verify.walk_check(once, 0).detail == "entry 0 goes 100 forward in 8 frames and plays once"
+    )
+    assert not verify.walk_check(once, 0).ok
+
+
 def test_tip_check(data, tmp_path, capsys):
     host = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     assert verify.tip_check(host, host).detail == "chain 45 46 47, carriers 43 43 44"
@@ -230,8 +253,10 @@ def test_tip_check(data, tmp_path, capsys):
     bare = tmp_path / "bare.bin"
     bare.write_bytes(pac(rest()))
     assert main(["verify", str(bare)]) == 0
-    assert main(["verify", str(bare), "--host", str(TIGREX), "--data", str(data.mhfu.root)]) == 0
-    assert "PASS  the host's dropped tail" in capsys.readouterr().out
+    assert main(["verify", str(bare), "--host", str(TIGREX), "--data", str(data.mhfu.root)]) == 1
+    said = capsys.readouterr().out
+    assert "PASS  the host's dropped tail" in said and "1 failed" in said
+    assert "FAIL  the host's walk gets there" in said
 
 
 @pytest.mark.parametrize("name", sorted(path.stem for path in PORTS.glob("*.toml")))
