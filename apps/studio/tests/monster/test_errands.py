@@ -276,7 +276,7 @@ def test_what_a_port_derives_stays_while_its_tables_change(
 
     def report(manifest: Manifest, *_: object) -> SimpleNamespace:
         assert manifest.brain is not None
-        spliced.append((manifest.brain.cells, manifest.brain.combo))
+        spliced.append((manifest.brain.cells, manifest.brain.combo, [*manifest.brain.table]))
         return SimpleNamespace(findings=[finding_at("error", "TEST", "spliced")])
 
     monkeypatch.setattr(own, "expand", expand)
@@ -287,10 +287,13 @@ def test_what_a_port_derives_stays_while_its_tables_change(
     assert doc is not None
     cells: dict[str, dict[str, int | str]] = {"23:00000001": {"23:00000002": 4}}
     combo = {"mine": ["1,1"]}
+    one = {"of": "23:00000001", "when": "if_enraged"}
     for change in (
         lambda manifest: None,
         lambda manifest: setattr(manifest.brain, "cells", cells),
         lambda manifest: setattr(manifest.brain, "combo", combo),
+        lambda manifest: setattr(manifest.brain, "table", {"first": one, "second": one}),
+        lambda manifest: setattr(manifest.brain, "table", {"second": one, "first": one}),
         lambda manifest: setattr(manifest.brain, "fatigue", True),
         lambda manifest: games.__setitem__(0, "two") or setattr(manifest.brain, "cells", {}),
     ):
@@ -299,8 +302,17 @@ def test_what_a_port_derives_stays_while_its_tables_change(
         wait_until(lambda: not bare_brain.splicing())
     used = [(brain.fatigue, which) for brain, which in derived]
     assert used == [(False, "one"), (True, "one"), (True, "two")]
-    assert not any(brain.cells or brain.combo for brain, _ in derived)
-    assert spliced == [({}, {}), (cells, {}), (cells, combo), (cells, combo), ({}, combo)]
+    assert not any(brain.cells or brain.combo or brain.table for brain, _ in derived)
+    order = ["second", "first"]
+    assert spliced == [
+        ({}, {}, []),
+        (cells, {}, []),
+        (cells, combo, []),
+        (cells, combo, ["first", "second"]),
+        (cells, combo, order),
+        (cells, combo, order),
+        ({}, combo, order),
+    ]
 
 
 def test_a_splice_says_what_does_not_fit_and_its_own_moves(

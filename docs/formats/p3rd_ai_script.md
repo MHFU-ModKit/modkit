@@ -138,8 +138,9 @@ What `[brain]` does not say, the build reads (`mhfu_port.brain.defaults`):
 
 ### Changes to the combat tables
 
-`[brain.cells]` and `[brain.combo]` change how often the spliced brain plays a combo, with the keys
-of a [brain file](brain_file.md#an-edit-set)'s `cells` and `combo`. A choice and its branches go by
+`[brain.cells]` and `[brain.combo]` change how often the spliced brain plays a combo, and
+`[brain.table]` copies a table for when a test holds, with the keys of a
+[brain file](brain_file.md#an-edit-set)'s `cells`, `combo` and `table`. A choice and its branches go by
 the donor's own addresses, `{donor}:{pc:08X}` (`mhfu-port brain ID --raw` lists them), which hold
 whatever else the splice makes of the script; a choice that is pasted twice changes in both places.
 What the script keeps of the host goes by the host's ids, as in a brain file. A combo names an own
@@ -153,6 +154,10 @@ move by its name. A branch the donor never takes (weight 0) is not in the script
 said = "near"                    # for messages
 "58:09C70003" = 13               # of 32
 "slam twice" = 4
+
+[brain.table.hurt]
+of = "58:09C70000"               # in the copy: "hurt/58:09C70000"
+when = "switch_hp 30"            # below 30 percent
 ```
 
 ### Posture

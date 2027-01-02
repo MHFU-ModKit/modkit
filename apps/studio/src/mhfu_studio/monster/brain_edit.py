@@ -28,7 +28,7 @@ from typing import ClassVar
 from mhfu.findings import Finding
 from mhfu.stage import row_name
 from mhfu_ai_script import catalogue as cat
-from mhfu_ai_script import combat_edit, edit, editset, ir, parse, walk
+from mhfu_ai_script import combat_edit, edit, editset, ir, parse, refs, walk
 from mhfu_ai_script.brainfile import BrainFile
 from mhfu_ai_script.build import Built
 from mhfu_ai_script.catalogue import Pairs
@@ -46,6 +46,10 @@ from mhfu_ai_script.opcodes import (
     operands,
     slot,
 )
+from mhfu_ai_script.situations import Situation, Situations, needing, settled
+from mhfu_ai_script.situations import data as situation_data
+from mhfu_ai_script.situations import read as read_situations
+from mhfu_ai_script.situations import tables as same_tables
 from mhfu_port.brain import cells as port_cells
 from mhfu_port.manifest import Brain
 
@@ -64,14 +68,17 @@ __all__ = [
     "Tables",
     "add_arm",
     "add_else",
+    "add_situation",
     "back_to_game",
     "bar",
+    "change_situation",
     "check_operands",
     "default_node",
     "delete",
     "drop_combo",
     "drop_misfits",
     "drop_shares",
+    "drop_situation",
     "earlier",
     "insert",
     "insert_code",
@@ -148,6 +155,8 @@ class Gesture:
     """The undo step's name."""
     refused: ClassVar[frozenset[str]] = frozenset()
     """The findings it may not bring, beside every error."""
+    tables: ClassVar[bool] = False
+    """It works on the combat tables, so its program has what they put in."""
 
     def edit(self, brain_file: BrainFile, row: int, lift: ir.Program) -> None:
         """Change `brain_file`: the row's edit set is made when there is none, dropped when the
@@ -159,15 +168,16 @@ class Gesture:
         if old is not None and old.build.lower() != lift.sha1:
             raise EditError("the edits in the file are for another build of the game")
         edit_set = _open(old, lift)
-        was, had = {key: one.copy() for key, one in edit_set.cells.items()}, dict(edit_set.combos)
-        context = _Context(lift, edit_set)
+        was = edit_set.copy()
+        context = _Context(lift, edit_set, copies=self.tables)
         names = context.tagged()
         self.change(context)
         _renumber(context, names)
         _anchor_later(context)
         _tidy(edit_set)
-        typed = _typed(was, edit_set.cells, _changed(had, edit_set.combos))
-        _verify(lift, context.findings, edit_set, self.refused, typed)
+        typed = _typed(was.cells, edit_set.cells, _changed(was.combos, edit_set.combos))
+        asked = _changed(was.tables, edit_set.tables) if self.tables else ()
+        _verify(lift, context.findings, edit_set, self.refused, typed, asked)
         _store(brain_file, old, edit_set)
 
     def change(self, context: _Context) -> None:
@@ -210,9 +220,9 @@ Combos = Mapping[str, tuple[str, ...]]
 """Combos of the modder's own, by name: a line for each step."""
 
 
-def _changed(was: Combos, now: Combos) -> set[str]:
-    """The combos that are new or have other steps."""
-    return {name for name, steps in now.items() if was.get(name) != steps}
+def _changed(was: Mapping[str, object], now: Mapping[str, object]) -> set[str]:
+    """What is new in `now` or not as it `was`, by name."""
+    return {name for name, one in now.items() if was.get(name) != one}
 
 
 def _typed(
@@ -234,10 +244,12 @@ def _verify(
     edit_set: EditSet,
     refused: Collection[str],
     typed: Collection[str] = (),
+    asked: Collection[str] = (),
 ) -> None:
     """Refuse a change `apply` finds fault with: a bad operand, a lost anchor, arms that break
     their block's rules, a finding of the codes `refused`. Faults the edits had already (`was`)
-    are not the gesture's, unless it set a share in that column (`typed`)."""
+    are not the gesture's, unless it set a share in that column (`typed`). Of the situations
+    `asked`, both tables must play."""
     known = {_key(finding) for finding in was}
     got = _applied(lift, edit_set)
     for finding in got.findings:
@@ -247,6 +259,8 @@ def _verify(
         if fault and _key(finding) not in known or mine and node_id in typed:
             text = finding.message.removeprefix(f"{node_id}: ") if node_id else finding.message
             raise EditError(text)
+    if any(settled(got.program, name, edit_set.tables[name]) for name in asked):
+        raise EditError("the monster only comes here when that is settled: one never plays")
 
 
 _VIEW: list[tuple[ir.Program, EditSet, Applied]] = []
@@ -275,6 +289,11 @@ class _Item:
     obj: ir.Node | None = None
 
 
+def _missing(ref: str, what: str = "node") -> EditError:
+    made = "the Table page makes this code: change it there"
+    return EditError(made if refs.is_made(ref) else f"no {what} {ref}")
+
+
 def _list_of(program: ir.Program, index: ir.Index, ref: str) -> list[ir.Node]:
     for item in program.items:
         if isinstance(item, ir.Routine) and item.name == ref:
@@ -282,7 +301,7 @@ def _list_of(program: ir.Program, index: ir.Index, ref: str) -> list[ir.Node]:
     try:
         node = index.node(ref)
     except KeyError:
-        raise EditError(f"no routine or node {ref}") from None
+        raise _missing(ref, "routine or node") from None
     if isinstance(node, ir.Arm):
         return node.body
     if isinstance(node, ir.Block):
@@ -314,11 +333,20 @@ def _native(lift: ir.Program) -> ir.Index:
     return _LAST[0][1]
 
 
+def _plain(edit_set: EditSet) -> EditSet:
+    """`edit_set` without what the combat tables change."""
+    out = edit_set.copy()
+    out.tables.clear()
+    out.cells.clear()
+    return out
+
+
 class _Context:
     """What a gesture works on: the edit set it changes, and the program those edits made when
-    the gesture began. Never write to that program: it shares its nodes with the lift."""
+    the gesture began; without `copies`, before the combat tables put in theirs, so that the weights
+    are the script's own. Never write to that program: it shares its nodes with the lift."""
 
-    def __init__(self, lift: ir.Program, edit_set: EditSet) -> None:
+    def __init__(self, lift: ir.Program, edit_set: EditSet, *, copies: bool) -> None:
         self.lift, self.edit_set = lift, edit_set
         self.native = _native(lift)
         self.routines = {routine.name for routine in lift.routines()}
@@ -328,6 +356,8 @@ class _Context:
         """Game nodes to move after what stands before them in a scope of new code, once the ids
         of new code are known."""
         self.program = got.program
+        if (edit_set.tables or edit_set.cells) and not copies:
+            self.program = editset.apply(lift, _plain(edit_set)).program
         self.index = ir.Index(self.program)
         self.scopes: dict[int, str] = {}
         self.blocks: dict[str, ir.Block] = {}
@@ -351,7 +381,7 @@ class _Context:
         try:
             return self.index.node(ref)
         except KeyError:
-            raise EditError(f"no node {ref}") from None
+            raise _missing(ref) from None
 
     def node(self, ref: str) -> ir.Node:
         node = self.locate(ref)
@@ -402,10 +432,7 @@ class _Context:
 
     def code(self, ref: str) -> ir.Located:
         """The node or arm of new code with this id, as an object of the edit set."""
-        try:
-            return self.table()[ref]
-        except KeyError:
-            raise EditError(f"{ref} is not new code") from None
+        return self.table()[ref]
 
     def home(self, ref: str) -> _Scope:
         """The scope whose list holds the node `ref`."""
@@ -575,13 +602,15 @@ def _arrange_native(
 
 def _renumber(context: _Context, before: Mapping[int, tuple[ir.Located, str]]) -> None:
     """New code is named by its place, so a change shifts ids: point every reference at the
-    new id of the node it named."""
+    new id of the node it named. What was set in the tables of one that is gone goes too."""
     after = context.tagged()
     moved = {
         old: after[node_id][1]
         for node_id, (_, old) in before.items()
         if node_id in after and after[node_id][1] != old
     }
+    gone = {old for node_id, (_, old) in before.items() if node_id not in after}
+    editset.forget(context.edit_set, (), gone.__contains__)
     if not moved:
         return
     context.edit_set.rename(lambda ref: moved.get(ref, ref))
@@ -1174,10 +1203,11 @@ class Tables:
     program: ir.Program
     cells: dict[str, ColumnEdit]
     combos: dict[str, tuple[str, ...]]
+    situations: Situations
     changes: Mapping[str, Sequence[combat_edit.Share]]
     """What the cells came to in `program`, by column."""
     misfits: Collection[str] = ()
-    """The columns in which what is set no longer fits."""
+    """The columns in which what is set no longer fits, and the situations that do not."""
     names: Mapping[str, str] = field(default_factory=dict)
     """What the cells call an id of `program`, where that is another name."""
     moves: port_cells.Moves = field(default_factory=dict)
@@ -1193,7 +1223,7 @@ class Tables:
         index = ir.Index(self.program)
         node = index.node(ref) if ref in index else None
         if not isinstance(node, ir.Block):
-            raise EditError(f"no node {ref}")
+            raise EditError("the table is not there any more")
         return node
 
     def draws(self, column: str, arms: Sequence[str]) -> int:
@@ -1224,6 +1254,42 @@ class Tables:
         _, found = port_cells.steps({name: self.combos[name]}, self.moves)
         return found[0].message if found else ""
 
+    def situation(self, name: str) -> Situation:
+        if name not in self.situations:
+            raise EditError(f"no situation is called {name}")
+        return self.situations[name]
+
+    def free(self, text: str, was: str = "") -> str:
+        """The name `text` is for a situation, one that has it at most `was`."""
+        ((name, _),) = read_situations({text.strip(): {}}).items()
+        if name != was and name in self.situations:
+            raise EditError(f"a situation is called {name} already")
+        return name
+
+    def forget(self, name: str) -> None:
+        """Without the situation `name`, those of its table and what is set in them."""
+        for one in (lost := needing(self.situations, [name])):
+            del self.situations[one]
+        for key in [*self.cells]:
+            if not lost.isdisjoint(refs.inside(key)[0]):
+                del self.cells[key]
+
+    def change(self, was: str, name: str, when: str) -> None:
+        """The situation `was` under another name and test, with what is set in it."""
+
+        def called(ref: str) -> str:
+            names, own = refs.inside(ref)
+            return "/".join((*(name if one == was else one for one in names), own))
+
+        found = [*self.situations.items()]
+        self.situations.clear()
+        for key, one in found:
+            test = when if key == was else one.when
+            self.situations[name if key == was else key] = Situation(called(one.table), test)
+        cells = {called(key): column.renamed(called) for key, column in self.cells.items()}
+        self.cells.clear()
+        self.cells.update(cells)
+
     def take_out(self, name: str) -> None:
         """Forget the combo `name`; what it took the place of (`_TakeOver`) comes back."""
         del self.combos[name]
@@ -1237,9 +1303,12 @@ class Tables:
 class Shares(Gesture):
     """A gesture on the combat tables alone, which a port's manifest takes too."""
 
+    tables = True
+
     def change(self, context: _Context) -> None:
         edit_set, found = context.edit_set, misfits_of(context.findings)
-        self.put(Tables(context.program, edit_set.cells, edit_set.combos, context.shares, found))
+        own = edit_set.cells, edit_set.combos, edit_set.tables
+        self.put(Tables(context.program, *own, context.shares, found))
 
     def on_port(self, built: Built, brain: Brain, moves: port_cells.Moves) -> Brain:
         """The `[brain]` of a port after this, whose cells go by the donor's addresses; `built`
@@ -1247,21 +1316,40 @@ class Shares(Gesture):
         does."""
         cells, out = (combat_edit.columns(brain.cells) for _ in range(2))
         combos, own = (combat_edit.combo_lines(brain.combo) for _ in range(2))
-        names = {node.id: node.origin for node in built.program.nodes() if node.origin}
-        found, shares = misfits_of(built.applied.findings), built.applied.shares
-        misfits = [names.get(one, one) for one in found]
-        self.put(Tables(built.program, out, own, shares, misfits, names, moves))
-        if (cells, combos) == (out, own):
+        had, asked = (read_situations(brain.table) for _ in range(2))
+
+        def edits(
+            cells: Mapping[str, ColumnEdit],
+            combos: Combos,
+            situations: Situations,
+        ) -> EditSet:
+            edit_set = built.edits.copy()
+            edit_set.cells = {}
+            edit_set.combos, _ = port_cells.steps(combos, moves)
+            edit_set.tables = situations
+            edit_set.cells = port_cells.placed(built.lift, edit_set, cells)
+            return edit_set
+
+        was = built.applied
+        if built.edits.tables != had:  # the tables to work on are not those of that splice
+            was = editset.apply(built.lift, edits(cells, combos, had))
+        names = {node.id: node.origin for node in was.program.nodes() if node.origin}
+        misfits = [names.get(one, one) for one in misfits_of(was.findings)]
+        self.put(Tables(was.program, out, own, asked, was.shares, misfits, names, moves))
+        if (cells, combos, had) == (out, own, asked):
             return brain
+        fresh = _changed(had, asked)
+        named = (out.keys() - cells.keys()) | {asked[name].table for name in fresh}
+        if not all(map(refs.is_native, named)):
+            raise EditError("a port file has no name for it: no address of the donor leads here")
         typed = _typed(cells, out, _changed(combos, own))
-        edit_set = built.edits.copy()
-        edit_set.cells = {}
-        edit_set.combos, _ = port_cells.steps(own, moves)
-        edit_set.cells = port_cells.placed(built.lift, edit_set, out)
         here = {one for one, origin in names.items() if origin in typed} | typed
-        _verify(built.lift, built.applied.findings, edit_set, self.refused, here)
+        _verify(built.lift, was.findings, edits(out, own, asked), self.refused, here, fresh)
         return dataclasses.replace(
-            brain, cells=combat_edit.column_data(out), combo=combat_edit.combo_data(own)
+            brain,
+            cells=combat_edit.column_data(out),
+            combo=combat_edit.combo_data(own),
+            table=situation_data(asked),
         )
 
     def put(self, tables: Tables) -> None:
@@ -1361,6 +1449,50 @@ class _DropCombo(Shares):
 
 
 @dataclass(frozen=True)
+class _AddSituation(Shares):
+    """A table of its own where `when` holds, which starts as what is shown."""
+
+    name: str
+    table: str
+    when: str
+    refused = _FITS
+
+    def put(self, tables: Tables) -> None:
+        name = tables.free(self.name)
+        tables.block(self.table)
+        one = {name: {"of": tables.called(self.table), "when": self.when}}
+        tables.situations.update(read_situations(one))
+
+        def copied(ref: str) -> str:
+            return f"{name}/{ref}"
+
+        found = edit.everything(same_tables(tables.program, self.table))
+        for key in {tables.called(node.id) for node in found} & {*tables.cells}:
+            tables.cells[copied(key)] = tables.cells[key].renamed(copied)
+
+
+@dataclass(frozen=True)
+class _ChangeSituation(Shares):
+    was: str
+    name: str
+    when: str
+    refused = _FITS
+
+    def put(self, tables: Tables) -> None:
+        tables.situation(self.was)
+        tables.change(self.was, tables.free(self.name, self.was), self.when)
+
+
+@dataclass(frozen=True)
+class _DropSituation(Shares):
+    name: str
+
+    def put(self, tables: Tables) -> None:
+        tables.situation(self.name)
+        tables.forget(self.name)
+
+
+@dataclass(frozen=True)
 class _DropShares(Shares):
     table: str | None
     columns: tuple[str, ...]
@@ -1368,6 +1500,7 @@ class _DropShares(Shares):
     def put(self, tables: Tables) -> None:
         if self.table is None:
             tables.cells.clear()
+            tables.situations.clear()
             return
         tables.block(self.table)
         combat_edit.drop_shares(
@@ -1382,9 +1515,11 @@ class _DropMisfits(Shares):
         mended = [key for key, one in tables.cells.items() if one.shares.keys() & set(faulty)]
         for name in faulty:
             tables.take_out(name)
-        for column in tables.misfits:
-            if column not in mended:
-                tables.cells.pop(column, None)
+        for one in tables.misfits:
+            if one in tables.situations:
+                tables.forget(one)
+            elif one not in mended:
+                tables.cells.pop(one, None)
 
 
 # ---- words
@@ -1404,7 +1539,7 @@ class _Note(Gesture):
             or self.ref in context.index
         )
         if not known:
-            raise EditError(f"no node, insert or routine {self.ref}")
+            raise _missing(self.ref, "node, insert or routine")
         context.edit_set.notes[self.ref] = self.text.strip()
 
 
@@ -1501,6 +1636,8 @@ class _Back(Gesture):
             editset.revert_node(edit_set, context.lift, self.ref)
         elif self.ref in context.routines or self.ref in edit_set.routines:
             editset.revert_routine(edit_set, context.lift, self.ref)
+        elif refs.is_made(self.ref):
+            raise _missing(self.ref)
         else:
             raise EditError(f"{self.ref} is new code: delete it, or take its insert out")
         _shares_back(context, self.ref)
@@ -1686,6 +1823,21 @@ def take_over(
 def drop_combo(name: str) -> Shares:
     """Without a combo of the modder's own, in every table; what it took over comes back."""
     return _DropCombo("Remove a combo", name)
+
+
+def add_situation(name: str, table: str, when: str) -> Shares:
+    """A copy of a combat table for where the test `when` holds (`situations`)."""
+    return _AddSituation("New situation", name, table, when)
+
+
+def change_situation(was: str, name: str, when: str) -> Shares:
+    """The situation `was` under another name or test, with all that is set in its table."""
+    return _ChangeSituation("Change a situation", was, name, when)
+
+
+def drop_situation(name: str) -> Shares:
+    """Without the table of a situation, and without those made from it."""
+    return _DropSituation("Remove a situation", name)
 
 
 def drop_shares(table: str | None = None, columns: Sequence[str] = ()) -> Shares:

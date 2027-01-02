@@ -24,6 +24,7 @@ from mhfu_ai_script.editset import Anchor, EditSet, ListEdit
 from mhfu_ai_script.opcodes import Shape, operands
 from mhfu_ai_script.testing import native as native_program
 from mhfu_ai_script.testing import program_of
+from mhfu_port.manifest import Brain
 from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.brain_edit import Gesture, Place
 
@@ -960,7 +961,7 @@ def test_a_share_that_does_not_fit_is_refused(maps: Rig) -> None:
     maps.refuse(brain_edit.set_share(block.id, pick.id, [first, third], 13), "33 of 32")
     maps.refuse(brain_edit.set_share(block.id, pick.id, [first, third], 11), "other 1 of 32")
     maps.refuse(brain_edit.set_share(block.id, pick.id, ["75:00000001"], 4), "gone")
-    maps.refuse(brain_edit.set_share("75:00000001", pick.id, [first], 4), "no node")
+    maps.refuse(brain_edit.set_share("75:00000001", pick.id, [first], 4), "not there any more")
 
 
 def test_what_did_not_fit_before_stops_no_other_change(maps: Rig) -> None:
@@ -1019,7 +1020,7 @@ def test_a_table_and_all_tables_go_back_to_the_game(maps: Rig) -> None:
         maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 20))
     assert maps.edit_set is not None and len(maps.edit_set.cells) == 3
     block, pick = picked(maps)
-    maps.refuse(brain_edit.drop_shares("75:00000001", [pick.id]), "no node")
+    maps.refuse(brain_edit.drop_shares("75:00000001", [pick.id]), "not there any more")
     maps.run(brain_edit.drop_shares(block.id, [pick.id]))
     assert maps.edit_set is not None
     assert list(maps.edit_set.cells) == [picked(maps, 2)[1].id]
@@ -1132,6 +1133,181 @@ def test_removing_a_combo_keeps_what_others_did(maps: Rig) -> None:
     assert (held.shares[first], held.shares[second]) == (0, 0)
     maps.run(brain_edit.drop_combo("ours"))
     assert maps.edit_set.cells[pick.id].shares == {second: 0}
+
+
+def test_a_situation_takes_along_what_a_combo_took_over(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first, second, _ = (arm.id for arm in pick.arms)
+    maps.run(brain_edit.set_share(block.id, pick.id, [second], 2))
+    maps.run(brain_edit.take_over("mine", ["1,2"], block.id, [(pick.id, [first], "near")]))
+    maps.run(brain_edit.add_situation("angry", block.id, "if_enraged"))
+    assert maps.edit_set is not None
+    assert maps.edit_set.cells[f"angry/{pick.id}"].given == {f"angry/{first}": "mine"}
+    maps.run(brain_edit.drop_combo("mine"))
+    assert maps.edit_set.cells[pick.id].shares == {second: 2}
+    assert maps.edit_set.cells[f"angry/{pick.id}"].shares == {f"angry/{second}": 2}
+
+
+def new_table(maps: Rig, angry: bool = False) -> tuple[ir.Block, ir.Block]:
+    """A table of the modder's own after the first map's, in a test for rage if `angry`."""
+    made: ir.Node = table(16, 8, 8)
+    nodes = [edit.if_("if_enraged", then=[made])] if angry else [made]
+    maps.run(brain_edit.insert(Place.after(picked(maps)[0].id), nodes))
+    block = next(one for one in blocks(maps.program, "switch_range") if one.id.startswith("u"))
+    pick = block.arms[0].body[0]
+    assert isinstance(pick, ir.Block)
+    return block, pick
+
+
+def set_ids(maps: Rig) -> set[str]:
+    """What the situations and the cells name."""
+    edit_set = maps.edit_set
+    assert edit_set is not None
+    shares = [key for column in edit_set.cells.values() for key in column.shares]
+    return {*(one.table for one in edit_set.tables.values()), *edit_set.cells, *shares}
+
+
+def test_a_situation_follows_new_code_as_its_ids_shift(maps: Rig) -> None:
+    block, pick = new_table(maps)
+    maps.run(brain_edit.add_situation("hurt", block.id, "switch_hp 30"))
+    maps.run(brain_edit.add_situation("worse", f"hurt/{block.id}", "if_enraged"))
+    inner = f"worse/hurt/{pick.id}"
+    arm = f"worse/hurt/{pick.arms[0].id}"
+    maps.run(brain_edit.set_share(f"worse/hurt/{block.id}", inner, [arm], 30))
+    assert set_ids(maps) == {"u1.0", "hurt/u1.0", "worse/hurt/u1.2", "worse/hurt/u1.3"}
+    maps.run(brain_edit.insert(Place.before(block.id), [enter(7, 7)]))
+    assert set_ids(maps) == {"u1.1", "hurt/u1.1", "worse/hurt/u1.3", "worse/hurt/u1.4"}
+    moved = next(one for one in blocks(maps.program, "random") if one.id.startswith("worse/hurt/u"))
+    assert draw.weights(moved) == [30, 1, 1]
+
+
+def test_new_code_that_goes_takes_its_situations(maps: Rig) -> None:
+    block, pick = new_table(maps, angry=True)
+    maps.run(brain_edit.insert(Place.after(block.id), [enter(7, 7)]))
+    maps.run(brain_edit.add_situation("hurt", block.id, "switch_hp 30"))
+    maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 30))
+    maps.run(brain_edit.delete(block.id))
+    assert maps.edit_set is not None
+    assert not maps.edit_set.tables and not maps.edit_set.cells
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_a_branch_comes_and_goes_beside_set_shares(maps: Rig, typed: bool) -> None:
+    block, pick = picked(maps)
+    if typed:
+        maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 20))
+    want = weights_of(maps)
+    maps.run(brain_edit.add_arm(pick.id))
+    (new,) = (node.id for node in maps.program.nodes() if node.id.startswith("u"))
+    maps.run(brain_edit.set_share(block.id, pick.id, [new], 4))
+    maps.run(brain_edit.remove_arm(new))
+    assert new not in set_ids(maps) if typed else maps.edit_set is None
+    assert weights_of(maps) == want
+
+
+def test_new_code_in_the_place_of_other_keeps_its_shares(maps: Rig) -> None:
+    block, pick = new_table(maps)
+    maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 30))
+    before = set_ids(maps)
+    maps.run(brain_edit.replace(pick.id, "random_shifted"))
+    assert set_ids(maps) == before
+
+
+def test_a_situation_changes_its_name_and_its_test(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first = pick.arms[0].id
+    maps.run(brain_edit.add_situation("hurt", block.id, "switch_hp 30"))
+    maps.run(brain_edit.add_situation("worse", f"hurt/{block.id}", "if_enraged"))
+    maps.run(brain_edit.set_share(f"hurt/{block.id}", f"hurt/{pick.id}", [f"hurt/{first}"], 30))
+    maps.run(brain_edit.change_situation("hurt", "low {1}", "switch_hp 20"))
+    assert maps.edit_set is not None
+    assert [(name, one.table, one.when) for name, one in maps.edit_set.tables.items()] == [
+        ("low {1}", block.id, "switch_hp 20"),
+        ("worse", f"low {{1}}/{block.id}", "if_enraged"),
+    ]
+    assert maps.edit_set.cells[f"low {{1}}/{pick.id}"].shares == {f"low {{1}}/{first}": 30}
+    maps.run(brain_edit.change_situation("low {1}", "low {1}", "switch_hp 10"))
+    maps.refuse(brain_edit.change_situation("worse", "low {1}", "if_enraged"), "already")
+    maps.refuse(brain_edit.change_situation("worse", "worse", "switch_hp 60"), "never plays")
+    maps.refuse(brain_edit.change_situation("gone", "new", "if_enraged"), "no situation is called")
+
+
+def test_a_name_with_braces_is_a_name(maps: Rig) -> None:
+    block, pick = picked(maps)
+    maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 30))
+    maps.run(brain_edit.add_situation("{0} or {}", block.id, "if_enraged"))
+    assert maps.edit_set is not None
+    assert maps.edit_set.cells["{0} or {}/" + pick.id].shares == {
+        "{0} or {}/" + pick.arms[0].id: 30
+    }
+
+
+@pytest.mark.parametrize("number", range(3))
+def test_a_situation_on_any_map(maps: Rig, number: int) -> None:
+    block, _ = picked(maps, number)
+    maps.run(brain_edit.add_situation("hurt", block.id, "switch_hp 30"))
+    copies = [one.id for one in blocks(maps.program, "switch_range") if one.id.startswith("hurt/")]
+    assert len(copies) == (1 if number == 2 else 2)
+
+
+@pytest.mark.parametrize("last", [20, 30, 50])
+def test_a_test_that_an_older_situation_answers_is_refused(maps: Rig, last: int) -> None:
+    block, _ = picked(maps)
+    maps.run(brain_edit.add_situation("hurt", block.id, "switch_hp 30"))
+    gesture = brain_edit.add_situation("other", block.id, f"switch_hp {last}")
+    if last > 30:
+        maps.run(gesture)
+    else:
+        maps.refuse(gesture, "one never plays")
+
+
+def test_the_script_page_works_around_a_situation(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first = pick.arms[0]
+    maps.run(brain_edit.add_situation("hurt", block.id, "switch_hp 30"))
+    made = "the Table page makes this code"
+    maps.refuse(brain_edit.delete(f"hurt/{block.id}"), made)
+    maps.refuse(brain_edit.set_note(f"hurt/{block.id}", "x"), made)
+    maps.refuse(brain_edit.back_to_game(f"hurt/{block.id}"), made)
+    maps.refuse(brain_edit.insert(Place.end(f"hurt/{first.id}"), [enter(7, 7)]), made)
+    maps.run(brain_edit.put_combo("mine", ["1,2", "1,3"]))
+    maps.run(brain_edit.set_share(block.id, pick.id, ["mine"], 8))
+    own = next(node.id for node in maps.program.nodes() if "mine" in node.id)
+    maps.refuse(brain_edit.remove_arm(own), made)
+    maps.refuse(brain_edit.back_to_game(own), made)
+    maps.run(brain_edit.insert(Place.before(block.id), [enter(7, 7)]))
+    body = next(one for one in maps.program.routines() if one.name == "base_0").body
+    assert [one.opcode.name for one in body if isinstance(one, ir.Insn | ir.Block)] == [
+        "enter",
+        "switch_hp",
+        "end",
+    ]
+
+
+def test_a_port_file_names_no_new_code(maps: Rig) -> None:
+    block, pick = new_table(maps)
+    built = build.Built.from_lift(maps.lift, maps.edit_set)
+    gestures = [
+        brain_edit.add_situation("hurt", block.id, "switch_hp 30"),
+        brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 30),
+    ]
+    for gesture in gestures:
+        with pytest.raises(EditError, match="has no name for it"):
+            gesture.on_port(built, Brain(donor=43), {})
+    native_id = picked(maps)[0].id
+    made = brain_edit.add_situation("hurt", native_id, "switch_hp 30")
+    after = made.on_port(built, Brain(donor=43), {})
+    assert after.table == {"hurt": {"of": native_id, "when": "switch_hp 30"}}
+
+
+def test_reverting_a_column_leaves_the_situation_s(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first = pick.arms[0].id
+    maps.run(brain_edit.set_share(block.id, pick.id, [first], 30))
+    maps.run(brain_edit.add_situation("hurt", block.id, "switch_hp 30"))
+    maps.run(brain_edit.drop_shares(block.id, [pick.id]))
+    assert maps.edit_set is not None and [*maps.edit_set.tables] == ["hurt"]
+    assert maps.edit_set.cells[f"hurt/{pick.id}"].shares == {f"hurt/{first}": 30}
 
 
 def test_a_share_typed_over_what_a_combo_took_is_the_modders(maps: Rig) -> None:

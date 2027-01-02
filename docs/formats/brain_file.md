@@ -66,6 +66,7 @@ No other key is allowed. A row is in one section only: its own, or the `also` of
 | `list."HEADER.LIST"` | Changes to a header's list (`h0.call`, `h1.int_0x20`, `h0.deep2`): `fork`, `set.N`, `append` |
 | `combo` | Combos of the modder's own, by name: a list of steps |
 | `cells."ID"` | What is set in one column of a combat table: the `random` ID |
+| `table.NAME` | A copy of a combat table that plays while a test holds |
 | `name`, `note` | A display name for a native routine, a note on a node, an insert or a routine |
 
 Native nodes are named by the lift's ids, `{row}:{pc:08X}`, the address `mhfu script N` lists
@@ -98,13 +99,19 @@ anchor in another insert's code: `after = "u1.2"`.
   new routine cannot run, or that calls a routine that is not there, and a branch that goes on into
   another table. A branch that is a `random` itself gives way to its branches; a column with a
   `random_shifted` in a branch takes no change, and one that is a `random_shifted` no combo.
+- `table`: `of` is the id of the table's block, `when` the test as source text: an `if_...` with its
+  operands, or a switch and the one case that is meant (`"switch_hp 30"`: below 30 percent). The
+  table stays for when the test fails, and where other maps run the same table they get the copy
+  too. What is in the copy is called `NAME/ID`, which `cells` and the `of` of another copy can
+  name. Of two copies of one table the first in the file is asked first. One that does not fit
+  leaves the table as it is, with a warning, and so what is set in it does not count.
 - `list`: `fork` gives the header its own copy of a shared list first; `set` fills slots by index
   (`"-"` is empty, `"extern 0x..."` a word outside the program, else an item name); `append`
   adds entries.
 
 `apply` runs the edits in a fixed order: build check, new routines, `op`, `args`, `arms`, then
 moves and inserts in one pass in which each waits for the code it anchors in, `bypass`, `delete`,
-`cells`, lists, labels. A bad anchor or a cycle is a finding, not a failure (`DOC_ANCHOR`,
+`table`, `cells`, lists, labels. A bad anchor or a cycle is a finding, not a failure (`DOC_ANCHOR`,
 `DOC_CONFLICT`); see `docs/formats/ai_script.md`, "Editing".
 
 ## Code

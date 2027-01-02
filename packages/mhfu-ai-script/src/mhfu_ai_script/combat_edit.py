@@ -23,6 +23,7 @@ from typing import NamedTuple
 from mhfu_ai_script import check, combat_model, doc, draw, edit, ir, parse, source
 from mhfu_ai_script.combat_steps import end_kind, is_leaving
 from mhfu_ai_script.opcodes import Shape
+from mhfu_ai_script.refs import base, is_name
 
 __all__ = [
     "FULL",
@@ -58,8 +59,6 @@ _SAID = "said"
 _PAIR = re.compile(r"(\d+),(\d+)")
 _MAP = re.compile(r"h\d+_")
 """In front of the name of a routine that only another header (map type) has."""
-_ID = re.compile(r"\d+:[0-9A-F]{8}.*|\w+(\.\d+)+")
-"""The id of a node, which a combo's name is not."""
 
 
 @dataclass
@@ -116,11 +115,6 @@ class Misfit(edit.EditError):
 
 
 # as data
-
-
-def is_name(key: str) -> bool:
-    """Whether a key of `ColumnEdit.shares` is the name of a combo."""
-    return not _ID.fullmatch(key)
 
 
 def _names_combo(text: str) -> bool:
@@ -552,9 +546,10 @@ class _Sources:
             if gone := next((label for label in labels if label not in self._names), ""):
                 raise Misfit(GONE, f"the combo {key!r} calls {gone}, which is gone")
             return made if _leaving(made) else made + edit.clone(_own_ending(pick))
-        index = self.scope if key in self.scope else self.lift
-        block = index.block_of(key)
-        arm = index.node(key) if key in index else None
+        # what the other edits took out is as the game has it, for a situation's copy too
+        index, name = (self.scope, key) if key in self.scope else (self.lift, base(key))
+        block = index.block_of(name)
+        arm = index.node(name) if name in index else None
         if block is None or not isinstance(arm, ir.Arm) or "weight" not in arm.args:
             raise Misfit(GONE, f"the combo {key} is gone")
         if draw.inner(arm.body) is not None:

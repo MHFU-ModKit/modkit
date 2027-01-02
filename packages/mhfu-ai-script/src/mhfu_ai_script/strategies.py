@@ -28,6 +28,7 @@ from mhfu_ai_script.opcodes import (
     Shape,
     operands,
 )
+from mhfu_ai_script.situations import Situation, Situations
 from mhfu_ai_script.testing import LOAD_ADDRESS, PROGRAM_BASE, native
 
 __all__ = ["brain_files", "containers", "edit_sets", "node_lists", "programs"]
@@ -254,9 +255,13 @@ def edit_sets(draw: st.DrawFn, row: int, also: Sequence[int] = ()) -> EditSet:
     edit_set.combos = draw(
         st.dictionaries(_NAME, st.lists(steps, min_size=1, max_size=3).map(tuple), max_size=2)
     )
-    cells = st.dictionaries(_anchor_ref(row) | _NAME, st.integers(0, DRAW), min_size=1, max_size=3)
-    edit_set.cells = draw(
-        st.dictionaries(_anchor_ref(row), st.builds(ColumnEdit, cells, _TEXT), max_size=2)
+    copied = st.builds("{}{}".format, st.sampled_from(["", "hurt/"]), _anchor_ref(row))
+    cells = st.dictionaries(copied | _NAME, st.integers(0, DRAW), min_size=1, max_size=3)
+    edit_set.cells = draw(st.dictionaries(copied, st.builds(ColumnEdit, cells, _TEXT), max_size=2))
+    names = st.sampled_from(["hurt", "angry", "low"])
+    whens = st.sampled_from(["if_enraged", "switch_hp 30", "if_var 2 7"])
+    edit_set.tables = Situations(
+        draw(st.dictionaries(names, st.builds(Situation, copied, whens), max_size=2))
     )
     if edit_set.is_blank():
         edit_set.names = {"base_0": "Top"}

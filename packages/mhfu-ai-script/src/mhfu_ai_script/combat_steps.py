@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
+from math import inf
 from typing import NamedTuple
 
 from mhfu_ai_script import draw, ir
@@ -40,6 +41,8 @@ CALLS = {
 BEHIND_END = "never played: it stands behind an end"
 BEHIND_CALL = "never played: the call before it does not come back here"
 _STEPS_DRAW = ("rng_step", "rng_step2")
+LIMITS = ("switch_hp", "switch_dist")
+"""The switches whose first case above the value is taken."""
 _NODES = 5_000_000
 """Nodes a program may take to read; the game's own take under half of it."""
 
@@ -71,8 +74,9 @@ class Path(NamedTuple):
     """One way to where a node stands: what the game answered on it and the draws it brings."""
 
     answers: tuple[Answer, ...] = ()
-    facts: frozenset[tuple[object, int]] = frozenset()
-    """The tests answered with nothing done since, by what they ask."""
+    facts: frozenset[tuple[object, object]] = frozenset()
+    """The tests answered with nothing done since, by what they ask; for one of `LIMITS`, by its
+    name, what its value lies between."""
     draws: tuple[Spread, ...] = (draw.FRESH,)
     """One per way the tests it did not record can have gone."""
 
@@ -163,17 +167,34 @@ def end_kind(node: ir.Node) -> str:
 
 def asked(block: ir.Block) -> tuple[object, ...]:
     """What a test asks: two that ask the same are answered the same until something is done."""
-    arms = tuple(tuple(arm.args.items()) for arm in block.arms)
+    lone = block.opcode.shape is Shape.IF_ELSE  # with an else or without
+    arms = () if lone else tuple(tuple(arm.args.items()) for arm in block.arms)
     return block.opcode.name, tuple(block.args.items()), arms
 
 
+def _between(block: ir.Block, arm: int) -> tuple[float, float]:
+    """The cases that the value lies between on the way `arm` of a switch of `LIMITS`."""
+    case = block.arms[arm].args.get("case") if arm < len(block.arms) else None
+    before = block.arms if case is None else block.arms[:arm]
+    passed = [one.args.get("case") for one in before]
+    low = max((one for one in passed if isinstance(one, int)), default=0)
+    return low, case if isinstance(case, int) else inf
+
+
 def _taking(path: Path, block: ir.Block, answer: Answer) -> Path | None:
-    """The path with one more answer; None when it already answered the same test otherwise."""
-    question = asked(block)
-    if dict(path.facts).get(question, answer.arm) != answer.arm:
+    """The path with one more answer; None when what it answered already rules that out."""
+    known, question, name = dict(path.facts), asked(block), block.opcode.name
+    if known.setdefault(question, answer.arm) != answer.arm:
         return None
-    facts = path.facts | {(question, answer.arm)}
-    return path._replace(answers=(*path.answers, answer), facts=facts)
+    if name in LIMITS:
+        low, high = _between(block, answer.arm)
+        was = known.get(name)
+        if isinstance(was, tuple):
+            low, high = max(low, was[0]), min(high, was[1])
+        if low >= high:
+            return None
+        known[name] = low, high
+    return path._replace(answers=(*path.answers, answer), facts=frozenset(known.items()))
 
 
 def _merged(paths: Sequence[Path]) -> tuple[Path, ...]:

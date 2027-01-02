@@ -16,6 +16,7 @@ from mhfu import addresses
 from mhfu.findings import Level
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import combat_edit, combat_model, combat_text, combat_words, draw, ir, source
+from mhfu_ai_script.refs import inside
 from mhfu_port.brain import cells as port_cells
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import (
@@ -33,6 +34,7 @@ from mhfu_studio.monster import brain_edit, species
 from mhfu_studio.monster.panels.combo_editor import ComboEditor, Playable
 from mhfu_studio.monster.panels.move_preview import MovePopup, on_screen
 from mhfu_studio.monster.panels.share_table import ShareCell, ShareTable, percent_of
+from mhfu_studio.monster.panels.situation_editor import SituationEditor
 from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:
@@ -126,6 +128,8 @@ class CombatPage(QWidget):
         self._combos: brain_edit.Combos = {}
         self._name = ""
         self._edited = _Edited()
+        self._reworked = ""
+        """The situation that the editor changes; empty for a new one."""
         #: what the calls do that the script's combos make, by their lines
         self._calls: dict[str, combat_model.Combo] = {}
         self._table: combat_text.SheetTable | None = None
@@ -217,8 +221,33 @@ class CombatPage(QWidget):
             on=self._start_new,
             name="new_combo",
         )
+        self.new_situation = kit.button(
+            "New situation",
+            tip="Makes a copy of this table for when a test holds, such as enraged or low HP",
+            on=self._start_situation,
+            name="new_situation",
+        )
+        self.change_situation = kit.button(
+            "Change situation",
+            tip="Another name or test for the situation of this table",
+            on=self._rework_situation,
+            name="change_situation",
+        )
+        self.drop_situation = kit.button(
+            "Remove situation",
+            tip="Takes this copy away with what is set in it; the table it is from plays again",
+            on=self._remove_situation,
+            name="drop_situation",
+        )
         self.editing = kit.row(
-            self.cell, self.new_combo, self.undo_table, self.undo_all, grow=self.cell
+            self.cell,
+            self.new_combo,
+            self.new_situation,
+            self.change_situation,
+            self.drop_situation,
+            self.undo_table,
+            self.undo_all,
+            grow=self.cell,
         )
         self.hint = kit.label(HINT, role="muted")
         self.notes = kit.label("", role="muted", selectable=True)
@@ -274,7 +303,11 @@ class CombatPage(QWidget):
         self.editor.moves.itemEntered.connect(lambda item: self._play(item.data(KEY).pair))
         self.editor.moves.viewport().installEventFilter(self)
         right.addWidget(self.editor)
-        right.setSizes([420, 220, 260])
+        self.situation = SituationEditor()
+        self.situation.saved.connect(self._save_situation)
+        self.situation.left.connect(self._stop)
+        right.addWidget(self.situation)
+        right.setSizes([420, 220, 260, 140])
         right.setStretchFactor(0, 1)
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -297,6 +330,7 @@ class CombatPage(QWidget):
         self.misfit_bar.hide()
         self.detail.hide()
         self.editor.hide()
+        self.situation.hide()
 
     # ---- what is shown ----------------------------------------------------------------- #
 
@@ -409,7 +443,8 @@ class CombatPage(QWidget):
             top.setToolTip(0, said)
             self.sheets.addTopLevelItem(top)
             _, names = combat_text.titles(group, self._words)
-            for sheet, name in zip(group.sheets, names, strict=True):
+            for sheet, title in zip(group.sheets, names, strict=True):
+                name = combat_text.named_label(" / ".join(inside(sheet.id)[0]), title)
                 keys[sheet.id] = child = QTreeWidgetItem([name])
                 child.setData(0, KEY, sheet.id)
                 child.setToolTip(0, name)
@@ -588,10 +623,19 @@ class CombatPage(QWidget):
         self.editing.setVisible(self._model is not None)
         self.hint.setVisible(takes)
         self.new_combo.setVisible(takes)
+        self.new_situation.setVisible(takes)
+        for button in (self.change_situation, self.drop_situation):
+            button.setVisible(takes and bool(self._situations()))
         self.undo_table.setVisible(takes)
         self.undo_all.setVisible(takes)
         self.undo_table.setEnabled(self._model is not None and bool(self._shares(self._model)))
-        self.undo_all.setEnabled(self._sheets is not None and bool(self._sheets.changes))
+        sheets = (
+            []
+            if self._sheets is None
+            else [sheet.id for group in self._sheets.groups for sheet in group.sheets]
+        )
+        copies = any(inside(one)[0] for one in sheets)
+        self.undo_all.setEnabled(copies or self._sheets is not None and bool(self._sheets.changes))
 
     def _stand(self, row: combat_text.SheetRow, at: int, part: int) -> ShareCell:
         """How the cell of `row` in column `at` stands, in part `part` of the table."""
@@ -745,11 +789,13 @@ class CombatPage(QWidget):
         name = edited.was or next(one for one in free if one not in self._combos)
         kept = bool(edited.was)
         self.editor.start(name, steps, self._playable(), self._say_step, about=about, kept=kept)
+        self._stop()
         self.detail.hide()
         self.editor.show()
 
     def _stop(self) -> None:
         self.editor.hide()
+        self.situation.hide()
         self.preview.drop()
         self.detail.setVisible(self._picked is not None)
 
@@ -775,6 +821,54 @@ class CombatPage(QWidget):
             self._stop()
         else:
             self.editor.refuse(self.workspace.message)
+
+    # ---- a table of its own for a situation ----------------------------------------------- #
+
+    def _situations(self) -> list[str]:
+        """The situations that the table shown is for, the outermost first."""
+        return [] if self._model is None else inside(self._model.id)[0]
+
+    def _start_situation(self) -> None:
+        taken = self.workspace.table_situations(self._row or 0, port=self._port)
+        free = (f"situation {number}" for number in range(1, len(taken) + 2))
+        self._ask_situation(next(one for one in free if one not in taken))
+
+    def _rework_situation(self) -> None:
+        taken = self.workspace.table_situations(self._row or 0, port=self._port)
+        name = self._situations()[0]
+        if name in taken:
+            self._ask_situation(name, taken[name].when)
+
+    def _ask_situation(self, name: str, when: str = "") -> None:
+        manifest = self.workspace.manifest if self._port else None
+        tired = manifest is not None and manifest.brain is not None and manifest.brain.fatigue
+        self._stop()
+        self._reworked = name if when else ""
+        self.situation.start(name, when, tired=tired)
+        self.detail.hide()
+        self.situation.show()
+
+    def _save_situation(self, name: str, when: str) -> None:
+        if self._model is None:
+            return
+        before, table, was = self._sheet, self._model.id, self._reworked
+        self._sheet = f"{name}/{table.removeprefix(f'{was}/') if was else table}"
+        if was:
+            gesture = brain_edit.change_situation(was, name, when)
+        else:
+            gesture = brain_edit.add_situation(name, table, when)
+        if self._takes(gesture):
+            self._stop()
+        else:
+            self._sheet = before
+            self.situation.refuse(self.workspace.message)
+
+    def _remove_situation(self) -> None:
+        before = self._sheet
+        if (names := self._situations()) and before is not None:
+            self._sheet = before.removeprefix(f"{names[0]}/")
+            if not self._takes(brain_edit.drop_situation(names[0])):
+                self._sheet = before
 
     def _playable(self) -> list[Playable]:
         """The moves a combo can play: a port's own by name, then the pairs that have a name or

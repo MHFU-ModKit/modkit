@@ -32,7 +32,7 @@ import tomli_w
 from mhfu import inject as sticks
 from mhfu.files import EM_SPECIES, SPECIES_ROWS, em_label
 
-from mhfu_ai_script import combat_edit, ir, parse, source
+from mhfu_ai_script import combat_edit, ir, parse, situations, source
 from mhfu_ai_script.catalogue import BEYOND, VARS
 from mhfu_ai_script.editset import DocError, EditSet
 
@@ -131,7 +131,7 @@ class BrainFile:
 
     def check(self) -> None:
         """Refuse what no file can say: an unknown overlay, a row out of range or in two sections,
-        a combo or a share that is none."""
+        a combo, a share or a situation that is none."""
         if self.overlay not in EM_SPECIES:
             raise BrainFileError(f"{self.overlay} is not one of the em overlays {EM_SPECIES}")
         for key, table in (("vars", self.vars), ("ranges", self.ranges)):
@@ -147,6 +147,7 @@ class BrainFile:
             try:
                 combat_edit.combos(combat_edit.combo_data(edit_set.combos))
                 combat_edit.columns(combat_edit.column_data(edit_set.cells))
+                situations.read(situations.data(edit_set.tables))
             except DocError as error:
                 raise BrainFileError(f"row {row}: {error}") from None
             for member in (row, *sorted(set(edit_set.also))):

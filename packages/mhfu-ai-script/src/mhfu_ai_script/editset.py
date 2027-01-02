@@ -31,19 +31,20 @@ for display and change no bytes.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
 from mhfu.findings import Finding
 
-from mhfu_ai_script import combat_edit, doc, edit, ir, source
+from mhfu_ai_script import combat_edit, doc, edit, ir, refs, situations, source
 from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.combat_edit import ColumnEdit, Share
 from mhfu_ai_script.doc import DocError, Plain
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.opcodes import BY_NAME, FIRST_DEEP, LISTS, Opcode, Operand, operands
+from mhfu_ai_script.situations import Situations
 
 __all__ = [
     "NOTHING",
@@ -182,6 +183,8 @@ class EditSet:
     """Combos of the modder's own, by name: a line for each step."""
     cells: dict[str, ColumnEdit] = field(default_factory=dict)
     """What is set in the combat tables, by the id of a column's random."""
+    tables: Situations = field(default_factory=Situations)
+    """Copies of combat tables for a situation, by its name; the first is asked first."""
 
     @classmethod
     def from_lift(cls, lift: ir.Program) -> EditSet:
@@ -210,6 +213,7 @@ class EditSet:
             dict(self.notes),
             dict(self.combos),
             {key: value.copy() for key, value in self.cells.items()},
+            self.tables.copy(),
         )
 
     def prune(self) -> EditSet:
@@ -229,6 +233,7 @@ class EditSet:
             or self.routines
             or any(not value.is_empty() for value in self.lists.values())
             or any(value.shares for value in self.cells.values())
+            or self.tables
         )
 
     def is_blank(self) -> bool:
@@ -247,7 +252,11 @@ class EditSet:
         return _from_data(row, data, parse)
 
     def rename(self, name: Callable[[str], str]) -> None:
-        """Every node the edits name, by what `name` makes of its id."""
+        """Every node the edits name, by what `name` makes of its id; one in a situation's copy
+        goes with the one it is of."""
+
+        def ref_of(ref: str) -> str:
+            return refs.renamed(ref, name)
 
         def anchor(old: Anchor) -> Anchor:
             return Anchor(old.kind, name(old.ref), old.position)
@@ -263,7 +272,9 @@ class EditSet:
                 node_edit.arms = [name(arm_id) for arm_id in node_edit.arms]
         self.nodes = {name(key): value for key, value in self.nodes.items()}
         self.notes = {name(key): value for key, value in self.notes.items()}
-        self.cells = {name(key): column.renamed(name) for key, column in self.cells.items()}
+        self.cells = {ref_of(key): column.renamed(ref_of) for key, column in self.cells.items()}
+        moved = ((key, replace(one, table=ref_of(one.table))) for key, one in self.tables.items())
+        self.tables = Situations(moved)
 
     def retarget(self, row: int) -> EditSet:
         """The edits as another row of the same region has them: native ids carry the row."""
@@ -335,7 +346,23 @@ def set_arms(edit_set: EditSet, lift: ir.Program, nid: str, order: Sequence[str]
 
 def _owner(ref: str) -> str:
     """The key of the insert or the name of the new routine a new id belongs to."""
-    return ref.partition(".")[0] if "." in ref else ""
+    return refs.base(ref).partition(".")[0] if "." in ref else ""
+
+
+def forget(
+    edit_set: EditSet, back: Collection[str], gone: Callable[[str], bool] = lambda ref: False
+) -> None:
+    """Drop what is set in the combat tables of code that goes `back` to the game's, and of new
+    code that is `gone` in every copy. A situation goes with its table, and what is set in it."""
+    tables = {name: refs.base(one.table) for name, one in edit_set.tables.items()}
+    off = {name for name, table in tables.items() if table in back or gone(table)}
+    for name in (lost := situations.needing(edit_set.tables, off)):
+        del edit_set.tables[name]
+    edit_set.cells = {
+        pick: column.renamed(lambda key: None if gone(refs.base(key)) else key)
+        for pick, column in edit_set.cells.items()
+        if pick not in back and not gone(refs.base(pick)) and lost.isdisjoint(refs.inside(pick)[0])
+    }
 
 
 def _drop(edit_set: EditSet, ids: set[str], names: set[str], gone: set[str]) -> None:
@@ -361,11 +388,7 @@ def _drop(edit_set: EditSet, ids: set[str], names: set[str], gone: set[str]) -> 
             edit_set.nodes[key].move = None
         if not (lost or moved):
             break
-    edit_set.cells = {
-        pick: column.renamed(lambda key: None if _owner(key) in gone else key)
-        for pick, column in edit_set.cells.items()
-        if pick not in ids and _owner(pick) not in gone
-    }
+    forget(edit_set, ids, lambda ref: _owner(ref) in gone)
     drop = ids | names
     edit_set.notes = {
         key: note
@@ -596,6 +619,7 @@ def _to_data(edit_set: EditSet, code: Code | None) -> Plain:
         ("list", lists),
         ("combo", combat_edit.combo_data(edit_set.combos)),
         ("cells", combat_edit.column_data(edit_set.cells)),
+        ("table", situations.data(edit_set.tables)),
         ("name", dict(sorted(edit_set.names.items()))),
         ("note", dict(sorted(edit_set.notes.items()))),
     ):
@@ -610,7 +634,7 @@ def _number(key: str) -> int:
 
 
 def _from_data(row: int, data: Any, parse: Parse | None) -> EditSet:
-    edits = ("node", "insert", "routine", "list", "combo", "cells", "name", "note")
+    edits = ("node", "insert", "routine", "list", "combo", "cells", "table", "name", "note")
     parsed = doc.table("the edit set", data, ("build", "also", *edits))
     edit_set = EditSet(row, doc.text("build", parsed.get("build", "")))
     edit_set.also = [
@@ -674,6 +698,7 @@ def _from_data(row: int, data: Any, parse: Parse | None) -> EditSet:
             table[entry_name] = doc.text(f"{field_} {entry_name}", value)
     edit_set.combos = combat_edit.combos(parsed.get("combo", {}))
     edit_set.cells = combat_edit.columns(parsed.get("cells", {}))
+    edit_set.tables = situations.read(parsed.get("table", {}))
     return edit_set
 
 
@@ -813,14 +838,16 @@ class _Apply:
                 self.skip.add(nid)
                 continue
             self.touch(self.index.routine(nid).name)
-        refs = [
+        named = [
             node_edit.move.ref
             for node_id, node_edit in edit_set.nodes.items()
             if node_edit.move and node_id not in self.skip
         ]
-        refs += [ins.anchor.ref for ins in edit_set.inserts.values()]
-        refs += edit_set.cells
-        for ref in sorted(set(refs)):
+        named += [ins.anchor.ref for ins in edit_set.inserts.values()]
+        named += map(refs.base, edit_set.cells)
+        for table in {refs.base(one.table) for one in edit_set.tables.values()}:
+            named += [block.id for block in situations.tables(self.lift, table)]
+        for ref in sorted(set(named)):
             if ref in self.native:
                 self.touch(ref)
             elif ref in self.index:
@@ -1115,14 +1142,22 @@ class _Apply:
     def cells(self) -> None:
         """The combat tables, last, so that the shares are of what the other edits left."""
         edit_set = self.edit_set
+        failed = situations.put(self.scope, edit_set.tables)
+        for name, misfit in failed.items():
+            table = refs.base(edit_set.tables[name].table)
+            self.out.append(
+                finding_at("warning", misfit.code, f"{name}: {misfit}", name, self.item(table))
+            )
         if not edit_set.cells:
             return
         self.shares, misfits = combat_edit.put(
             self.scope, self.index, edit_set.combos, edit_set.cells
         )
         for pick, misfit in misfits.items():
-            text = f"{edit_set.cells[pick].said or pick}: {misfit}"
-            self.out.append(finding_at("warning", misfit.code, text, pick, self.item(pick)))
+            names, native = refs.inside(pick)
+            if failed.keys().isdisjoint(names):  # else its situation tells it
+                text = f"{edit_set.cells[pick].said or pick}: {misfit}"
+                self.out.append(finding_at("warning", misfit.code, text, pick, self.item(native)))
 
     # ---- lists
 

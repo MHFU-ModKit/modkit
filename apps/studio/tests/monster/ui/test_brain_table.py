@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 from mhfu.cli import main
-from mhfu_ai_script import combat, combat_edit, combat_text, edit, ir
+from mhfu_ai_script import combat, combat_edit, combat_text, edit, ir, situations
 from mhfu_ai_script.build import Built
 from mhfu_ai_script.combat_edit import ColumnEdit
 from mhfu_ai_script.editset import EditSet
@@ -702,6 +702,7 @@ def spliced(manifest: Any, games: Any) -> PortBrain:
     cells = combat_edit.columns(manifest.brain.cells)
     combos = combat_edit.combo_lines(manifest.brain.combo)
     edit_set.combos, faults = port_cells.steps(combos, OWN)
+    edit_set.tables = situations.read(manifest.brain.table)
     edit_set.cells = port_cells.placed(program, edit_set, cells)
     made = brain_of(program, edit_set)
     misfits = (*(fault.message for fault in faults), *made.misfits)
