@@ -278,6 +278,20 @@ def test_a_block_offers_its_own_kind(editor: BrainPanel) -> None:
         menu_of(brain_panel, "switch_hp")
     )
     assert "Insert inside" not in texts(menu_of(brain_panel, "random"))
+    for line in ("random", "switch_hp"):  # it has a default
+        assert "Add default" not in texts(menu_of(brain_panel, line))
+
+
+def test_a_switch_takes_a_default_once(editor: BrainPanel, clock: Clock) -> None:
+    def defaults() -> int:
+        settle(editor, clock)
+        return [line.text.strip() for line in view(editor).lines].count("default")
+
+    had = defaults()
+    pick(editor, "default", "Remove arm")
+    assert defaults() == had - 1
+    pick(editor, "switch_hp", "Add default")
+    assert defaults() == had and "Add default" not in texts(menu_of(editor, "switch_hp"))
 
 
 def test_an_arm_and_a_routine(editor: BrainPanel) -> None:

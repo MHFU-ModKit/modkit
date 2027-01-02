@@ -4,22 +4,20 @@
 
 `monster/brain_graph.py` plans and places a scope; the pane draws it at the sizes the canvas
 measured and tells the user's intents. What the game and the edits add (flags, Follow's marks,
-Count's badges, findings) is read from the workspace on every `sync`. Every change is a gesture of
-`monster/brain_edit.py` run through `studio.act`.
+Count's badges, findings) is read from the workspace on every `sync`. It changes nothing: the edits
+are the code's (`panels/brain_code.py`).
 """
 
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Iterable, Sequence
-from functools import partial
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from mhfu_ai_script import graph as script_graph
 from mhfu_ai_script.graph import ENTRY, ROOT, Stmt
-from mhfu_ai_script.opcodes import Shape
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QKeySequence, QShortcut, QShowEvent
+from PySide6.QtCore import QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QShowEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMenu,
@@ -28,15 +26,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mhfu_studio.monster import brain_edit, brain_game
+from mhfu_studio.monster import brain_game
 from mhfu_studio.monster import brain_graph as model
-from mhfu_studio.monster.brain import var_of
-from mhfu_studio.monster.brain_edit import Gesture, PaletteEntry, Place
-from mhfu_studio.monster.panels import brain_names
 from mhfu_studio.monster.panels.move_preview import MovePopup
 from mhfu_studio.monster.panels.node_graph import FrameSpec, GraphView, LinkSpec, NodeSpec
 from mhfu_studio.shell.overlay import RGBA
-from mhfu_studio.ui import dialogs, kit, theme
+from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:
     from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -64,8 +59,6 @@ CODE = {
 LEVEL_MARK = {"error": "\u2716", "warning": "\u26a0", "info": "\u2139"}
 #: a node's flag by what happened to it, the first that holds
 INNER = "inner"
-LONG_GROUP = 12
-"""A palette group with more entries than this is split by the catalogue's theme."""
 SLACK = 0.5
 """How much a drawn size may differ from the placed one, in scene units, before a scope is placed
 again."""
@@ -92,30 +85,6 @@ def tags() -> dict[str, RGBA]:
     out |= {kind: floats(theme.mark(kind)) for kind in theme.MARK_KINDS}
     out[INNER] = floats(theme.edit("edited"), 0.55)
     return out
-
-
-def split_palette() -> list[tuple[str, list[tuple[str, tuple[PaletteEntry, ...]]]]]:
-    """The palette as (group, [(theme, entries)]): a long group by the catalogue's themes, a
-    short one under no theme (empty)."""
-    out = []
-    for group, entries in brain_edit.PALETTE.items():
-        if len(entries) <= LONG_GROUP:
-            out.append((group, [("", entries)]))
-            continue
-        by_theme: dict[str, list[PaletteEntry]] = {}
-        for entry in entries:
-            by_theme.setdefault(entry.theme, []).append(entry)
-        out.append(
-            (group, [(theme_name, tuple(entries)) for theme_name, entries in by_theme.items()])
-        )
-    return out
-
-
-def ask_note(parent: QWidget, current: str) -> str | None:
-    """The note the user types for a node; None when they cancel. The seam tests replace."""
-    return dialogs.ask_text(
-        parent, "note", "Note", "A note on this node (blank takes it away):", current, lines=True
-    )
 
 
 class GraphPane(QWidget):
@@ -147,15 +116,13 @@ class GraphPane(QWidget):
         self._followed: str | None = None
         self._theme = theme.current()
         self._refit = False
-        self._palette = False
 
         self.view = GraphView(tree=True)
         self.view.set_roles(roles())
         self.view.set_tags(tags())
+        self.view.set_palette([])
         self.view.picked.connect(self._pick)
         self.view.activated.connect(self._activate)
-        self.view.delete_requested.connect(self._delete)
-        self.view.create_requested.connect(self._create)
         self.view.menu_requested.connect(self._menu)
         self.view.hovered.connect(self._hover)
         self.trail = QHBoxLayout()
@@ -190,11 +157,6 @@ class GraphPane(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.pages)
         self.pages.show_page(False)
-        # a scroll area takes the arrow keys, so these are shortcuts, not a key handler
-        for keys, make in (("Alt+Up", brain_edit.earlier), ("Alt+Down", brain_edit.later)):
-            shortcut = QShortcut(QKeySequence(keys), self)
-            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            shortcut.activated.connect(partial(self._shift, make))
 
     # -- what the panel calls -- #
 
@@ -264,7 +226,7 @@ class GraphPane(QWidget):
         if self._picked is not None and not self._drawn(self._picked):
             self._picked = None  # it is in another scope, or gone
         self._crumb(plan.crumbs)
-        self._tools(row)
+        self._say_pending(row)
         if self._refit and self.isVisible():
             self._refit = False
             self.view.fit()
@@ -337,24 +299,7 @@ class GraphPane(QWidget):
                 )
                 self.trail.addWidget(button)
 
-    def _tools(self, row: int) -> None:
-        """The empty canvas's menu offers the palette to a file that takes edits."""
-        editable = self.workspace.brain_editable(row)
-        if editable != self._palette:
-            self._palette = editable
-            groups = (
-                [
-                    (
-                        f"Add at the end: {group}" + (f" · {theme_name}" if theme_name else ""),
-                        _kinds(entries),
-                    )
-                    for group, by_theme in split_palette()
-                    for theme_name, entries in by_theme
-                ]
-                if editable
-                else []
-            )
-            self.view.set_palette(groups)
+    def _say_pending(self, row: int) -> None:
         pending = self.workspace.brain_pending(row)
         self.status.setText("updating…" if pending else "")
         self.status.setToolTip("An edit is being built; this scope shows the last build")
@@ -452,21 +397,11 @@ class GraphPane(QWidget):
             self.select(select)
             self.node_picked.emit(select)
 
-    def _shift(self, make: Callable[[str], Gesture]) -> None:
-        """Alt+Up and Alt+Down: the picked node one place up or down its list."""
-        if self._editable() and self._picked is not None and self._is_stmt(self._picked):
-            self._run(make(self._picked))
-
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
         super().showEvent(event)
         if self._refit:
             self._refit = False
             QTimer.singleShot(0, self, self.view.fit)  # once the layout has sized the canvas
-
-    # -- gestures -- #
-
-    def _editable(self) -> bool:
-        return self._at is not None and self.workspace.brain_editable(self._at[0])
 
     def _drawn(self, node: str) -> bool:
         """`node` is a node or an arm's frame of the scope shown."""
@@ -481,160 +416,18 @@ class GraphPane(QWidget):
         except KeyError:
             return None
 
-    def _is_stmt(self, node: str) -> bool:
-        scene = self._scene
-        return scene is not None and isinstance(scene.plan.routine_graph.nodes.get(node), Stmt)
-
-    def _run(self, gesture: Gesture) -> None:
-        """One gesture, one undo step; a refusal puts its reason in the pane and the status
-        bar, and the scope stays as it was."""
-        if self._at is None:
-            return
-        row = self._at[0]
-        done: list[bool] = []
-        self.studio.act(
-            gesture.label, lambda: done.append(self.workspace.edit_brain(gesture, row))
-        )()
-        refused = not done or not done[0]
-        self.status.setText(self.workspace.message if refused else "")
-        self.status.setToolTip(self.workspace.message if refused else "")
-
-    def _end_of(self, scope: str) -> str | None:
-        """The place a scope's end is, for `Place.end`: the routine, a block's head (the block's
-        id) or an arm."""
-        if self._scene is None or self._at is None:
-            return None
-        routine_graph = self._scene.plan.routine_graph
-        if scope == ROOT:
-            return routine_graph.name
-        scope_info = routine_graph.scopes[scope]
-        owner = routine_graph.nodes.get(scope_info.owner) if scope_info.owner is not None else None
-        if not isinstance(owner, Stmt) or scope_info.port is None:
-            return None
-        return owner.ports[scope_info.port].arm or owner.id
-
-    def _create(self, opcode: str, x: float, y: float) -> None:
-        """The empty canvas's menu: a new node at the end of the scope."""
-        if self._scene is None or not self._editable():
-            return
-        end = self._end_of(self._scene.scope)
-        entry = next(
-            (
-                entry
-                for entries in brain_edit.PALETTE.values()
-                for entry in entries
-                if entry.opcode == opcode
-            ),
-            None,
-        )
-        if end is not None and entry is not None:
-            self._run(brain_edit.insert_entry(Place.end(end), entry, self.workspace.brain_pairs()))
-
-    def _delete(self, ids: list[str]) -> None:
-        """The Delete key: one node, or one arm (a frame selected with what it holds); several
-        at once are not one step."""
-        if not self._editable():
-            return
-        scene = self._scene
-        if scene is None:
-            return
-        frames = {frame.id: frame for frame in scene.frames}
-        arms = [arm_id for arm_id in ids if arm_id in frames]
-        if len(arms) == 1 and set(ids) <= {arms[0], *frames[arms[0]].nodes}:
-            ids = arms  # a frame selects what it holds too
-        if len(ids) != 1:
-            self.status.setText("Select one node to delete")
-            return
-        node = ids[0]
-        if self._is_stmt(node):
-            self._run(brain_edit.delete(node))
-            return
-        for box in scene.nodes:
-            if any(port.arm == node for port in box.ports):
-                self._run(self._remove(box.id, node))
-                return
-
-    def _remove(self, block: str, arm: str) -> Gesture:
-        routine_graph = self._scene.plan.routine_graph if self._scene is not None else None
-        stmt = None if routine_graph is None else routine_graph.nodes.get(block)
-        if isinstance(stmt, Stmt) and stmt.opcode.shape is Shape.IF_ELSE:
-            return brain_edit.remove_else(arm)
-        return brain_edit.remove_arm(arm)
-
     # -- the node menu -- #
 
     def _menu(self, node: str, menu: QMenu) -> None:
-        """Fills a node's right-click menu: its place in the scope, and with a file that takes
-        edits the gestures."""
-        scene, box = self._scene, self._box(node)
-        if scene is None or box is None or self._at is None:
+        """Fills a node's right-click menu: where it leads."""
+        box = self._box(node)
+        if box is None:
             return
-        routine_graph = scene.plan.routine_graph
-        editable = self._editable()
         if box.compact:
             sub = menu.addMenu("Open")
             sub.setToolTipsVisible(True)
             self._openers(sub, box)
         self._links_menu(menu, box)
-        if not editable:
-            return
-        found = routine_graph.nodes.get(node)
-        end = self._end_of(scene.scope)
-        pairs = self.workspace.brain_pairs()
-
-        def insert(place: Place) -> Callable[[PaletteEntry], Gesture]:
-            return lambda entry: brain_edit.insert_entry(place, entry, pairs)
-
-        if isinstance(found, script_graph.Entry):
-            self._palette_menu(menu, "Insert at the start", insert(Place.start(routine_graph.name)))
-        elif isinstance(found, script_graph.Join):
-            self._palette_menu(menu, "Insert after", insert(Place.after(found.owner)))
-        elif isinstance(found, Stmt):
-            self._palette_menu(menu, "Insert before", insert(Place.before(node)))
-            self._palette_menu(menu, "Insert after", insert(Place.after(node)))
-        if end is not None:
-            self._palette_menu(menu, "Insert at the end of the scope", insert(Place.end(end)))
-        if isinstance(found, Stmt):
-            self._statement_menu(menu, node, found)
-        if box.edited or box.new or box.inner or (node == ENTRY and routine_graph.edited):
-            ref = routine_graph.name if node == ENTRY else node
-            self._act(
-                menu,
-                "Back to the game's",
-                brain_edit.back_to_game(ref),
-                "Undoes the edits to"
-                " this node (a routine: to all of it) and what is anchored in it",
-            )
-        ref = routine_graph.name if node == ENTRY else node
-        action = menu.addAction("Note…")
-        action.setToolTip("Writes a note on this node, which shows in its tip and the file")
-        action.triggered.connect(lambda _=False: self._note(ref))
-        self._names_menu(menu, node, found)
-
-    def _names_menu(self, menu: QMenu, node: str, found: object) -> None:
-        """Naming what a node names: the routine at the entry, a variable, where a link leads."""
-        scene, place = self._scene, self._at
-        if scene is None or place is None:
-            return
-        routine_graph = scene.plan.routine_graph
-        asks: list[tuple[str, str, str | int]] = []
-        if node == ENTRY:
-            asks.append(("Rename routine…", brain_names.ROUTINE, routine_graph.name))
-        if isinstance(found, Stmt) and (var := var_of(found.opcode, found.args)) is not None:
-            asks.append((f"Name variable {var}…", brain_names.VARS, var))
-        box = self._box(node)
-        for badge in () if box is None else box.links:
-            target = badge.link.target
-            if target is not None and target != routine_graph.name:
-                asks.append((f"Rename {target}…", brain_names.ROUTINE, target))
-        for title, table, key in dict.fromkeys(asks):
-            action = menu.addAction(title)
-            action.setToolTip("A name shown wherever the script names it; the brain file keeps it")
-            action.triggered.connect(
-                lambda _=False, table=table, key=key: brain_names.rename(
-                    self, self.workspace, self.studio, place[0], table, key
-                )
-            )
 
     def _links_menu(self, menu: QMenu, box: model.Box) -> None:
         for badge in box.links:
@@ -646,120 +439,9 @@ class GraphPane(QWidget):
                 lambda _=False, target=badge.link.target: self.link_followed.emit(target)
             )
 
-    def _statement_menu(self, menu: QMenu, node: str, stmt: Stmt) -> None:
-        self._act(menu, "Delete", brain_edit.delete(node), "Takes this node, and all in it, away")
-        self._palette_menu(
-            menu, "Replace with…", lambda entry: brain_edit.replace(node, entry.opcode)
-        )
-        self._act(
-            menu,
-            "Move up (Alt+Up)",
-            brain_edit.earlier(node),
-            "Swaps this node with the one above it in its list",
-        )
-        self._act(
-            menu,
-            "Move down (Alt+Down)",
-            brain_edit.later(node),
-            "Swaps this node with the one below it in its list",
-        )
-        picked = self.view.selected()
-        refs = picked if node in picked else [node]
-        wrap = menu.addMenu("Wrap in")
-        wrap.setToolTipsVisible(True)
-        self._palette_menu(
-            wrap,
-            "an if",
-            lambda entry: brain_edit.wrap_if(refs, entry.opcode),
-            groups=("Conditions",),
-        )
-        self._act(
-            wrap,
-            "a pick",
-            brain_edit.wrap_pick(refs),
-            "Puts the selected nodes in the first branch of"
-            " a new two-way pick; they must follow each other in one list",
-        )
-        if stmt.block:
-            self._arms_menu(menu, node, stmt)
-
-    def _arms_menu(self, menu: QMenu, node: str, stmt: Stmt) -> None:
-        shape = stmt.opcode.shape
-        if shape is Shape.REPEAT:
-            return
-        if shape is Shape.IF_ELSE:
-            if any(port.scope is None and not port.head for port in stmt.ports):
-                self._act(
-                    menu, "Add else", brain_edit.add_else(node), "Gives this if an else branch"
-                )
-        else:
-            self._act(menu, "Add arm", brain_edit.add_arm(node), "Adds a branch to this block")
-            if shape is Shape.SWITCH:
-                self._act(
-                    menu,
-                    "Add default",
-                    brain_edit.add_arm(node, default=True),
-                    "Adds the branch taken when no case matches",
-                )
-        arms = [port for port in stmt.ports if port.arm]
-        if arms:
-            sub = menu.addMenu("Remove")
-            sub.setToolTipsVisible(True)
-            for port in arms:
-                label = f"{port.name} ({_nodes(port.size)})"
-                self._act(
-                    sub,
-                    label,
-                    self._remove(node, port.arm),
-                    "Takes this branch, and all in it, away",
-                )
-
-    def _act(self, menu: QMenu, title: str, gesture: Gesture, tip: str) -> None:
-        action = menu.addAction(title)
-        action.setToolTip(tip)
-        action.triggered.connect(lambda _=False: self._run(gesture))
-
-    def _palette_menu(
-        self,
-        parent: QMenu,
-        title: str,
-        make: Callable[[PaletteEntry], Gesture],
-        groups: Iterable[str] | None = None,
-    ) -> None:
-        """A submenu of the palette by group (and the catalogue's theme in a long one); a pick
-        runs `make`. `groups` limits it to those groups, and then names none of them."""
-        sub = parent.addMenu(title)
-        sub.setToolTipsVisible(True)
-        for group, by_theme in split_palette():
-            if groups is not None and group not in groups:
-                continue
-            top = sub
-            if groups is None:
-                top = sub.addMenu(group)
-                top.setToolTipsVisible(True)
-            for theme_name, entries in by_theme:
-                menu = top.addMenu(theme_name) if theme_name else top
-                menu.setToolTipsVisible(True)
-                for entry in entries:
-                    action = menu.addAction(entry.title)
-                    action.setToolTip(entry.meaning)
-                    action.triggered.connect(lambda _=False, entry=entry: self._run(make(entry)))
-
-    def _note(self, ref: str) -> None:
-        if self._at is None:
-            return
-        row = self._at[0]
-        text = ask_note(self, self.workspace.brain_notes(row).get(ref, ""))
-        if text is not None:
-            self._run(brain_edit.set_note(ref, text))
-
 
 def _nodes(count: int) -> str:
     return "empty" if count == 0 else f"{count} node" + "s" * (count != 1)
-
-
-def _kinds(entries: Sequence[PaletteEntry]) -> list[tuple[str, str, str]]:
-    return [(entry.opcode, entry.title, entry.meaning) for entry in entries]
 
 
 def _differs(left: Size, right: Size) -> bool:

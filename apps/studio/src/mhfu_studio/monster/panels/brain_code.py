@@ -795,6 +795,14 @@ class Code(QTreeView):
             self._add(
                 menu, "Add arm", lambda: brain_edit.add_arm(ref), "Adds a branch to the block"
             )
+            block = None if self.brain.view is None else self.brain.view.nodes.get(ref)
+            if isinstance(block, ir.Block) and brain_edit.takes_default(block):
+                self._add(
+                    menu,
+                    "Add default",
+                    lambda: brain_edit.add_arm(ref, default=True),
+                    "Adds the branch taken when no case matches",
+                )
         self._words(menu, spot)
 
     def _wrap(self, menu: QMenu, spots: Sequence[Spot]) -> None:
