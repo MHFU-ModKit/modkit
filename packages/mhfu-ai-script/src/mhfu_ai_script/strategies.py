@@ -259,10 +259,9 @@ def edit_sets(draw: st.DrawFn, row: int, also: Sequence[int] = ()) -> EditSet:
     cells = st.dictionaries(copied | _NAME, st.integers(0, DRAW), min_size=1, max_size=3)
     edit_set.cells = draw(st.dictionaries(copied, st.builds(ColumnEdit, cells, _TEXT), max_size=2))
     names = st.sampled_from(["hurt", "angry", "low"])
-    whens = st.sampled_from(["if_enraged", "switch_hp 30", "if_var 2 7"])
-    edit_set.tables = Situations(
-        draw(st.dictionaries(names, st.builds(Situation, copied, whens), max_size=2))
-    )
+    whens = st.sampled_from(["if_enraged", "switch_hp 30", "if_var 2 7", "not switch_dist 7"])
+    tables = st.builds(Situation, copied, whens, st.just("") | copied)
+    edit_set.tables = Situations(draw(st.dictionaries(names, tables, max_size=2)))
     if edit_set.is_blank():
         edit_set.names = {"base_0": "Top"}
     return edit_set

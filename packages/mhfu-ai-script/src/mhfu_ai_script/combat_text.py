@@ -415,6 +415,11 @@ def _said(answers: Iterable[combat_model.Answer], words: cat.Words) -> list[str]
     return list(out)
 
 
+def _head(where: Sequence[combat_model.Answer], words: cat.Words) -> str:
+    far, rest = combat_words.apart(where, words)
+    return ", ".join(filter(None, [far, *_said(rest, words)])) or "chance"
+
+
 def _shared(ways: Sequence[combat_model.Way], words: cat.Words) -> list[str]:
     first, *rest = [_said(way.answers, words) for way in ways]
     return [text for text in first if all(text in other for other in rest)]
@@ -590,7 +595,7 @@ def sheet_table(
 ) -> SheetTable:
     """A sheet as parts; `common` is from `titles`, `names` from `sheet_names`."""
     goes_on = any("" in way.after for way in sheet.ways)
-    heads = tuple(", ".join(_said(column.where, words)) or "chance" for column in sheet.columns)
+    heads = tuple(_head(column.where, words) for column in sheet.columns)
 
     def built(rows: Sequence[combat_model.Row]) -> tuple[SheetRow, ...]:
         # what another draw made of a column before the edits is not known

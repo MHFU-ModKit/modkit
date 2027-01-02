@@ -66,7 +66,7 @@ No other key is allowed. A row is in one section only: its own, or the `also` of
 | `list."HEADER.LIST"` | Changes to a header's list (`h0.call`, `h1.int_0x20`, `h0.deep2`): `fork`, `set.N`, `append` |
 | `combo` | Combos of the modder's own, by name: a list of steps |
 | `cells."ID"` | What is set in one column of a combat table: the `random` ID |
-| `table.NAME` | A copy of a combat table that plays while a test holds |
+| `table.NAME` | A copy of a combat table, or of one column, that plays while a test holds |
 | `name`, `note` | A display name for a native routine, a note on a node, an insert or a routine |
 
 Native nodes are named by the lift's ids, `{row}:{pc:08X}`, the address `mhfu script N` lists
@@ -105,6 +105,10 @@ anchor in another insert's code: `after = "u1.2"`.
   too. What is in the copy is called `NAME/ID`, which `cells` and the `of` of another copy can
   name. Of two copies of one table the first in the file is asked first. One that does not fit
   leaves the table as it is, with a warning, and so what is set in it does not count.
+  For one column, `of` is the id of its `random` and `when` a distance: `switch_dist 7` splits it at
+  700 and the copy is the nearer part, `not switch_dist 7` makes it the farther one. `like` is the
+  id of another column of that table, which is copied instead. The game counts this test in steps of
+  100, as far as 25500.
 - `list`: `fork` gives the header its own copy of a shared list first; `set` fills slots by index
   (`"-"` is empty, `"extern 0x..."` a word outside the program, else an item name); `append`
   adds entries.

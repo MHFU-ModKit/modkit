@@ -23,6 +23,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import ClassVar
 
 from mhfu.findings import Finding
@@ -1271,21 +1272,21 @@ class Tables:
         for one in (lost := needing(self.situations, [name])):
             del self.situations[one]
         for key in [*self.cells]:
-            if not lost.isdisjoint(refs.inside(key)[0]):
+            if not lost.isdisjoint(refs.needs(key)):
                 del self.cells[key]
 
     def change(self, was: str, name: str, when: str) -> None:
         """The situation `was` under another name and test, with what is set in it."""
 
-        def called(ref: str) -> str:
-            names, own = refs.inside(ref)
-            return "/".join((*(name if one == was else one for one in names), own))
+        def other(one: str) -> str:
+            return name if one == was else one
 
+        called = partial(refs.renamed, situation=other)
         found = [*self.situations.items()]
         self.situations.clear()
         for key, one in found:
             test = when if key == was else one.when
-            self.situations[name if key == was else key] = Situation(called(one.table), test)
+            self.situations[other(key)] = dataclasses.replace(one.renamed(called), when=test)
         cells = {called(key): column.renamed(called) for key, column in self.cells.items()}
         self.cells.clear()
         self.cells.update(cells)
@@ -1339,7 +1340,8 @@ class Shares(Gesture):
         if (cells, combos, had) == (out, own, asked):
             return brain
         fresh = _changed(had, asked)
-        named = (out.keys() - cells.keys()) | {asked[name].table for name in fresh}
+        named = {*out} - {*cells}
+        named |= {ref for name in fresh for ref in (asked[name].table, asked[name].copied)}
         if not all(map(refs.is_native, named)):
             raise EditError("a port file has no name for it: no address of the donor leads here")
         typed = _typed(cells, out, _changed(combos, own))
@@ -1453,20 +1455,22 @@ class _AddSituation(Shares):
     """A table of its own where `when` holds, which starts as what is shown."""
 
     name: str
-    table: str
-    when: str
+    situation: Situation
+    """By the ids of what is shown."""
     refused = _FITS
 
     def put(self, tables: Tables) -> None:
-        name = tables.free(self.name)
-        tables.block(self.table)
-        one = {name: {"of": tables.called(self.table), "when": self.when}}
-        tables.situations.update(read_situations(one))
+        name, one = tables.free(self.name), self.situation
+        for ref in (one.table, one.copied):
+            tables.block(ref)
+        tables.situations.update(
+            read_situations(situation_data({name: one.renamed(tables.called)}))
+        )
 
         def copied(ref: str) -> str:
             return f"{name}/{ref}"
 
-        found = edit.everything(same_tables(tables.program, self.table))
+        found = edit.everything(same_tables(tables.program, one.copied))
         for key in {tables.called(node.id) for node in found} & {*tables.cells}:
             tables.cells[copied(key)] = tables.cells[key].renamed(copied)
 
@@ -1506,6 +1510,10 @@ class _DropShares(Shares):
         combat_edit.drop_shares(
             tables.program, tables.cells, self.table, self.columns, tables.called
         )
+        mine = {tables.called(column) for column in self.columns}
+        for name, one in [*tables.situations.items()]:
+            if one.cuts and one.table in mine:
+                tables.forget(name)
 
 
 @dataclass(frozen=True)
@@ -1827,7 +1835,18 @@ def drop_combo(name: str) -> Shares:
 
 def add_situation(name: str, table: str, when: str) -> Shares:
     """A copy of a combat table for where the test `when` holds (`situations`)."""
-    return _AddSituation("New situation", name, table, when)
+    return _AddSituation("New situation", name, Situation(table, when))
+
+
+def split_column(name: str, column: str, when: str, like: str = "") -> Shares:
+    """A second part of the column `column` for the distances where `when` holds, which starts as
+    the column `like`, or as it is."""
+    return _AddSituation("Split a column", name, Situation(column, when, like))
+
+
+def join_column(name: str) -> Shares:
+    """Without the split `name` and what is set in the part it made."""
+    return _DropSituation("Join two columns", name)
 
 
 def change_situation(was: str, name: str, when: str) -> Shares:

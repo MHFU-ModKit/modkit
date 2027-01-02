@@ -1232,6 +1232,17 @@ def test_a_situation_changes_its_name_and_its_test(maps: Rig) -> None:
     maps.refuse(brain_edit.change_situation("gone", "new", "if_enraged"), "no situation is called")
 
 
+def test_a_split_stays_when_its_situation_is_changed(maps: Rig) -> None:
+    block, pick = picked(maps)
+    maps.run(brain_edit.add_situation("hurt", block.id, "switch_hp 30"))
+    maps.run(brain_edit.split_column("near", f"hurt/{pick.id}", "switch_dist 1", f"hurt/{pick.id}"))
+    maps.run(brain_edit.change_situation("hurt", "low", "switch_hp 20"))
+    assert maps.edit_set is not None
+    near = maps.edit_set.tables["near"]
+    assert near.table == near.like == f"low/{pick.id}" and near.when == "switch_dist 1"
+    maps.refuse(brain_edit.delete(f"{pick.id}|near"), "the Table page makes this code")
+
+
 def test_a_name_with_braces_is_a_name(maps: Rig) -> None:
     block, pick = picked(maps)
     maps.run(brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 30))
@@ -1268,6 +1279,8 @@ def test_the_script_page_works_around_a_situation(maps: Rig) -> None:
     made = "the Table page makes this code"
     maps.refuse(brain_edit.delete(f"hurt/{block.id}"), made)
     maps.refuse(brain_edit.set_note(f"hurt/{block.id}", "x"), made)
+    maps.refuse(brain_edit.delete(f"{block.id}|hurt"), made)
+    maps.refuse(brain_edit.back_to_game(f"{block.id}|hurt"), made)
     maps.refuse(brain_edit.back_to_game(f"hurt/{block.id}"), made)
     maps.refuse(brain_edit.insert(Place.end(f"hurt/{first.id}"), [enter(7, 7)]), made)
     maps.run(brain_edit.put_combo("mine", ["1,2", "1,3"]))
@@ -1290,6 +1303,7 @@ def test_a_port_file_names_no_new_code(maps: Rig) -> None:
     gestures = [
         brain_edit.add_situation("hurt", block.id, "switch_hp 30"),
         brain_edit.set_share(block.id, pick.id, [pick.arms[0].id], 30),
+        brain_edit.split_column("near", picked(maps)[1].id, "switch_dist 3", pick.id),
     ]
     for gesture in gestures:
         with pytest.raises(EditError, match="has no name for it"):
@@ -1308,6 +1322,28 @@ def test_reverting_a_column_leaves_the_situation_s(maps: Rig) -> None:
     maps.run(brain_edit.drop_shares(block.id, [pick.id]))
     assert maps.edit_set is not None and [*maps.edit_set.tables] == ["hurt"]
     assert maps.edit_set.cells[f"hurt/{pick.id}"].shares == {f"hurt/{first}": 30}
+
+
+def test_a_split_goes_with_what_it_hangs_on(maps: Rig) -> None:
+    block, pick = picked(maps)
+    first = pick.arms[0].id
+    maps.run(brain_edit.set_share(block.id, pick.id, [first], 2))
+    maps.run(brain_edit.split_column("near", pick.id, "switch_dist 3"))
+    maps.run(brain_edit.split_column("nearer", f"near/{pick.id}", "not switch_dist 1"))
+    maps.refuse(brain_edit.split_column("no", f"near/{pick.id}", "switch_dist 3"), "never plays")
+    maps.run(brain_edit.add_situation("angry", block.id, "if_enraged"))
+    part = f"angry/near/{pick.id}"
+    maps.run(brain_edit.split_column("like", f"angry/{pick.id}", "switch_dist 4", part))
+    assert maps.edit_set is not None
+    assert maps.edit_set.cells[f"near/{pick.id}"].shares == {f"near/{first}": 2}
+    maps.run(brain_edit.join_column("near"))
+    assert [*maps.edit_set.tables] == ["angry"]
+    assert {key.rpartition("/")[0] for key in maps.edit_set.cells} == {"", "angry"}
+    maps.run(brain_edit.split_column("near", pick.id, "switch_dist 1"))
+    maps.run(brain_edit.add_situation("hurt", pick.id, "switch_hp 30"))
+    maps.run(brain_edit.drop_shares(block.id, [pick.id]))
+    assert [*maps.edit_set.tables] == ["angry", "hurt"]
+    assert {key.rpartition("/")[0] for key in maps.edit_set.cells} == {"angry", "hurt"}
 
 
 def test_a_share_typed_over_what_a_combo_took_is_the_modders(maps: Rig) -> None:

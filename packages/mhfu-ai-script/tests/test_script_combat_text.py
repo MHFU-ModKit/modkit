@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import json
 from fractions import Fraction
+from math import inf
 
 import pytest
 from mhfu.cli import main
@@ -323,6 +324,74 @@ def test_move_names(name, said):
 def test_situations(opcode, arm, args, said):
     answer = combat_model.Answer(opcode, arm, tuple(args.items()))
     assert combat_words.phrase(answer, cat.NO_WORDS) == said
+
+
+def at_range(arm):
+    return combat_model.Answer("switch_range", arm, (("arms", 5),))
+
+
+def at_case(name, case, past=None):
+    """The way of a switch's `case`, or of none of them, behind the cases up to `past`."""
+    args = (("arms", 1),) if case is None else (("case", case), ("arms", 1))
+    return combat_model.Answer(name, 0 if case else 1, args, past=past)
+
+
+ENRAGED = combat_model.Answer("if_enraged", -1)
+
+
+@pytest.mark.parametrize(
+    ("where", "ends", "head"),
+    [
+        ([], (0, inf), "chance"),
+        ([at_range(0)], (0, 450), "touch <450"),
+        ([at_range(4)], (5000, inf), "beyond >5000"),
+        ([at_case("switch_dist", 7)], (0, 700), "<700"),
+        ([at_case("switch_dist", None, 7)], (700, inf), ">700"),
+        ([at_case("switch_dist", 9, 7)], (700, 900), "<900"),
+        ([at_range(1), at_case("switch_dist", 7)], (450, 700), "near <700"),
+        ([at_range(1), at_case("switch_dist", None, 7)], (700, 1000), "near <1000"),
+        ([at_range(4), at_case("switch_dist", None, 60)], (6000, inf), "beyond >6000"),
+        ([at_range(4), ENRAGED, at_case("switch_dist", 60)], (5000, 6000), "beyond <6000, enraged"),
+        ([at_range(0), at_case("switch_dist", None, 9)], (900, 450), "touch <450, >900"),
+    ],
+)
+def test_how_far_a_column_reaches(where, ends, head):
+    assert combat_words.reach(where, LIMITED) == ends
+    column = combat_model.Column(tuple(where), "")
+    sheet = combat_model.Sheet("base_0", (), (column,), ())
+    assert combat_text.sheet_table(sheet, (), {}, LIMITED).heads == (head,)
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("switch_hp", "HP above 50 %"),
+        ("switch_yaw", "angle beyond 70.3125 deg"),
+        ("switch_dist", ">5000"),
+    ],
+)
+def test_none_of_the_cases_names_the_last(name, said):
+    assert combat_words.phrase(at_case(name, None, 50), cat.NO_WORDS) == said
+    assert combat_words.phrase(at_case(name, None), cat.NO_WORDS).endswith(": none of these")
+
+
+@pytest.mark.parametrize(
+    ("limits", "default", "want"),
+    [
+        ((30, 60), True, {(30, None), (60, 30), (None, 60)}),
+        ((60, 30), True, {(60, None), (None, 60)}),
+        ((30, 60), False, {(30, None), (60, 30), (None, 60)}),
+    ],
+)
+def test_the_cases_before_a_way_are_read(limits, default, want):
+    picks = [edit.random([(20, [enter(1, one)]), (12, [enter(2, one)])]) for one in range(3)]
+    cases = [(case, [pick, end()]) for case, pick in zip(limits, picks, strict=False)]
+    last = [picks[2], end()]
+    switch = edit.switch("switch_hp", cases=cases, default=last if default else None)
+    after = [] if default else last
+    program = program_of({"base_0": [switch, *after]})
+    answers = [way.answers[-1] for sheet in combat.read(program).sheets for way in sheet.ways]
+    assert {(dict(one.args).get("case"), one.past) for one in answers} == want
 
 
 def test_the_data_keeps_the_ids():

@@ -211,8 +211,14 @@ studio/monster/Brain/combat/combo_editor/step_out
 studio/monster/Brain/combat/combo_editor/step_up
 studio/monster/Brain/combat/combos
 studio/monster/Brain/combat/coming_from
+studio/monster/Brain/combat/distance_editor/cancel_split
+studio/monster/Brain/combat/distance_editor/save_split
+studio/monster/Brain/combat/distance_editor/split_distance
+studio/monster/Brain/combat/distance_editor/split_like
+studio/monster/Brain/combat/distance_editor/split_part
 studio/monster/Brain/combat/drop_misfits
 studio/monster/Brain/combat/drop_situation
+studio/monster/Brain/combat/join_column
 studio/monster/Brain/combat/moves
 studio/monster/Brain/combat/new_combo
 studio/monster/Brain/combat/new_situation
@@ -225,6 +231,7 @@ studio/monster/Brain/combat/situation_editor/situation_name
 studio/monster/Brain/combat/situation_editor/situation_number_1
 studio/monster/Brain/combat/situation_editor/situation_number_2
 studio/monster/Brain/combat/situation_editor/situation_when
+studio/monster/Brain/combat/split_column
 studio/monster/Brain/combat/undo_all
 studio/monster/Brain/combat/undo_table
 studio/monster/Brain/copy

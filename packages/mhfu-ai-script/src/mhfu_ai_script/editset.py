@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
@@ -273,8 +273,7 @@ class EditSet:
         self.nodes = {name(key): value for key, value in self.nodes.items()}
         self.notes = {name(key): value for key, value in self.notes.items()}
         self.cells = {ref_of(key): column.renamed(ref_of) for key, column in self.cells.items()}
-        moved = ((key, replace(one, table=ref_of(one.table))) for key, one in self.tables.items())
-        self.tables = Situations(moved)
+        self.tables = Situations((key, one.renamed(ref_of)) for key, one in self.tables.items())
 
     def retarget(self, row: int) -> EditSet:
         """The edits as another row of the same region has them: native ids carry the row."""
@@ -354,14 +353,17 @@ def forget(
 ) -> None:
     """Drop what is set in the combat tables of code that goes `back` to the game's, and of new
     code that is `gone` in every copy. A situation goes with its table, and what is set in it."""
-    tables = {name: refs.base(one.table) for name, one in edit_set.tables.items()}
-    off = {name for name, table in tables.items() if table in back or gone(table)}
+    off = {
+        name
+        for name, one in edit_set.tables.items()
+        if any(ref in back or gone(ref) for ref in map(refs.base, (one.table, one.copied)))
+    }
     for name in (lost := situations.needing(edit_set.tables, off)):
         del edit_set.tables[name]
     edit_set.cells = {
         pick: column.renamed(lambda key: None if gone(refs.base(key)) else key)
         for pick, column in edit_set.cells.items()
-        if pick not in back and not gone(refs.base(pick)) and lost.isdisjoint(refs.inside(pick)[0])
+        if pick not in back and not gone(refs.base(pick)) and lost.isdisjoint(refs.needs(pick))
     }
 
 
