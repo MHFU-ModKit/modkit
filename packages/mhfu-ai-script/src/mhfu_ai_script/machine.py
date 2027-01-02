@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from mhfu_ai_script import asm, ir, walk
 from mhfu_ai_script.disasm import BadScript, Insn, Reader, fetch, markers
-from mhfu_ai_script.opcodes import BY_NAME, END_KINDS, Flow, Shape, slot
+from mhfu_ai_script.opcodes import BY_NAME, END_KINDS, STEPS_DRAW, Flow, Shape, slot
 
 __all__ = [
     "LIMIT",
@@ -171,7 +171,7 @@ class _Machine:
         if name == "enter":
             event: tuple[object, ...] = ("move", insn.args["main"], insn.args["sub"])
             return [_Next(ahead, self.renew(counter), event)]
-        if name in ("rng_step", "rng_step2"):
+        if name in STEPS_DRAW:
             step = _stepped if self.independent else lambda value: value + 1
             return [_Next(ahead, {step(value): chance for value, chance in counter.items()})]
         if insn.opcode.flow is Flow.END:

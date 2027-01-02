@@ -6,7 +6,19 @@ from pathlib import Path
 
 import pytest
 from mhfu import addresses
-from mhfu_ai_script import brainfile, budget, build, draw, edit, ir, opcodes, refs, source, walk
+from mhfu_ai_script import (
+    brainfile,
+    budget,
+    build,
+    draw,
+    edit,
+    ir,
+    machine,
+    opcodes,
+    refs,
+    source,
+    walk,
+)
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import Anchor
@@ -20,6 +32,7 @@ PAIRS = {"2,3": (1, 2), "2,4": (1, 3), "7,5": (1, 4)}
 TWO = {key: PAIRS[key] for key in ("2,3", "2,4")}
 ONE = {"2,3": (1, 2)}
 END = "ff"
+AGAIN = ["rng_step2"] * splice.AGAIN
 
 
 def opcode_hex(name: str, *args: int) -> str:
@@ -1409,7 +1422,7 @@ def test_splice_replaces_the_body_after_the_prologue():
     out = lines(
         next(routine for routine in built.program.routines() if routine.name == "base_3").body
     )
-    assert out == ["target_remembered", "enter 1 2 0", "call 3", "end base"]
+    assert out == ["target_remembered", "enter 1 2 0", "call 3", *AGAIN, "end base"]
 
 
 def test_splice_without_a_prologue_goes_into_the_routine():
@@ -1509,13 +1522,14 @@ def test_a_draw_after_a_draw_is_stepped():
         "random",
         "rng_step2",
         "random",
+        *AGAIN,
     ]
 
 
 def test_the_inner_draws_of_a_split_random_are_not_stepped():
     arms = [case(7, enter(2, 3)) for _ in range(14)]
     splice_result = splice.splice(donor(base_0=blk("random", arms=arms)), host(), spec(pairs=TWO))
-    (outer,) = splice_result.edits.inserts["u1"].nodes
+    outer, *_ = splice_result.edits.inserts["u1"].nodes
     inner = [arm.body for arm in outer.arms if arm.body]
     assert inner and all([node.opcode.name for node in body] == ["random"] for body in inner)
     built = build.Built.from_lift(host(), splice_result.edits)
@@ -1529,7 +1543,7 @@ def test_a_random_first_in_an_arm_is_not_stepped_but_a_draw_after_a_draw_is():
     first = blk("random", arms=[case(50, inner), case(50, "")])
     later = blk("random", arms=[case(50, enter(2, 4)), case(50, enter(2, 3))])
     splice_result = splice.splice(donor(base_0=f"{first} {later}"), host(), spec(pairs=TWO))
-    first_, step, later_ = splice_result.edits.inserts["u1"].nodes
+    first_, step, later_, *_ = splice_result.edits.inserts["u1"].nodes
     assert step.opcode.name == "rng_step2" and later_.opcode.name == "random"
     assert [node.opcode.name for node in first_.arms[0].body] == ["random"]
 
@@ -1540,7 +1554,42 @@ def test_a_draw_after_a_yield_is_not_stepped():
     assert [node.opcode.name for node in splice_result.edits.inserts["u1"].nodes] == [
         "random",
         "random",
+        *AGAIN,
     ]
+
+
+@pytest.mark.parametrize("weight", [3, 97])
+def test_a_pass_that_plays_nothing_takes_another_branch(weight):
+    pick = blk("random", arms=[case(weight, ""), case(100 - weight, enter(2, 3))])
+    splice_result = splice.splice(donor(base_0=pick), host(), spec(pairs=ONE))
+    built = build.Built.from_lift(host(), splice_result.edits)
+    assert built.ok and built.image is not None
+    lists = machine.entries(built.program, built.program.headers()[0], built.image)
+    step = opcodes.BY_NAME["rng_step2"].code
+    for first in range(draw.DRAW):
+        passes, counter = 0, first
+        while True:  # the counter goes on into the next pass: only a move renews it
+            run = machine.run(
+                built.image.data.__getitem__,
+                lists,
+                lists[0, 3],
+                answer=lambda _pc, _count: 0,
+                draws=lambda _index: 0,
+                first=counter,
+            )
+            if run.moves:
+                break
+            counter += sum(built.image.data[pc] == step for pc in run.path)
+            passes += 1
+            assert run.left == "base" and passes < draw.DRAW
+        assert run.moves[0] == (1, 2)
+
+
+def test_a_called_routine_steps_no_draw():
+    splice_result = splice.splice(
+        donor(base_0=enter(2, 3)), host(), spec(pairs=ONE, splice="call_0")
+    )
+    assert lines(splice_result.edits.inserts["u1"].nodes) == ["enter 1 2 0"]
 
 
 # ---- the command

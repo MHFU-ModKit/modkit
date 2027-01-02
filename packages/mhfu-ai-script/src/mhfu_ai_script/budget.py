@@ -46,7 +46,7 @@ from typing import NamedTuple
 
 from mhfu_ai_script import ir
 from mhfu_ai_script.draw import nested
-from mhfu_ai_script.opcodes import END_KINDS, LISTS, SLOTS, Flow, Shape, slot
+from mhfu_ai_script.opcodes import END_KINDS, LISTS, SLOTS, STEPS_DRAW, Flow, Shape, slot
 from mhfu_ai_script.walk import swallowed
 
 __all__ = [
@@ -59,6 +59,7 @@ __all__ = [
     "Draw",
     "Restart",
     "Run",
+    "Stall",
     "call_saves",
     "contexts",
     "needs",
@@ -128,6 +129,18 @@ class Draw:
     header: str
 
 
+@dataclass(frozen=True)
+class Stall:
+    """A new or edited random that can lead back to base[0] without a move, where the run goes round
+    until the game stops it."""
+
+    node: str
+    """A branch that always does, with the draw that takes it again; or the random, when every one
+    of its branches can."""
+    header: str
+    whole: bool
+
+
 @dataclass(slots=True)
 class _Site:
     kind: str
@@ -143,6 +156,8 @@ class _Site:
     """A repeat's count; 1 on an opener that draws."""
     nested: bool = False
     """A random that is the first node of a branch of a random: it reads that draw."""
+    arms: tuple[str, ...] = ()
+    """The ids of a random's branches, as `targets` has them."""
 
 
 class _State(NamedTuple):
@@ -246,6 +261,7 @@ class _Graph:
                 targets=tuple(branch_targets),
                 arg=draws,
                 nested=inside,
+                arms=tuple(arm.id for arm in arms) if draws else (),
             )
         )
 
@@ -630,9 +646,9 @@ class Budget:
 
     @cached_property
     def draws(self) -> list[Draw]:
-        """The new or edited randoms that can run after another draw in the same run, a restart of
-        base[0] starting a new one. A random that is the first node of a branch of a random reads
-        its parent's draw, not a later one, and is not among them."""
+        """The new or edited randoms that can run after another draw in the same run, with no
+        restart of base[0] between (`stalls` is about those). A random that is the first node of a
+        branch of a random reads its parent's draw, not a later one, and is not among them."""
         found: dict[str, Draw] = {}
         sites = self.graph.sites
         if not any(site.dirty and site.arg for site in sites):
@@ -652,9 +668,64 @@ class Budget:
                         found[site.id] = Draw(site.id, walk.header.name)
                     drew = True
                 stp = walk.step(state)
-                if not stp.restart:  # a restart re-rolls: that pass is a run of its own
+                if not stp.restart:
                     todo.extend((next_site, drew) for next_site in stp.nxt)
         return list(found.values())
+
+    @cached_property
+    def stalls(self) -> list[Stall]:
+        """Where a new or edited random can keep base[0] restarting with no yield."""
+        found: dict[str, Stall] = {}
+        sites = self.graph.sites
+        if not any(site.dirty and site.arms for site in sites):
+            return []
+        for walk in self.walks:
+            if walk.base0 is None:
+                continue
+            todo = deque([(walk.root(walk.names(0)[0] or ""), False)])
+            seen = set(todo)
+            while todo:
+                state, stepped = todo.popleft()
+                site = sites[state.site]
+                stp = walk.step(state)
+                if stp.restart:
+                    continue
+                if site.dirty and site.arms:
+                    ways = [self._ways(walk, branch, stepped) for branch in stp.nxt]
+                    if all(back or bare for _, back, bare in ways):
+                        found[site.id] = Stall(site.id, walk.header.name, True)
+                    for arm, (leaves, _, bare) in zip(site.arms, ways, strict=True):
+                        if bare and not leaves:
+                            found.setdefault(arm, Stall(arm, walk.header.name, False))
+                stepped = stepped or _steps_draw(site)
+                for key in ((next_site, stepped) for next_site in stp.nxt):
+                    if key not in seen:
+                        seen.add(key)
+                        todo.append(key)
+        return list(found.values())
+
+    def _ways(self, walk: _Walk, start: _State, stepped: bool) -> tuple[bool, bool, bool]:
+        """Whether a run from `start` can end, and whether it can restart base[0] with the draw
+        stepped and as it was; `stepped` is what it comes with."""
+        ends = back = bare = False
+        seen, todo = {(start, stepped)}, [(start, stepped)]
+        while todo:
+            state, stepped = todo.pop()
+            stp = walk.step(state)
+            if stp.restart:
+                back, bare = back or stepped, bare or not stepped
+                continue
+            ends = ends or bool(stp.leaf)
+            stepped = stepped or _steps_draw(self.graph.sites[state.site])
+            for key in ((next_site, stepped) for next_site in stp.nxt):
+                if key not in seen:
+                    seen.add(key)
+                    todo.append(key)
+        return ends, back, bare
+
+
+def _steps_draw(site: _Site) -> bool:
+    return site.node is not None and site.node.opcode.name in STEPS_DRAW
 
 
 _NEEDS = {

@@ -132,7 +132,8 @@ from the code and run on synthetic scripts (`budget.Budget`):
 - `end` counts 1, and so does the byte past a routine's end (no opcode: the run ends).
 - `end base`, `goto_base`, `goto 0` and every interrupt's own `end` restart `base[0]` in the same
   run, with no yield. Only `enter` yields (`wait` does not), so a path that restarts and decides
-  nothing spends all 999 on itself.
+  nothing spends all 999 on itself. The draw stays too (only a started move renews it): a branch
+  that plays nothing is taken again, unless it steps the draw (`rng_step2`), as the game's own do.
 
 `Budget(prog)` follows every branch, so its worst run per entry (each base and interrupt routine,
 and the resume point behind each `enter`) is an upper bound. `check` turns it into `OPS_PER_RUN`.
@@ -198,7 +199,7 @@ and the resume point behind each `enter`) is an upper bound. `check` turns it in
 | `PAIR_RANGE` | error | An `enter` main outside 0..7, which has no action table, except 16, an own move |
 | `END_KIND_CONTEXT` | error | An `end` kind the game acts on in no entry, or one for a list the routine does not run from (an `end return` in a routine only base lists run) |
 | `OPS_PER_RUN` | warning, error | A path through new code can dispatch more than 900 in a run; more than 999 |
-| `RESTART_LOOP` | error, warning | `base[0]` can restart with no yield: nothing on the path decides; or only when its conditions hold |
+| `RESTART_LOOP` | error, warning | `base[0]` can restart with no yield: nothing on the path decides; or only when its conditions hold; a branch of a `random` that plays nothing and takes the same draw back to it; a `random` of which every branch can play nothing |
 | `CORRELATED_DRAW` | warning | A `random` that follows another draw in the run: the draw is a counter that a step adds 1 to, so its branch follows the earlier draw's even after a step; a `random` that opens a branch of a `random` reads its parent's draw and is not one |
 | `ARM_UNREACHABLE` | warning | A branch with a weight of a `random` that opens a branch of a `random`, which no draw of the parent's branch takes (its parent's draw is the same, within the branch's band) |
 | `DEAD_CODE` | warning | Code after an `end` or `goto` that never runs |

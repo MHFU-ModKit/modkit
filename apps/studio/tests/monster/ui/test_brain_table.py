@@ -619,6 +619,27 @@ def test_a_count_waits_for_the_keys(qtbot: Any, typing: BrainPanel) -> None:
 # ---- a port ------------------------------------------------------------------------------------ #
 
 
+STANDS = "every combo here can play nothing"
+
+
+def waiting() -> ir.Program:
+    """A combo, and one that only an enraged monster plays."""
+    sometimes = edit.if_("if_enraged", then=[enter(1, 2)])
+    pick = edit.random([(16, [enter(1, 1)]), (16, [sometimes])])
+    return program_of({"base_0": [pick, end()]}, row=75)
+
+
+def test_a_column_that_can_play_nothing_is_told(qtbot: Any, typing_on: Typing) -> None:
+    page = typing_on(waiting()).combat
+    assert STANDS not in page.notes.text()
+    enter_share(qtbot, page, 0, CLOSE, "0")
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["0%", "100%"])
+    assert page.notes.text().startswith(f"{heads(page)[CLOSE]}: {STANDS}")
+    enter_share(qtbot, page, 0, CLOSE, "25")
+    qtbot.waitUntil(lambda: column(page, CLOSE) == ["25%", "75%"])
+    assert STANDS not in page.notes.text()
+
+
 @pytest.fixture
 def port_ws(fight_ws: MonsterWorkspace, tmp_path: Path) -> MonsterWorkspace:
     path = tmp_path / "port.toml"
@@ -631,7 +652,8 @@ def port_ws(fight_ws: MonsterWorkspace, tmp_path: Path) -> MonsterWorkspace:
 def brain_of(program: ir.Program, edit_set: EditSet | None = None) -> PortBrain:
     built = Built.from_lift(program, edit_set or EditSet.from_lift(program))
     misfits = brain_edit.misfits_of(built.applied.findings)
-    return PortBrain(built, misfits=tuple(misfits.values()))
+    stalls = brain_edit.stalls_of(built.findings)
+    return PortBrain(built, misfits=tuple(misfits.values()), stalls=stalls)
 
 
 def test_no_splice_unasked(qtbot: Any, port_ws: MonsterWorkspace) -> None:
@@ -830,6 +852,19 @@ def test_a_choice_pasted_twice_says_where(qtbot: Any, port_ws: MonsterWorkspace)
     qtbot.waitUntil(lambda: column(page, CLOSE) == ["75%", "25%"])
     page.sheets.setCurrentItem(entries(page)[1])
     assert column(page, CLOSE) == ["75%", "25%"]
+
+
+def test_a_port_s_column_that_can_play_nothing_is_told(
+    qtbot: Any, port_ws: MonsterWorkspace
+) -> None:
+    def splice(manifest: Any, games: Any) -> PortBrain:
+        program = native(waiting(), pc_ids=True)
+        edit_set = EditSet.from_lift(program)
+        pick, plays, *_ = program.nodes()
+        edit_set.cells[pick.id] = ColumnEdit({plays.id: 0}, "")
+        return brain_of(program, edit_set)
+
+    assert STANDS in port_page(qtbot, port_ws, splice).combat.notes.text()
 
 
 def test_a_port_s_tables_are_followed_and_counted(qtbot: Any, port_ws: MonsterWorkspace) -> None:

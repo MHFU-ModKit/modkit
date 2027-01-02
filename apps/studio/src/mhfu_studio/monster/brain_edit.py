@@ -99,6 +99,7 @@ __all__ = [
     "set_operands",
     "set_pair",
     "set_share",
+    "stalls_of",
     "step_share",
     "takes_default",
     "take_over",
@@ -1873,6 +1874,12 @@ def misfits_of(findings: Iterable[Finding]) -> dict[str, str]:
         for finding in findings
         if finding.code in codes
     }
+
+
+def stalls_of(findings: Iterable[Finding]) -> frozenset[str]:
+    """The nodes where the script can start again with no move played."""
+    nodes = (node_of(finding) for finding in findings if finding.code == "RESTART_LOOP")
+    return frozenset(filter(None, nodes))
 
 
 def drop_misfits() -> Shares:

@@ -318,7 +318,11 @@ def test_what_a_port_derives_stays_while_its_tables_change(
 def test_a_splice_says_what_does_not_fit_and_its_own_moves(
     bare_brain: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    found = [finding_at("warning", FULL, "no room", "x"), finding_at("warning", "TEST", "other")]
+    found = [
+        finding_at("warning", FULL, "no room", "x"),
+        finding_at("warning", "TEST", "other", "y"),
+        finding_at("warning", "RESTART_LOOP", "plays nothing", "z"),
+    ]
     monkeypatch.setattr(own, "expand", lambda manifest, _: (Prepared(manifest), []))
     spliced = SimpleNamespace(moves={"spin": ("enter 16 0 0",)})
     report = SimpleNamespace(findings=found, built=None, spliced=spliced)
@@ -328,6 +332,7 @@ def test_a_splice_says_what_does_not_fit_and_its_own_moves(
     assert manifest is not None
     made = port_build.PortMaker().splice(manifest, None)
     assert (made.misfits, made.moves) == (("no room",), spliced.moves)
+    assert made.stalls == {"z"}
 
 
 @pytest.fixture
